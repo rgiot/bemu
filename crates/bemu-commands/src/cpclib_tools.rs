@@ -141,19 +141,18 @@ struct Asset {
     entry: Option<String>,
 }
 
-/// The file of the release `tool` is in, for the system `os` on `arch`.
+/// The file of the release `tool` is in, for the system `os` on `arch`: its own archive, else what
+/// the releases had before (the program itself, the editor's extension).
 fn asset(release: &serde_json::Value, tool: Tool, os: &str, arch: &str) -> Result<Asset, String> {
     let name = tool.name();
     let none = || format!("cpclib's release has no {name} for {os} on {arch}");
-    let (own, entry) = match (os, arch) {
-        ("windows", "x86_64") => (format!("{name}.exe"), format!("extension/bin/windows/{name}.exe")),
-        ("windows", "aarch64") => {
-            (format!("{name}-windows-aarch64.exe"), format!("extension/bin/windows-arm64/{name}.exe"))
-        }
-        // one file for both processors
-        ("macos", "x86_64" | "aarch64") => (format!("{name}-macos"), format!("extension/bin/macos/{name}")),
-        ("linux", "x86_64") => (name.to_owned(), format!("extension/bin/linux/{name}")),
-        ("linux", "aarch64") => (format!("{name}-linux-aarch64"), format!("extension/bin/linux-arm64/{name}")),
+    let (system, exe, alone, packed) = match (os, arch) {
+        ("windows", "x86_64") => ("windows-x86_64.zip", ".exe", ".exe", "windows"),
+        ("windows", "aarch64") => ("windows-aarch64.zip", ".exe", "-windows-aarch64.exe", "windows-arm64"),
+        // one program for both processors
+        ("macos", "x86_64" | "aarch64") => ("macos-universal.tar.gz", "", "-macos", "macos"),
+        ("linux", "x86_64") => ("linux-x86_64.tar.gz", "", "", "linux"),
+        ("linux", "aarch64") => ("linux-aarch64.tar.gz", "", "-linux-aarch64", "linux-arm64"),
         _ => return Err(none()),
     };
     let find = |file: &str, entry: Option<String>| {
@@ -165,8 +164,10 @@ fn asset(release: &serde_json::Value, tool: Tool, os: &str, arch: &str) -> Resul
             entry,
         })
     };
-    find(&own, None)
-        .or_else(|| (tool == Tool::Lsp).then(|| find(EXTENSION, Some(entry)))?)
+    let program = format!("{name}{exe}");
+    find(&format!("{name}-{system}"), Some(program.clone()))
+        .or_else(|| find(&format!("{name}{alone}"), None))
+        .or_else(|| (tool == Tool::Lsp).then(|| find(EXTENSION, Some(format!("extension/bin/{packed}/{program}"))))?)
         .ok_or_else(none)
 }
 
@@ -209,9 +210,20 @@ fn unpack(bytes: Vec<u8>, asset: &Asset) -> Result<Vec<u8>, String> {
         return Err(format!("{}: not the file the release announces, left out", asset.url));
     }
     let Some(entry) = &asset.entry else { return Ok(bytes) };
+    let mut content = Vec::new();
+    if asset.url.ends_with(".tar.gz") {
+        let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(Cursor::new(bytes)));
+        for file in tar.entries().map_err(|e| e.to_string())? {
+            let file = file.map_err(|e| e.to_string())?;
+            if file.path().is_ok_and(|path| path.file_name() == Path::new(entry).file_name()) {
+                file.take(MOST).read_to_end(&mut content).map_err(|e| format!("{entry}: {e}"))?;
+                return Ok(content);
+            }
+        }
+        return Err(format!("{}: no {entry} in it", asset.url));
+    }
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let file = zip.by_name(entry).map_err(|e| format!("{entry}: {e}"))?;
-    let mut content = Vec::new();
     file.take(MOST).read_to_end(&mut content).map_err(|e| format!("{entry}: {e}"))?;
     Ok(content)
 }
@@ -291,31 +303,37 @@ mod test {
 
     #[test]
     fn each_system_has_its_file() {
-        let release = release(&[
-            "bndbuild",
-            "bndbuild.exe",
-            "bndbuild-linux-aarch64",
-            "bndbuild-windows-aarch64.exe",
-            "cpclib-lsp.exe",
-            "cpclib-lsp-windows-aarch64.exe",
-            EXTENSION,
-        ]);
-        let of = |tool, os, arch| {
-            asset(&release, tool, os, arch).map(|asset| (asset.url.replace("https://x/", ""), asset.entry))
+        const SYSTEMS: [(&str, &str, &str, &str); 6] = [
+            ("linux", "x86_64", "linux-x86_64.tar.gz", ""),
+            ("linux", "aarch64", "linux-aarch64.tar.gz", ""),
+            ("macos", "x86_64", "macos-universal.tar.gz", ""),
+            ("macos", "aarch64", "macos-universal.tar.gz", ""),
+            ("windows", "x86_64", "windows-x86_64.zip", ".exe"),
+            ("windows", "aarch64", "windows-aarch64.zip", ".exe"),
+        ];
+        let of = |release: &serde_json::Value, tool, os, arch| {
+            asset(release, tool, os, arch).map(|asset| (asset.url.replace("https://x/", ""), asset.entry))
         };
         let own = |name: &str| Ok((name.to_owned(), None));
-        let packed = |entry: &str| Ok((EXTENSION.to_owned(), Some(entry.to_owned())));
-        assert_eq!(of(Tool::Bndbuild, "linux", "x86_64"), own("bndbuild"));
-        assert_eq!(of(Tool::Bndbuild, "windows", "x86_64"), own("bndbuild.exe"));
-        assert_eq!(of(Tool::Lsp, "windows", "x86_64"), own("cpclib-lsp.exe"));
-        assert_eq!(of(Tool::Lsp, "linux", "x86_64"), packed("extension/bin/linux/cpclib-lsp"));
-        assert_eq!(of(Tool::Lsp, "macos", "aarch64"), packed("extension/bin/macos/cpclib-lsp"));
-        assert!(of(Tool::Bndbuild, "macos", "aarch64").is_err());
-        assert_eq!(of(Tool::Bndbuild, "linux", "aarch64"), own("bndbuild-linux-aarch64"));
-        assert_eq!(of(Tool::Bndbuild, "windows", "aarch64"), own("bndbuild-windows-aarch64.exe"));
-        assert_eq!(of(Tool::Lsp, "windows", "aarch64"), own("cpclib-lsp-windows-aarch64.exe"));
-        assert_eq!(of(Tool::Lsp, "linux", "aarch64"), packed("extension/bin/linux-arm64/cpclib-lsp"));
-        assert!(of(Tool::Lsp, "linux", "arm").is_err());
+        let packed = |file: &str, entry: &str| Ok((file.to_owned(), Some(entry.to_owned())));
+        for tool in [Tool::Lsp, Tool::Bndbuild] {
+            for (os, arch, system, exe) in SYSTEMS {
+                let archive = format!("{}-{system}", tool.name());
+                // the old file is not looked at
+                let release = release(&[tool.name(), &format!("{}.exe", tool.name()), EXTENSION, &archive]);
+                assert_eq!(of(&release, tool, os, arch), packed(&archive, &format!("{}{exe}", tool.name())));
+            }
+        }
+        // a release before the archives
+        let before = release(&["bndbuild", "bndbuild.exe", "bndbuild-linux-aarch64", "cpclib-lsp.exe", EXTENSION]);
+        assert_eq!(of(&before, Tool::Bndbuild, "linux", "x86_64"), own("bndbuild"));
+        assert_eq!(of(&before, Tool::Bndbuild, "linux", "aarch64"), own("bndbuild-linux-aarch64"));
+        assert_eq!(of(&before, Tool::Lsp, "windows", "x86_64"), own("cpclib-lsp.exe"));
+        let lsp = |os, arch| of(&before, Tool::Lsp, os, arch);
+        assert_eq!(lsp("linux", "aarch64"), packed(EXTENSION, "extension/bin/linux-arm64/cpclib-lsp"));
+        assert_eq!(lsp("macos", "aarch64"), packed(EXTENSION, "extension/bin/macos/cpclib-lsp"));
+        assert!(of(&before, Tool::Bndbuild, "macos", "aarch64").is_err());
+        assert!(lsp("linux", "arm").is_err());
     }
 
     #[test]
@@ -333,6 +351,20 @@ mod test {
         assert_eq!(unpack(b"abc".to_vec(), &asset).unwrap(), b"abc");
         asset.entry = Some("extension/bin/linux/cpclib-lsp".into());
         assert!(unpack(b"abc".to_vec(), &asset).is_err(), "not an archive");
+        // a tar's program
+        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        let mut header = tar::Header::new_gnu();
+        header.set_size(3);
+        header.set_cksum();
+        tar.append_data(&mut header, "cpclib-lsp", &b"abc"[..]).unwrap();
+        let packed = tar.into_inner().unwrap().finish().unwrap();
+        asset.url = "https://x/cpclib-lsp-linux-x86_64.tar.gz".into();
+        asset.digest = Sha256::digest(&packed).iter().map(|byte| format!("{byte:02x}")).collect();
+        asset.entry = Some("cpclib-lsp".into());
+        assert_eq!(unpack(packed.clone(), &asset).unwrap(), b"abc");
+        asset.entry = Some("bndbuild".into());
+        assert!(unpack(packed, &asset).is_err());
         // one that starts is put in place, one that does not leaves it there
         #[cfg(unix)]
         {
@@ -355,8 +387,7 @@ mod test {
         for os in ["linux", "macos", "windows"] {
             for arch in ["x86_64", "aarch64"] {
                 for tool in [Tool::Lsp, Tool::Bndbuild] {
-                    let found = asset(&release, tool, os, arch).unwrap();
-                    assert_eq!(found.entry, None, "{}", found.url);
+                    asset(&release, tool, os, arch).unwrap();
                 }
             }
         }
