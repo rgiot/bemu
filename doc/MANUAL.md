@@ -889,6 +889,8 @@ Expansions > X-MEM > Window lists the ROMs, loads and erases them, and has the c
   card's own firmware does.
 - Hide its ROMs (`hidden`): the CPC sees none of them, to start one that a ROM stops.
 
+A snapshot holds the flash and the switches: loading one puts them back as they were, in the flash's file too.
+
 The X-MASS is an IDE disc at the SYMBiFACE II's addresses (`&FD06`-`&FD0F`), which UniDOS, CubeMDOS and
 JarvisOS know. `--xmass FILE` plugs one: the file is the disc, 512 MB or as long as the file when it is
 longer. It is a raw image, which grows as sectors are written, and which a computer can mount. A new one
