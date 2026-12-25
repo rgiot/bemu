@@ -103,6 +103,30 @@ try {
         engine.destroy();
     });
 
+    await test('of the worklet\'s reports that wait, only the last is answered', async () => {
+        const { engine, core } = engineWith(() => {});
+        const answered = [];
+        core.enable_audio = () => {};
+        core.pacer_audio_report = (fill) => { answered.push(fill); return NaN; };
+        const port = { postMessage() {}, close() {} };
+        engine.attachAudio(port, 48000);
+        engine.start();
+        const report = (fill) => port.onmessage({ data: { fill, received: 0, playing: true, underruns: 0 } });
+        const later = () => new Promise((resolve) => { setTimeout(resolve, 20); });
+        for (const fill of [1, 2, 3]) report(fill);
+        assert.deepEqual(answered, [], 'the queue is read first');
+        await later();
+        assert.deepEqual(answered, [3]);
+        report(4);
+        await later();
+        assert.deepEqual(answered, [3, 4]);
+        // one that waits when the engine goes is dropped
+        report(5);
+        engine.destroy();
+        await later();
+        assert.deepEqual(answered, [3, 4]);
+    });
+
     await test('an old or invalid worklet report stops with a cache error', () => {
         const { engine, core } = engineWith(() => {});
         core.enable_audio = () => {};

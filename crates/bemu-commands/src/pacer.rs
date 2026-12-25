@@ -21,6 +21,14 @@ const BUSY_MIN_MS: f64 = 40.0;
 const BUSY_MAX_MS: f64 = 100.0;
 /// Limit catch-up work at normal speed so a slow machine can still service input and sound.
 const REALTIME_BUDGET_MS: f64 = FRAME_MS;
+/// A machine whose frames take more than this share of their time is slow: the sound's reports alone
+/// could keep it busy, one frame each, and the display would never have its turn.
+const SLOW_SHARE: f64 = 0.5;
+/// How much of the last frame's time counts in the mean that says so.
+const COST_SMOOTHING: f64 = 0.1;
+/// How long a slow machine leaves a picture made to the display before it takes the page for a
+/// hidden one (no refresh comes then, and the sound goes on).
+const DISPLAY_ASLEEP_MS: f64 = 100.0;
 /// Frame skip 'auto': behind, the sound has less than this share of its target queued. A machine
 /// too slow for real time then stops making the picture of some frames, so the program keeps its
 /// 50 Hz. Graduated: just behind, one frame in a row at most (a picture every other frame); far
@@ -29,6 +37,9 @@ const REALTIME_BUDGET_MS: f64 = FRAME_MS;
 const BEHIND_SHARE: f64 = 0.5;
 const FAR_BEHIND_SHARE: f64 = 0.2;
 const MAX_HIDDEN_FRAMES: u32 = 2;
+/// An underrun says that the machine was too slow, for this long: the sound queued again to start
+/// over does not say that it is fast enough.
+const LATE_MS: f64 = 5000.0;
 
 /// What the pacer runs on: the page's clock, the machine and the sound.
 pub trait Env {
@@ -59,6 +70,8 @@ struct Audio {
     arrived_at: f64,
     playing: bool,
     underruns: f64,
+    /// When the last underrun was told.
+    underrun_at: Option<f64>,
     /// Sample frames sent / acknowledged by the worklet, so that those in transit count.
     sent: f64,
     received: f64,
@@ -102,6 +115,10 @@ pub struct Pacer {
     fresh: bool,
     /// A generated picture is waiting for a draw, independently of display-setting changes.
     frame_pending: bool,
+    /// When that picture was made (the first of them, if others replaced it).
+    pending_since: f64,
+    /// What a frame takes to emulate, in milliseconds: a mean of the last ones.
+    frame_cost: f64,
     last_time: Option<f64>,
     owed: f64,
     intervals: Vec<f64>,
@@ -132,6 +149,8 @@ impl Pacer {
             running: false,
             fresh: false,
             frame_pending: false,
+            pending_since: 0.0,
+            frame_cost: 0.0,
             last_time: None,
             owed: 0.0,
             intervals: Vec::new(),
@@ -216,6 +235,7 @@ impl Pacer {
             arrived_at: env.now(),
             playing: false,
             underruns: 0.0,
+            underrun_at: None,
             sent: 0.0,
             received: 0.0,
         });
@@ -261,6 +281,7 @@ impl Pacer {
         let mut new_target = None;
         if underruns > audio.underruns {
             audio.underruns = underruns;
+            audio.underrun_at = Some(now);
             audio.target = (audio.target * AUDIO_TARGET_GROWTH).min(AUDIO_TARGET_MAX_S);
             new_target = Some(audio.target);
         }
@@ -273,7 +294,7 @@ impl Pacer {
     fn refill<E: Env>(&mut self, env: &mut E) -> Result<(), String> {
         let (target, now) = (self.audio.as_ref().map(|a| a.target), env.now());
         let Some(target) = target else { return Ok(()) };
-        if !self.running || self.speed != 1.0 {
+        if !self.running || self.speed != 1.0 || self.display_first(now) {
             return Ok(());
         }
         let frames = ((target - self.audio_buffered(now)) * 1000.0 / FRAME_MS).ceil().clamp(0.0, 4.0) as u32;
@@ -285,6 +306,16 @@ impl Pacer {
             i += 1;
         }
         Ok(())
+    }
+
+    /// Whether a frame takes this machine most of the time it lasts.
+    fn slow(&self) -> bool {
+        self.frame_cost > SLOW_SHARE * FRAME_MS
+    }
+
+    /// Whether the sound has to wait for the display: a slow machine has a picture to show.
+    fn display_first(&self, now: f64) -> bool {
+        self.slow() && self.frame_pending && now - self.pending_since < DISPLAY_ASLEEP_MS
     }
 
     /// Whether the next frame is made without a picture, because the machine cannot keep real time
@@ -311,10 +342,12 @@ impl Pacer {
         } else {
             match &self.audio {
                 Some(audio) => {
-                    let queued = self.audio_buffered(env.now());
-                    if queued < audio.target * FAR_BEHIND_SHARE {
+                    let now = env.now();
+                    let queued = self.audio_buffered(now);
+                    let late = audio.underrun_at.is_some_and(|at| now - at < LATE_MS);
+                    if queued < audio.target * FAR_BEHIND_SHARE || (late && !audio.playing) {
                         2
-                    } else if queued < audio.target * BEHIND_SHARE {
+                    } else if queued < audio.target * BEHIND_SHARE || late {
                         1
                     } else {
                         0
@@ -342,11 +375,14 @@ impl Pacer {
         } else {
             self.auto.reset();
         }
+        self.frame_cost += (frame_ms - self.frame_cost) * COST_SMOOTHING;
         self.counters.frame_ms += frame_ms;
         self.counters.max_frame_ms = self.counters.max_frame_ms.max(frame_ms);
         if !unseen {
             if self.frame_pending {
                 self.counters.replaced += 1;
+            } else {
+                self.pending_since = start + frame_ms;
             }
             self.frame_pending = true;
             self.fresh = true;
@@ -403,7 +439,9 @@ impl Pacer {
         // Audio reports may have produced a picture since the last refresh. Present it before
         // doing more emulation: replacing it here loses a whole display opportunity.
         if self.speed == 1.0 && self.audio.is_some() && self.frame_pending {
-            return self.draw(env);
+            self.draw(env)?;
+            // (a slow machine has no time to lose until the sound's next report)
+            return if self.slow() { self.refill(env) } else { Ok(()) };
         }
         let budget = (elapsed * BUSY_SHARE).max(BUSY_MIN_MS).min(BUSY_MAX_MS);
         if self.speed == f64::INFINITY {
@@ -687,6 +725,62 @@ mod test {
             p.audio.as_mut().unwrap().playing = false;
             p.hide_when_behind(&mut env);
             assert!(p.hidden_run <= 1, "one hidden frame in a row when just behind");
+        }
+    }
+
+    /// Two seconds of a machine that plays its sound: the worklet's reports every 21 ms and, when
+    /// `shown`, the display's refreshes at 60 Hz, which only come when nothing else waits (a report
+    /// does as soon as frames take longer than that; only the last one is answered). The pictures
+    /// shown and the frames run in the second one.
+    fn a_second_with_sound(cost: f64, shown: bool) -> (u32, u32) {
+        let (mut p, mut env) = (Pacer::new(), Fake::new(cost));
+        env.audio = 960 * 2;
+        p.attach_audio(&mut env, 48_000.0);
+        p.start();
+        tick(&mut p, &mut env, 0.0);
+        let (mut next_report, mut next_refresh) = (21.0, 16.0);
+        let (mut received, mut played) = (0.0, 0.0);
+        let mut first = None;
+        while env.now < 2000.0 {
+            if env.now >= 1000.0 && first.is_none() {
+                first = Some((env.draws, env.frames));
+            }
+            if env.now >= next_report {
+                // (the speakers took their samples since the last report, as far as there were any)
+                received += p.take_outgoing().len() as f64 / 2.0;
+                let reports = ((env.now - next_report) / 21.0).floor() + 1.0;
+                next_report += 21.0 * reports;
+                played = (played + 48.0 * 21.0 * reports).min(received);
+                silent_report(&mut p, &mut env, received, received - played, true);
+            } else if shown && env.now >= next_refresh {
+                let now = env.now;
+                tick(&mut p, &mut env, now);
+                next_refresh = (env.now / 16.0).floor() * 16.0 + 16.0;
+            } else {
+                env.now += 0.5;
+            }
+        }
+        let (draws, frames) = first.unwrap();
+        (env.draws - draws, env.frames - frames)
+    }
+
+    #[test]
+    fn a_machine_too_slow_for_its_sound_still_shows_its_pictures() {
+        // (each report asks for a frame, and is followed by another as soon as it is answered)
+        for cost in [12.0, 18.0, 22.0, 30.0, 45.0] {
+            let (draws, frames) = a_second_with_sound(cost, true);
+            assert!(draws * 4 >= frames, "{cost} ms a frame: {draws} pictures of {frames} frames shown");
+            let most = (1000.0 / cost).min(50.0);
+            assert!(f64::from(frames) > 0.6 * most, "{cost} ms a frame: {frames} frames of {most}");
+        }
+    }
+
+    #[test]
+    fn the_sound_goes_on_when_the_page_is_not_shown() {
+        for cost in [2.0, 18.0, 30.0] {
+            let (_, frames) = a_second_with_sound(cost, false);
+            let most = (1000.0 / cost).min(50.0);
+            assert!(f64::from(frames) > 0.9 * most, "{cost} ms a frame: {frames} frames of {most}");
         }
     }
 
