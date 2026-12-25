@@ -991,6 +991,11 @@ impl Fdc {
         self.devices.iter().flatten().map(|device| device.name())
     }
 
+    /// What the devices in place of drives have for the user to know.
+    pub fn take_notices(&mut self) -> Vec<String> {
+        self.devices.iter_mut().flatten().filter_map(|device| device.take_notice()).collect()
+    }
+
     /// The machine is switched on: the devices in place of drives too.
     pub fn power_on_devices(&mut self) {
         for unit in 0..self.devices.len() {

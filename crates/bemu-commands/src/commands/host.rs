@@ -355,7 +355,7 @@ pub struct DeviceFiles {
     pub c4cpc_switches: Option<u8>,
     /// The PicoGX's micro SD card, a folder, kept in the same way.
     pub picogx: Option<PathBuf>,
-    /// The USB key, a folder, of the Gotek each drive is or was.
+    /// The USB key, a folder or an image, of the Gotek each drive is or was.
     pub gotek: [Option<PathBuf>; 2],
     /// The X-MEM's flash, a file, and its switches (its own firmware boots, its flash can be written,
     /// its ROMs are not seen); the place a ROM file is being chosen for.

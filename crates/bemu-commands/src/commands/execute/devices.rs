@@ -1064,8 +1064,13 @@ pub(super) fn gotek(
             }
             said(gotek_shows(target.motherboard(), drive))
         }
-        "gotek-key" => {
-            let key = arg!(command, "The Gotek's USB key, a folder", ArgKind::Folder).path()?;
+        "gotek-key" | "gotek-image" => {
+            // (either takes both, given by name)
+            let kind = match action {
+                "gotek-image" => ArgKind::OpenFile(&["img", "ima", "bin", "fat"]),
+                _ => ArgKind::Folder,
+            };
+            let key = arg!(command, "The Gotek's USB key: a folder, or the image of a FAT disc", kind).path()?;
             plug(target.motherboard_mut().fdc_mut(), drive, &key).map_err(failed)?;
             leave_drive(target, drive)?;
             settings(target)?.devices.gotek[drive as usize] = Some(key);

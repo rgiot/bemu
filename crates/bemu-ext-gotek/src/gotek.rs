@@ -1,6 +1,7 @@
 //! A Gotek with the HxC firmware (or FlashFloppy in its HxC mode): a floppy drive emulator in place
-//! of one of the CPC's drives. A USB key, here a folder of the host's, has the disc images (DSK,
-//! HFE); the drive shows one of them, its three digits say which, two buttons choose another.
+//! of one of the CPC's drives. A USB key, here a folder of the host's or the image of one, has the disc
+//! images (DSK, HFE); the drive shows one of them, its three digits say which, two buttons choose
+//! another.
 //!
 //! - With `HXCSDFE.CFG` on the key, the images are those of its slots, the slot 0 `AUTOBOOT.HFE`:
 //!   the HxC manager, a program of the CPC that fills the slots. Two versions of the file are
@@ -12,22 +13,21 @@
 //!   commands and gives the drive's state, the others are sectors of the key from the one a command
 //!   gave. The manager reads the key's FAT32 and writes `HXCSDFE.CFG` that way.
 //!
-//! The key's sectors are made up from the folder ([`fat_volume`]): what is written in a file goes to
-//! the host's file, which does not grow; a file added at the top of the key (the manager makes
-//! `HXCSDFE.CFG`) is added to the folder when the head leaves; what else is written (the FAT, a
-//! directory) is kept until then.
+//! The key is a [`Volume`], as the Albireo's. The sectors written in an image are the image's. In a
+//! folder, what is written in a file goes to the host's file, which does not grow; a file added at the
+//! top of the key (the manager makes `HXCSDFE.CFG`) is added to the folder when the head leaves; what
+//! else is written (the FAT, a directory) is kept until then.
 //!
 //! The protocol and the file's format are FlashFloppy's (`da.c`, `hxc.h`, `main.c`: public
 //! domain), checked with the CPC's HxC manager 3.5; TuxAPE's notes gave the lead.
 
 use bemu_chips::drive_port::DriveDevice;
 use bemu_chips::fdc::{Fdc, FdcDrive};
-use bemu_media::card_folder::{has_extension, list, path_of};
-use bemu_media::disc_image::{load_disc_file, save_disc_file, DiscImage, Sector, Track};
-use bemu_media::fat_volume::{File, Image, Node};
+use bemu_media::card_folder::{has_extension, list, path_of, Entry};
+use bemu_media::disc_image::{load_disc_bytes, DiscImage, Sector, Track};
+use bemu_media::volume::{self, FolderWrites, Item, Volume};
 use std::any::Any;
-use std::collections::HashMap;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 
 /// The images the drive shows.
@@ -42,15 +42,6 @@ const SIGNATURE: &[u8; 8] = b"HxCFEDA\0";
 const FIRMWARE: &[u8] = b"v3.1.0.4a";
 /// The sectors of the key the direct access shows, unless a command says another number.
 const DIRECT_SECTORS: u8 = 8;
-/// The files and folders a key has at most, and its folders one in the other: a folder with
-/// more is not one made to be a key.
-const MOST_ENTRIES: usize = 20_000;
-const DEEPEST: usize = 8;
-/// The sectors of a cluster: 4K, as on a key a computer formats. A program walks the clusters one by
-/// one, a turn of the disc for each.
-const CLUSTER: u32 = 8;
-/// The biggest file a program adds to the key.
-const BIGGEST_ADDED: usize = 4 << 20;
 
 /// The commands of the direct access.
 mod command {
@@ -63,6 +54,10 @@ mod command {
 
 /// `HXCSDFE.CFG`: where what is read of it is.
 mod config {
+    /// Its place in the key.
+    pub fn file() -> [String; 1] {
+        ["HXCSDFE.CFG".to_owned()]
+    }
     pub const SIGNATURE: &[u8] = b"HXCFECFGV";
     pub const VERSION: usize = 9;
     pub const SLOTS: usize = 0x16;
@@ -118,19 +113,20 @@ struct Direct {
     reads: u8,
     writes: u8,
     failed: bool,
-    /// What was written out of the files.
-    written: HashMap<u32, [u8; SECTOR]>,
 }
 
 pub struct Gotek {
     /// The drive it is in place of.
     drive: FdcDrive,
+    /// The folder or the image that is the key.
     key: PathBuf,
-    volume: Image,
-    /// The configuration's file, when there is one, and its content.
-    config: Option<(PathBuf, Vec<u8>)>,
+    volume: Box<dyn Volume>,
+    /// What the key holds.
+    items: Vec<Item>,
+    /// What the configuration's file has, when there is one.
+    config: Option<Vec<u8>>,
     mode: Mode,
-    /// The image of each slot.
+    /// The image of each slot: its path in the key, after the key's own.
     slots: Vec<Option<PathBuf>>,
     slot: usize,
     /// The file of the disc in the drive.
@@ -144,9 +140,11 @@ pub struct Gotek {
     error: Option<String>,
     /// The disc shown could not be written on the key: said still once another is shown.
     unkept: Option<String>,
+    /// What was not written, for the user to know at once.
+    notice: Option<String>,
 }
 
-/// Put a Gotek in place of `drive`, with `key`, a folder, in its port. A key is in one Gotek at a
+/// Put a Gotek in place of `drive`, with `key`, a folder or the image of a FAT disc, in its port. A key is in one Gotek at a
 /// time: each would write over what the other does.
 pub fn plug(fdc: &mut Fdc, drive: FdcDrive, key: &Path) -> Result<(), String> {
     let other = if drive == FdcDrive::A { FdcDrive::B } else { FdcDrive::A };
@@ -159,13 +157,15 @@ pub fn plug(fdc: &mut Fdc, drive: FdcDrive, key: &Path) -> Result<(), String> {
 }
 
 impl Gotek {
-    /// The Gotek to put in place of `drive`, with `key`, a folder, in its port, just switched on.
+    /// The Gotek to put in place of `drive`, with `key`, a folder or the image of a FAT disc, in its port, just switched on.
     pub fn open(key: &Path, drive: FdcDrive) -> Result<Self, String> {
-        std::fs::read_dir(key).map_err(|e| format!("{}: {e}", key.display()))?;
+        let mut volume = volume::open(key, FolderWrites::Kept)?;
+        volume.query().map_err(|_| format!("{}: neither a folder nor the image of a FAT disc", key.display()))?;
         let mut gotek = Self {
             drive,
             key: key.to_owned(),
-            volume: Image::with_clusters("GOTEK", Vec::new(), CLUSTER),
+            volume,
+            items: Vec::new(),
             config: None,
             mode: Mode::default(),
             slots: Vec::new(),
@@ -177,6 +177,7 @@ impl Gotek {
             direct: Direct::default(),
             error: None,
             unkept: None,
+            notice: None,
         };
         gotek.power_on();
         Ok(gotek)
@@ -240,7 +241,7 @@ impl Gotek {
     /// Any image of the key, given from its top, shown until a slot is chosen.
     pub fn show_file(&mut self, file: &str) -> Result<(), String> {
         let path = path_of(&self.key, &bemu_media::card_folder::components(file));
-        let disc = load(&path)?;
+        let disc = self.load(&path)?;
         self.error = self.unkept.take();
         self.shown = Some(path);
         self.from = From::File;
@@ -250,10 +251,39 @@ impl Gotek {
 
     fn show(&mut self, path: Option<PathBuf>) {
         self.error = self.unkept.take();
-        let disc = path.as_deref().and_then(|path| self.noted(load(path)));
+        let disc = path.as_deref().map(|path| self.load(path)).and_then(|disc| self.noted(disc));
         self.shown = path.filter(|_| disc.is_some());
         self.from = From::Slot;
         self.change = Some(disc);
+    }
+
+    /// The path in the key of one that starts with the key's.
+    fn inside(&self, path: &Path) -> Vec<String> {
+        let inside = path.strip_prefix(&self.key).unwrap_or(path);
+        inside.iter().map(|part| part.to_string_lossy().into_owned()).collect()
+    }
+
+    fn load(&mut self, path: &Path) -> Result<DiscImage, String> {
+        let bytes = self.volume.read_all(&self.inside(path)).map_err(|e| format!("{}: {e}", path.display()))?;
+        load_disc_bytes(&bytes, &path.file_name().unwrap_or_default().to_string_lossy(), None)
+    }
+
+    /// What a folder of the key holds, for a browser.
+    pub fn list(&self, folder: &[String]) -> Vec<Entry> {
+        if self.key.is_dir() {
+            return list(&path_of(&self.key, folder));
+        }
+        let mut entries: Vec<_> = self
+            .items
+            .iter()
+            .filter_map(|item| {
+                let (name, parent) = item.path.split_last()?;
+                let entry = Entry { name: name.clone(), folder: item.folder, size: item.len as u32 };
+                (parent == folder && !name.starts_with('.')).then_some(entry)
+            })
+            .collect();
+        entries.sort_by_key(|entry| (!entry.folder, entry.name.to_lowercase()));
+        entries
     }
 
     /// The error of `result` kept for the window.
@@ -263,35 +293,38 @@ impl Gotek {
 
     /// The key looked at again: its files, its configuration, its slots.
     fn read_key(&mut self) {
-        let mut entries = 0;
-        self.volume = Image::with_clusters("GOTEK", tree(&self.key, 0, &mut entries), CLUSTER);
-        let top = |name: &str| {
-            list(&self.key)
-                .into_iter()
-                .find(|entry| !entry.folder && entry.name.eq_ignore_ascii_case(name))
-                .map(|entry| self.key.join(entry.name))
-        };
-        self.config = top("HXCSDFE.CFG").and_then(read_config);
-        let slots = self.config.as_ref().filter(|(_, bytes)| bytes[config::INDEXED] == 0).map(|(_, bytes)| {
+        let refreshed = self.volume.refresh().map_err(|e| e.to_string());
+        if let Err(e) = refreshed {
+            self.unkept = Some(e.clone());
+            self.notice = Some(e);
+        }
+        let items = self.volume.items().map_err(|e| format!("{}: {e}", self.key.display()));
+        self.items = self.noted(items).unwrap_or_default();
+        self.config = self.read_config();
+        let mut top: Vec<String> =
+            self.items.iter().filter(|item| !item.folder && item.path.len() == 1).map(|item| item.path[0].clone()).collect();
+        top.sort_by_key(|name| name.to_lowercase());
+        let slots = self.config.as_ref().filter(|bytes| bytes[config::INDEXED] == 0).map(|bytes| {
             let mut slots = self.config_slots(bytes);
-            slots[0] = top("AUTOBOOT.HFE");
+            let boot = top.iter().find(|name| name.eq_ignore_ascii_case("AUTOBOOT.HFE"));
+            slots[0] = boot.map(|name| self.key.join(name));
             slots
         });
-        let images = || list(&self.key).into_iter().filter(|e| !e.folder && has_extension(&e.name, IMAGES));
+        let images = || top.iter().filter(|name| !name.starts_with('.') && has_extension(name, IMAGES));
         (self.mode, self.slots) = if let Some(slots) = slots {
             (Mode::Slots, slots)
         } else {
             let mut indexed = Vec::new();
-            for entry in images() {
-                if let Some(number) = index_of(&entry.name) {
+            for name in images() {
+                if let Some(number) = index_of(name) {
                     indexed.resize(indexed.len().max(number + 1), None);
                     // (of two with one number, the first)
-                    indexed[number].get_or_insert(self.key.join(entry.name));
+                    indexed[number].get_or_insert(self.key.join(name));
                 }
             }
             match indexed.is_empty() {
                 false => (Mode::Indexed, indexed),
-                true => (Mode::Names, images().map(|entry| Some(self.key.join(entry.name))).collect()),
+                true => (Mode::Names, images().map(|name| Some(self.key.join(name))).collect()),
             }
         };
     }
@@ -320,7 +353,7 @@ impl Gotek {
                 };
                 let name = String::from_utf8_lossy(name.split(|&byte| byte == 0).next()?).into_owned();
                 let (cluster, size) = (le32(entry, 0), u64::from(le32(entry, 4)));
-                self.find(cluster, size, &name).map(|file| file.path.clone())
+                self.find(cluster, size, &name).map(|item| path_of(&self.key, &item.path))
             })
             .collect();
         // (the last ones empty: the buttons do not stop there)
@@ -333,13 +366,15 @@ impl Gotek {
     /// The image a slot is of: it starts at `cluster`, unless the folder has changed since; then it
     /// has the slot's size and name (which the file cuts short: two may have the same, and a disc
     /// written may have another size).
-    fn find(&self, cluster: u32, size: u64, name: &str) -> Option<&File> {
-        let named = |file: &&File| {
-            let start = file.name.get(..name.len().min(file.name.len()));
+    fn find(&self, cluster: u32, size: u64, name: &str) -> Option<&Item> {
+        let own = |file: &Item| file.path.last().cloned().unwrap_or_default();
+        let named = |file: &&Item| {
+            let own = own(file);
+            let start = own.get(..name.len().min(own.len()));
             !name.is_empty() && start.is_some_and(|start| name.to_lowercase().starts_with(&start.to_lowercase()))
         };
-        let images = || self.volume.files().iter().filter(|file| has_extension(&file.name, IMAGES));
-        let there = |file: &&File| cluster != 0 && file.first_cluster == cluster;
+        let images = || self.items.iter().filter(|file| !file.folder && has_extension(&own(file), IMAGES));
+        let there = |file: &&Item| cluster != 0 && file.first_cluster == cluster;
         images()
             .find(|file| there(file) && if name.is_empty() { file.len == size } else { named(file) })
             .or_else(|| images().find(|file| file.len == size && named(file)))
@@ -350,10 +385,10 @@ impl Gotek {
     /// a program or the host may have written it since it was read.
     fn keep_slot(&mut self) {
         let slot = self.slot as u32;
-        let Some((path, _)) = &self.config else {
+        if self.config.is_none() {
             return;
-        };
-        let Some((path, mut bytes)) = read_config(path.clone()) else {
+        }
+        let Some(mut bytes) = self.read_config() else {
             return;
         };
         if bytes[config::VERSION] == b'2' {
@@ -363,62 +398,39 @@ impl Gotek {
         }
         let updates = u16::from_le_bytes([bytes[config::UPDATES], bytes[config::UPDATES + 1]]).wrapping_add(1);
         bytes[config::UPDATES..config::UPDATES + 2].copy_from_slice(&updates.to_le_bytes());
-        let written = write_at(&path, 0, &bytes[..config::HEAD]);
-        self.config = Some((path, bytes));
+        let written = self.volume.write(&config::file(), 0, &bytes[..config::HEAD]).map_err(|e| format!("HXCSDFE.CFG: {e}"));
+        self.config = Some(bytes);
         self.noted(written);
     }
 
-    /// Sector `sector` of the key.
-    fn read_key_sector(&self, sector: u32) -> [u8; SECTOR] {
-        if let Some(written) = self.direct.written.get(&sector) {
-            return *written;
+    /// The configuration of the key, if it is one of a version known.
+    fn read_config(&mut self) -> Option<Vec<u8>> {
+        let bytes = self.volume.read_all(&config::file()).ok()?;
+        let known = bytes.len() >= config::HEAD
+            && bytes.starts_with(config::SIGNATURE)
+            && matches!(bytes[config::VERSION], b'1' | b'2');
+        known.then_some(bytes)
+    }
+
+    /// Sector `sector` of the key (zeros for one that cannot be read).
+    fn read_key_sector(&mut self, sector: u32) -> [u8; SECTOR] {
+        let mut data = [0; SECTOR];
+        let storage = self.volume.sectors();
+        if storage.seek(SeekFrom::Start(u64::from(sector) * SECTOR as u64)).is_err() || storage.read_exact(&mut data).is_err() {
+            data = [0; SECTOR];
         }
-        self.volume.sector(u64::from(sector), &mut |path, offset, to| {
-            // (what cannot be read is zeros, as past the end of the file)
-            if let Ok(mut file) = std::fs::File::open(path) {
-                if file.seek(SeekFrom::Start(offset)).is_ok() {
-                    let mut read = 0;
-                    while let Ok(n @ 1..) = file.read(&mut to[read..]) {
-                        read += n;
-                    }
-                }
-            }
-        })
+        data
     }
 
     fn write_key_sector(&mut self, sector: u32, data: &[u8; SECTOR]) -> Result<(), String> {
-        if u64::from(sector) >= self.volume.sectors() {
+        if u64::from(sector) >= self.volume.capacity() {
             return Err(format!("a write out of the key, at its sector {sector}"));
         }
-        let Some((file, offset)) = self.volume.place(u64::from(sector)) else {
-            self.direct.written.insert(sector, *data);
-            return Ok(());
-        };
-        let left = file.len.saturating_sub(offset).min(SECTOR as u64) as usize;
-        if left == 0 {
-            // past its end, in its last cluster
-            self.direct.written.insert(sector, *data);
-            return Ok(());
-        }
-        write_at(&file.path, offset, &data[..left])
-    }
-
-    /// The files a program added to the key, added to the folder: never over one that is there.
-    fn keep_added_files(&mut self) {
-        if self.direct.written.is_empty() {
-            return;
-        }
-        let sector = |lba: u64| u32::try_from(lba).map_or([0; SECTOR], |lba| self.read_key_sector(lba));
-        for (name, bytes) in self.volume.added_files(&sector, BIGGEST_ADDED) {
-            let path = self.key.join(name);
-            let added = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-                .and_then(|mut file| file.write_all(&bytes))
-                .map_err(|e| format!("{}: {e}", path.display()));
-            self.noted(added);
-        }
+        let storage = self.volume.sectors();
+        storage
+            .seek(SeekFrom::Start(u64::from(sector) * SECTOR as u64))
+            .and_then(|_| storage.write_all(data))
+            .map_err(|e| format!("the key's sector {sector}: {e}"))
     }
 
     /// The sector 0 of the direct access: the drive's state.
@@ -472,12 +484,6 @@ impl Gotek {
     }
 }
 
-impl Drop for Gotek {
-    fn drop(&mut self) {
-        self.keep_added_files();
-    }
-}
-
 impl DriveDevice for Gotek {
     fn name(&self) -> &'static str {
         "the Gotek"
@@ -496,15 +502,18 @@ impl DriveDevice for Gotek {
     }
 
     fn store(&mut self, disc: &DiscImage) -> Result<(), String> {
-        let Some(path) = &self.shown else {
+        let Some(path) = self.shown.clone() else {
             return Ok(());
         };
-        let stored = save_disc_file(&path.to_string_lossy(), disc);
+        let inside = self.inside(&path);
+        let stored = disc.encoded(disc.is_hfe()).and_then(|bytes| {
+            self.volume.replace(&inside, &bytes).map_err(|e| format!("{}: {e}", path.display()))
+        });
         let unkept = stored.as_ref().err().map(|e| format!("not written: {e}"));
         // (it is tried again at each move of the head: said once)
         if let Some(e) = unkept.as_ref().filter(|_| unkept != self.unkept) {
-            eprintln!("the Gotek's disc is {e}");
             self.error = Some(e.clone());
+            self.notice = Some(format!("the Gotek's disc is {e}"));
         }
         self.unkept = unkept;
         stored
@@ -517,12 +526,11 @@ impl DriveDevice for Gotek {
     }
 
     fn power_on(&mut self) {
-        self.keep_added_files();
         self.direct = Direct::default();
         self.read_key();
         self.slot = 0;
         let mut ejected = false;
-        if let Some((_, bytes)) = &self.config {
+        if let Some(bytes) = &self.config {
             let startup = bytes[config::STARTUP];
             ejected = startup & config::START_EJECTED != 0;
             if startup & config::START_AT_0 == 0 && bytes[config::LOAD_LAST] != 0xff {
@@ -550,7 +558,6 @@ impl DriveDevice for Gotek {
                 self.direct = Direct { track: Some(direct_track(DIRECT_SECTORS)), ..Direct::default() };
             }
         } else if self.direct.track.is_some() {
-            self.keep_added_files();
             self.direct = Direct::default();
             // the slots may be others, and the image's file written
             self.read_key();
@@ -591,10 +598,15 @@ impl DriveDevice for Gotek {
             self.direct.failed = self.noted(ran).is_none();
         } else if self.direct.writable {
             let written = self.write_key_sector(self.direct.base.wrapping_add(index as u32 - 1), data);
+            self.notice = written.as_ref().err().cloned().or(self.notice.take());
             if self.noted(written).is_some() {
                 self.direct.writes = self.direct.writes.wrapping_add(1);
             }
         }
+    }
+
+    fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
     }
 
     fn take_cylinder(&mut self) -> Option<u8> {
@@ -610,10 +622,6 @@ impl DriveDevice for Gotek {
     }
 }
 
-fn load(path: &Path) -> Result<DiscImage, String> {
-    load_disc_file(&path.to_string_lossy())
-}
-
 /// The track of the direct access: the sector 0, then `sectors` of the key.
 fn direct_track(sectors: u8) -> Track {
     Track {
@@ -625,25 +633,6 @@ fn direct_track(sectors: u8) -> Track {
     }
 }
 
-/// The files and folders of `folder`, for the key's directories.
-fn tree(folder: &Path, depth: usize, entries: &mut usize) -> Vec<Node> {
-    let mut nodes = Vec::new();
-    for entry in list(folder) {
-        if *entries >= MOST_ENTRIES {
-            break;
-        }
-        *entries += 1;
-        let path = folder.join(&entry.name);
-        if entry.folder {
-            let children = if depth < DEEPEST { tree(&path, depth + 1, entries) } else { Vec::new() };
-            nodes.push(Node::Dir { name: entry.name, children });
-        } else if entry.size < u32::MAX {
-            nodes.push(Node::File { name: entry.name, len: u64::from(entry.size), path });
-        }
-    }
-    nodes
-}
-
 /// The number in a name of the indexed mode, `DSKA0012.HFE`, `DSKA0012_game.dsk`.
 fn index_of(name: &str) -> Option<usize> {
     let digits = name.get(4..8).filter(|_| name[..4].eq_ignore_ascii_case("DSKA"))?;
@@ -653,27 +642,6 @@ fn index_of(name: &str) -> Option<usize> {
 
 fn le32(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
-}
-
-/// The configuration in the file `path`, if it is one of a version known.
-fn read_config(path: PathBuf) -> Option<(PathBuf, Vec<u8>)> {
-    let bytes = std::fs::read(&path).ok()?;
-    let known = bytes.len() >= config::HEAD
-        && bytes.starts_with(config::SIGNATURE)
-        && matches!(bytes[config::VERSION], b'1' | b'2');
-    known.then_some((path, bytes))
-}
-
-/// `bytes` written in the file `path`, from `offset`, over what is there.
-fn write_at(path: &Path, offset: u64, bytes: &[u8]) -> Result<(), String> {
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open(path)
-        .and_then(|mut file| {
-            file.seek(SeekFrom::Start(offset))?;
-            file.write_all(bytes)
-        })
-        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -1054,10 +1022,65 @@ mod tests {
         seek(&mut fdc, 0);
         assert_eq!(gotek(&fdc).error(), None);
         assert_eq!(std::fs::read(key.0.join("NEW.BIN")).unwrap(), content);
-        // it is a file of the key now, which the next reading of it does not add again
+        assert_eq!(fdc.take_notices(), Vec::<String>::new());
+        // it is a file of the key now, which the next reading of it does not add again; what no file
+        // of the folder can have is said
+        seek(&mut fdc, 255);
+        assert!(direct(&mut fdc, command::SET_SECTOR, &[&(data + 60_000).to_le_bytes()[..], &[0xa5, 0]].concat()));
+        write(&mut fdc, 255, 1, &[1; 512]);
+        seek(&mut fdc, 0);
+        assert!(fdc.take_notices().iter().any(|notice| notice.contains("image")));
+        assert!(gotek(&fdc).error().is_some_and(|error| error.contains("image")));
         seek(&mut fdc, 255);
         drop(fdc);
         assert_eq!(std::fs::read_dir(&key.0).unwrap().count(), 2);
+    }
+
+    /// The image of a FAT disc as the key: its images shown, written, and its sectors as they are.
+    #[test]
+    fn a_key_that_is_an_image() {
+        use std::io::Cursor;
+        let folder = Key::new("image");
+        let mut disc = Cursor::new(vec![0; 40 << 20]);
+        let options = fatfs::FormatVolumeOptions::new().fat_type(fatfs::FatType::Fat32).bytes_per_cluster(512);
+        fatfs::format_volume(&mut disc, options).unwrap();
+        let key = Key(folder.0.join("key.img"));
+        folder.write("key.img", disc.get_ref());
+        folder.image("one.dsk", 1);
+        folder.image("two.dsk", 2);
+        {
+            let mut volume = volume::open(&key.0, FolderWrites::Refused).unwrap();
+            volume.create_dir(&["Games".to_owned()]).unwrap();
+            for name in ["one.dsk", "two.dsk"] {
+                let bytes = std::fs::read(folder.0.join(name)).unwrap();
+                volume.replace(&["Games".to_owned(), name.to_owned()], &bytes).unwrap();
+                volume.replace(&[name.to_owned()], &bytes).unwrap();
+            }
+        }
+        let mut fdc = plugged(&key);
+        assert_eq!((mark(&fdc), gotek(&fdc).slots().len()), (Some(1), 2));
+        act(&mut fdc, |g| g.step(true));
+        assert_eq!(mark(&fdc), Some(2));
+        write(&mut fdc, 0, 0xc1, &[0x77; 512]);
+        act(&mut fdc, |g| g.show_file("Games/one.dsk")).unwrap();
+        assert_eq!(mark(&fdc), Some(1));
+        act(&mut fdc, |g| g.select(1));
+        assert_eq!(mark(&fdc), Some(0x77));
+        let names = |folder: &[&str]| {
+            let folder: Vec<_> = folder.iter().map(|&part| part.to_owned()).collect();
+            gotek(&fdc).list(&folder).into_iter().map(|entry| entry.name).collect::<Vec<_>>()
+        };
+        assert_eq!((names(&[]), names(&["Games"])), (vec!["Games".into(), "one.dsk".into(), "two.dsk".into()], vec!["one.dsk".to_owned(), "two.dsk".to_owned()]));
+        // any of its sectors is written: the last one here, of no file
+        seek(&mut fdc, 255);
+        let last = (40 << 11) - 1;
+        assert!(direct(&mut fdc, command::SET_SECTOR, &[&u32::to_le_bytes(last)[..], &[0xa5, 0]].concat()));
+        write(&mut fdc, 255, 1, &[0x5a; 512]);
+        drop(fdc);
+        assert!(std::fs::read(&key.0).unwrap().ends_with(&[0x5a; 512]));
+        // what is neither
+        assert!(Gotek::open(&folder.0.join("one.dsk"), FdcDrive::A).is_err());
+        assert!(Gotek::open(&folder.0.join("nothing"), FdcDrive::A).is_err());
     }
 
     /// The key of a Gotek is not in the other drive's too.
@@ -1079,7 +1102,7 @@ mod tests {
         key.image("game.dsk", 2);
         key.write("HXCSDFE.CFG", &config_1(&[(0, 0, "game.dsk")]));
         let mut fdc = plugged(&key);
-        let place = gotek(&fdc).volume.files().iter().find(|file| file.name == "HXCSDFE.CFG").unwrap().first_cluster;
+        let place = gotek(&fdc).items.iter().find(|item| item.path == config::file()).unwrap().first_cluster;
         seek(&mut fdc, 255);
         let boot = key_sector(&mut fdc, 2048);
         let at = 2048 + 32 + 2 * le32(&boot, 36) + (place - 2) * u32::from(boot[13]);
@@ -1104,7 +1127,7 @@ mod tests {
         key.image("A game with a long name, side A.dsk", 2);
         key.image("A game with a long name, side B.dsk", 3);
         let slots: Vec<_> = {
-            let volume = gotek(&plugged(&key)).volume.files().iter().map(|f| (f.first_cluster, f.len as u32)).collect::<Vec<_>>();
+            let volume = gotek(&plugged(&key)).items.iter().map(|f| (f.first_cluster, f.len as u32)).collect::<Vec<_>>();
             volume[..2].iter().map(|&(cluster, size)| (cluster, size, "A game with a long name")).collect()
         };
         key.write("HXCSDFE.CFG", &config_1(&slots));

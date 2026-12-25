@@ -149,6 +149,8 @@ cpclib-ocr = { path = "../rust.cpcdemotools/cpclib-ocr" }
 # tests/timing.rs
 itertools = "0.10.0"
 zstd = "0.13"
+# a USB key's image (tests/gotek.rs)
+fatfs = { version = "0.3.6", default-features = false, features = ["std", "alloc"] }
 
 [features]
 default = ["native-dialogs", "audio", "databases", "ext-all", "os-all", "app-all", "gpu-window", "music", "assembler", "debug", "rewind"]

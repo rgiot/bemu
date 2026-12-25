@@ -589,6 +589,8 @@ impl Motherboard {
             pub fn set_disc_file(&mut self, drive: FdcDrive, file: Option<String>);
             /// Save the discs the FDC wrote to, to their files (see [`Motherboard::set_disc_file`]).
             pub fn save_modified_discs(&mut self);
+            /// What the cards and the drives have for the user to know, once.
+            pub fn take_notices(&mut self) -> Vec<String>;
             /// The files saved since the last call (a watcher should not take them for outside changes).
             pub fn take_saved_disc_files(&mut self) -> Vec<String>;
             /// Put `image` in `drive` (None ejects), the disc there saved first if it was written to.

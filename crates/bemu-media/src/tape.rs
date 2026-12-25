@@ -774,7 +774,7 @@ mod test {
         let mut deck = TapeDeck::new(Tape::from_cdt(&cdt(&blocks)).unwrap());
         // the relay let go for a few microseconds every 20 ms (the firmware's keyboard scan sets
         // the PPI's mode, which clears port C): the motor does not notice
-        let mut relay = |deck: &mut TapeDeck, us: u32| {
+        let relay = |deck: &mut TapeDeck, us: u32| {
             for t in 0..us {
                 deck.advance_us(t % 20_000 >= 12);
             }

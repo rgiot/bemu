@@ -964,6 +964,15 @@ impl<V: VideoChips> Board<V> {
         let _ = (file, image);
     }
 
+    /// What the cards and the drives have for the user to know, once.
+    pub fn take_notices(&mut self) -> Vec<String> {
+        let mut notices = self.fdc.take_notices();
+        if let Some(port) = &mut self.expansion_port {
+            notices.extend(port.devices_mut().filter_map(|device| device.take_notice()));
+        }
+        notices
+    }
+
     /// The files saved since the last call (a watcher should not take them for outside changes).
     pub fn take_saved_disc_files(&mut self) -> Vec<String> {
         std::mem::take(&mut self.saved_disc_files)

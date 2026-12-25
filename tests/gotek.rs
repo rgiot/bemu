@@ -8,6 +8,8 @@ use bemu::keyboard::CpcKey;
 use bemu::motherboard::{CpcModel, Motherboard, MotherboardBuilder, Precision};
 #[cfg(feature = "app-hxc")]
 use bemu::roms::{hxc_slot, load_rom, HXC_ROM};
+#[cfg(feature = "app-hxc")]
+use bemu::volume::{self, FolderWrites};
 use std::path::{Path, PathBuf};
 
 fn run(mb: &mut Motherboard, ms: usize) {
@@ -79,15 +81,17 @@ fn a_program_is_saved_on_the_key() {
 }
 
 /// The HxC manager's ROM on `model`, started by the keys `start`: on a key without its
-/// configuration, it makes one, puts a disc in a slot and saves; the Gotek of `drive` follows.
+/// configuration (a folder, or an `image`), it makes one, puts a disc in a slot and saves; the Gotek of `drive` follows.
 #[cfg(feature = "app-hxc")]
-fn the_hxc_manager_fills_the_slots(model: CpcModel, drive: FdcDrive, start: &[&[CpcKey]]) {
+fn the_hxc_manager_fills_the_slots(model: CpcModel, drive: FdcDrive, image: bool, start: &[&[CpcKey]]) {
     use CpcKey::*;
-    let key = folder(&format!("manager_{model:?}_{drive:?}"));
+    let key = folder(&format!("manager_{model:?}_{drive:?}_{image}"));
     let mut disc = DiscImage::formatted_data();
     disc.track_mut(0, 0).unwrap().sectors[0].data.fill(0x5a);
     std::fs::write(key.join("Games/A game with a long name.dsk"), disc.to_bytes()).unwrap();
     std::fs::write(key.join("Games/another.dsk"), DiscImage::formatted_data().to_bytes()).unwrap();
+    let folder = key;
+    let key = if image { image_of(&folder) } else { folder.clone() };
     let gotek = |mb: &Motherboard| {
         let gotek: &Gotek = mb.fdc().device(drive).unwrap();
         (gotek.display(), gotek.slots().to_vec(), gotek.error().map(str::to_owned))
@@ -111,11 +115,14 @@ fn the_hxc_manager_fills_the_slots(model: CpcModel, drive: FdcDrive, start: &[&[
     let game = key.join("Games").join("A game with a long name.dsk");
     let (_, slots, error) = gotek(&mb);
     assert_eq!((slots.last(), error), (Some(&Some(game)), None));
-    assert_eq!(std::fs::metadata(key.join("HXCSDFE.CFG")).unwrap().len(), 8192);
     mb.fdc_mut().with_device(drive, |gotek: &mut Gotek| gotek.select(1));
     let disc = mb.fdc().image(drive).unwrap();
     assert_eq!(disc.track(0, 0).unwrap().sectors[0].data[0], 0x5a);
-    std::fs::remove_dir_all(&key).unwrap();
+    drop(mb);
+    let mut volume = volume::open(&key, FolderWrites::Refused).unwrap();
+    assert_eq!(volume.lookup(&["HXCSDFE.CFG".to_owned()]), Some((false, 8192)));
+    drop(volume);
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 /// |HXC on a 6128.
@@ -123,7 +130,7 @@ fn the_hxc_manager_fills_the_slots(model: CpcModel, drive: FdcDrive, start: &[&[
 #[test]
 fn the_hxc_manager_on_a_6128() {
     use CpcKey::*;
-    the_hxc_manager_fills_the_slots(CpcModel::Cpc6128, FdcDrive::A, &[&[Shift, At], &[H], &[X], &[C], &[Return]]);
+    the_hxc_manager_fills_the_slots(CpcModel::Cpc6128, FdcDrive::A, false, &[&[Shift, At], &[H], &[X], &[C], &[Return]]);
 }
 
 /// |HXC,1 on a 464 with a DDI-1: the drive B.
@@ -132,5 +139,30 @@ fn the_hxc_manager_on_a_6128() {
 fn the_hxc_manager_on_a_464_for_drive_b() {
     use CpcKey::*;
     let start: &[&[CpcKey]] = &[&[Shift, At], &[H], &[X], &[C], &[Comma], &[Digit1], &[Return]];
-    the_hxc_manager_fills_the_slots(CpcModel::Cpc464, FdcDrive::B, start);
+    the_hxc_manager_fills_the_slots(CpcModel::Cpc464, FdcDrive::B, false, start);
+}
+
+/// |HXC on a key that is the image of a disc.
+#[cfg(feature = "app-hxc")]
+#[test]
+fn the_hxc_manager_on_an_image() {
+    use CpcKey::*;
+    the_hxc_manager_fills_the_slots(CpcModel::Cpc6128, FdcDrive::A, true, &[&[Shift, At], &[H], &[X], &[C], &[Return]]);
+}
+
+/// The image `key.img`, in `folder`, of a FAT32 disc with the same `Games`.
+#[cfg(feature = "app-hxc")]
+fn image_of(folder: &Path) -> PathBuf {
+    let path = folder.join("key.img");
+    let mut disc = std::io::Cursor::new(vec![0; 270 << 20]);
+    let options = fatfs::FormatVolumeOptions::new().fat_type(fatfs::FatType::Fat32).bytes_per_cluster(4096);
+    fatfs::format_volume(&mut disc, options).unwrap();
+    std::fs::write(&path, disc.into_inner()).unwrap();
+    let mut volume = volume::open(&path, FolderWrites::Refused).unwrap();
+    volume.create_dir(&["Games".to_owned()]).unwrap();
+    for name in ["A game with a long name.dsk", "another.dsk"] {
+        let bytes = std::fs::read(folder.join("Games").join(name)).unwrap();
+        volume.replace(&["Games".to_owned(), name.to_owned()], &bytes).unwrap();
+    }
+    path
 }

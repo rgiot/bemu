@@ -707,6 +707,7 @@ dependencies = [
  "ctrlc",
  "egui",
  "egui-winit",
+ "fatfs",
  "getrandom 0.2.17",
  "getrandom 0.3.4",
  "gilrs",
@@ -909,8 +910,8 @@ dependencies = [
 name = "bemu-ext-albireo"
 version = "0.1.0"
 dependencies = [
- "bemu-base",
  "bemu-chips",
+ "bemu-media",
  "fatfs",
  "serde",
 ]
@@ -966,6 +967,7 @@ version = "0.1.0"
 dependencies = [
  "bemu-chips",
  "bemu-media",
+ "fatfs",
 ]
 
 [[package]]
@@ -1071,8 +1073,10 @@ dependencies = [
 name = "bemu-media"
 version = "0.1.0"
 dependencies = [
+ "bemu-base",
  "cpclib-common",
  "cpclib-disc",
+ "fatfs",
  "flate2",
  "hxcfe",
  "rar-reader",

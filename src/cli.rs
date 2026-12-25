@@ -512,13 +512,13 @@ pub struct Args {
     #[arg(long, value_name = "FOLDER", conflicts_with_all = ["cart", "c4cpc"], help_heading = EXPANSIONS)]
     pub picogx: Option<String>,
 
-    /// Drive A is a Gotek with the HxC firmware: the folder is its USB key, with the disc images
-    /// (see --hxc to choose them from the CPC). A --dsk is left out.
-    #[arg(long, value_name = "FOLDER", help_heading = EXPANSIONS)]
+    /// Drive A is a Gotek with the HxC firmware: KEY is its USB key, a folder with the disc images or
+    /// the image of a FAT disc (see --hxc to choose them from the CPC). A --dsk is left out.
+    #[arg(long, value_name = "KEY", help_heading = EXPANSIONS)]
     pub gotek: Option<String>,
 
     /// The same for drive B; --dsk-b is left out.
-    #[arg(long, value_name = "FOLDER", help_heading = EXPANSIONS)]
+    #[arg(long, value_name = "KEY", help_heading = EXPANSIONS)]
     pub gotek_b: Option<String>,
 
     /// A CPC Dandanator Mini (512K of flash: its romset boots in place of the firmware). Its USB

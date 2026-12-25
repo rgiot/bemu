@@ -4,3 +4,4 @@ pub mod disc_image;
 pub mod fat_volume;
 pub mod hfe;
 pub mod tape;
+pub mod volume;

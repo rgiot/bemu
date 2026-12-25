@@ -62,6 +62,13 @@ pub struct File {
     pub len: u64,
 }
 
+/// A file a program added ([`Image::added_files`]), and the sectors it is in.
+pub struct Added {
+    pub name: String,
+    pub bytes: Vec<u8>,
+    pub sectors: Vec<u64>,
+}
+
 /// Clusters `first..first + count`, and what they hold.
 struct Extent {
     first: u32,
@@ -269,7 +276,7 @@ impl Image {
     /// The files a program added to the root directory, as the disc now reads by `sector` (what it
     /// wrote, over [`Self::sector`]): their names and what they hold. One without all its
     /// clusters, or on those of another, is not one; nor is one bigger than `most` bytes.
-    pub fn added_files(&self, sector: &dyn Fn(u64) -> [u8; SECTOR], most: usize) -> Vec<(String, Vec<u8>)> {
+    pub fn added_files(&self, sector: &dyn Fn(u64) -> [u8; SECTOR], most: usize) -> Vec<Added> {
         let Some(Extent { first, count, content: Content::Dir(before) }) = self.extents.first() else {
             return Vec::new();
         };
@@ -297,17 +304,31 @@ impl Image {
             if len > most {
                 continue;
             }
-            let mut bytes = Vec::new();
+            let (mut bytes, mut sectors) = (Vec::new(), Vec::new());
             while bytes.len() < len && self.fat.get(cluster as usize) == Some(&0) {
+                sectors.extend(cluster_sectors(cluster));
                 bytes.extend(cluster_sectors(cluster).flat_map(sector));
                 cluster = next(cluster);
             }
             if bytes.len() >= len && (len == 0 || cluster >= 0x0fff_fff8) {
                 bytes.truncate(len);
-                added.push((name, bytes));
+                added.push(Added { name, bytes, sectors });
             }
         }
         added
+    }
+
+    /// Sector `lba` is of the FAT or of the root directory: what changes when a file is added there.
+    pub fn lists_files(&self, lba: u64) -> bool {
+        let table = PARTITION + RESERVED;
+        let data = table + 2 * self.fat_sectors;
+        let root = self.extents.first().map_or(0, |root| u64::from(root.count) * u64::from(self.sectors_per_cluster));
+        (table..data + root).contains(&lba)
+    }
+
+    /// Sector `lba` says how many clusters are free: a hint.
+    pub fn is_hint(&self, lba: u64) -> bool {
+        lba == PARTITION + 1 || lba == PARTITION + 7
     }
 
     /// The files, in the order of the directories.

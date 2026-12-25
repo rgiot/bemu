@@ -487,7 +487,7 @@ fn disc_state(id: &str, target: &dyn CommandTarget) -> Option<CommandState> {
         "pc" => CommandState::checked(fdc.drive_kind(drive) == DriveKind::ThreeAndHalfInch),
         "gotek" => CommandState::checked(fdc.drive_kind(drive) == DriveKind::Gotek),
         #[cfg(feature = "ext-gotek")]
-        "gotek-key" => CommandState::enabled(files && target.settings().is_some()),
+        "gotek-key" | "gotek-image" => CommandState::enabled(files && target.settings().is_some()),
         #[cfg(feature = "ext-gotek")]
         "gotek-window" => host_can(target, HostRequest::Open(View::opened_by(id)?)),
         #[cfg(feature = "ext-gotek")]

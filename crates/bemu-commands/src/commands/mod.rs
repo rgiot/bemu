@@ -144,7 +144,7 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "drive-a-select-disc" | "drive-a-insert-no-autorun" | "drive-b-select-disc" | "tools-disc-catalog" => DISCS,
         "tools-disc-convert" => &["dsk", "hfe"],
         "tape-insert" => bemu_media::tape::EXTENSIONS,
-        "albireo-select-path" => &["img", "ima", "bin", "fat"],
+        "albireo-select-path" | "drive-a-gotek-image" | "drive-b-gotek-image" => &["img", "ima", "bin", "fat"],
         "snapshot-load" | "compare-file-a" | "compare-file-b" => &["sna"],
         // any file: the header tells whether it is one
         "load-file" | "run-file" | "program-put" | "program-start" | "memory-block-load" | "assembler-language-server" | "file-open" | "drive-a-import-file" | "drive-b-import-file" => &[],

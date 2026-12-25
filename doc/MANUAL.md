@@ -909,9 +909,10 @@ bemu does not come with the cards' software.
 
 A Gotek is a floppy drive emulator that fits in place of a disc drive and reads disc images from a
 USB key. It is a kind of drive, for A, for B or for both: File > Drive A > Kind > Gotek, then
-File > Drive A > Gotek > USB key folder… for the folder that is its key (choosing the key makes the
-drive a Gotek too). On the command line, `--gotek FOLDER` is for drive A and `--gotek-b FOLDER` for
-drive B. A key is in one of them at a time; a drive that was a Gotek finds its key again when it is
+File > Drive A > Gotek > USB key folder… for its key (choosing the key makes the drive a Gotek too). The
+key is a folder, or a file with USB key image…: the image of a FAT disc, such as a real key copied sector
+by sector. On the command line, `--gotek KEY` is for drive A and `--gotek-b KEY` for drive B, a folder or an
+image. A key is in one of them at a time; a drive that was a Gotek finds its key again when it is
 one again. It works as one with the HxC firmware:
 
 - Next disc and Previous disc are its two buttons, First slot is both together. File > Drive A >
@@ -927,7 +928,7 @@ one again. It works as one with the HxC firmware:
   top of the key, by name.
 
 ```sh
-cargo run --release -- --hxc --gotek FOLDER --gotek-b OTHER_FOLDER
+cargo run --release -- --hxc --gotek FOLDER --gotek-b key.img
 ```
 
 What the CPC writes on a disc goes to its image on the key, whatever "Save discs automatically" says:
@@ -936,8 +937,8 @@ takes the place of the Gotek's until a button is pressed, and is not written on 
 drive that has a key is left out. An image that cannot be written (a read-only file) is said in the window.
 
 A program of the CPC reads the sectors of the key itself by the firmware's "direct access" (the
-cylinder 255), as the manager does. What it writes in a file goes to the file, which cannot grow; a file
-it adds at the top of the key is added to the folder when it leaves the direct access; what else it
+cylinder 255), as the manager does. In an image, it may write any of them. Those of a folder are made up
+from its files: what it writes in a file goes to the file, which cannot grow; a file it adds at the top of the key is added to the folder when it leaves the direct access; what else it
 writes in the FAT or a folder is lost then. Snapshots do not keep which
 disc the Gotek shows, and Debug > Step back does not work with it. Not emulated: FlashFloppy's own
 browsing of folders with the buttons, and its files `FF.CFG` and `IMG.CFG`.

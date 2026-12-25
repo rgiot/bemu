@@ -1301,6 +1301,7 @@ fn run_debug_server(
     let mut deadline = std::time::Instant::now();
     while !stop_requested() && !server.quit_requested() {
         server.poll_with(motherboard, Some(&*monitor));
+        motherboard.take_notices().iter().for_each(|notice| eprintln!("{notice}"));
         // Debug > Step back, /api/step_back: the machine run again from its checkpoint
         bemu::frame::step_back(server, motherboard, &mut *monitor);
         if server.paused() {

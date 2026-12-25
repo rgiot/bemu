@@ -47,6 +47,11 @@ pub trait DriveDevice: Any {
     /// The cylinder the device says its head is over, once it has been told one.
     fn take_cylinder(&mut self) -> Option<u8>;
 
+    /// Something for the user to know (what could not be written), said once.
+    fn take_notice(&mut self) -> Option<String> {
+        None
+    }
+
     fn as_any(&self) -> &dyn Any;
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }

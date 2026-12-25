@@ -79,6 +79,7 @@ fn drive_ui(ui: &mut egui::Ui, gotek: &bemu_ext_gotek::gotek::Gotek, drive: FdcD
     ui.separator();
     let browser = Browser {
         card: gotek.key(),
+        list: &|folder| gotek.list(folder),
         home: "/".to_owned(),
         started: gotek.shown(),
         cartridges: IMAGES,

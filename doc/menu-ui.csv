@@ -22,6 +22,7 @@ File,Drive A,Kind,"3""",drive-a-original,,"Drive A is an original CPC 3"" drive"
 File,Drive A,Kind,"3""5",drive-a-pc,,"Drive A is a double-sided 3.5"" PC drive (80 tracks, FDC side select)",Radio,rad,,8:machine.driveA
 File,Drive A,Kind,Gotek,drive-a-gotek,,Drive A is a Gotek (USB floppy emulator),"Radio. Double sided, 84 tracks, instant seek (no head to move or settle); with the USB key it had, or none (Gotek > USB key folder)",rad,,8:machine.driveA
 File,Drive A,Gotek,USB key folder…,drive-a-gotek-key,,"Make drive A a Gotek with the HxC firmware, with this USB key: a folder of disc images (DSK, HFE)","The HxC manager (Machine > ROMs, or AUTOBOOT.HFE on the key) fills its slots",inp,,
+File,Drive A,Gotek,USB key image…,drive-a-gotek-image,,"Make drive A a Gotek whose USB key is a file: the image of a FAT disc (a key copied sector by sector)","The CPC reads and writes its sectors as those of a real key",inp,,
 File,Drive A,Gotek,Next disc,drive-a-gotek-next,,The right button: the next slot that has an image,Enable only with a USB key,act,,
 File,Drive A,Gotek,Previous disc,drive-a-gotek-previous,,The left button: the previous slot that has an image,Enable only with a USB key,act,,
 File,Drive A,Gotek,First slot,drive-a-gotek-first,,"The two buttons together: the slot 0, where the HxC manager is",Enable only with a USB key,act,,
@@ -46,6 +47,7 @@ File,Drive B,Kind,"3""",drive-b-original,,"Drive B is an original CPC 3"" drive"
 File,Drive B,Kind,"3""5",drive-b-pc,,"Drive B is a double-sided 3.5"" PC drive (80 tracks, FDC side select)",Radio,rad,,9:machine.driveB
 File,Drive B,Kind,Gotek,drive-b-gotek,,Drive B is a Gotek (USB floppy emulator),"Radio. Double sided, 84 tracks, instant seek (no head to move or settle); with the USB key it had, or none (Gotek > USB key folder)",rad,,9:machine.driveB
 File,Drive B,Gotek,USB key folder…,drive-b-gotek-key,,"Make drive B a Gotek with the HxC firmware, with this USB key: a folder of disc images (DSK, HFE)","The HxC manager (Machine > ROMs, or AUTOBOOT.HFE on the key) fills its slots",inp,,
+File,Drive B,Gotek,USB key image…,drive-b-gotek-image,,"Make drive B a Gotek whose USB key is a file: the image of a FAT disc (a key copied sector by sector)","The CPC reads and writes its sectors as those of a real key",inp,,
 File,Drive B,Gotek,Next disc,drive-b-gotek-next,,The right button: the next slot that has an image,Enable only with a USB key,act,,
 File,Drive B,Gotek,Previous disc,drive-b-gotek-previous,,The left button: the previous slot that has an image,Enable only with a USB key,act,,
 File,Drive B,Gotek,First slot,drive-b-gotek-first,,"The two buttons together: the slot 0, where the HxC manager is",Enable only with a USB key,act,,
