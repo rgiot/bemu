@@ -13,8 +13,8 @@ shaker -- --include-ignored` compares `auto` with `ga` on all their frames.
 
 | Screen | CRTC | Pixels of a frame that differ at `nop` | Lines | Frames |
 |---|---|---|---|---|
-| AR A1, B1, C1 | 0 | 520 | 40 | all |
-| AR A1, B1, C1 | 1, 2 | 440 | 40 | all |
+| AR A1, B1, C1 | 0, 1 | 520 | 40 | all |
+| AR A1, B1, C1 | 2 | 440 | 40 | all |
 | AR B1, C1 | 3 | 60 | 40 | all |
 | BI B, C | 0, 1 | 54 | 7 | 2, as the screen comes and goes |
 | BI B, C | 2 | 5 | 5 | the same |
@@ -37,10 +37,12 @@ of Shaker's site, the strip between the black of the HSYNC and the pink bar of A
 | CRTC | Screen | Photo | `ga` and `auto` | `nop` |
 |---|---|---|---|---|
 | 0 | A1 | blue | 4 pixels of blue: as the photo | 1 of blue, 2 of yellow |
-| 1 | A1 | blue, as wide as on a CRTC 0 | **2 of blue, 2 of yellow** | 3 of yellow |
+| 1 | A1 | blue, as wide as on a CRTC 0 | 4 of blue: as the photo | 3 of yellow |
 | 2 | A1 | blue | 4 of blue: as the photo | 3 of blue |
 | 3 | B1 | blue, and a dotted column on the right of the black | **no strip, no column** | 1 of yellow |
 
-On a CRTC 1, bemu drew the 4 pixels of blue on 10 December 2026, and no longer on the 23rd, at `ga`
-too. On a CRTC 3 it never drew the strip, which AMSpiriT shows as well. Both are open. The screens of
-BI have not been compared with their photos.
+On a CRTC 3 bemu never drew the strip, which AMSpiriT shows as well: open. The screens of BI have not
+been compared with their photos.
+
+The CRTC 2 takes its mode a pixel sooner than the Compendium says (9.3.4.1: the same pixel with a CRTC
+0, 1 and 2). AR does not show it, the strip being the same either way: open too.

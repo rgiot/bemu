@@ -433,6 +433,26 @@ pub trait CrtcChip: Debug + Send {
         1
     }
 
+    /// Whether the HS pin moves in the middle of the tick before the one
+    /// [`Self::hs_output_delay_ticks`] gives, for what can tell: the CRTC 1's, half a tick after
+    /// the CRTC 0's and not a whole one.
+    ///
+    /// ACCC 14.7.1 gives the start of the HSYNC's black to half a pixel of mode 2 (half a
+    /// tick): half of the 3rd pixel is still seen with a CRTC 2, half of the 4th with a CRTC 0,
+    /// and with a CRTC 1 it is the start of the 6th. That is 3.5, 4.5 and 5.
+    ///
+    /// The chip's pins have one level a tick here, so half a tick is seen as one of the two
+    /// around it, by what reads the pin:
+    /// - the Gate Array's interrupt counter is clocked by the pin itself, no clock between: it
+    ///   finds the CRTC 1 later than the CRTC 0 (`CrtcPin::HS`);
+    /// - the mode it takes at the HSYNC's end is read on the next edge of its clock, which comes
+    ///   after the pins of both: the same pixel changes (`CrtcPin::HS_MID_TICK`). "On CRTC's 0,
+    ///   1 and 2, the Gate Array switches the mode update to the 6th pixel mode 2" (ACCC
+    ///   9.3.4.1), and Shaker AR has the same 4 blue pixels on the photos of the three.
+    fn hs_moves_in_mid_tick(&self) -> bool {
+        false
+    }
+
     /// The ticks (16 MHz) between the chip's VSYNC and its VS pin. One on the three chips of the
     /// CPC: with it a CRTC 0, 1 and 2 under the 40010 of the schematic give the DT pictures of
     /// Shaker as the older Gate Array did (with none, or the HS pin's delay, 16 of them were two
@@ -778,6 +798,11 @@ impl CrtcChip for Box<dyn CrtcChip> {
     #[inline]
     fn hs_output_delay_ticks(&self) -> u8 {
         (**self).hs_output_delay_ticks()
+    }
+
+    #[inline]
+    fn hs_moves_in_mid_tick(&self) -> bool {
+        (**self).hs_moves_in_mid_tick()
     }
 
     #[inline]

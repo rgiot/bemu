@@ -878,6 +878,10 @@ pub enum GaPin {
     HSYNC = 1 << 14,
     VSYNC = 1 << 15,
     DISPEN = 1 << 16,
+    /// The level of the HSYNC pin in the second half of the period, when it moved in its middle
+    /// (no other pin of the chip, see `CrtcPin::HS_MID_TICK`): what the next edge of the clock
+    /// finds.
+    HSYNC_MID_TICK = 1 << 17,
 
     // outputs
     /// The CRTC's clock.
@@ -909,8 +913,8 @@ impl From<GaPin> for u64 {
     }
 }
 
-/// The input pins (D0-D7 and the control lines): bits 0-16.
-const INPUT_PINS: u64 = (GaPin::DISPEN as u64) << 1 | (GaPin::DISPEN as u64 - 1);
+/// The input pins (D0-D7 and the control lines): bits 0-17.
+const INPUT_PINS: u64 = ((GaPin::HSYNC_MID_TICK as u64) << 1) - 1;
 
 /// The input pins as the chip takes them in: a view of its pin word.
 #[derive(Clone, Copy)]
@@ -918,9 +922,16 @@ struct Inputs(u64);
 
 bemu_base::pin_view!(Inputs, GaPin;
     m1_n: Neg_M1, iorq_n: Neg_IORQ, rd_n: Neg_RD, mreq_n: Neg_MREQ, a15: A15, a14: A14,
-    hsync: HSYNC, vsync: VSYNC, dispen: DISPEN);
+    hsync: HSYNC, hsync_mid_tick: HSYNC_MID_TICK, vsync: VSYNC, dispen: DISPEN);
 
 impl Inputs {
+    /// The HSYNC as the pixels' clock finds it, on the edge that ends the period: over for them
+    /// where the pin falls in the middle of this one (see `CrtcChip::hs_moves_in_mid_tick`).
+    #[inline(always)]
+    fn hsync_for_the_pixels(self) -> bool {
+        self.hsync() && self.hsync_mid_tick()
+    }
+
     /// D0-D7.
     #[inline(always)]
     fn d(self) -> u8 {
@@ -2121,7 +2132,8 @@ impl<V: GaKind> Ga<V> {
         bemu_base::set_pins!(self, GaPin;
             Neg_M1 => pins.m1_n, Neg_IORQ => pins.iorq_n, Neg_RD => pins.rd_n,
             Neg_MREQ => pins.mreq_n, A15 => pins.a15, A14 => pins.a14,
-            HSYNC => pins.hsync, VSYNC => pins.vsync, DISPEN => pins.dispen);
+            HSYNC => pins.hsync, HSYNC_MID_TICK => pins.hsync, VSYNC => pins.vsync,
+            DISPEN => pins.dispen);
         self.set_byte_on_pins(GaPin::D0, pins.d);
         self.inputs_moved();
     }
@@ -2405,7 +2417,8 @@ impl<V: GaKind> Ga<V> {
         // sheet 10: the mode is taken when the monitor's HSYNC ends
         // (FITTED, the ASICs: a CCLK later when the HSYNC still runs)
         let late = V::MODE_TAKEN_LATE && self.hcount == 8 && !self.hcount_over;
-        let mode_sync = !self.monitor_hsync() && !late;
+        // (the count is still there where the HSYNC ends in the middle of this period)
+        let mode_sync = !(self.monitor_hsync() && p.hsync_for_the_pixels()) && !late;
         if mode_sync && !self.mode_sync {
             self.shown_mode = self.mode;
         }
@@ -2869,6 +2882,7 @@ impl<V: GaKind> Ga<V> {
         // (the CPC+: no interrupt waits for its line's end)
         let waits = self.plus.get().is_some_and(|plus| plus.interrupt_wait > 0);
         (hsync == p.hsync())
+            & (hsync == p.hsync_mid_tick())
             & (vsync == p.vsync())
             & (p.iorq_n() | p.m1_n())
             & !waits
@@ -3650,7 +3664,7 @@ impl<V: GaKind> Ga<V> {
     fn shortcut_mode_taken(&mut self, permit: Shortcuts, old: u8) {
         // (the HSYNC's fall ends the monitor's HSYNC as the inputs settle, before the pixels'
         // clock; the count of CCLKs ends it after it, see `clock_edges`)
-        let first = usize::from(self.inputs().hsync());
+        let first = usize::from(self.inputs().hsync_for_the_pixels());
         if <V::Plus as PlusPart>::PLUS {
             if self.characters.detail {
                 if let Some(plus) = self.plus.get_mut() {
@@ -3889,7 +3903,7 @@ mod test {
         };
         let control = INPUT_PINS & !0xff;
         let mut pins = control & !(GaPin::HSYNC as u64 | GaPin::VSYNC as u64);
-        let mut rates = [8; 17];
+        let mut rates = [8; 18];
         for t in 0..ticks {
             if t % 4096 == 0 {
                 for rate in &mut rates[8..] {
