@@ -653,6 +653,8 @@ mod cards {
                     / (stepped.t_state_counter().value() - from.1) as f64;
                 eprintln!("{name}: {share:.3} of the T-states off the ticks");
                 assert!(share >= quiet, "{name}: {share}");
+                // (a card that only takes outputs: no more ticks than with none)
+                assert!(card != "an AmDrum" || model != CpcModel::Cpc6128 || share > 0.95, "{name}: {share}");
                 // (the program is still at it: it has not run away)
                 let pc = reference.cpu().pc();
                 assert!((0x8000..0xb002).contains(&pc) || reference.sp() < 0xbf00, "{name}: &{pc:04X}");

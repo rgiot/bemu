@@ -97,8 +97,8 @@ const ADDRESS_MASK: u64 = 0xffff;
 const DATA_SHIFT: u32 = 16;
 const DATA_MASK: u64 = 0xff << DATA_SHIFT;
 
-/// The lines the CPC drives: the Z80's, the Gate Array's /ROMEN and /RAMRD, the CRTC's CURSOR.
-const CPC_LINES: u64 = ADDRESS_MASK
+/// The lines the Z80 drives, but its clock.
+const Z80_LINES: u64 = ADDRESS_MASK
     | DATA_MASK
     | ExpansionPin::Neg_MREQ as u64
     | ExpansionPin::Neg_M1 as u64
@@ -107,7 +107,10 @@ const CPC_LINES: u64 = ADDRESS_MASK
     | ExpansionPin::Neg_RD as u64
     | ExpansionPin::Neg_WR as u64
     | ExpansionPin::Neg_HALT as u64
-    | ExpansionPin::Neg_BUSAK as u64
+    | ExpansionPin::Neg_BUSAK as u64;
+
+/// The lines the CPC drives: the Z80's, the Gate Array's /ROMEN and /RAMRD, the CRTC's CURSOR.
+const CPC_LINES: u64 = Z80_LINES
     | ExpansionPin::Neg_ROMEN as u64
     | ExpansionPin::Neg_RAMRD as u64
     | ExpansionPin::CURSOR as u64
@@ -256,6 +259,21 @@ pub trait ExpansionDevice: Any {
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     fn shortcut_rested(&mut self, _permit: Shortcuts, _time: Rested) {}
+
+    /// Whether the card has no other part in an I/O cycle than to take the byte of an output, and
+    /// always rests ([`Self::shortcut_rests`]) with no use for the time that goes. The board then
+    /// gives it the byte ([`Self::shortcut_output`]) and needs no whole tick for the cycle.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_only_takes_outputs(&self, _permit: Shortcuts) -> bool {
+        false
+    }
+
+    /// An output of the Z80 begins: what [`Self::tick`] does on the tick of
+    /// [`ExpansionPort::io_write_started`], for a card that [`Self::shortcut_only_takes_outputs`].
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_output(&mut self, _permit: Shortcuts, _address: u16, _byte: u8) {}
 
     /// The CPC's /RESET.
     fn reset(&mut self) {}
@@ -448,6 +466,23 @@ impl ExpansionPort {
             && self.devices.iter().all(|device| device.shortcut_rests(permit, upper_rom))
     }
 
+    /// Whether no card needs the ticks of an I/O cycle
+    /// ([`ExpansionDevice::shortcut_only_takes_outputs`]).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    pub fn shortcut_only_takes_outputs(&self, permit: Shortcuts) -> bool {
+        self.devices.iter().all(|device| device.shortcut_only_takes_outputs(permit))
+    }
+
+    /// An output of the Z80 begins, for each card ([`ExpansionDevice::shortcut_output`]).
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    pub fn shortcut_output(&mut self, permit: Shortcuts, address: u16, byte: u8) {
+        for device in &mut self.devices {
+            device.shortcut_output(permit, address, byte);
+        }
+    }
+
     /// The time the cards rested, for each ([`ExpansionDevice::shortcut_rested`]).
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
@@ -464,6 +499,22 @@ impl ExpansionPort {
     pub fn shortcut_pins_rested(&mut self, _permit: Shortcuts, cursor_before: bool) {
         let cursor = ExpansionPin::CURSOR as u64;
         self.pins.0 = (self.pins.1 & !cursor) | if cursor_before { cursor } else { 0 };
+    }
+
+    /// As [`Self::shortcut_pins_rested`], where the Z80 moved its pins between these two ticks: `before`,
+    /// what [`Self::shortcut_pins`] was then.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    pub fn shortcut_pins_moved(&mut self, permit: Shortcuts, cursor_before: bool, before: u64) {
+        self.shortcut_pins_rested(permit, cursor_before);
+        self.pins.0 = (self.pins.0 & !Z80_LINES) | (before & Z80_LINES);
+    }
+
+    /// The pins as they are.
+    ///
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    pub fn shortcut_pins(&self, _permit: Shortcuts) -> u64 {
+        self.pins.1
     }
 
     /// The INT wire between the Gate Array and the Z80, once a tick: `pulled` is the Gate
