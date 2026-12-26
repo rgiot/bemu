@@ -2568,6 +2568,89 @@ mod test {
         }
     }
 
+    /// ACCC 13.7.1.2, Shaker D9 on a real CRTC 1: R0 raised on C0=R0 of the frame's last line by
+    /// an `OUT (C),r8`, then R9 and/or R4 moved so that it is not the last one any more, splits
+    /// the screen. Returns, for four frames, whether the row after the lengthened line starts from R12/R13
+    /// (`split`) and whether the one after it does too (`repeated`).
+    fn crtc1_lengthened_last_line(
+        r9: u8,
+        r4: u8,
+        ivm_on_off_row: Option<u8>,
+        phase: u8,
+    ) -> Vec<(bool, bool)> {
+        let mut crtc = crtc_with(CrtcType::Crtc1A, &[(4, 7), (9, 7), (6, 127), (7, 127)]);
+        let r0 = crtc.regs[0];
+        let ivm_on_off = |crtc: &mut Crtc, row: u8| {
+            while !(crtc.vcc == row && crtc.vlc == 0) {
+                crtc.update_memory_address();
+            }
+            crtc.do_write_register(8, 3);
+            crtc.do_write_register(8, 0);
+        };
+        let mut seen = Vec::new();
+        for _frame in 0..4 {
+            while crtc.vcc != 0 {
+                crtc.update_memory_address();
+            }
+            if ivm_on_off_row == Some(0) {
+                ivm_on_off(&mut crtc, 0);
+            }
+            while !(crtc.vcc == 7 && crtc.vlc == 7) {
+                crtc.update_memory_address();
+            }
+            // the frame's rows follow one another up to there
+            assert_eq!(crtc.crtc_vma, crtc.base_address() + 7 * u16::from(crtc.regs[1]));
+            step_until_hcc(&mut crtc, r0);
+            crtc.set_phase_ticks(phase);
+            crtc.do_write_register(0, 127);
+            step_until_hcc(&mut crtc, 80);
+            crtc.do_write_register(9, r9);
+            crtc.do_write_register(4, r4);
+            step_until_hcc(&mut crtc, 0);
+            crtc.do_write_register(0, r0);
+            let split = crtc.crtc_vma == crtc.base_address();
+            crtc.do_write_register(4, 20);
+            while crtc.vcc == 7 {
+                crtc.update_memory_address();
+            }
+            crtc.do_write_register(9, 7);
+            if ivm_on_off_row == Some(10) {
+                ivm_on_off(&mut crtc, 10);
+            }
+            while crtc.vcc != 11 {
+                crtc.update_memory_address();
+            }
+            seen.push((split, crtc.crtc_vma == crtc.base_address()));
+            while crtc.vcc != 0 {
+                crtc.update_memory_address();
+            }
+            crtc.do_write_register(4, 7);
+        }
+        seen
+    }
+
+    #[test]
+    fn test_crtc1_rfd_by_r0_on_the_last_line() {
+        let count = |r9, r4, ivm, phase| {
+            let seen = crtc1_lengthened_last_line(r9, r4, ivm, phase);
+            (
+                seen.iter().filter(|(split, _)| *split).count(),
+                seen.iter().filter(|(_, repeated)| *repeated).count(),
+            )
+        };
+        // R9 moved, with or without R4: every frame split, one of two repeats its row
+        assert_eq!(count(14, 20, None, 4), (4, 2));
+        assert_eq!(count(14, 7, None, 4), (4, 2));
+        // the parity set before: every frame repeats; after: none does
+        assert_eq!(count(14, 20, Some(0), 4), (4, 4));
+        assert_eq!(count(14, 20, Some(10), 4).0, 4);
+        // R4 alone: one frame of two is split, and repeats
+        assert_eq!(count(7, 20, None, 4), (2, 2));
+        assert_eq!(count(7, 20, Some(0), 4), (4, 4));
+        // an `OUTI`, on the character's edge (13.7.1.1): nothing
+        assert_eq!(count(14, 20, None, 0), (0, 0));
+    }
+
     /// The adjustment's lines on CRTC 3 and 4 (ACCC 11.2.1, 11.2.6: R4=10, R5=16, R9=3): C4 stays on
     /// R4, C9 counts the lines (0 to 15, past R9) and every one starts from the same address.
     #[test]
