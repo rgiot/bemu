@@ -880,6 +880,8 @@ mod tests {
             "keys-shown-toggle",
             #[cfg(feature = "keyboard-sounds")]
             "audio-keyboard-toggle",
+            #[cfg(feature = "ext-digiblaster")]
+            "expansion-amdrum-toggle",
             "expansion-multiplay-toggle",
             "multiplay-mouse-b-toggle",
             "ui-menu-toggle",

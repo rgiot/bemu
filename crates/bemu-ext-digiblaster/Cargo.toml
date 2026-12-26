@@ -1,4 +1,4 @@
-# The Digiblaster: an 8-bit DAC on the printer port.
+# The Digiblaster (an 8-bit DAC on the printer port) and the AmDrum (another, on the expansion port).
 [package]
 name = "bemu-ext-digiblaster"
 version.workspace = true

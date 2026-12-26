@@ -463,6 +463,8 @@ pub struct MotherboardBuilder {
     playcity: bool,
     #[cfg(feature = "ext-digiblaster")]
     digiblaster: bool,
+    #[cfg(feature = "ext-digiblaster")]
+    amdrum: bool,
     /// A Kempston mouse on the expansion port.
     kempston_mouse: bool,
     /// An AMX mouse on the joystick port.
@@ -593,6 +595,13 @@ impl MotherboardBuilder {
     #[cfg(feature = "ext-digiblaster")]
     pub fn plug_digiblaster(&mut self) -> &mut Self {
         self.digiblaster = true;
+        self
+    }
+
+    /// Plug an AmDrum (an 8-bit DAC at &FFxx).
+    #[cfg(feature = "ext-digiblaster")]
+    pub fn plug_amdrum(&mut self) -> &mut Self {
+        self.amdrum = true;
         self
     }
 
@@ -728,6 +737,10 @@ impl MotherboardBuilder {
         #[cfg(feature = "ext-digiblaster")]
         if self.digiblaster {
             motherboard.plug_printer(Box::new(crate::sound_cards::Digiblaster::default()));
+        }
+        #[cfg(feature = "ext-digiblaster")]
+        if self.amdrum {
+            motherboard.plug_expansion(Box::new(crate::sound_cards::AmDrum::default()));
         }
         if self.dmp2000 {
             let mut printer = bemu_ext_dmp2000::dmp2000::Dmp2000::with_os_rom(bemu_base::roms::OS6128.get());

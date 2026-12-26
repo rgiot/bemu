@@ -261,6 +261,7 @@ printer-realtime-toggle,--dmp2000-realtime,filled,
 printer-select-rom,--dmp2000-rom,added,
 printer-save-printout,at the end of the run only,added,
 expansion-digiblaster-toggle,--digiblaster; web config,added,
+expansion-amdrum-toggle,--amdrum; web config,new,TuxAPE
 expansion-playcity-toggle,--playcity,added,
 expansion-kempston-mouse-toggle,--kempston-mouse,new,
 expansion-multiplay-toggle,--multiplay,new,
