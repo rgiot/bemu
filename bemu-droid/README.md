@@ -102,11 +102,12 @@ The CI (`.github/workflows/build.yml`) builds the app and tests it:
   - `bemu-droid-arm64.apk` (about half the size, for most phones);
   - `bemu-droid-oryon.apk` (arm64, tuned for the Snapdragon 8 Elite's Oryon cores, e.g. the Realme GT 8 Pro:
     `BEMU_TARGET_CPU=oryon-1`, see `rust/build-android.sh`; it may crash on other phones);
-  - `bemu-droid.aab` (for Google Play);
-  - `bemu-droid-debug.apk`.
+  - `bemu-droid.aab` (for Google Play).
+
+  `bemu-droid-debug.apk` is the `android-debug` artifact: it is not in the releases.
 - The `android-smoke` job installs the debug APK on an Android emulator and opens a disc as "Open with" would. It
   checks that the disc starts by itself, in both orientations and back from the background, with no crash. Its
-  screenshots and log are the `bemu-android-smoke` artifact. The emulator draws with GLES, so the picture is raw:
+  screenshots and log are the `android-smoke` artifact. The emulator draws with GLES, so the picture is raw:
   the CTM needs a phone with Vulkan.
 - The `android-profile-symbols` artifact contains unstripped Rust libraries for profiling; use the symbols from the
   same CI run as the APK.

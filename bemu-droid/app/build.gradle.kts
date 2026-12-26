@@ -14,8 +14,8 @@ android {
         applicationId = "org.bemu.droid"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 1000001
+        versionName = "1.0.0-rc1"
         ndk {
             // the ABIs rust/build-android.sh builds (BEMU_ABIS to change them)
             abiFilters += abis()

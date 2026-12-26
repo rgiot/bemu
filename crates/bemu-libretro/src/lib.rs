@@ -180,7 +180,7 @@ pub extern "C" fn retro_set_controller_port_device(port: c_uint, device: c_uint)
 pub unsafe extern "C" fn retro_get_system_info(info: *mut SystemInfo) {
     *info = SystemInfo {
         library_name: c"bemu".as_ptr(),
-        library_version: c"0.1".as_ptr(),
+        library_version: concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast(),
         valid_extensions: c"dsk|hfe|cdt|tzx|wav|voc|cpr|xpr|sna|zip|7z|bin|bas".as_ptr(),
         need_fullpath: false,
         block_extract: false,

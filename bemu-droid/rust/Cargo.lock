@@ -608,7 +608,7 @@ checksum = "3a8241f3ebb85c056b509d4327ad0358fbbba6ffb340bf388f26350aeda225b1"
 
 [[package]]
 name = "bemu"
-version = "0.1.1"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "bemu-basic",
@@ -649,7 +649,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-base"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "chrono",
  "lz4_flex",
@@ -659,7 +659,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-basic"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "bemu-chips",
@@ -674,7 +674,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-chip-z80"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "cpclib-asm",
@@ -686,7 +686,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-chips"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "bemu-chip-z80",
@@ -702,7 +702,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-commands"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "bemu-basic",
@@ -732,7 +732,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-core"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "bemu-chips",
@@ -754,7 +754,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-crt"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bytemuck",
  "cubecl",
@@ -764,7 +764,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-debug"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "bemu-chips",
@@ -778,7 +778,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-debug-server"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "aide",
  "axum",
@@ -804,7 +804,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-display"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "bemu-core",
@@ -817,7 +817,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-droid"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "android_logger",
  "bemu",
@@ -839,7 +839,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-ext-albireo"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "bemu-chips",
@@ -850,7 +850,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-ext-dandanator"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "bemu-chips",
@@ -859,7 +859,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-ext-digiblaster"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "bemu-chips",
@@ -868,7 +868,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-ext-dmp2000"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "bemu-chips",
@@ -878,7 +878,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-ext-m4"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "bemu-chips",
@@ -892,7 +892,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-ext-mice"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "bemu-chips",
@@ -902,7 +902,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-ext-nova"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "bemu-chips",
@@ -912,7 +912,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-ext-playcity"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "bemu-chips",
@@ -921,7 +921,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-ext-willy"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "bemu-chips",
@@ -932,7 +932,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-firmware"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-basic",
  "bemu-core",
@@ -942,7 +942,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-input"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "serde",
@@ -950,7 +950,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-media"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "cpclib-common",
@@ -966,7 +966,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-snapshot"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "bemu-chips",
@@ -978,7 +978,7 @@ dependencies = [
 
 [[package]]
 name = "bemu-ui"
-version = "0.1.0"
+version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "bemu-basic",

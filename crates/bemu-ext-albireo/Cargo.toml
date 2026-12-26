@@ -1,7 +1,7 @@
 # The Albireo: a CH376 USB host on the expansion port, its USB key a host folder or a FAT image.
 [package]
 name = "bemu-ext-albireo"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
 publish = false

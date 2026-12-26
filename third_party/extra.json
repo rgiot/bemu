@@ -13,7 +13,46 @@
     "android"
    ],
    "text": "The CPC's firmware, BASIC and AMSDOS are copyright Amstrad plc and Locomotive Software. Amstrad has allowed their distribution with emulators, provided they are not charged for and Amstrad's copyright notices are kept: bemu's binaries must therefore be given away, not sold. They remain Amstrad's property.",
-   "note": "os464, os664, os6128 (and French), basic464, basic664, basic6128 (and French), amsdos"
+   "note": "os464, basic464 (and French), os664, basic664, os6128 (and French, Spanish, Danish), basic6128 (and French, Spanish), amsdos"
+  },
+  {
+   "kind": "rom",
+   "name": "CPC+ system cartridges",
+   "version": "",
+   "license": "Owner's terms (see the text)",
+   "owner": "Amstrad plc, Locomotive Software; Ocean Software",
+   "builds": [
+    "desktop",
+    "web",
+    "android"
+   ],
+   "text": "The firmware, BASIC and AMSDOS of the 464+ and 6128+ are copyright Amstrad plc and Locomotive Software, and are distributed as the CPC's ROMs are: not charged for, Amstrad's copyright kept. The cartridges also hold the game Burnin' Rubber, copyright 1990 Ocean Software. Five bytes are changed so that BASIC starts without the cartridge's menu.",
+   "note": "plus_basic_uk, plus_basic_fr, plus_basic_es"
+  },
+  {
+   "kind": "rom",
+   "name": "Multiface II ROM",
+   "version": "",
+   "license": "Owner's terms (see the text)",
+   "owner": "Romantic Robot",
+   "builds": [
+    "desktop"
+   ],
+   "text": "Copyright Romantic Robot. Distributed with bemu, unmodified, to emulate the Multiface II; it remains its owner's property. Its owner can ask for its removal.",
+   "note": "multiface2 (the 1986 version)"
+  },
+  {
+   "kind": "rom",
+   "name": "SymbOS",
+   "version": "4.0",
+   "license": "Owner's terms (see the text)",
+   "owner": "Prodatron / SymbiosiS",
+   "builds": [
+    "desktop"
+   ],
+   "text": "Copyright Prodatron / SymbiosiS. Distributed with bemu (one ROM padded with zeros to 16K), as a free download from its author; it remains their property under their terms. Its author can ask for its removal.",
+   "note": "symbos-a, symbos-b, symbos-c, symbos-d, symbos-plus",
+   "url": "http://www.symbos.org"
   },
   {
    "kind": "rom",

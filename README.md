@@ -47,7 +47,7 @@
 - DMP2000 printer, which prints to PNG pages
 - Kempston mouse, AMX mouse, Gunstick (light gun)
 - M4 board, with Wi-Fi
-- Multiface II (its ROM not included)
+- Multiface II
 - MultiPlay (two more joysticks, or mice)
 - Nova, on this computer's time
 - PlayCity
@@ -259,6 +259,8 @@ It is not perfect: some tests and demos still differ from a real CPC. The [demo 
 
 ## Download
 
+The [**releases**](https://github.com/rgiot/bemu/releases) have the same files as below, and [what changed](CHANGELOG.md) in each.
+
 Development builds, refreshed after each change to the main branch ([all files](https://github.com/rgiot/bemu/releases/tag/latest)):
 
 | Platform | Download |
@@ -266,9 +268,10 @@ Development builds, refreshed after each change to the main branch ([all files](
 | Linux x86-64 | [**bemu-linux-x86_64.tar.gz**](https://github.com/rgiot/bemu/releases/download/latest/bemu-linux-x86_64.tar.gz) |
 | macOS ARM64 | [**bemu-macos-arm64.tar.gz**](https://github.com/rgiot/bemu/releases/download/latest/bemu-macos-arm64.tar.gz) |
 | Windows x86-64 | [**bemu-windows-x86_64.zip**](https://github.com/rgiot/bemu/releases/download/latest/bemu-windows-x86_64.zip) |
+| Windows ARM64 | [**bemu-windows-aarch64.zip**](https://github.com/rgiot/bemu/releases/download/latest/bemu-windows-aarch64.zip) |
 | Android | [bemu-droid.apk](https://github.com/rgiot/bemu/releases/download/latest/bemu-droid.apk) ([about](bemu-droid/README.md)) |
 | Web | [bemu-web.zip](https://github.com/rgiot/bemu/releases/download/latest/bemu-web.zip), a WebAssembly library to embed a CPC in any page ([about](bemu-web/README.md)) |
-| RetroArch | libretro core: [Linux](https://github.com/rgiot/bemu/releases/download/latest/bemu-libretro-linux-x86_64.tar.gz), [macOS](https://github.com/rgiot/bemu/releases/download/latest/bemu-libretro-macos-arm64.tar.gz), [Windows](https://github.com/rgiot/bemu/releases/download/latest/bemu-libretro-windows-x86_64.zip) |
+| RetroArch | libretro core: [Linux](https://github.com/rgiot/bemu/releases/download/latest/bemu-libretro-linux-x86_64.tar.gz), [macOS](https://github.com/rgiot/bemu/releases/download/latest/bemu-libretro-macos-arm64.tar.gz), [Windows](https://github.com/rgiot/bemu/releases/download/latest/bemu-libretro-windows-x86_64.zip), [Windows ARM64](https://github.com/rgiot/bemu/releases/download/latest/bemu-libretro-windows-aarch64.zip) |
 
 The ROMs are built in: one file is all you need.
 
