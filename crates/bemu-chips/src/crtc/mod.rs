@@ -819,8 +819,15 @@ impl<C: CrtcChip> Crtc<C> {
     /// alternate a byte of BORDER and a byte of video as long as R1 has not
     /// been reached. On the screen the BORDER byte comes first (Shaker B7 I,
     /// real CPC).
+    ///
+    /// Not while R8 delays the display by 1 or 2 characters (CRTC 0, the one of the two with that
+    /// skew): the video is whole then, from the character R8 is written on, and the alternation comes
+    /// back with a skew of 0. Measured on four CPC 464 by LambdaMikel's CRTC Lab
+    /// (<https://github.com/lambdamikel/cpc-crtc-lab>, December 2026; ACCC 1.11 does not say it); a
+    /// CRTC 2, which has no skew, alternates whatever R8.
     fn r6_conflict_first_byte_is_border(&self) -> bool {
         self.chip.has_r6_zero_conflict()
+            && !matches!(self.chip.display_skew(self.regs[8]), DisplaySkew::Delayed(1..))
             && self.vcc == 0
             && self.vlc == 0
             && self.regs[6] == 0
@@ -860,7 +867,7 @@ impl<C: CrtcChip> Crtc<C> {
     /// - C0=R0 with the display still on (CRTC 0 and 2, ACCC 17.6.2): DE falls for the second
     ///   byte;
     /// - the first line of a frame with R6=0 (CRTC 0 and 2, ACCC 18.3.2): DE is low for the
-    ///   first byte and comes up for the second.
+    ///   first byte and comes up for the second (see `r6_conflict_first_byte_is_border`).
     ///
     /// The motherboard used to read these two conditions inside the chip and to mix them with DE
     /// for the Gate Array. The chip now drives its pin itself, and the Gate Array's DISPEN is
@@ -2803,6 +2810,103 @@ mod test {
                 "{crtc_type:?}, second line"
             );
         }
+    }
+
+    /// The CRTC Lab's trick (four real CPC 464 with a CRTC 0): on that line a display skew of 1 or 2 stops
+    /// the alternation, from the character R8 is written on; R8=0 starts it again, R8=#30 is all BORDER.
+    /// A CRTC 2 has no skew: R8 changes nothing there.
+    #[test]
+    fn test_the_skew_stops_the_r6_zero_conflict_on_crtc_0() {
+        for (crtc_type, by_r8) in [(CrtcType::Crtc0, true), (CrtcType::Crtc2, false)] {
+            let mut crtc = crtc_with(crtc_type, &[(1, 64)]);
+            while !(crtc.vcc == crtc.regs[4] && crtc.vlc == crtc.regs[9]) {
+                crtc.update_memory_address();
+            }
+            crtc.do_write_register(6, 0);
+            // (what R8 is, how much of the character is video)
+            for (at, r8, bytes) in [(5, 0x00, 1), (10, 0x10, 2), (15, 0x00, 1), (20, 0x20, 2), (25, 0x30, 0), (30, 0x10, 2)] {
+                while !(crtc.vcc == 0 && crtc.vlc == 0 && crtc.hcc == at) {
+                    crtc.update_memory_address();
+                }
+                crtc.do_write_register(8, r8);
+                for _ in 0..3 {
+                    let shown = 2 * u8::from(crtc.core.display) - u8::from(crtc.r6_conflict_first_byte_is_border());
+                    assert_eq!(shown, if by_r8 { bytes } else { 1 }, "{crtc_type:?}, R8=#{r8:02X}, C0={}", crtc.hcc);
+                    crtc.update_memory_address();
+                }
+            }
+        }
+    }
+
+    /// ACCC 19.2.2 left it open; the CRTC Lab's job 46, on a real CRTC 0: a BORDER R6 reached while R8=#30
+    /// makes all BORDER is still there after R8=#00, even with R6 put further.
+    #[test]
+    fn test_crtc0_border_r6_reached_under_border_on_stays() {
+        let mut crtc = crtc_with(CrtcType::Crtc0, &[(6, 10)]);
+        let to = |crtc: &mut Crtc, row| {
+            while !(crtc.vcc == row && crtc.vlc == 2 && crtc.hcc == 5) {
+                crtc.update_memory_address();
+            }
+        };
+        to(&mut crtc, 0);
+        to(&mut crtc, 7);
+        assert!(crtc.core.display);
+        crtc.do_write_register(8, 0x30);
+        to(&mut crtc, 12);
+        crtc.do_write_register(8, 0x00);
+        assert!(!crtc.core.display, "C4=10 went by under R8=#30");
+        crtc.do_write_register(6, 25);
+        to(&mut crtc, 13);
+        assert!(!crtc.core.display, "until the next frame");
+        to(&mut crtc, 1);
+        assert!(crtc.core.display);
+    }
+
+    /// The CRTC Lab's jobs 6 and 7, on a real CRTC 0: the interlace goes on with BORDER ON (R8=#31, #33);
+    /// with R6 above R4 a parity stays what it is (ACCC 19.5.2 and 19.6.1, not the pseudo code of 19.8.1),
+    /// a line more in every frame of the odd one; R6=R4+1 makes it even, whatever it was.
+    #[test]
+    fn test_crtc0_parity_with_r6_above_r4() {
+        let lines_of_frames = |r8: u8, r6: u8, odd: bool| {
+            let mut crtc = crtc_with(CrtcType::Crtc0, &[(6, r6)]);
+            while !(crtc.vcc == 1 && crtc.vlc == 0 && crtc.hcc == 1) {
+                crtc.update_memory_address();
+            }
+            crtc.do_write_register(8, r8);
+            (crtc.core.parity_frame, crtc.core.parity_r6) = (odd, odd);
+            let mut frames = Vec::new();
+            for _ in 0..7 {
+                let mut lines = 0;
+                loop {
+                    let row = crtc.vcc.value();
+                    crtc.update_memory_address();
+                    if crtc.hcc == 0 {
+                        lines += 1;
+                        if crtc.vcc == 0 && row != 0 {
+                            break;
+                        }
+                    }
+                }
+                frames.push(lines);
+            }
+            frames.split_off(3)
+        };
+        let r4 = crtc_with(CrtcType::Crtc0, &[]).regs[4];
+        let whole = 8 * (u32::from(r4) + 1);
+        for r8 in [0x01, 0x31] {
+            for odd in [false, true] {
+                let frozen = whole + u32::from(odd);
+                assert_eq!(lines_of_frames(r8, r4 + 5, odd), [frozen; 4], "R8=#{r8:02X}, odd {odd}: it stays");
+                assert_eq!(lines_of_frames(r8, r4 + 1, odd), [whole; 4], "R8=#{r8:02X}, odd {odd}: made even");
+                let mut two = lines_of_frames(r8, r4 - 5, odd)[..2].to_vec();
+                two.sort_unstable();
+                assert_eq!(two, [whole, whole + 1], "R8=#{r8:02X}, odd {odd}: one frame in two");
+            }
+        }
+        for r6 in [r4 - 5, r4 + 1, r4 + 5] {
+            assert_eq!(lines_of_frames(0x33, r6, true), lines_of_frames(0x03, r6, true), "R6={r6}");
+        }
+        assert_eq!(lines_of_frames(0, r4 + 5, true), [whole; 4], "no interlace");
     }
 
     /// ACCC 16.5.1 (Shaker CO): CRTC 0, IVM with R9=7: the VSYNC of R7=1 starts on the sixth line of
