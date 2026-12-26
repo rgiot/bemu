@@ -1,6 +1,8 @@
 //! The cards whose red button stops the program for their own to run, on the expansion port: Romantic
-//! Robot's [Multiface II](multiface) and Mirage Microcomputers' [Mirage Imager](mirage).
+//! Robot's [Multiface II](multiface) and Mirage Microcomputers' [Mirage Imager](mirage); and the one
+//! with a ROM in BASIC's place for the reset to run, Siren Software's [Hackit](hackit).
 
+pub mod hackit;
 pub mod mirage;
 pub mod multiface;
 
@@ -34,23 +36,23 @@ pub trait StopCard: ExpansionDevice + Sized {
     fn is_paged(&self) -> bool;
 }
 
-/// A card's ROM: the machine's configuration, not in its state.
+/// A card's ROM, of `N` bytes: the machine's configuration, not in its state.
 #[derive(Clone)]
-pub(crate) struct Program(Box<[u8; SIZE]>);
+pub(crate) struct Program<const N: usize = SIZE>(Box<[u8; N]>);
 
-impl Default for Program {
+impl<const N: usize> Default for Program<N> {
     fn default() -> Self {
-        Self(Box::new([0; SIZE]))
+        Self(Box::new([0; N]))
     }
 }
 
-impl Program {
-    /// The bytes of a file (see [`StopCard::new`]), for the card `name`.
+impl<const N: usize> Program<N> {
+    /// The bytes of a file (the ROM, or the ROM after an AMSDOS header), for the card `name`.
     fn read(name: &str, file: &[u8]) -> Result<Self, String> {
         let program = match file.len() {
-            SIZE => file,
-            n if n == SIZE + 128 => &file[128..],
-            n => return Err(format!("a {name}'s ROM is 8K, not {n} bytes")),
+            n if n == N => file,
+            n if n == N + 128 => &file[128..],
+            n => return Err(format!("a {name}'s ROM is {}K, not {n} bytes", N / 1024)),
         };
         let mut rom = Self::default();
         rom.0.copy_from_slice(program);
@@ -58,7 +60,7 @@ impl Program {
     }
 }
 
-impl std::ops::Index<usize> for Program {
+impl<const N: usize> std::ops::Index<usize> for Program<N> {
     type Output = u8;
 
     fn index(&self, at: usize) -> &u8 {

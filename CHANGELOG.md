@@ -10,7 +10,7 @@ The first release. Until now there were only development builds.
   Arrays, the CPC+ ASIC, up to 576K of RAM.
 - **Media**: discs (DSK, HFE), cartridges (CPR, XPR), snapshots, tapes (CDT, WAV, VOC), BASIC and
   binary files, straight from an archive.
-- **Expansions**: Albireo, C4CPC, CPC Booster+, Dandanator, Digiblaster, DMP2000, Gotek, M4,
+- **Expansions**: Albireo, C4CPC, CPC Booster+, Dandanator, Digiblaster, DMP2000, Gotek, Hackit, M4,
   Mirage Imager, MultiPlay, Multiface II, Nova, PicoGX, Play2CPC, PlayCity, Willy, X-MASS, X-MEM, three
   speech synthesisers, mice and a light gun.
 - **For developers**: debugger windows, a kept past to step back in, breakpoints with conditions,

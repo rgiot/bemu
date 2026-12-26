@@ -291,6 +291,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         "expansion-imager-toggle" | "imager-select-rom" | "imager-stop" => {
             stop_card::<bemu_ext_multiface::mirage::MirageImager>(command, target, |files| &mut files.mirage_imager)
         }
+        #[cfg(feature = "ext-multiface")]
+        "expansion-hackit-toggle" | "hackit-select-rom" | "hackit-switch-toggle" => hackit(command, target),
         #[cfg(feature = "ext-play2cpc")]
         "expansion-play2cpc-toggle" | "play2cpc-select-cartridge" | "play2cpc-eject" => play2cpc(command, target),
         "expansion-nova-toggle" | "nova-select-file" => {
@@ -614,6 +616,41 @@ fn stop_card<T: bemu_ext_multiface::StopCard>(
     said(format!("the {name} is plugged"))
 }
 
+/// The commands of Hackit: plugged with its ROM (bemu comes with none, the first time asks for it), its
+/// switch.
+#[cfg(feature = "ext-multiface")]
+fn hackit(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
+    use bemu_ext_multiface::hackit::Hackit;
+    if command.id == "hackit-switch-toggle" {
+        let card = target.motherboard_mut().expansion_port_mut().and_then(|port| port.device_mut::<Hackit>());
+        let card = card.ok_or_else(|| failed("no Hackit: plug it (Machine > Expansions)".to_owned()))?;
+        card.switch(!card.is_on());
+        return said(if card.is_on() {
+            "Hackit's switch is on: a reset starts it"
+        } else {
+            "Hackit's switch is off: a reset starts BASIC"
+        });
+    }
+    if command.id == "expansion-hackit-toggle" && target.motherboard_mut().unplug_expansion::<Hackit>().is_some() {
+        return said("Hackit is unplugged");
+    }
+    let mut files = devices(target)?;
+    if command.id == "hackit-select-rom" || files.hackit.is_none() {
+        let arg = arg!(command, "Hackit's ROM (16K)", ArgKind::OpenFile(&["rom", "bin"]));
+        let (file, data) = arg.bytes()?;
+        files.hackit = Some((file, data.into()));
+    }
+    // (the switch of a card already there stays where it is)
+    let on = target.motherboard().expansion_port().and_then(|port| port.device::<Hackit>()).is_some_and(Hackit::is_on);
+    let card = Hackit::new(&files.hackit.as_ref().expect("just set").1).map(|mut card| {
+        card.switch(on);
+        card
+    });
+    replug(target.motherboard_mut(), card)?;
+    settings(target)?.devices = files;
+    said("Hackit is plugged")
+}
+
 /// The commands of the Play2CPC: with a cartridge put in it or taken out, the machine restarts.
 #[cfg(feature = "ext-play2cpc")]
 fn play2cpc(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
@@ -772,7 +809,17 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         #[cfg(feature = "ext-multiface")]
         "expansion-imager-toggle" => expansion(mb.has_expansion::<bemu_ext_multiface::mirage::MirageImager>()),
         #[cfg(feature = "ext-multiface")]
-        "multiface-select-rom" | "imager-select-rom" => needs_settings,
+        "multiface-select-rom" | "imager-select-rom" | "hackit-select-rom" => needs_settings,
+        #[cfg(feature = "ext-multiface")]
+        "expansion-hackit-toggle" => CommandState {
+            enabled: has_settings,
+            checked: mb.has_expansion::<bemu_ext_multiface::hackit::Hackit>(),
+        },
+        #[cfg(feature = "ext-multiface")]
+        "hackit-switch-toggle" => {
+            let card = mb.expansion_port().and_then(|port| port.device::<bemu_ext_multiface::hackit::Hackit>());
+            CommandState { enabled: card.is_some(), checked: card.is_some_and(|card| card.is_on()) }
+        }
         #[cfg(feature = "ext-multiface")]
         "multiface-stop" => {
             CommandState::enabled(mb.has_expansion::<bemu_ext_multiface::multiface::Multiface2>())

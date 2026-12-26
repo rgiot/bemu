@@ -208,6 +208,33 @@ fn the_picogx_goes_in_the_cartridge_slot() {
     std::fs::remove_dir_all(&card).unwrap();
 }
 
+/// Hackit comes without its ROM: plugging asks for it, once; its switch is a command.
+#[cfg(feature = "ext-multiface")]
+#[test]
+fn hackit_is_plugged_with_a_rom_and_has_a_switch() {
+    use bemu::hackit::Hackit;
+    let dir = std::env::temp_dir().join(format!("bemu-hackit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let rom = dir.join("hackit.rom");
+    std::fs::write(&rom, [0u8; 0x4000]).unwrap();
+    let mut host = Host::new();
+    assert!(host.run("hackit-switch-toggle").is_err(), "no card");
+    assert!(!matches!(host.run("expansion-hackit-toggle"), Ok(Outcome::Done(_))), "its ROM is asked");
+    assert!(!state("expansion-hackit-toggle", &host).checked);
+    std::fs::write(dir.join("small.rom"), [0u8; 0x2000]).unwrap();
+    assert!(host.run_with("hackit-select-rom", Arg::Path(dir.join("small.rom"))).is_err(), "8K is not its ROM");
+    host.run_with("hackit-select-rom", Arg::Path(rom)).unwrap();
+    assert!(state("expansion-hackit-toggle", &host).checked);
+    assert!(!state("hackit-switch-toggle", &host).checked, "off when plugged");
+    host.run("hackit-switch-toggle").unwrap();
+    assert!(state("hackit-switch-toggle", &host).checked);
+    host.run("expansion-hackit-toggle").unwrap();
+    assert!(!host.motherboard.has_expansion::<Hackit>());
+    host.run("expansion-hackit-toggle").unwrap();
+    assert!(host.motherboard.has_expansion::<Hackit>(), "back in with the ROM chosen");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The cards with a stop button come with their ROM: plugged without asking a file, the button works.
 #[cfg(feature = "ext-multiface")]
 #[test]

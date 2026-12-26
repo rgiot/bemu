@@ -296,6 +296,10 @@ Machine,Expansions,Stop buttons > Mirage Imager,ROM…,imager-select-rom,,Anothe
 Machine,Expansions,Stop buttons > Mirage Imager,,,,,,sep,,
 Machine,Expansions,Stop buttons > Mirage Imager,Window,imager-window,,"Open the Mirage Imager: its red button and the CPC's reset, and whether its ROM is there, a program stopped",,act,,
 Machine,Expansions,Stop buttons > Mirage Imager,Stop button,imager-stop,,"The red button: stops the program, the Imager's menu takes over (an NMI)",Enable only when plugged; does nothing until the program stopped is given back,act,,
+Machine,Expansions,Stop buttons > Hackit,Plugged,expansion-hackit-toggle,,"Plug / unplug Siren Software's Hackit (Le Hacker): a 16K ROM in BASIC's place while its switch is on, for a reset to start it with the memory as the program left it",Checkable; bemu comes without its ROM: plugging asks for it the first time,tog,,
+Machine,Expansions,Stop buttons > Hackit,ROM…,hackit-select-rom,,Hackit's ROM: a dump of its 16K program (with or without an AMSDOS header),Plugs it,inp,,
+Machine,Expansions,Stop buttons > Hackit,,,,,,sep,,
+Machine,Expansions,Stop buttons > Hackit,Switch on,hackit-switch-toggle,,"Hackit's switch: on, a reset (Machine > Reset, the card's button) starts Hackit; off, BASIC",Checkable; enable only when plugged,tog,,
 Machine,Expansions,Joysticks and mice > Kempston mouse,Plugged,expansion-kempston-mouse-toggle,,"A Kempston mouse on the expansion port (&FBEE, &FBEF, &FAEF), moved by the host's mouse over the CPC's screen",Checkable,tog,,machine.kempstonMouse
 Machine,Expansions,Joysticks and mice > MultiPlay,Plugged,expansion-multiplay-toggle,,"A MultiPlay on the expansion port (&F990 to &F995): two more ports, with the third and the fourth joysticks of the computer (the first or the second when Machine > Joystick does not use it)",Checkable,tog,,machine.multiplay
 Machine,Expansions,Joysticks and mice > MultiPlay,Mouse in the port A,multiplay-mouse-a-toggle,,"The switch of its port A: a mouse, moved by the host's, not a joystick",Checkable; enable only with a MultiPlay,tog,,machine.multiplayMouseA

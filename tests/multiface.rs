@@ -1,7 +1,7 @@
 #![cfg(feature = "ext-multiface")]
 //! The Multiface II stopping a program, with a ROM of our own in place of Romantic Robot's (the
 //! same NMI, the same return: &0065, then OUT &FEEA), and with Romantic Robot's, the one bemu
-//! comes with. The Mirage Imager with its own.
+//! comes with. The Mirage Imager with its own. Hackit with a ROM of our own.
 
 use bemu::expansion_port::ExpansionPort;
 use bemu::keyboard::CpcKey;
@@ -142,4 +142,46 @@ fn the_mirage_imagers_rom_stops_and_gives_basic_back() {
         |_, _| true,
         |_| true,
     );
+}
+
+/// Hackit, with a ROM of our own (a foreground ROM that writes &55 at &8000 and stays there): BASIC
+/// until the switch is on and the CPC reset, with the RAM of before; BASIC again with the switch off.
+#[test]
+fn hackit_is_what_a_reset_starts_while_its_switch_is_on() {
+    use bemu::hackit::{Hackit, SIZE};
+    let mut rom = vec![0; SIZE];
+    let program = cpclib_macros::assemble!(
+        "
+        org 0xc000
+        db 0, 1, 0, 0
+        dw names
+        jp start
+names   db 'HACKI', 'T' + 0x80, 0
+start   ld a,0x55 : ld (0x8000),a
+stay    jr stay
+        "
+    );
+    rom[..program.len()].copy_from_slice(program);
+    let stay = 0xc000 + program.len() as u16 - 2;
+    let mut motherboard = MotherboardBuilder::default().build();
+    motherboard.plug_expansion(Box::new(Hackit::new(&rom).unwrap()));
+    let hackit = |motherboard: &mut Motherboard| -> &mut Hackit {
+        motherboard.expansion_port_mut().and_then(|port: &mut ExpansionPort| port.device_mut::<Hackit>()).unwrap()
+    };
+    run(&mut motherboard, 3_000_000);
+    assert_ne!(motherboard.read_bank_byte(2, 0), Some(0x55), "the switch is off: BASIC");
+    motherboard.write_byte(0x9000, 0x42);
+    hackit(&mut motherboard).switch(true);
+    run(&mut motherboard, 400_000);
+    assert_ne!(motherboard.read_bank_byte(2, 0), Some(0x55), "not before a reset");
+    motherboard.restart();
+    run(&mut motherboard, 3_000_000);
+    assert_eq!(motherboard.read_bank_byte(2, 0), Some(0x55), "Hackit runs");
+    assert_eq!(motherboard.cpu().reg16(Reg16::Pc).value(), stay);
+    assert_eq!(motherboard.read_bank_byte(2, 0x1000), Some(0x42), "the RAM of before");
+    assert!(hackit(&mut motherboard).is_on(), "a reset leaves the switch");
+    hackit(&mut motherboard).switch(false);
+    motherboard.restart();
+    run(&mut motherboard, 3_000_000);
+    assert_ne!(motherboard.cpu().reg16(Reg16::Pc).value(), stay, "BASIC again");
 }

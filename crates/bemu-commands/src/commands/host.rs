@@ -412,6 +412,8 @@ pub struct DeviceFiles {
     pub multiface: Option<(String, Arc<[u8]>)>,
     /// The Mirage Imager's.
     pub mirage_imager: Option<(String, Arc<[u8]>)>,
+    /// Hackit's: bemu comes with none.
+    pub hackit: Option<(String, Arc<[u8]>)>,
     /// The cartridge of the Play2CPC, a file.
     pub play2cpc: Option<String>,
     /// The upper ROMs fitted by name (Machine > ROMs: a file, or `inner://NAME`), by slot: what
@@ -472,6 +474,7 @@ impl Default for DeviceFiles {
             xmass: None,
             multiface: None,
             mirage_imager: None,
+            hackit: None,
             play2cpc: None,
             roms: Default::default(),
         }

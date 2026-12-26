@@ -172,6 +172,9 @@ fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
             json!({ "romset": romset, "writable": files.dandanator_writable }),
         );
     }
+    if let (true, Some((rom, _))) = (plugged("expansion-hackit-toggle"), &files.hackit) {
+        devices.insert("hackit".to_owned(), json!({ "rom": rom, "on": plugged("hackit-switch-toggle") }));
+    }
     if let (true, Some(card)) = (plugged("expansion-c4cpc-toggle"), &files.c4cpc) {
         devices.insert(
             "c4cpc".to_owned(),
@@ -373,6 +376,7 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
     let (albireo, m4, nova) = (file("albireo"), devices["m4"]["folder"].as_str(), file("nova"));
     let printer = devices["dmp2000"]["prefix"].as_str();
     let romset = devices["dandanator"]["romset"].as_str();
+    let hackit = devices["hackit"]["rom"].as_str();
     let (c4cpc, picogx) = (devices["c4cpc"]["folder"].as_str(), file("picogx"));
     let (xmem, xmass) = (devices["xmem"]["flash"].as_str(), file("xmass"));
     let soundfont = devices["willy"]["s2pSoundfont"].as_str();
@@ -385,6 +389,7 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
         // another prefix: the printer is plugged again with it
         ("expansion-dmp2000-toggle", "expansion-dmp2000-toggle", printer != printer_now.as_deref()),
         ("expansion-dandanator-toggle", "dandanator-eject", romset.is_none()),
+        ("expansion-hackit-toggle", "expansion-hackit-toggle", hackit.is_none()),
         ("expansion-c4cpc-toggle", "c4cpc-remove", c4cpc.is_none()),
         ("expansion-picogx-toggle", "picogx-remove", picogx.is_none()),
         ("expansion-xmem-toggle", "expansion-xmem-toggle", xmem.is_none()),
@@ -434,6 +439,13 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
     }
     if let Some(romset) = romset.filter(|romset| found(romset, notes)) {
         run(target, "dandanator-select-romset", Some(Arg::Path(romset.into())), romset, notes);
+    }
+    if let Some(rom) = hackit.filter(|rom| found(rom, notes)) {
+        run(target, "hackit-select-rom", Some(Arg::Path(rom.into())), rom, notes);
+        let on = devices["hackit"]["on"].as_bool().unwrap_or(false);
+        if plugged(target, "expansion-hackit-toggle") && plugged(target, "hackit-switch-toggle") != on {
+            run(target, "hackit-switch-toggle", None, rom, notes);
+        }
     }
     for (id, card) in [("c4cpc-select-folder", c4cpc), ("picogx-select-folder", picogx)] {
         if let Some(card) = card.filter(|card| found(card, notes)) {
@@ -1031,8 +1043,14 @@ mod tests {
         }
         let eeprom = Arg::Path(dir.join("eeprom.bin"));
         Command::with_arg("booster-select-eeprom", eeprom).unwrap().execute(&mut host).unwrap();
+        // Hackit, with its ROM and its switch on
+        std::fs::write(dir.join("hackit.rom"), [0u8; 0x4000]).unwrap();
+        let rom = Arg::Path(dir.join("hackit.rom"));
+        Command::with_arg("hackit-select-rom", rom).unwrap().execute(&mut host).unwrap();
+        Command::new("hackit-switch-toggle").unwrap().execute(&mut host).unwrap();
         let (notes, mut fresh) = round_trip(&mut host);
         assert_eq!(notes, Vec::<String>::new());
+        assert!(state("expansion-hackit-toggle", &fresh).checked && state("hackit-switch-toggle", &fresh).checked);
         for id in [
             "expansion-m4-toggle",
             "expansion-nova-toggle",
@@ -1218,6 +1236,8 @@ mod tests {
         "printer-realtime-toggle",
         "expansion-dandanator-toggle",
         "dandanator-writable-toggle",
+        "expansion-hackit-toggle",
+        "hackit-switch-toggle",
         "expansion-c4cpc-toggle",
         "expansion-picogx-toggle",
         "expansion-xmem-toggle",

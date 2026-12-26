@@ -487,6 +487,11 @@ pub struct Args {
     #[arg(long, value_name = "FILE.rom", num_args = 0..=1, default_missing_value = "", help_heading = EXPANSIONS)]
     pub mirage_imager: Option<String>,
 
+    /// Hackit (Le Hacker), with FILE.rom: a dump of its 16K program (bemu comes with none). Its switch
+    /// is off: Machine > Expansions > Stop buttons > Hackit > Switch on, then a reset, starts it.
+    #[arg(long, value_name = "FILE.rom", help_heading = EXPANSIONS)]
+    pub hackit: Option<String>,
+
     /// A Play2CPC (FM sound, 512K of V-ROM, an NMI at any line). With a cartridge in it (.cpr, or .xpr:
     /// one a program can write, in memory), the CPC boots on it.
     #[arg(long, value_name = "CARTRIDGE", num_args = 0..=1, default_missing_value = "", help_heading = EXPANSIONS)]

@@ -318,8 +318,8 @@ fn main() {
         motherboard.plug_expansion(Box::new(board));
     }
     #[cfg(not(feature = "ext-multiface"))]
-    if args.multiface2.is_some() || args.mirage_imager.is_some() {
-        without_feature("--multiface2 and --mirage-imager", "multiface");
+    if args.multiface2.is_some() || args.mirage_imager.is_some() || args.hackit.is_some() {
+        without_feature("--multiface2, --mirage-imager and --hackit", "multiface");
     }
     #[cfg(feature = "ext-multiface")]
     {
@@ -337,6 +337,11 @@ fn main() {
         }
         plug::<bemu::multiface::Multiface2>(&mut motherboard, "--multiface2", &args.multiface2);
         plug::<bemu::mirage::MirageImager>(&mut motherboard, "--mirage-imager", &args.mirage_imager);
+        if let Some(file) = &args.hackit {
+            let card = std::fs::read(file).map_err(|e| e.to_string()).and_then(|rom| bemu::hackit::Hackit::new(&rom));
+            motherboard.plug_expansion(Box::new(card.unwrap_or_else(|e| panic!("--hackit: {file}: {e}"))));
+            eprintln!("Hackit is plugged, its switch off (Machine > Expansions has it)");
+        }
     }
     #[cfg(not(feature = "ext-play2cpc"))]
     if args.play2cpc.is_some() {
