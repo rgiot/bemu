@@ -1628,3 +1628,30 @@ fn requests_reach_the_machine_through_poll() {
     assert_eq!(state["crtc"]["regs"].as_array().unwrap().len(), 14);
     assert_eq!(state["ga"]["ink_rgb"].as_array().unwrap().len(), 16);
 }
+
+/// The way from a place to another timed each time it is taken, the program never stopped.
+#[test]
+fn a_counter_times_each_way_between_two_breakpoints() {
+    let (mut server, mut mb) = (server(), machine());
+    // &4000: ld b,a: inc a: &4002: nop: djnz $: &4005: jr &4000: B is 1, then 2, 3
+    mb.write_buffer(0x4000, &[0x47, 0x3c, 0x00, 0x10, 0xfe, 0x18, 0xf9]);
+    mb.cpu_mut().reg8_mut(Reg8::A).set(1);
+    mb.set_pc(0x4000);
+    for body in [
+        r#"{"addr":"0x4002","run":"count","reset":"wait","start":"wait"}"#,
+        r#"{"addr":"0x4005","run":"count","stop":"wait"}"#,
+    ] {
+        let (status, reply) = call(&mut server, &mut mb, "POST", "/api/breakpoints", body);
+        assert_eq!(status, 200, "{reply}");
+    }
+    assert_eq!(server.laps("wait"), Laps::default());
+    // (three times: ld, inc, nop, one to three djnz, jr)
+    run(&mut server, &mut mb, 5 + 6 + 7);
+    assert!(!server.paused());
+    // NOP: 1; DJNZ: 4 when it jumps, 3 when it does not
+    assert_eq!(server.laps("wait"), Laps { count: 3, last: 12, least: 4, most: 12, total: 24 });
+    assert_eq!(server.laps("wait").mean(), 8.0);
+    // reset by hand, it forgets them
+    call(&mut server, &mut mb, "POST", "/api/counters", r#"{"name":"wait","action":"reset"}"#);
+    assert_eq!(server.laps("wait"), Laps::default());
+}

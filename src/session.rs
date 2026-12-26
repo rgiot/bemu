@@ -648,9 +648,10 @@ impl Window {
             self.window
                 .set_speed_factor(wanted.speed != Speed::Factor(1.0));
         }
-        if wanted.overlay != applied.overlay {
-            self.overlay = wanted.overlay.then(Overlay::default);
-            core.motherboard.watch_io_writes(wanted.overlay);
+        let overlay = |settings: &HostSettings| (settings.overlay, settings.overlay_interrupts);
+        if overlay(&wanted) != overlay(&applied) {
+            self.overlay = Overlay::showing(wanted.overlay, wanted.overlay_interrupts);
+            core.motherboard.watch_io_writes(self.overlay.is_some());
         }
         if wanted.keys_shown != applied.keys_shown {
             self.keys_shown = wanted.keys_shown.then(KeysShown::default);
@@ -906,6 +907,7 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
         crt_gpu: args.gpu,
         crt_renderer: String::new(),
         overlay: args.overlay,
+        overlay_interrupts: args.overlay_interrupts,
         keys_shown: args.show_keys,
         #[cfg(feature = "drive-sounds")]
         drive_sounds: args.drive_sounds,
@@ -1038,7 +1040,7 @@ pub fn run_window(
         encoding_shown: None,
         series: None,
         host_keyboard: HostKeyboard::new(args.keyboard),
-        overlay: args.overlay.then(Overlay::default),
+        overlay: Overlay::showing(args.overlay, args.overlay_interrupts),
         keys_shown: args.show_keys.then(KeysShown::default),
         #[cfg(feature = "drive-sounds")]
         drive_sound: None,
@@ -1061,7 +1063,7 @@ pub fn run_window(
         #[cfg(feature = "gui")]
         gui,
     };
-    core.motherboard.watch_io_writes(args.overlay);
+    core.motherboard.watch_io_writes(args.overlay || args.overlay_interrupts);
     // the window's own precision when none was asked for: what the ticks give, faster (a
     // session restored below has its own)
     if args.precision.is_none() && std::env::var_os("BEMU_PRECISION").is_none() {

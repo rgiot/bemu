@@ -20,6 +20,34 @@ use image::RgbImage;
 /// starts at `origin` in them.
 pub trait IoWriteNotes {
     fn note_io_write(&mut self, port: u16, value: u8, beam: (usize, usize), origin: (isize, usize));
+
+    /// The interrupts, after each instruction.
+    fn note_interrupts(&mut self, _now: InterruptsNow, _beam: (usize, usize), _origin: (isize, usize)) {}
+}
+
+/// Who asks for an interrupt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InterruptSource {
+    /// The Gate Array's count of 52 HSYNCs.
+    GateArray,
+    /// The CPC+'s programmable raster interrupt.
+    Raster,
+    /// A sound channel of the CPC+.
+    Dma,
+}
+
+/// The interrupts between two instructions: from one to the next, who sees them tells when one was
+/// asked for and when it was taken (its response is run with the instruction it follows).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InterruptsNow {
+    /// /INT is low, and who pulls it.
+    pub asked: Option<InterruptSource>,
+    /// The Z80 takes them (IFF1).
+    pub enabled: bool,
+    /// The instruction to come is a DI, after which they are disabled with none taken.
+    pub di_next: bool,
+    /// Whose the last one taken was.
+    pub taken: InterruptSource,
 }
 
 /// How [`Board::run_to_frame`] or [`Board::run_to`] ended.
@@ -89,6 +117,7 @@ impl<V: VideoChips> Board<V> {
                 for (port, value) in self.take_io_writes() {
                     notes.note_io_write(port, value, beam, origin);
                 }
+                notes.note_interrupts(self.interrupts_now(), beam, origin);
             }
             if let Some(frame) = monitor.take_frame() {
                 return RunEnd::Frame(frame);
@@ -102,6 +131,26 @@ impl<V: VideoChips> Board<V> {
             if self.out_of_time(end) {
                 return RunEnd::OutOfTime;
             }
+        }
+    }
+
+    /// See [`InterruptsNow`].
+    pub fn interrupts_now(&self) -> InterruptsNow {
+        const DI: u8 = 0xf3;
+        let asic = self.video.plus_asic();
+        let raster = if asic.is_some_and(|asic| asic.pri() != 0) {
+            InterruptSource::Raster
+        } else {
+            InterruptSource::GateArray
+        };
+        let source = |dma: bool| if dma { InterruptSource::Dma } else { raster };
+        InterruptsNow {
+            // (the ASIC's own request is for its sound channels; the raster's goes by the Gate Array)
+            asked: (!self.cpu.get_pin(Z80Pin::Neg_INT))
+                .then(|| source(asic.is_some_and(|asic| asic.dma_interrupt()))),
+            enabled: self.cpu.iff1(),
+            di_next: self.read_byte(self.cpu.pc()) == DI,
+            taken: source(asic.is_some_and(|asic| !asic.raster_acknowledged())),
         }
     }
 

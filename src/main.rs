@@ -652,7 +652,7 @@ fn main() {
             filter.as_mut(),
             args.black_level,
             (args.hhold, args.vhold),
-            args.overlay,
+            (args.overlay, args.overlay_interrupts),
             args.show_keys,
         ),
         None if args.window() => {
@@ -1074,11 +1074,11 @@ fn run_headless(
     filter: &mut dyn DisplayFilter,
     black_level: u8,
     holds: (i8, i8),
-    show_overlay: bool,
+    show_overlay: (bool, bool),
     show_keys: bool,
 ) {
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{dir}: {e}"));
-    let mut overlay = show_overlay.then(Overlay::default);
+    let mut overlay = Overlay::showing(show_overlay.0, show_overlay.1);
 
     // (a snapshot of bemu's brings the time its machine had: the run's is counted from here)
     let begin = motherboard.t_state_counter().value();
@@ -1111,7 +1111,7 @@ fn run_headless(
                 poll_sound_export(motherboard);
             }
             let mut monitor = viewing_monitor(mode, black_level, holds);
-            motherboard.watch_io_writes(show_overlay);
+            motherboard.watch_io_writes(overlay.is_some());
             let mut seen = 0u64;
             let mut keys = show_keys.then(KeysShown::default);
             while motherboard.t_state_counter().value() < target_t_states && !stop_requested() {
@@ -1155,7 +1155,7 @@ fn run_headless(
         let mut monitor = viewing_monitor(mode, black_level, holds);
         let mut frame = None;
         // the writes of the frame captured only
-        motherboard.watch_io_writes(show_overlay);
+        motherboard.watch_io_writes(overlay.is_some());
         // Capture the next whole frame once due, rather than every tick:
         // matches how the CSL runner and play_demo grab a screenshot.
         while frame.is_none()
@@ -1488,7 +1488,7 @@ mod tests {
             &mut bemu::display::RawFilter,
             0,
             (0, 0),
-            false,
+            (false, false),
             false,
         );
         let shots = std::fs::read_dir(&dir).unwrap().count();

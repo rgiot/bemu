@@ -614,6 +614,11 @@ impl Asic {
         !self.get_pin(AsicPin::Neg_INT)
     }
 
+    /// The last interrupt acknowledged was the raster's, or the Gate Array's (else a DMA channel's).
+    pub fn raster_acknowledged(&self) -> bool {
+        self.raster_acknowledged
+    }
+
     /// PRI: the line of the programmable raster interrupt (0: none, the Gate Array's).
     pub fn pri(&self) -> u8 {
         self.pri

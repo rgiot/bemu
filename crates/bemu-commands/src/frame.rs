@@ -31,6 +31,7 @@ pub fn note_io_writes(overlay: &mut Overlay, motherboard: &mut Motherboard, moni
     for (port, value) in motherboard.take_io_writes() {
         overlay.note(port, value, beam, origin);
     }
+    overlay.note_interrupts(motherboard.interrupts_now(), beam, origin);
 }
 
 /// Execute `motherboard`'s next instruction, its video to `monitor`: the frame it completed,
