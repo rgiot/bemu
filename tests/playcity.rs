@@ -122,6 +122,29 @@ fn the_digiblaster_plays_what_is_written_to_the_printer_port() {
     assert!(energy(&left) > 0.01);
 }
 
+/// The same square wave on an AmDrum: its bytes are unsigned, on any port of its page.
+#[test]
+fn the_amdrum_plays_what_is_written_to_its_port() {
+    let program = cpclib_macros::assemble!(
+        "
+        di : ld bc,0xff50
+        loop: ld a,0xc0 : out (c),a : ld d,20 : w1: dec d : jr nz,w1
+              ld a,0x40 : out (c),a : ld d,20 : w2: dec d : jr nz,w2
+              jr loop
+        "
+    );
+    let mut motherboard = machine(program);
+    let (silent, _) = listen(&mut motherboard, 0.3);
+    assert!(energy(&silent) < 1e-6, "no AmDrum: nothing");
+    let mut motherboard = machine(program);
+    motherboard.plug_expansion(Box::new(bemu::sound_cards::AmDrum::default()));
+    let (left, right) = listen(&mut motherboard, 0.3);
+    let measured = frequency(&left);
+    assert!(measured > 1000.0 && measured < 10_000.0, "{measured} Hz");
+    assert!((energy(&left) - energy(&right)).abs() < 1e-6, "mono");
+    assert!(energy(&left) > 0.01);
+}
+
 #[test]
 fn ctc_channel_1_counts_the_crtc_cursor_to_nmis() {
     // the cursor: on the character at &3000 + 10 rows of 40 (R12/R13 at reset: &3000), its 8

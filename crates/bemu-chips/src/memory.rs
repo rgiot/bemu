@@ -738,7 +738,7 @@ impl Memory {
     /// Fit AMSDOS as upper ROM 7 (a disc interface), or nothing there.
     pub fn set_amsdos(&mut self, fitted: bool) {
         // (the CPC+: AMSDOS is the cartridge's page 3, which its ASIC selects for ROM 7: see
-        // `asic::Asic::set_disc_rom`)
+        // `asic::Asic::cartridge_page_of_rom`)
         if self.cartridge.is_none() {
             self.upper_roms[7] = fitted.then(Rom::amsdos);
         }

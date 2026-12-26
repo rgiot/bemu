@@ -285,7 +285,7 @@ the raw picture whatever was chosen last, nothing else changes, and the next sta
 shows what was chosen: an option is not kept, unless the menus change the same choice during
 the run). The session is the machine (platform, CRTC,
 Gate Array, RAM, disc interface, drives, ROM language, brand, speed), its cards and its media.
-The cards: the AMX mouse, the Gunstick, the Kempston mouse, the Digiblaster, the PlayCity, the
+The cards: the AMX mouse, the Gunstick, the Kempston mouse, the Digiblaster, the AmDrum, the PlayCity, the
 Multiface II (and its ROM), Willy's OPL3LPT and S2P (their bases, the SoundFont), the Booster
 (its UART and files), the Albireo's USB key, the M4 (its folder, ROM, slot and WiFi), the Nova's
 NVRAM file, the DMP2000 (its printout's prefix, character set and real-time printing), the
@@ -591,6 +591,15 @@ CRTC and the Gate Array, or any address, width, mode, paging and order of the by
 lines, zig-zag, by columns) for the sprites. The picture fits the window or is zoomed, with a grid of
 its bytes and character rows. A rectangle dragged on it is what "Save picture" (PNG), "Save bytes"
 and "Copy as db" take; without one, all of it.
+
+It finds the graphics of a program too. "Tiles" lays the bytes out as tiles side by side, each `Tile`
+bytes wide and `Lines/row` high: a click chooses one, Shift+click up to another, a drag all those it
+touches; -1 and +1 move by a byte until they fall into place. The pixels are read as the screen's, with
+their bits together (graphics a program converts as it draws them), or as a CPC+'s sprites (a byte a
+pixel, 16 by 16, in the sprites' colours). "Draw" and "Fill" change them in the CPC's RAM with the pen
+chosen (the right button takes the pen under the pointer), the buttons beside a selection flip it or
+turn it, each tile by itself, and "Undo" puts back what was there. What is read from a ROM or from the
+ASIC's registers is not drawn on.
 
 The FDC window draws each disc as the drive turns it, the way C64 tools draw a 1541 disc: its
 tracks as rings (track 0 outside), each sector an arc where it lies on its track (from an HFE's

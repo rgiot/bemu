@@ -53,6 +53,11 @@ fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
             let card = printer?.device_as::<bemu_core::sound_cards::Digiblaster>()?;
             Some(vec![("Level", format!("{:+.2}", card.sample()))])
         }
+        #[cfg(feature = "ext-digiblaster")]
+        "AmDrum" => {
+            let card = port?.device::<bemu_core::sound_cards::AmDrum>()?;
+            Some(vec![("Level", format!("{:+.2}", card.sample()))])
+        }
         #[cfg(feature = "ext-playcity")]
         "PlayCity" => {
             let card = port?.device::<bemu_core::sound_cards::PlayCity>()?;
@@ -252,9 +257,9 @@ mod test {
     fn the_windows_are_the_menus() {
         let names: Vec<&str> = machine::groups("Expansions").iter().map(|(name, _)| *name).collect();
         for name in ["Printer", "PlayCity", "C4CPC", "PicoGX", "Multiface II", "Kempston mouse", "M4", "Booster",
-            "Dandanator", "Willy", "Nova", "Albireo", "Digiblaster", "X-MEM", "X-MASS", "MultiPlay"] {
+            "Dandanator", "Willy", "Nova", "Albireo", "Digiblaster", "AmDrum", "X-MEM", "X-MASS", "MultiPlay"] {
             assert!(names.contains(&name), "{name}");
         }
-        assert!(names.len() == 17, "a card with no facts: {names:?}");
+        assert!(names.len() == 18, "a card with no facts: {names:?}");
     }
 }

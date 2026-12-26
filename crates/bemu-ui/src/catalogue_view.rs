@@ -902,6 +902,9 @@ mod tests {
             if query.text == "boom" {
                 return Err("the network is down".into());
             }
+            if query.text == "slow" {
+                std::thread::sleep(Duration::from_millis(300));
+            }
             let all = ["one", "two", "slow"];
             let entries: Vec<Entry> = all
                 .iter()
@@ -1083,6 +1086,8 @@ mod tests {
         let ctx = egui::Context::default();
         let mut view = CatalogueView::new(Arc::new(Fake));
         view.select(&ctx, &Entry { id: "slow".into(), ..Default::default() });
+        // slow too: an answer come before the window is closed is kept
+        view.query.text = "slow".into();
         view.search(&ctx, 0);
         view.stop_waiting();
         std::thread::sleep(Duration::from_millis(500));

@@ -463,6 +463,8 @@ pub struct MotherboardBuilder {
     playcity: bool,
     #[cfg(feature = "ext-digiblaster")]
     digiblaster: bool,
+    #[cfg(feature = "ext-digiblaster")]
+    amdrum: bool,
     /// A Kempston mouse on the expansion port.
     kempston_mouse: bool,
     /// An AMX mouse on the joystick port.
@@ -593,6 +595,13 @@ impl MotherboardBuilder {
     #[cfg(feature = "ext-digiblaster")]
     pub fn plug_digiblaster(&mut self) -> &mut Self {
         self.digiblaster = true;
+        self
+    }
+
+    /// Plug an AmDrum (an 8-bit DAC at &FFxx).
+    #[cfg(feature = "ext-digiblaster")]
+    pub fn plug_amdrum(&mut self) -> &mut Self {
+        self.amdrum = true;
         self
     }
 
@@ -728,6 +737,10 @@ impl MotherboardBuilder {
         #[cfg(feature = "ext-digiblaster")]
         if self.digiblaster {
             motherboard.plug_printer(Box::new(crate::sound_cards::Digiblaster::default()));
+        }
+        #[cfg(feature = "ext-digiblaster")]
+        if self.amdrum {
+            motherboard.plug_expansion(Box::new(crate::sound_cards::AmDrum::default()));
         }
         if self.dmp2000 {
             let mut printer = bemu_ext_dmp2000::dmp2000::Dmp2000::with_os_rom(bemu_base::roms::OS6128.get());
@@ -1123,6 +1136,16 @@ impl<V: VideoChips> Board<V> {
     pub(super) fn wires_to_expansion_port<S: Stepping>(&mut self, stepping: S, cursor: bool) {
         // the Gate Array's /ROMEN and /RAMRD: a memory read, from a ROM or from the RAM
         let (romen, ramrd) = self.video.ga_memory_pins(stepping);
+        self.z80_wires_to_expansion_port();
+        if let Some(port) = self.expansion_port.as_deref_mut() {
+            // the Gate Array's /ROMEN and /RAMRD, the CRTC's CURSOR
+            bemu_base::set_pins!(port, ExpansionPin;
+                Neg_ROMEN => romen, Neg_RAMRD => ramrd, CURSOR => cursor);
+        }
+    }
+
+    /// The Z80's bus lines and clock on the expansion port's pins.
+    pub(super) fn z80_wires_to_expansion_port(&mut self) {
         let Some(port) = self.expansion_port.as_deref_mut() else {
             return;
         };
@@ -1145,9 +1168,6 @@ impl<V: VideoChips> Board<V> {
                 ExpansionPin::Neg_HALT, ExpansionPin::Neg_BUSAK, ExpansionPin::CLK4,
             ],
         );
-        // the Gate Array's /ROMEN and /RAMRD, the CRTC's CURSOR
-        bemu_base::set_pins!(port, ExpansionPin;
-            Neg_ROMEN => romen, Neg_RAMRD => ramrd, CURSOR => cursor);
     }
 
     /// The cards' sound for the coming microsecond.
@@ -3405,15 +3425,12 @@ impl<V: VideoChips> Board<V> {
     }
 
     /// Fit or remove a disc interface (a DDI-1 on a 464): AMSDOS as upper
-    /// ROM 7 and the FDC on its ports.
+    /// ROM 7 and the FDC on its ports (the FDC alone on a CPC+: AMSDOS is a page of its cartridge,
+    /// which the ASIC shows as ROM 7 with a drive or not).
     pub fn set_disc_interface(&mut self, fitted: bool) {
         self.host_changed();
         self.disc_interface = fitted;
         self.memory.set_amsdos(fitted);
-        // (the CPC+: AMSDOS is a page of the cartridge, which the ASIC selects for ROM 7)
-        if let Some(asic) = self.video.plus_asic_mut() {
-            asic.set_disc_rom(fitted);
-        }
     }
 
     pub fn has_disc_interface(&self) -> bool {
@@ -5162,6 +5179,22 @@ mod model_test {
             mb.read_byte(0x4006),
             "ROM 7 is AMSDOS (page 3), not BASIC"
         );
+        // so it is on a CPC+ with no disc drive: the start of the system cartridge calls it
+        for model in [CpcModel::Cpc464Plus, CpcModel::Gx4000] {
+            let mut other: Board<bemu_chips::video::PlusAsic> =
+                MotherboardBuilder::default().set_model(model).build().into_board();
+            assert!(!other.has_disc_interface());
+            let mut page = |rom_number| {
+                other.force_rom_config(RomConfig {
+                    upper_rom: Flag::Enable,
+                    rom_number,
+                    ..other.memory_config().0
+                });
+                (0xc000..0xc100).map(|at| other.read_byte(at)).collect::<Vec<_>>()
+            };
+            assert_eq!(page(7), page(0x83), "{model:?}: ROM 7 is page 3");
+            assert_ne!(page(7), page(0), "{model:?}: not BASIC");
+        }
 
         let gx: Board<bemu_chips::video::PlusAsic> = MotherboardBuilder::default()
             .set_model(CpcModel::Gx4000)

@@ -274,7 +274,7 @@ pub struct Args {
     pub record_wav: Option<String>,
 
     /// Typed on the CPC keyboard at --type-at, the keys written as in CSL's key_output: \n,
-    /// \(RET), \(ESC), \(CPY), \(DEL)... and \(WAIT n), n seconds (a program's prompt) before
+    /// \(RET), \(ESC), \(COP), \(DEL)... and \(WAIT n), n seconds (a program's prompt) before
     /// the keys after it. Keys pressed together are in braces: {\(CTR)h} is Ctrl+H.
     #[arg(long = "type", value_name = "TEXT", value_parser = parse_typed, help_heading = TYPING)]
     pub text: Option<String>,
@@ -396,6 +396,10 @@ pub struct Args {
     /// A DAC on the printer port (a signed byte written to &EFxx).
     #[arg(long, help_heading = EXPANSIONS)]
     pub digiblaster: bool,
+
+    /// Cheetah's AmDrum: a DAC on the expansion port (an unsigned byte written to &FFxx).
+    #[arg(long, help_heading = EXPANSIONS)]
+    pub amdrum: bool,
 
     /// The DMP2000's character set: usa, france, germany, uk, denmark, sweden, italy, spain, japan
     /// (the printer's DIP switches; ESC R n changes it). The CPC's own £ is not the printer's:

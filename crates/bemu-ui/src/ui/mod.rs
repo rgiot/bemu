@@ -71,6 +71,7 @@ mod pokes;
 mod profile;
 mod prompt;
 mod psg;
+mod pixels;
 mod screen;
 mod shortcuts;
 mod sound;

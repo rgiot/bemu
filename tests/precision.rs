@@ -557,6 +557,10 @@ mod cards {
                 Out(0xff0f, &[]), Out(0xff21, &[]), Out(0xff22, &[]), In(0xff05), In(0xff06), In(0xff11),
                 In(0xff23), In(0xff24),
             ]),
+            #[cfg(feature = "ext-digiblaster")]
+            ("an AmDrum", |machine| machine.plug_expansion(Box::new(bemu::sound_cards::AmDrum::default())), 0.7, vec![
+                Out(0xff00, &[]), Out(0xff50, &[]), Out(0xfe50, &[]), In(0xff50),
+            ]),
             ("a Kempston mouse", |machine| {
                 machine.plug_expansion(Box::new(bemu::mice::KempstonMouse::default()));
             }, 0.7, vec![In(0xfbee), In(0xfbef), In(0xfaef)]),
@@ -649,6 +653,8 @@ mod cards {
                     / (stepped.t_state_counter().value() - from.1) as f64;
                 eprintln!("{name}: {share:.3} of the T-states off the ticks");
                 assert!(share >= quiet, "{name}: {share}");
+                // (a card that only takes outputs: no more ticks than with none)
+                assert!(card != "an AmDrum" || model != CpcModel::Cpc6128 || share > 0.95, "{name}: {share}");
                 // (the program is still at it: it has not run away)
                 let pc = reference.cpu().pc();
                 assert!((0x8000..0xb002).contains(&pc) || reference.sp() < 0xbf00, "{name}: &{pc:04X}");

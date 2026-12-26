@@ -43,6 +43,8 @@ pub(crate) const WARP_CORNER: usize = 24;
 pub(crate) const EDGED: usize = 25;
 pub(crate) const BLUE_SHIFT: usize = 26;
 pub const WHITE: usize = 27; // 3 values
+pub(crate) const EDGE_KX: usize = 30;
+pub(crate) const EDGE_KY: usize = 31;
 
 // the tables of `luts` (see `Pipeline::new`): the Gaussian weights of 1024 phases, and the slot mask
 pub(crate) const PHASES: usize = 1024;
@@ -54,7 +56,7 @@ pub(crate) const HB_OFF: usize = PHASES * 4;
 pub(crate) const V_OFF: usize = 2 * PHASES * 4;
 pub(crate) const M_OFF: usize = V_OFF + V_LEVELS * PHASES;
 /// The parameters' count.
-pub(crate) const PARAMS: usize = 30;
+pub(crate) const PARAMS: usize = 32;
 /// What `crt` looks up per output column (floats): the phosphor of the slot and of its two
 /// neighbours, their halation weights (0 beyond the picture), the glow's cells and weight, the
 /// column's place on the picture (`dx` and `dx^2`); and per output row: the glow's cells and
@@ -289,8 +291,8 @@ pub fn crt(lights: &[f32], glow: &[f32], pr: &[f32], cols: &[f32], rows: &[f32],
         // well inside it (the common case) needs no square root
         let mut alpha = 1.0f32;
         if pr[EDGED] > 0.5 {
-            let wx = dx * (1.0 + pr[WARP_KX] * dy2);
-            let wy = dy * (1.0 + pr[WARP_KY] * dx2);
+            let wx = dx * (1.0 + pr[EDGE_KX] * dy2);
+            let wy = dy * (1.0 + pr[EDGE_KY] * dx2);
             let ex = f32::abs(wx) - (1.0 - pr[WARP_CORNER]);
             let ey = f32::abs(wy) - (1.0 - pr[WARP_CORNER]);
             let pixel = 2.0 / f32::max(pr[OUT_W], pr[OUT_H]);
@@ -786,6 +788,8 @@ pub fn pack(p: &CrtParams, warp: Warp) -> Vec<f32> {
     v[GLOW] = p.glow_light();
     v[WARP_KX] = warp.k.0;
     v[WARP_KY] = warp.k.1;
+    v[EDGE_KX] = warp.edge.0;
+    v[EDGE_KY] = warp.edge.1;
     v[WARP_CORNER] = warp.corner;
     v[EDGED] = if warp.is_flat() { 0.0 } else { 1.0 };
     v[BLUE_SHIFT] = p.blue_shift;

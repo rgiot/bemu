@@ -421,6 +421,21 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-digiblaster"))]
             Err(CommandError::Unsupported)
         }
+        "expansion-amdrum-toggle" => {
+            #[cfg(feature = "ext-digiblaster")]
+            {
+                use bemu_core::sound_cards::AmDrum;
+                let mb = target.motherboard_mut();
+                if mb.has_expansion::<AmDrum>() {
+                    mb.unplug_expansion::<AmDrum>();
+                } else {
+                    mb.plug_expansion(Box::new(AmDrum::default()));
+                }
+                done()
+            }
+            #[cfg(not(feature = "ext-digiblaster"))]
+            Err(CommandError::Unsupported)
+        }
         "expansion-playcity-toggle" => {
             #[cfg(feature = "ext-playcity")]
             {
@@ -769,6 +784,8 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
             mb.printer_port()
                 .is_some_and(|p| p.device_as::<bemu_core::sound_cards::Digiblaster>().is_some()),
         ),
+        #[cfg(feature = "ext-digiblaster")]
+        "expansion-amdrum-toggle" => CommandState::checked(mb.has_expansion::<bemu_core::sound_cards::AmDrum>()),
         #[cfg(feature = "ext-playcity")]
         "expansion-playcity-toggle" => {
             CommandState::checked(mb.has_expansion::<bemu_core::sound_cards::PlayCity>())

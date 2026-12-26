@@ -1,5 +1,10 @@
 //! The Digiblaster: an 8-bit DAC on the printer port. D0-D6 and /STROBE (bit 7 of the byte
 //! written, inverted by the CPC) make an unsigned sample, so the byte written is a signed one.
+//! And the other plain DAC, the [AmDrum](AmDrum), on the expansion port.
+
+mod amdrum;
+
+pub use amdrum::AmDrum;
 
 use std::any::Any;
 

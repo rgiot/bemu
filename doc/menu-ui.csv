@@ -272,6 +272,7 @@ Machine,Expansions,MultiPlay,Plugged,expansion-multiplay-toggle,,"A MultiPlay on
 Machine,Expansions,MultiPlay,Mouse in the port A,multiplay-mouse-a-toggle,,"The switch of its port A: a mouse, moved by the host's, not a joystick",Checkable; enable only with a MultiPlay,tog,,machine.multiplayMouseA
 Machine,Expansions,MultiPlay,Mouse in the port B,multiplay-mouse-b-toggle,,"The switch of its port B: a mouse, moved by the host's, not a joystick (SymbOS uses this one)",Checkable; enable only with a MultiPlay,tog,,machine.multiplayMouseB
 Machine,Expansions,Digiblaster,Plugged,expansion-digiblaster-toggle,,DAC on the printer port (&EFxx),Checkable,tog,,machine.digiblaster
+Machine,Expansions,AmDrum,Plugged,expansion-amdrum-toggle,,Cheetah's drum kit: a DAC on the expansion port (&FFxx),Checkable,tog,,machine.amdrum
 Machine,Expansions,PlayCity,Plugged,expansion-playcity-toggle,,Two more AYs and a CTC on the expansion port,Checkable,tog,,machine.playCity
 Machine,Expansions,Kempston mouse,Plugged,expansion-kempston-mouse-toggle,,"A Kempston mouse on the expansion port (&FBEE, &FBEF, &FAEF), moved by the host's mouse over the CPC's screen",Checkable,tog,,machine.kempstonMouse
 Machine,Expansions,Willy,OPL3LPT,willy-opl3-toggle,,Plug / unplug Willy's OPL3LPT (OPL3 at &FEBC …),Checkable,tog,,machine.willyOpl3
@@ -505,6 +506,7 @@ Tools,Disc tools,Convert disc image…,,tools-disc-convert,,Convert a DSK to HFE
 ,,,,assembler-language-server,,"Choose the cpclib-lsp program that colours the Assembler window's source and says basm's errors while it is typed","No menu item: a button of the window; without a choice, the one of the PATH",inp,,
 ,,,,screen-save-picture,,"Save what the Screen memory window shows (its selection, or all of it) as a PNG",No menu item: a button of the window; asks the file,inp,,
 ,,,,screen-save-bytes,,"Save the bytes the Screen memory window shows (its selection, or all of it), line by line",No menu item: a button of the window; asks the file,inp,,
+,,,,screen-write-bytes,,"Write bytes in banks of RAM (BANK:OFFSET=BYTE…): what the Screen memory window draws, turns and undoes",No menu item: the tools of the window,inp,,
 ,,,,file-write,,Write the bytes a window gives to a file,For the interface: the bytes are its argument,inp,,
 ,,,,basic-put,,"Put a BASIC listing in memory, not run; BASIC must be at its prompt",No menu item: the BASIC program window,inp,,
 ,,,,program-put,,"Put an AMSDOS binary in memory at its address, whatever the machine is doing","No menu item: the Assembler window's Assemble; File > Load file waits for the firmware",inp,,

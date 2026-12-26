@@ -7,7 +7,7 @@ use bemu::motherboard::{CpcModel, MotherboardBuilder};
 use bemu::ppi::Brand;
 use serde::Deserialize;
 
-/// `{ model, crtc, gateArray, ramKb, discInterface, driveA, driveB, playcity, digiblaster, dmp2000, dmp2000Charset, willyOpl3, mouse, language, brand, display, curvature, blackLevel }`, each optional:
+/// `{ model, crtc, gateArray, ramKb, discInterface, driveA, driveB, playcity, digiblaster, amdrum, dmp2000, dmp2000Charset, willyOpl3, mouse, language, brand, display, curvature, blackLevel }`, each optional:
 /// a 6128 with its own disc interface, CRTC 0, Gate Array 40010, ctm display by default.
 #[derive(Deserialize, Default, Clone, Debug)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
@@ -37,6 +37,8 @@ pub struct Config {
     pub playcity: Option<bool>,
     /// A Digiblaster plugged (a DAC on the printer port).
     pub digiblaster: Option<bool>,
+    /// An AmDrum plugged (a DAC at &FFxx).
+    pub amdrum: Option<bool>,
     /// An Amstrad DMP2000 printer on the printer port; what it prints comes back with `printout()`.
     pub dmp2000: Option<bool>,
     /// The DMP2000's character set: "usa", "france", "germany", "uk", "denmark", "sweden", "italy",
@@ -164,6 +166,12 @@ impl Config {
             builder.plug_digiblaster();
             #[cfg(not(feature = "ext-digiblaster"))]
             return Err("digiblaster: this build has no Digiblaster".into());
+        }
+        if self.amdrum == Some(true) {
+            #[cfg(feature = "ext-digiblaster")]
+            builder.plug_amdrum();
+            #[cfg(not(feature = "ext-digiblaster"))]
+            return Err("amdrum: this build has no AmDrum".into());
         }
         if self.dmp2000 == Some(true) {
             builder.plug_dmp2000();

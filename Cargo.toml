@@ -169,7 +169,7 @@ app-all = ["app-orgams", "app-hxc"]
 # The extensions, each of which can be left out of a build:
 # the PlayCity (two more AYs and a CTC, on the expansion port)
 ext-playcity = ["bemu-core/ext-playcity", "bemu-commands/ext-playcity", "bemu-ui?/ext-playcity"]
-# the Digiblaster (a DAC on the printer port)
+# the Digiblaster (a DAC on the printer port) and the AmDrum (a DAC on the expansion port)
 ext-digiblaster = ["bemu-core/ext-digiblaster", "bemu-commands/ext-digiblaster", "bemu-ui?/ext-digiblaster"]
 # the M4 board (its SD card a host folder; its ROM embedded)
 ext-m4 = ["dep:bemu-ext-m4", "bemu-basic/ext-m4", "bemu-commands/ext-m4", "bemu-ui?/ext-m4"]

@@ -455,6 +455,27 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             said(format!("{} bytes at &{start:04X}", bytes.len()))
         }
+        "screen-write-bytes" => {
+            let arg = arg!(command, "Write in the RAM: BANK:OFFSET=BYTE, in hexadecimal but the bank", ArgKind::Text);
+            let places = arg
+                .text()
+                .split_whitespace()
+                .map(|word| {
+                    let (bank, rest) = word.split_once(':')?;
+                    let (offset, byte) = rest.split_once('=')?;
+                    let offset = u16::from_str_radix(offset, 16).ok().filter(|offset| *offset < 0x4000)?;
+                    Some((bank.parse().ok()?, offset, u8::from_str_radix(byte, 16).ok()?))
+                })
+                .collect::<Option<Vec<(u16, u16, u8)>>>()
+                .ok_or_else(|| CommandError::Invalid("not BANK:OFFSET=BYTE".into()))?;
+            let mb = target.motherboard_mut();
+            for (bank, offset, byte) in places {
+                if !mb.write_bank_byte(bank, offset, byte) {
+                    return Err(CommandError::Invalid(format!("no bank {bank}")));
+                }
+            }
+            done()
+        }
         "ga-set-ink" => {
             let arg = arg!(
                 command,
@@ -882,7 +903,7 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
                 && !paused
                 && bemu_basic::basic_program::running(mb),
         ),
-        "debug-set-pc" | "memory-poke" | "z80-set-register" | "ga-set-ink" | "ga-set-mode" => {
+        "debug-set-pc" | "memory-poke" | "screen-write-bytes" | "z80-set-register" | "ga-set-ink" | "ga-set-mode" => {
             CommandState::enabled(true)
         }
         "breakpoints-clear" => CommandState::enabled(debugger.is_some_and(|d| d.has_breakpoints())),

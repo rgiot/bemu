@@ -11,9 +11,9 @@ struct Warp {
     edged: f32,
     // 1 to keep the texels sharp at any zoom (sharp bilinear), 0 for a plain linear sample
     sharp: f32,
-    // to 32 bytes: WebGL wants uniforms of a multiple of 16
-    pad0: f32,
-    pad1: vec2<f32>,
+    pad: f32,
+    // the bulge of the glass's outline (32 bytes in all: WebGL wants a multiple of 16)
+    edge: vec2<f32>,
 }
 
 @group(0) @binding(0) var picture: texture_2d<f32>;
@@ -39,9 +39,9 @@ fn vs(@builtin(vertex_index) i: u32) -> Vertex {
 fn fs(v: Vertex) -> @location(0) vec4<f32> {
     let p = v.uv * 2.0 - 1.0;
     let w = p * (1.0 + warp.k * p.yx * p.yx);
-    // distance to the rounded rectangle |w| <= 1 (negative inside), its edge
-    // smoothed over about a pixel
-    let q = abs(w) - (1.0 - warp.corner);
+    // distance to the glass's bulging rounded rectangle (negative inside), its
+    // edge smoothed over about a pixel
+    let q = abs(p * (1.0 + warp.edge * p.yx * p.yx)) - (1.0 - warp.corner);
     let distance = length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - warp.corner;
     let pixel = min(fwidth(p.x), fwidth(p.y));
     let alpha = mix(1.0, clamp(0.5 - distance / pixel, 0.0, 1.0), warp.edged);

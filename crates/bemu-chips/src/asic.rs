@@ -225,10 +225,6 @@ pub struct Asic {
     /// CPC has a latch on its board for it; a ROM board on the expansion port has another).
     #[serde(default)]
     rom_number: u8,
-    /// A strap of the board: the machine has a disc drive, and ROM 7 is the cartridge's AMSDOS
-    /// (see [`Self::cartridge_page_of_rom`]). Not a register: a reset keeps it.
-    #[serde(default)]
-    disc_rom: bool,
 }
 
 /// FITTED: the period of the Gate Array's sequencer on which a read of data by the Z80 counts
@@ -375,7 +371,6 @@ impl Default for Asic {
             page_write: None,
             data_read: None,
             rom_number: 0,
-            disc_rom: false,
         }
     }
 }
@@ -394,20 +389,21 @@ impl Asic {
     /// V appendix I), the DMA channels stop.
     pub fn reset(&mut self) {
         *self = Self {
-            disc_rom: self.disc_rom,
             ..Self::default()
         };
     }
 
     /// The cartridge page the ASIC gives upper ROM `number`: 128-159 are the cartridge's 32
-    /// pages, ROM 7 is AMSDOS (page 3) on a machine with a disc drive, any other number is
-    /// BASIC (page 1). (Arnold V 2.8. How the ASIC of a 6128 Plus knows it has a drive was
-    /// not traced: `disc_rom` stands for it.)
+    /// pages, ROM 7 is AMSDOS (page 3), any other number is BASIC (page 1) (Arnold V 2.8).
+    ///
+    /// On every CPC+, with a disc drive or not: the start of the system cartridge calls page 3 as
+    /// ROM 7 (&C072), so a 464 Plus that showed BASIC there missed the cartridge's start. Without a
+    /// disc controller AMSDOS leaves the tape in place by itself. (TuxAPE's finding, checked here.)
     #[inline]
     pub fn cartridge_page_of_rom(&self, number: u8) -> u8 {
         match number {
             0x80.. => number & 0x1f,
-            7 if self.disc_rom => 3,
+            7 => 3,
             _ => 1,
         }
     }
@@ -424,16 +420,6 @@ impl Asic {
         if self.z80_bus & UPPER_QUARTER == UPPER_QUARTER {
             self.set_cartridge_page(self.cartridge_page_of_rom(number));
         }
-    }
-
-    /// The board's strap: the machine has a disc drive (see [`Self::cartridge_page_of_rom`]).
-    pub fn set_disc_rom(&mut self, fitted: bool) {
-        self.disc_rom = fitted;
-    }
-
-    /// See [`Self::set_disc_rom`].
-    pub fn disc_rom(&self) -> bool {
-        self.disc_rom
     }
 
     /// The cartridge page on CART_A14-CART_A18.
@@ -2437,11 +2423,8 @@ mod test {
         z80_clock(&mut asic, &video, &[Neg_IORQ, Neg_M1], 0xdf00, 0x02);
         z80_clock(&mut asic, &video, &[Neg_MREQ, Neg_WR], 0xdf00, 0x03);
         assert_eq!(asic.rom_number(), 0x9f);
-        // ROM 7 is BASIC without a disc drive, AMSDOS (page 3) with one; the strap outlives
-        // a reset, the number does not
+        // ROM 7 is AMSDOS (page 3); a reset forgets the number
         z80_clock(&mut asic, &video, &OUT, 0xdf00, 7);
-        assert_eq!(z80_clock(&mut asic, &video, &READ, 0xc000, 0xff), 1);
-        asic.set_disc_rom(true);
         assert_eq!(z80_clock(&mut asic, &video, &READ, 0xc000, 0xff), 3);
         z80_clock(&mut asic, &video, &OUT, 0xdf00, 0x0c);
         assert_eq!(z80_clock(&mut asic, &video, &READ, 0xc000, 0xff), 1, "any other: BASIC");
