@@ -667,7 +667,7 @@ pub struct MonitorOf<M: MonitorModel, F: FullFrame = Cropped> {
 }
 
 /// One line of the beam log ([`Monitor::log_beam`]).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BeamLine {
     /// The monitor's line in its frame.
     pub line: usize,
@@ -843,8 +843,6 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         self
     }
 
-    /// Give back a frame of [`Self::take_frame`] that is no longer needed: a later frame is drawn
-    /// in it rather than in a newly allocated one.
     /// Keep where each line starts from now on (see [`BeamLine`]), for [`Self::take_beam_log`].
     pub fn log_beam(&mut self) {
         self.beam_log.get_or_insert_with(Vec::new);
@@ -855,6 +853,8 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         self.beam_log.as_mut().map(std::mem::take).unwrap_or_default()
     }
 
+    /// Give back a frame of [`Self::take_frame`] that is no longer needed: a later frame is drawn
+    /// in it rather than in a newly allocated one.
     pub fn recycle(&mut self, frame: RgbImage) {
         if frame.dimensions() == (M::ACTIVE_PIXELS as u32, M::HEIGHT as u32) {
             self.spare = Some(frame);

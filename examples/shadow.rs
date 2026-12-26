@@ -1,6 +1,7 @@
 //! A CSL script run on two machines side by side, one stepped on the Gate Array's ticks (the
 //! reference), one at the precision of a NOP (the short cuts), and compared as they go: their
-//! state every `--chunk` T-states, their RAM, their sound samples and their picture at every
+//! state and the lines of their monitors (where each starts, its sync, how far it is pulled, to the
+//! tick) every `--chunk` T-states, their RAM, their sound samples and their picture at every
 //! frame. Stops on the first difference in the program, and says what differs.
 //!
 //! ```text
@@ -109,6 +110,9 @@ fn main() {
     if let Some(dir) = &shots {
         std::fs::create_dir_all(dir).expect("the directory of the shots");
     }
+    reference.monitor_mut().log_beam();
+    stepped.monitor_mut().log_beam();
+    let mut lines = 0usize;
     let ended = loop {
         // (a script may build its machine again: the runner keeps its precision)
         let at = reference.elapsed_us() as f64 / 1e6;
@@ -162,6 +166,14 @@ fn main() {
         } else {
             Default::default()
         };
+        // (the lines of the two monitors: where each starts, its sync, how far it is pulled; and
+        // where the beam is)
+        let [beam, other_beam] =
+            [&mut reference, &mut stepped].map(|runner| {
+                let monitor = runner.monitor_mut();
+                (monitor.take_beam_log(), monitor.beam())
+            });
+        lines += beam.0.len();
         let fail = |what: String| -> ! {
             eprintln!(
                 "{name}: DIFFERENT between {at:.6} s and {:.6} s ({chunks} chunks of {chunk} \
@@ -172,6 +184,10 @@ fn main() {
         };
         if std::mem::discriminant(&expected) != std::mem::discriminant(&got) {
             fail(format!("the reference stopped on {expected:?}, the stepped machine on {got:?}"));
+        }
+        if beam != other_beam {
+            let first = beam.0.iter().zip(&other_beam.0).find(|(a, b)| a != b);
+            fail(format!("the monitor's lines, first {first:?}"));
         }
         if at >= from {
             let (a, b) = (reference.motherboard(), stepped.motherboard());
@@ -242,6 +258,7 @@ fn main() {
             break "the time given is spent";
         }
     };
+    println!("{name}: {lines} lines of the monitor alike, to the tick");
     if let Some(screens) = &screens {
         screens.save(&name);
     }

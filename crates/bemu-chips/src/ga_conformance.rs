@@ -98,7 +98,12 @@ fn conforms(name: &str) {
     for (i, period) in periods.iter().enumerate() {
         ga.give_inputs(period.pins);
         // (the RGB flip-flops of the simulation are unknown for one period)
-        let differ = if i == 0 { 0 } else { outputs(&ga) ^ period.outputs };
+        let mut differ = if i == 0 { 0 } else { outputs(&ga) ^ period.outputs };
+        // (the mode is not the schematic's while the monitor's HSYNC lasts, where the simulation
+        // still shows the one before, nor on the tick or two after it: see `GaKind::MODE_TICKS`)
+        if ga.monitor_hsync() || ga.mode_wait > 0 {
+            differ &= !0b11;
+        }
         if differ != 0 {
             first.get_or_insert(i);
             for (bit, count) in wrong.iter_mut().enumerate() {

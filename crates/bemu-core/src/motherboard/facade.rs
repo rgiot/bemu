@@ -1003,9 +1003,9 @@ mod test {
     }
 
     /// The colours a machine shows after the HSYNC ends on lines where the mode was changed:
-    /// an HSYNC of 3 characters (R3) ends inside the display (R1 = 50), so the mode changes
+    /// an HSYNC of `r3` characters ends inside the display (R1 = 50); with 2 of them the mode changes
     /// within a byte (ACCC 9.3.4.3); every byte is #B2, pen n is shown as n, the border as 16.
-    fn mode_split(mut machine: Motherboard, from: u8, to: u8) -> Vec<Vec<u8>> {
+    fn mode_split(mut machine: Motherboard, r3: u8, from: u8, to: u8) -> Vec<Vec<u8>> {
         for _ in 0..60_000 {
             machine.execute_next_opcode_no_video();
         }
@@ -1020,7 +1020,7 @@ mod test {
         #[rustfmt::skip]
         let program = [
             0xf3, // DI
-            0x01, 0x03, 0xbc, 0xed, 0x49, 0x01, 0x83, 0xbd, 0xed, 0x49, // R3 = #83
+            0x01, 0x03, 0xbc, 0xed, 0x49, 0x01, 0x80 | r3, 0xbd, 0xed, 0x49, // R3
             0x01, 0x01, 0xbc, 0xed, 0x49, 0x01, 0x32, 0xbd, 0xed, 0x49, // R1 = 50
             0x01, 0x8c | from, 0x7f, 0xed, 0x49, 0x06, 0x0f, 0x10, 0xfe, // mode `from`, wait
             0x01, 0x8c | to, 0x7f, 0xed, 0x49, 0x06, 0x0f, 0x10, 0xfe, // mode `to`, wait
@@ -1038,21 +1038,21 @@ mod test {
                 .map_or(99, |pen| pen as u8)
         };
         let mut lines = Vec::new();
-        for (i, w) in video.windows(2).enumerate() {
-            if w[0].1.hsync && !w[1].1.hsync {
-                lines.push(video[i + 1..].iter().take(28).map(|(rgb, _)| pen(*rgb)).collect());
+        let mut black = 0;
+        for (i, (rgb, _)) in video.iter().enumerate() {
+            if pen(*rgb) == 99 {
+                black += 1;
+            } else if std::mem::take(&mut black) == 16 * usize::from(r3) {
+                lines.push(video[i..].iter().take(16).map(|(rgb, _)| pen(*rgb)).collect());
             }
         }
         lines
     }
 
     /// A mode changed within a byte (ACCC 9.3.4.3, its tables for an HSYNC that
-    /// ends inside the display, byte #B2), on the same pixel with a CRTC 0 and a CRTC 1, whose
-    /// HS pins do not move together: the 40007 and 40008 take one bit fewer from a mode 2
+    /// ends inside the display, byte #B2), on the same pixel with the CRTCs 0, 1 and 2 (9.3.4.1),
+    /// whose HS pins do not move together: the 40007 and 40008 take one bit fewer from a mode 2
     /// left and read 1s for the bits gone, the 40010 0s; from mode 0 or 1 both show the same.
-    ///
-    /// Not the CRTC 2, whose mode is taken a pixel sooner here. The Compendium has the pixel of
-    /// the two others for it (9.3.4.1): an open difference.
     #[test]
     fn a_mode_changed_within_a_byte_shows_the_pens_of_the_compendium() {
         let (b, d) = ([1, 0, 1, 1, 0, 0, 1, 0], [13; 4]);
@@ -1069,20 +1069,35 @@ mod test {
             (GateArrayType::Ga40010, 1, 0, [3, 3, 3, 3, d[0], d[1], d[2], d[3]], [0, 0, 3, 3, 1, 1, 0, 0]),
             (GateArrayType::Ga40007_8, 1, 0, [11, 11, 11, 11, d[0], d[1], d[2], d[3]], [0, 0, 3, 3, 1, 1, 0, 0]),
         ] {
-            for crtc_type in [CrtcType::Crtc0, CrtcType::Crtc1A] {
-                let lines = mode_split(builder(crtc_type, ga_type).build(), from, to);
+            for crtc_type in [CrtcType::Crtc0, CrtcType::Crtc1A, CrtcType::Crtc2] {
+                let lines = mode_split(builder(crtc_type, ga_type).build(), 2, from, to);
                 for (a, z, pens) in [(from, to, there), (to, from, back)] {
                     assert!(
-                        lines.iter().any(|line| line[7..15] == pens),
+                        lines.iter().any(|line| line[..8] == pens),
                         "{crtc_type:?}, {ga_type:?}, mode {a} to {z}: {pens:?} in none of\n{:?}",
-                        lines.iter().map(|line| &line[7..15]).collect::<std::collections::BTreeSet<_>>()
+                        lines.iter().map(|line| &line[..8]).collect::<std::collections::BTreeSet<_>>()
                     );
                 }
             }
         }
     }
 
-    /// The same on the ASIC of the cost-down CPC (ACCC 9.3.4.5, CRTC 4), which takes the mode a
+    /// After an HSYNC of 3 characters no byte is cut: the Gate Array has had the new mode since
+    /// the third one began, and the byte whose end the black uncovers is wholly in it (Shaker
+    /// BI H, the photo of a real CRTC 0). See `GaKind::MODE_TICKS`.
+    #[test]
+    fn a_mode_changed_by_a_longer_hsync_cuts_no_byte() {
+        // the second half of #B2 in mode 0, then its first half
+        let (whole, cut) = ([4, 4, 4, 4, 13, 13, 13, 13], [0, 0, 0, 0, 13, 13, 13, 13]);
+        for crtc_type in [CrtcType::Crtc0, CrtcType::Crtc1A, CrtcType::Crtc2] {
+            let lines = mode_split(builder(crtc_type, GateArrayType::Ga40010).build(), 3, 2, 0);
+            let shows = |pens: [u8; 8]| lines.iter().any(|line| line[..8] == pens);
+            assert!(shows(whole) && !shows(cut), "{crtc_type:?}");
+        }
+    }
+
+    /// [`a_mode_changed_within_a_byte_shows_the_pens_of_the_compendium`] on the ASIC of the
+    /// cost-down CPC (ACCC 9.3.4.5, CRTC 4), which takes the mode a
     /// microsecond later: a pixel of the old mode, then the pens the ACCC reads in the rest of the
     /// byte, all on the same place of the line.
     #[test]
@@ -1103,11 +1118,11 @@ mod test {
         ];
         for (from, to, pens) in table {
             let lines =
-                mode_split(builder(CrtcType::Crtc4, GateArrayType::default()).build(), from, to);
+                mode_split(builder(CrtcType::Crtc4, GateArrayType::default()).build(), 2, from, to);
             assert!(
-                lines.iter().any(|line| line[20..].starts_with(pens)),
+                lines.iter().any(|line| line[1..].starts_with(pens)),
                 "mode {from} to {to}: {pens:?} in none of\n{:?}",
-                lines.iter().map(|line| &line[18..]).collect::<std::collections::BTreeSet<_>>()
+                lines.iter().map(|line| &line[..]).collect::<std::collections::BTreeSet<_>>()
             );
         }
     }

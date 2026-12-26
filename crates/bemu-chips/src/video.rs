@@ -904,7 +904,6 @@ macro_rules! picture_by_characters {
             let (ga, crtc) = (&self.ga, &self.crtc);
             crtc.shortcut_outputs_are_quiet(permit)
                 && crtc.get_pin(CrtcPin::HS) == ga.get_pin(GaPin::HSYNC)
-                && crtc.get_pin(CrtcPin::HS_MID_TICK) == ga.get_pin(GaPin::HSYNC_MID_TICK)
                 && crtc.get_pin(CrtcPin::VS) == ga.get_pin(GaPin::VSYNC)
         }
 
@@ -1075,7 +1074,6 @@ pub fn tick_ga<K: GaKind, C: CrtcChip>(
 #[inline(always)]
 fn wire_crtc_lines<K: GaKind, C: CrtcChip>(ga: &mut Ga<K>, crtc: &Crtc<C>) {
     ga.set_pin(GaPin::HSYNC, crtc.get_pin(CrtcPin::HS));
-    ga.set_pin(GaPin::HSYNC_MID_TICK, crtc.get_pin(CrtcPin::HS_MID_TICK));
     ga.set_pin(GaPin::VSYNC, crtc.get_pin(CrtcPin::VS));
     ga.set_pin(GaPin::DISPEN, crtc.get_pin(CrtcPin::DE));
 }

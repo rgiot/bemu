@@ -43,8 +43,23 @@ of Shaker's site, the strip between the black of the HSYNC and the pink bar of A
 | 3 | B1 | violet then blue, and a dotted column on the right of the black | 1 of yellow, 1 of pink, 3 of magenta, 4 of blue, and the dotted column | 1 of yellow |
 
 On a CRTC 3 the dotted column is AMSpiriT's to the pixel. The strip has its width, but not all its
-colours: AMSpiriT has 1 pixel of yellow, 2 of magenta and 6 of blue. Open. The screens of BI have not
-been compared with their photos.
+colours: AMSpiriT has 1 pixel of yellow, 2 of magenta and 6 of blue. Open.
 
-The CRTC 2 takes its mode a pixel sooner than the Compendium says (9.3.4.1: the same pixel with a CRTC
-0, 1 and 2). AR does not show it, the strip being the same either way: open too.
+On BI, the letter whose start the black of the HSYNC hides tells when the mode was taken. Against
+AMSpiriT, the columns of pixels that differ in it:
+
+| CRTC | C, D: an R3 written during the HSYNC | G, H: the HSYNC ends by itself |
+|---|---|---|
+| 0, 2 | the last of the black | the last of the black |
+| 1 | the last of the black | none |
+| 3, 4 | two by the black, and three to four faint ones (its image is compressed) | the same |
+
+In D and H the HSYNC lasts 3 usec and that letter is wholly in the new mode, as on the photo of a real CRTC 0: the Gate Array has the mode from the start of the HSYNC's third
+microsecond, not from its end (`GaKind::MODE_TICKS`).
+
+The black itself does not start and end on the pixel AMSpiriT and the Compendium (14.7.1) have for each
+of the CRTCs 0, 1 and 2: `ga` draws the same black with the three. Open.
+
+What the monitor is given is another matter than its picture: at `nop` and `auto` it sweeps the lines
+of `ga`, each started on the same tick by the same sync, with the same pull (`shadow` and
+`precision_scripts` compare them).
