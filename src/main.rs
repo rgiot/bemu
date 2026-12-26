@@ -606,6 +606,8 @@ fn main() {
     start_sound_export(&args, &mut motherboard);
     let autorun = args.autorun.then(|| autorun_text(&args, &motherboard)).flatten();
     let autorunning = autorun.is_some();
+    // (from the start of the run: a snapshot of bemu's brings the time its machine had)
+    let type_at = motherboard.t_state_counter().value() as f64 / T_STATES_PER_SECOND as f64 + args.type_at;
     let typed = match (autorun, &args.text) {
         (Some(autorun), Some(text)) => Some(format!("{autorun}{text}")),
         (autorun, text) => autorun.or_else(|| text.clone()),
@@ -617,7 +619,7 @@ fn main() {
             Some(Typist::with_basic(
                 typed.as_deref().unwrap_or(""),
                 source,
-                args.type_at,
+                type_at,
                 motherboard.keyboard_layout(),
             ))
         }
@@ -628,7 +630,7 @@ fn main() {
             .map(|text| bemu::autorun::typist(text, &motherboard)),
         None => typed
             .as_deref()
-            .map(|text| Typist::new(text, args.type_at, motherboard.keyboard_layout())),
+            .map(|text| Typist::new(text, type_at, motherboard.keyboard_layout())),
     };
     if typist.is_some() && monitor_mode {
         eprintln!("--type is ignored in the interactive monitor");
@@ -1078,10 +1080,12 @@ fn run_headless(
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{dir}: {e}"));
     let mut overlay = show_overlay.then(Overlay::default);
 
-    let target_t_states = seconds as usize * T_STATES_PER_SECOND;
+    // (a snapshot of bemu's brings the time its machine had: the run's is counted from here)
+    let begin = motherboard.t_state_counter().value();
+    let target_t_states = begin + seconds as usize * T_STATES_PER_SECOND;
     // The first screenshot is taken as soon as a frame is available from
     // `from`, the rest paced `every` apart from there.
-    let mut next_shot_at = (from * T_STATES_PER_SECOND as f64) as usize;
+    let mut next_shot_at = begin + (from * T_STATES_PER_SECOND as f64) as usize;
     let mut shot = 0usize;
     let save = |frame: &image::RgbImage, shot: usize, filter: &mut dyn DisplayFilter, at: usize| {
         let path = format!("{dir}/frame_{shot:04}.png");
@@ -1092,7 +1096,7 @@ fn run_headless(
             filter.render_to_image(frame).save(&path)
         };
         saved.unwrap_or_else(|e| panic!("{path}: {e}"));
-        eprintln!("[{:>9.3}s] {path}", at as f64 / T_STATES_PER_SECOND as f64);
+        eprintln!("[{:>9.3}s] {path}", (at - begin) as f64 / T_STATES_PER_SECOND as f64);
     };
 
     let every_t_states = match every {
@@ -1260,7 +1264,7 @@ fn run_recording(
     );
     let (width, height) = filter.output_size();
     let mut buffer = vec![0u32; width * height];
-    let target_t_states = seconds as usize * T_STATES_PER_SECOND;
+    let target_t_states = motherboard.t_state_counter().value() + seconds as usize * T_STATES_PER_SECOND;
     let mut monitor = viewing_monitor(mode, black_level, holds);
     while motherboard.t_state_counter().value() < target_t_states && !stop_requested() {
         type_due_keys(typist, motherboard);
@@ -1456,5 +1460,40 @@ fn play_frame_audio(audio: Option<&AudioOut>, samples: &[f32], window: &dyn Fron
         while bemu::audio_mix::Pacing::DESKTOP.should_wait(audio.buffered()) && window.is_open() {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A snapshot of bemu's brings the time its machine had: `--seconds`, `--from` and `--every` are
+    /// counted from the start of the run.
+    #[test]
+    fn a_run_is_timed_from_its_start() {
+        let mut motherboard = MotherboardBuilder::default().build();
+        while motherboard.t_state_counter().value() < 3 * T_STATES_PER_SECOND {
+            motherboard.execute_next_opcode_no_video();
+        }
+        let dir = std::env::temp_dir().join(format!("bemu_timed_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        run_headless(
+            &mut motherboard,
+            dir.to_str().unwrap(),
+            2,
+            cli::Every::Seconds(0.5),
+            1.0,
+            &mut None,
+            bemu::display::DisplayMode::Raw,
+            &mut bemu::display::RawFilter,
+            0,
+            (0, 0),
+            false,
+            false,
+        );
+        let shots = std::fs::read_dir(&dir).unwrap().count();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(shots, 2, "at 1 s and 1.5 s of 2 s");
+        assert!(motherboard.t_state_counter().value() >= 5 * T_STATES_PER_SECOND);
     }
 }

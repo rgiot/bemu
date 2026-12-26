@@ -350,7 +350,7 @@ fn keys_of_special(key: SpecialKey, layout: KeyboardLayout) -> Option<Vec<CpcKey
     })
 }
 
-/// The keys of a text in CSL's `key_output` syntax (`\\(RET)`, `\\(ESC)`, `\\(CPY)`…, a newline
+/// The keys of a text in CSL's `key_output` syntax (`\\(RET)`, `\\(ESC)`, `\\(COP)`…, a newline
 /// is RETURN), one entry per key stroke, as a `key_output` types them. `--type` uses it.
 pub fn keys_of_text(text: &str, layout: KeyboardLayout) -> Result<Vec<Vec<CpcKey>>, String> {
     // `{\(CTR)h}`: the keys of a group are pressed together, as in a CSL script (the escapes
