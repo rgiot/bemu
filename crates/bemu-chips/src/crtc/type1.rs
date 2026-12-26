@@ -30,6 +30,10 @@ pub struct Crtc1 {
     /// A rupture with an R5 other than #10 put the parity in that test in this frame: an R5=#10
     /// can no longer take it out before the next frame
     parity_test_locked: bool,
+    /// ACCC 13.7.1.2: an `OUT (C),r8` lengthened the frame's last line on its very end (C0=R0).
+    /// The chip has begun to end the frame: if R9 or R4 makes the line no longer the last one
+    /// before it ends, a rupture for dummies starts there (see `lengthened_last_line_ended`)
+    last_line_lengthened: bool,
 }
 
 impl Crtc1 {
@@ -52,6 +56,35 @@ impl Crtc1 {
             self.rfd_active = false;
         }
         core.crtc_vma_prime = vma;
+    }
+
+    /// ACCC 13.7.1.2: the end of a last line lengthened by R0 on C0=R0, before C9 and C4 are
+    /// counted. Still the last line, the frame ends as usual. Otherwise a rupture for dummies
+    /// starts, as by R5. With C9 on R9 (only R4 was moved), the C9=R9 test, made with the frame
+    /// parity, ends it at once on an odd frame: nothing is seen there (Shaker D9 C: one frame of two is
+    /// split; I: none with an IVM ON/OFF after the R0). With R9 moved every frame is split.
+    fn lengthened_last_line_ended(&mut self, core: &Core) {
+        if !std::mem::take(&mut self.last_line_lengthened) {
+            return;
+        }
+        let c9_is_last = self.c9_is_last(core);
+        if c9_is_last && (core.vcc == core.regs[4] || core.parity_frame) {
+            return;
+        }
+        self.start_rfd(false);
+    }
+
+    /// A rupture for dummies starts. ACCC 11.6.2: on a 1B an R5 of #10 takes the parity out of
+    /// the C9=R9 test (unless another R5 put it in during this frame); any other value puts it in
+    /// for the frame.
+    fn start_rfd(&mut self, r5_is_10: bool) {
+        self.rfd_active = true;
+        if self.b && r5_is_10 {
+            self.parity_test_off |= !self.parity_test_locked;
+        } else {
+            self.parity_test_off = false;
+            self.parity_test_locked = true;
+        }
     }
 }
 
@@ -191,15 +224,21 @@ impl CrtcChip for Crtc1 {
         // ACCC §11.6: R5 raised from 0 on C0=R0 starts a rupture for dummies
         if r == 5 && previous.r5 & 0x1f == 0 && core.regs[5] & 0x1f != 0 && core.hcc == core.regs[0]
         {
-            self.rfd_active = true;
-            // ACCC 11.6.2: on a 1B an R5 of #10 takes the parity out of the C9=R9 test (unless
-            // another R5 put it in during this frame); any other value puts it in for the frame
-            if self.b && core.regs[5] & 0x1f == 0x10 {
-                self.parity_test_off |= !self.parity_test_locked;
-            } else {
-                self.parity_test_off = false;
-                self.parity_test_locked = true;
-            }
+            self.start_rfd(core.regs[5] & 0x1f == 0x10);
+        }
+        // ACCC 13.7.1.2: R0 raised on C0=R0 of the frame's last line. Only by an `OUT (C),r8`,
+        // which writes within the character: the R0 of an `OUTI`, on the character's edge, is
+        // compared as if it had always been there (13.7.1.1)
+        if r == 0
+            && core.hcc == previous.r0
+            && core.regs[0] > previous.r0
+            && core.phase_ticks != 0
+            && !core.in_vertical_adjust
+            && core.regs[5] == 0
+            && core.vcc == core.regs[4]
+            && self.c9_is_last(core)
+        {
+            self.last_line_lengthened = true;
         }
         if r == 6 {
             core.latch_r6_written_with_c4();
@@ -251,6 +290,7 @@ impl CrtcChip for Crtc1 {
     // ---- lines and frames ----
 
     fn count_line(&mut self, core: &mut Core) -> bool {
+        self.lengthened_last_line_ended(core);
         if core.in_vertical_adjust {
             core.count_row_line_in_adjustment();
             return core.count_adjust_line_wrapping();
@@ -301,6 +341,10 @@ impl CrtcChip for Crtc1 {
         if new_frame {
             core.parity_frame = !core.parity_frame;
             self.parity_test_locked = false;
+            // ACCC 11.6.2: the parity holds the C9=R9 test "until the frame is finished": the
+            // next frame's first row is followed by the second (Shaker D9 D to F, where every
+            // frame is even by the time that test is made: the title stands above the rupture)
+            self.rfd_active = false;
             // ACCC 19.5.3: "At the beginning of the Frame, ParityC9=ParityFrame", whatever R9: a
             // frame's first row has the frame's parity however the last one ended (Shaker CO,
             // delayed VSYNC, R9 even), and with R9 odd the fields alternate frame by frame
