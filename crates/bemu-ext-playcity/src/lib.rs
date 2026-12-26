@@ -10,7 +10,8 @@
 //! - channel 0's ZC/TO, halved by a flip-flop, clocks the two YMZ294: a count of n of CLK4 gives
 //!   4 MHz / n / 2 (2 MHz, CLK4 halved, while channel 0 does not run);
 //! - channel 1's trigger is the CRTC's CURSOR: R14/R15 and R10/R11 place the NMIs on the screen;
-//! - channel 2's ZC/TO triggers channel 3;
+//! - channel 2's trigger is CLK4 too, and its ZC/TO triggers channel 3: two 8-bit counters or one of
+//!   16 bits;
 //! - the right AY: select at &F984, data at &F884; the left one: &F988 and &F888;
 //! - &F8FF resets the card (the CTC and both AYs).
 
@@ -134,8 +135,10 @@ impl Ctc {
             return;
         }
         if value & 1 == 0 {
-            // an interrupt vector (written to channel 0): bits 7-3
-            self.vector = value & 0xf8;
+            // an interrupt vector, bits 7-3: only channel 0 takes it
+            if channel == 0 {
+                self.vector = value & 0xf8;
+            }
             return;
         }
         ch.control = value;
@@ -371,12 +374,13 @@ impl PlayCity {
         }
     }
 
-    /// The levels of the card's clocks: CLK4 is the CTC's system clock and channel 0's CLK/TRG
+    /// The levels of the card's clocks: CLK4 is the CTC's system clock and the CLK/TRG of channels 0 and 2
     /// (`edge`: it just moved), the CRTC's CURSOR channel 1's.
     fn clocks(&mut self, clk4: bool, edge: bool, cursor: bool) {
         if edge {
             self.ctc.clock_edge(clk4);
             self.ctc.trigger(0, clk4);
+            self.ctc.trigger(2, clk4);
         }
         self.ctc.trigger(1, cursor);
         self.ctc.trigger(3, self.ctc.zc_to(2));
@@ -504,6 +508,7 @@ impl ExpansionDevice for PlayCity {
             }
             self.ctc.zc_to = [false; 4];
             self.ctc.trigger(0, false);
+            self.ctc.trigger(2, false);
             self.ctc.trigger(3, false);
         }
         self.ctc.trigger(1, time.cursor);
@@ -641,6 +646,41 @@ mod test {
             !port.device::<PlayCity>().unwrap().ctc.channels[0].in_service,
             "RETI ends it"
         );
+    }
+
+    #[test]
+    fn channels_2_and_3_count_clk4_on_16_bits() {
+        let mut port = port_with_playcity();
+        // both in counter mode, rising edges, a constant: 10 clocks, 5 times
+        for (address, constant) in [(0xf882, 10), (0xf883, 5)] {
+            out(&mut port, address, 0x57);
+            out(&mut port, address, constant);
+        }
+        let channel = |port: &ExpansionPort, channel| {
+            port.device::<PlayCity>().unwrap().ctc().channel_state(channel).counter
+        };
+        let start = (channel(&port, 2), channel(&port, 3));
+        // (4 ticks a clock)
+        for clocks in [1, 10, 39] {
+            for tick in 0..clocks * 4 {
+                port.tick_with(idle(tick & 2 != 0));
+            }
+            if clocks == 1 {
+                assert_eq!(channel(&port, 2), if start.0 == 1 { 10 } else { start.0 - 1 });
+            }
+            if clocks == 10 {
+                assert_ne!(channel(&port, 3), start.1, "channel 2's count clocks channel 3");
+            }
+        }
+        assert_eq!((channel(&port, 2), channel(&port, 3)), start, "50 clocks: once round");
+    }
+
+    #[test]
+    fn only_channel_0_takes_the_vector() {
+        let mut ctc = Ctc::default();
+        ctc.write(0, 0x40);
+        ctc.write(1, 0x80);
+        assert_eq!(ctc.vector(), 0x40);
     }
 
     #[test]
