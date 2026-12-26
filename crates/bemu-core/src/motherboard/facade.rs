@@ -1040,7 +1040,7 @@ mod test {
         let mut lines = Vec::new();
         for (i, w) in video.windows(2).enumerate() {
             if w[0].1.hsync && !w[1].1.hsync {
-                lines.push(video[i + 1..].iter().take(24).map(|(rgb, _)| pen(*rgb)).collect());
+                lines.push(video[i + 1..].iter().take(28).map(|(rgb, _)| pen(*rgb)).collect());
             }
         }
         lines
@@ -1079,6 +1079,36 @@ mod test {
                     );
                 }
             }
+        }
+    }
+
+    /// The same on the ASIC of the cost-down CPC (ACCC 9.3.4.5, CRTC 4), which takes the mode a
+    /// microsecond later: a pixel of the old mode, then the pens the ACCC reads in the rest of the
+    /// byte, all on the same place of the line.
+    #[test]
+    fn a_mode_changed_within_a_byte_on_a_crtc_4_shows_the_pens_of_the_compendium() {
+        let table: [(u8, u8, &[u8]); 9] = [
+            // b5, then (0, b2, b0, b4) (0, b1, 0, b3); (b0, b4) (0, b3) (0, b2); (0, 0, b0, b4)..
+            (2, 0, &[1, 1, 1, 4, 4, 4, 4]),
+            (2, 1, &[1, 1, 1, 0, 0, 0, 0]),
+            (2, 3, &[1, 1, 1, 0, 0, 0, 0]),
+            // (b1, b5, b3, b7), then (b3, b7) (b2, b6) (b1, b5); b7 to b3; (0, 0, b3, b7)..
+            (0, 1, &[13, 1, 1, 0, 0, 3, 3]),
+            (0, 2, &[13, 1, 0, 1, 1, 0]),
+            (0, 3, &[13, 1, 1, 0, 0, 0, 0]),
+            // (b3, b7), then (b0, b4, b2, b6) (0, b3, b1, b5); b6 to b2; (0, 0, b2, b6)..
+            (1, 0, &[1, 4, 4, 3, 3, 3, 3]),
+            (1, 2, &[1, 0, 1, 1, 0, 0]),
+            (1, 3, &[1, 0, 0, 3, 3, 3, 3]),
+        ];
+        for (from, to, pens) in table {
+            let lines =
+                mode_split(builder(CrtcType::Crtc4, GateArrayType::default()).build(), from, to);
+            assert!(
+                lines.iter().any(|line| line[20..].starts_with(pens)),
+                "mode {from} to {to}: {pens:?} in none of\n{:?}",
+                lines.iter().map(|line| &line[18..]).collect::<std::collections::BTreeSet<_>>()
+            );
         }
     }
 

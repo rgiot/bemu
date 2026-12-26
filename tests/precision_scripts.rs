@@ -305,6 +305,8 @@ shaker_shown_alike_by_auto! {
     #[ignore = "slow"]
     shaker_ar_is_shown_alike_by_auto_on_a_crtc_3: "ar_crtc3";
     #[ignore = "slow"]
+    shaker_ar_is_shown_alike_by_auto_on_a_crtc_4: "ar_crtc4";
+    #[ignore = "slow"]
     shaker_bi_is_shown_alike_by_auto_on_a_crtc_0: "bi_crtc0";
     #[ignore = "slow"]
     shaker_bi_is_shown_alike_by_auto_on_a_crtc_1: "bi_crtc1";
@@ -312,6 +314,8 @@ shaker_shown_alike_by_auto! {
     shaker_bi_is_shown_alike_by_auto_on_a_crtc_2: "bi_crtc2";
     #[ignore = "slow"]
     shaker_bi_is_shown_alike_by_auto_on_a_crtc_3: "bi_crtc3";
+    #[ignore = "slow"]
+    shaker_bi_is_shown_alike_by_auto_on_a_crtc_4: "bi_crtc4";
 }
 
 // ---- the demos that need the ticks: the auto precision ----

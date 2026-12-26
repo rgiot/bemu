@@ -2,7 +2,7 @@
 
 At the precision of a NOP (`--precision nop`) a few screens do not have the picture of the ticks
 (`ga`); `auto` owes it to all of them. In Shaker 27, modules A to E on the CRTCs 0 to 4 (25
-scripts, 377,000 frames compared on 25 December 2026), two tests have some:
+scripts, 377,000 frames compared on 25 December 2026; the figures below on the 26th), two tests have some:
 
 - **AR**, "Gfx mode update according to the HSYNC delay" (module A): a mode taken where an HSYNC
   of 2 usec ends, inside the display;
@@ -15,15 +15,16 @@ shaker -- --include-ignored` compares `auto` with `ga` on all their frames.
 |---|---|---|---|---|
 | AR A1, B1, C1 | 0, 1 | 520 | 40 | all |
 | AR A1, B1, C1 | 2 | 440 | 40 | all |
-| AR B1, C1 | 3 | 60 | 40 | all |
-| BI B, C | 0, 1 | 54 | 7 | 2, as the screen comes and goes |
-| BI B, C | 2 | 5 | 5 | the same |
-| BI B, C | 3 | 7 | 7 | the same |
-| BI F, G, H | 0, 1, 2 | 12 to 21 | 7 | 2 to 4, the same |
-| BI F, G | 3 | 7 | 7 | 2, the same |
+| AR B1, C1 | 3 | 1080 | 40 | all |
+| AR B1, C1 | 4 | 560 | 40 | all |
+| BI B, C | 0, 1 | 49 to 54 | 7 | 2, as the screen comes and goes |
+| BI B, C | 2 | 7 | 7 | the same |
+| BI B, F | 3, 4 | 45, 19 | 7 | the same |
+| BI C, D, G, H | 3, 4 | 89, 20 | 7 | 2 to 4, the same |
+| BI F, G, H | 0, 1, 2 | 9 to 18 | 7 | 2 to 4, the same |
 
 AR A2, B2 and C2 differ too in the 2 to 4 frames that still show the screen before them, or
-already the one after. Nothing differs on a CRTC 4, nor in the modules C, D and E.
+already the one after. Nothing differs in the modules C, D and E.
 
 To make the list again, with a picture of each screen (`ga`, `nop`, and the pixels that differ):
 
@@ -39,9 +40,10 @@ of Shaker's site, the strip between the black of the HSYNC and the pink bar of A
 | 0 | A1 | blue | 4 pixels of blue: as the photo | 1 of blue, 2 of yellow |
 | 1 | A1 | blue, as wide as on a CRTC 0 | 4 of blue: as the photo | 3 of yellow |
 | 2 | A1 | blue | 4 of blue: as the photo | 3 of blue |
-| 3 | B1 | blue, and a dotted column on the right of the black | **no strip, no column** | 1 of yellow |
+| 3 | B1 | violet then blue, and a dotted column on the right of the black | 1 of yellow, 1 of pink, 3 of magenta, 4 of blue, and the dotted column | 1 of yellow |
 
-On a CRTC 3 bemu never drew the strip, which AMSpiriT shows as well: open. The screens of BI have not
+On a CRTC 3 the dotted column is AMSpiriT's to the pixel. The strip has its width, but not all its
+colours: AMSpiriT has 1 pixel of yellow, 2 of magenta and 6 of blue. Open. The screens of BI have not
 been compared with their photos.
 
 The CRTC 2 takes its mode a pixel sooner than the Compendium says (9.3.4.1: the same pixel with a CRTC
