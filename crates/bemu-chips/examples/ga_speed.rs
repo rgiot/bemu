@@ -32,6 +32,7 @@ fn run<V: GaKind>(ticks: u64) {
             Neg_M1 => m1_n, Neg_MREQ => mreq_n, Neg_RD => rd_n, Neg_IORQ => iorq_n,
             A15 => !out && us & 16 != 0, A14 => out || us & 32 != 0,
             HSYNC => (46..60).contains(&column),
+            HSYNC_MID_TICK => (46..60).contains(&column),
             VSYNC => (280..288).contains(&line),
             DISPEN => column < 40 && line < 200,
         );

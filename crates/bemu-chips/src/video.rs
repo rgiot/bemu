@@ -843,9 +843,7 @@ macro_rules! picture_by_characters {
         fn shortcut_clock_ga_without_pixels(&mut self, permit: Shortcuts, drive: bool) {
             $wire(self);
             let (ga, crtc) = (&mut self.ga, &self.crtc);
-            ga.set_pin(GaPin::HSYNC, crtc.get_pin(CrtcPin::HS));
-            ga.set_pin(GaPin::VSYNC, crtc.get_pin(CrtcPin::VS));
-            ga.set_pin(GaPin::DISPEN, crtc.get_pin(CrtcPin::DE));
+            wire_crtc_lines(ga, crtc);
             ga.shortcut_tick_without_pixels(permit, drive);
             // (as `clock_ga` on the ticks)
             if self.ga.period() == crate::asic::DATA_READ_PERIOD {
@@ -906,6 +904,7 @@ macro_rules! picture_by_characters {
             let (ga, crtc) = (&self.ga, &self.crtc);
             crtc.shortcut_outputs_are_quiet(permit)
                 && crtc.get_pin(CrtcPin::HS) == ga.get_pin(GaPin::HSYNC)
+                && crtc.get_pin(CrtcPin::HS_MID_TICK) == ga.get_pin(GaPin::HSYNC_MID_TICK)
                 && crtc.get_pin(CrtcPin::VS) == ga.get_pin(GaPin::VSYNC)
         }
 
@@ -997,9 +996,7 @@ macro_rules! picture_by_characters {
         fn shortcut_ga_drive(&mut self, permit: Shortcuts) {
             $wire(self);
             let (ga, crtc) = (&mut self.ga, &self.crtc);
-            ga.set_pin(GaPin::HSYNC, crtc.get_pin(CrtcPin::HS));
-            ga.set_pin(GaPin::VSYNC, crtc.get_pin(CrtcPin::VS));
-            ga.set_pin(GaPin::DISPEN, crtc.get_pin(CrtcPin::DE));
+            wire_crtc_lines(ga, crtc);
             ga.shortcut_drive(permit);
         }
     };
@@ -1070,10 +1067,17 @@ pub fn tick_ga<K: GaKind, C: CrtcChip>(
     ga: &mut Ga<K>,
     crtc: &Crtc<C>,
 ) {
+    wire_crtc_lines(ga, crtc);
+    ga.tick();
+}
+
+/// The CRTC's lines on the Gate Array's pins.
+#[inline(always)]
+fn wire_crtc_lines<K: GaKind, C: CrtcChip>(ga: &mut Ga<K>, crtc: &Crtc<C>) {
     ga.set_pin(GaPin::HSYNC, crtc.get_pin(CrtcPin::HS));
+    ga.set_pin(GaPin::HSYNC_MID_TICK, crtc.get_pin(CrtcPin::HS_MID_TICK));
     ga.set_pin(GaPin::VSYNC, crtc.get_pin(CrtcPin::VS));
     ga.set_pin(GaPin::DISPEN, crtc.get_pin(CrtcPin::DE));
-    ga.tick();
 }
 
 /// The CRTCs of the CPCs with two chips (not the ASICs').

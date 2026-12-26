@@ -642,6 +642,8 @@ pub struct MonitorOf<M: MonitorModel, F: FullFrame = Cropped> {
     vsync_color: Rgb<u8>,
     /// When the frame oscillator last restarted (`now` ticks).
     frame_t0: u64,
+    /// How long the last two frames lasted (ticks), the last one second; 0: not known.
+    frame_lengths: [u64; 2],
     hsync_color: Rgb<u8>,
     /// Level (0-255) the beam draws a black ink at: see [`Monitor::with_black_level`].
     black_level: u8,
@@ -767,6 +769,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             vsync_window_lines: MONITOR_VSYNC_WINDOW_START_LINES,
             vsync_color,
             frame_t0: 0,
+            frame_lengths: [0; 2],
             hsync_color,
             black_level: 0,
             model: std::marker::PhantomData,
@@ -1662,6 +1665,8 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         } else {
             self.texture = RgbImage::new(M::ACTIVE_PIXELS as u32, M::HEIGHT as u32);
             self.line = 0;
+            // (what came before ran from no VSYNC to this one)
+            self.frame_lengths = [0; 2];
         }
         self.frame_t0 = self.now;
         self.synchronised = true;
@@ -1680,8 +1685,24 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             self.mute();
         }
         self.full.end();
+        self.frame_lengths = [self.frame_lengths[1], self.now - self.frame_t0];
         self.frame_t0 = self.now;
         self.line = 0;
+    }
+
+    /// The program's next frame is not shown to the monitor: the ticks it should last, which the
+    /// machine has to go on for so that the monitor finds the syncs after it where it left them.
+    /// The frame before the last tells (a program whose frames alternate between two lengths);
+    /// `None` when it is not known.
+    pub fn hide_frame(&mut self) -> Option<u64> {
+        /// No program makes frames as long as that: the monitor just saw no VSYNC.
+        const LONGEST: u64 = 2 * (MONITOR_FREE_RUN_LINES * RASTER_LINE_LENGTH) as u64;
+        let [hidden, last] = self.frame_lengths;
+        if hidden == 0 || hidden > LONGEST {
+            return None;
+        }
+        self.frame_lengths = [last, hidden];
+        Some(hidden)
     }
 
     /// A flat panel met a frame that is not the standard's: it goes black, shortly.
@@ -1764,6 +1785,8 @@ pub trait AnyMonitor: Send {
     fn crop_origin(&self) -> (isize, usize);
     /// See [`MonitorOf::resync`].
     fn resync(&mut self);
+    /// See [`MonitorOf::hide_frame`].
+    fn hide_frame(&mut self) -> Option<u64>;
     /// See [`MonitorOf::holds`].
     fn holds(&self) -> (i8, i8);
     /// See [`MonitorOf::with_holds`].
@@ -1854,6 +1877,10 @@ impl<M: MonitorModel, F: FullFrame> AnyMonitor for MonitorOf<M, F> {
 
     fn resync(&mut self) {
         MonitorOf::resync(self)
+    }
+
+    fn hide_frame(&mut self) -> Option<u64> {
+        MonitorOf::hide_frame(self)
     }
 
     fn set_holds(&mut self, hhold: i8, vhold: i8) {

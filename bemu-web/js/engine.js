@@ -53,6 +53,9 @@ export class Engine {
     /** The worklet's last report not handled yet, and what handles it. */
     #report = null;
     #later;
+    /** What runs a frame between two refreshes, and whether it is about to. */
+    #soon = afterQueuedMessages();
+    #catchingUp = false;
     /** Times real time: 1, more, or Infinity (as fast as possible). */
     #speed = 1;
 
@@ -251,6 +254,7 @@ export class Engine {
     destroy() {
         this.pause();
         this.#later.close();
+        this.#soon.close();
         if (this.#audio) {
             this.#audio.port.onmessage = null;
             this.#audio.port.close?.();
@@ -340,6 +344,23 @@ export class Engine {
             if (!Number.isNaN(target)) audio.port.postMessage({ target });
             this.#flushAudio();
         });
+        this.#catchUp();
+    }
+
+    /**
+     * On a slow computer the next frame is made now, after the page's messages and the refresh
+     * that asks for it: the next refresh has only to draw it.
+     */
+    #catchUp() {
+        if (this.#catchingUp || !this.#core.pacer_running()) return;
+        this.#catchingUp = true;
+        this.#soon.run(() => {
+            this.#catchingUp = false;
+            this.#safely(() => {
+                this.#core.pacer_catch_up?.();
+                this.#flushAudio();
+            });
+        });
     }
 
     /** One refresh of the display, at `time` (milliseconds). */
@@ -352,6 +373,7 @@ export class Engine {
             this.#uiRequests();
             if (stats) this.#emit('stats', stats);
         });
+        this.#catchUp();
         this.#onTick();
     }
 }

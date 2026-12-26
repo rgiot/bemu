@@ -6,7 +6,7 @@
 //! ```text
 //! cargo run --release --example shadow -- <script.csl> [--crtc 0-4] [--model 6128plus]
 //!     [--seconds N] [--chunk T-states] [--shots dir] [--explain] [--explain-at seconds]
-//!     [--locate seconds] [--precision nop|auto]
+//!     [--locate seconds] [--precision nop|auto] [--screens dir]
 //! ```
 //!
 //! `--precision auto` compares the auto precision instead, which owes the picture of the
@@ -17,6 +17,11 @@
 //! RAM), and the frames whose picture differs are counted, not refused. `--shots dir` saves
 //! them, the reference's and the other's side by side in one PNG, one per run of such frames:
 //! the screens that need more than the precision of a NOP.
+//!
+//! `--screens dir` tells the frames apart by the screen they belong to, the last one the script or
+//! its program took a picture of (Shaker's are named as its site does): `<script>.tsv` has a line
+//! per screen with a difference, and the frame that differs most is saved, the reference's, the
+//! other's and in white the pixels that differ, one above the other.
 //!
 //! `--explain` stops at the first frame whose picture differs and runs the next one an
 //! instruction at a time: the instructions whose ticks show another colour, with where the
@@ -45,6 +50,7 @@ fn main() {
     let mut chunk = 4000usize;
     let mut precision = Precision::Nop;
     let mut shots: Option<std::path::PathBuf> = None;
+    let mut screens: Option<Screens> = None;
     let mut explain = false;
     let mut explain_at: Option<f64> = None;
     let mut locate: Option<f64> = None;
@@ -58,6 +64,7 @@ fn main() {
             "--from" => from = value("a number").parse().expect("seconds"),
             "--chunk" => chunk = value("T-states").parse().expect("T-states"),
             "--shots" => shots = Some(value("a directory").into()),
+            "--screens" => screens = Some(Screens::new(value("a directory").into())),
             "--explain" => explain = true,
             "--explain-at" => explain_at = Some(value("a number").parse().expect("seconds")),
             "--precision" => precision = value("nop or auto").parse().expect("a precision"),
@@ -83,6 +90,9 @@ fn main() {
         }
         builder.set_precision(precision);
         runner.set_machine(builder);
+        if let Some(module) = shaker_module(&script) {
+            runner.set_module(module);
+        }
         runner.start_file(&script).expect("the script starts");
         // (it goes to the machines the script builds after this one)
         runner.motherboard_mut().set_audio_output(Some(AudioConfig::stereo(44_100)));
@@ -192,6 +202,16 @@ fn main() {
                 samples += sound.len();
                 loud += sound.windows(3).filter(|window| window[0] != window[2]).count();
                 let same = reference.last_frame() == stepped.last_frame();
+                if let (Some(screens), Some(a), Some(b)) =
+                    (&mut screens, reference.last_frame(), stepped.last_frame())
+                {
+                    let log = reference.log();
+                    let entries = log.entries();
+                    let picture = entries.iter().rev().find_map(|entry| entry.picture.as_ref());
+                    let screen = picture.and_then(|(file, _)| file.file_stem());
+                    let screen = screen.map_or("start".into(), |stem| stem.to_string_lossy());
+                    screens.frame(&screen, at, a, b);
+                }
                 if !same && explain {
                     println!("{name}: another picture at {at:.2} s (frame {frames}); the next frame:");
                     explained(reference.motherboard_mut(), stepped.motherboard_mut());
@@ -222,6 +242,9 @@ fn main() {
             break "the time given is spent";
         }
     };
+    if let Some(screens) = &screens {
+        screens.save(&name);
+    }
     let emulated = reference.elapsed_us() as f64 / 1e6;
     let board = stepped.motherboard();
     println!(
@@ -237,6 +260,83 @@ fn main() {
         100.0 * loud as f64 / samples.max(1) as f64,
         100.0 * other_pictures as f64 / frames.max(1) as f64,
     );
+}
+
+/// The module of Shaker the script `path` plays (`SHAKER-A-0.CSL`): its screens then have the
+/// names of its site.
+fn shaker_module(path: &str) -> Option<char> {
+    let stem = std::path::Path::new(path).file_stem()?.to_str()?.strip_prefix("SHAKER-")?;
+    stem.chars().next()
+}
+
+/// The frames of a script by screen, and for each how the two pictures differ (`--screens`).
+struct Screens {
+    dir: std::path::PathBuf,
+    /// In the order they are first shown.
+    seen: Vec<Screen>,
+}
+
+/// See [`Screens`].
+struct Screen {
+    name: String,
+    /// When it is first shown (s).
+    from: f64,
+    frames: u32,
+    differing: u32,
+    /// The frame that differs most: when, how many pixels, the two pictures.
+    worst: Option<(f64, usize, image::RgbImage, image::RgbImage)>,
+}
+
+impl Screens {
+    fn new(dir: std::path::PathBuf) -> Self {
+        std::fs::create_dir_all(&dir).expect("the directory of the screens");
+        Self { dir, seen: Vec::new() }
+    }
+
+    /// The frame `a` of the reference and `b` of the other machine, shown at `at` on `name`.
+    fn frame(&mut self, name: &str, at: f64, a: &image::RgbImage, b: &image::RgbImage) {
+        let known = self.seen.iter().rposition(|screen| screen.name == name);
+        let known = known.unwrap_or_else(|| {
+            let name = name.to_owned();
+            self.seen.push(Screen { name, from: at, frames: 0, differing: 0, worst: None });
+            self.seen.len() - 1
+        });
+        let screen = &mut self.seen[known];
+        screen.frames += 1;
+        if a == b {
+            return;
+        }
+        screen.differing += 1;
+        let pixels = a.pixels().zip(b.pixels()).filter(|(a, b)| a != b).count();
+        if screen.worst.as_ref().is_none_or(|(_, most, ..)| pixels > *most) {
+            screen.worst = Some((at, pixels, a.clone(), b.clone()));
+        }
+    }
+
+    fn save(&self, script: &str) {
+        let mut table = "screen\tfrom_s\tframes\tdiffering\tpixels\tlines\tat_s\n".to_owned();
+        for screen in &self.seen {
+            let Some((at, pixels, a, b)) = &screen.worst else { continue };
+            let (width, height) = a.dimensions();
+            let mut all = image::RgbImage::new(width, height * 3);
+            image::imageops::replace(&mut all, a, 0, 0);
+            image::imageops::replace(&mut all, b, 0, height.into());
+            let mut lines = 0;
+            for y in 0..height {
+                let differ = |x: &u32| a.get_pixel(*x, y) != b.get_pixel(*x, y);
+                let mut any = false;
+                for x in (0..width).filter(differ) {
+                    all.put_pixel(x, 2 * height + y, image::Rgb([255; 3]));
+                    any = true;
+                }
+                lines += u32::from(any);
+            }
+            let Screen { name, from, frames, differing, .. } = screen;
+            all.save(self.dir.join(format!("{script}-{name}.png"))).expect("a screen");
+            table += &format!("{name}\t{from:.2}\t{frames}\t{differing}\t{pixels}\t{lines}\t{at:.2}\n");
+        }
+        std::fs::write(self.dir.join(format!("{script}.tsv")), table).expect("the table of the screens");
+    }
 }
 
 /// A frame of the two boards an instruction at a time: the instructions whose ticks show

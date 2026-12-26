@@ -117,9 +117,14 @@ pub struct Pacer {
     frame_pending: bool,
     /// When that picture was made (the first of them, if others replaced it).
     pending_since: f64,
-    /// What a frame takes to emulate, in milliseconds: a mean of the last ones.
+    /// What a frame takes to emulate, and a picture to draw, in milliseconds: means of the last
+    /// ones.
     frame_cost: f64,
+    draw_cost: f64,
+    /// Up to when the time that passes was counted in `owed`, and when the display last
+    /// refreshed.
     last_time: Option<f64>,
+    last_refresh: Option<f64>,
     owed: f64,
     intervals: Vec<f64>,
     /// 1, 2, 3 or 4 refreshes of a display at 50, 100, 150 or 200 Hz per CPC frame; 0 at another rate.
@@ -151,7 +156,9 @@ impl Pacer {
             frame_pending: false,
             pending_since: 0.0,
             frame_cost: 0.0,
+            draw_cost: 0.0,
             last_time: None,
+            last_refresh: None,
             owed: 0.0,
             intervals: Vec::new(),
             refreshes_per_frame: 0,
@@ -189,6 +196,7 @@ impl Pacer {
         }
         self.running = true;
         self.last_time = None;
+        self.last_refresh = None;
         self.owed = 0.0;
         self.counters.since = None;
     }
@@ -311,6 +319,11 @@ impl Pacer {
         self.frame_cost > SLOW_SHARE * FRAME_MS
     }
 
+    /// Whether this machine has the time to make and draw every picture.
+    fn affords_every_picture(&self) -> bool {
+        self.frame_cost + self.draw_cost < FRAME_MS
+    }
+
     /// Whether the sound has to wait for the display: a slow machine has a picture to show.
     fn display_first(&self, now: f64) -> bool {
         self.slow() && self.frame_pending && now - self.pending_since < DISPLAY_ASLEEP_MS
@@ -342,7 +355,10 @@ impl Pacer {
                 Some(audio) => {
                     let now = env.now();
                     let queued = self.audio_buffered(now);
-                    let late = audio.underrun_at.is_some_and(|at| now - at < LATE_MS);
+                    // (a machine with the time for every picture was late for another reason: to
+                    // leave some out would not help it)
+                    let late = audio.underrun_at.is_some_and(|at| now - at < LATE_MS)
+                        && !self.affords_every_picture();
                     if queued < audio.target * FAR_BEHIND_SHARE || (late && !audio.playing) {
                         2
                     } else if queued < audio.target * BEHIND_SHARE || late {
@@ -435,7 +451,9 @@ impl Pacer {
         }
         let start = env.now();
         env.draw()?;
-        self.counters.draw_ms += env.now() - start;
+        let draw_ms = env.now() - start;
+        self.draw_cost += (draw_ms - self.draw_cost) * COST_SMOOTHING;
+        self.counters.draw_ms += draw_ms;
         self.counters.draws += 1;
         self.fresh = false;
         self.frame_pending = false;
@@ -447,22 +465,82 @@ impl Pacer {
         if !self.running {
             return Ok(None);
         }
+        let since_refresh = self.last_refresh.map_or(FRAME_MS, |last| time - last);
+        self.last_refresh = Some(time);
+        self.measure_refresh(since_refresh);
+        // (negative when a catch-up counted the time further than the refresh's own)
         let elapsed = self.last_time.map_or(FRAME_MS, |last| time - last);
         self.last_time = Some(time);
-        self.measure_refresh(elapsed);
         let report = self.stats_report(env, time);
         self.counters.refreshes += 1;
         self.refresh(env, elapsed)?;
         Ok(report)
     }
 
+    /// Whether the frames are made between the refreshes of the display ([`Self::catch_up`]), which
+    /// only have to draw: on a slow machine, at the real speed.
+    fn frames_between_refreshes(&self) -> bool {
+        self.speed == 1.0 && self.refreshes_per_frame == 0 && self.slow()
+    }
+
+    /// Between two refreshes of the display, on a slow machine: the next frame, emulated and not
+    /// drawn, up to one ahead of its time (it takes most of that time to make).
+    ///
+    /// A picture that takes just more than a refresh to make and draw (19 ms at 60 Hz) would
+    /// otherwise miss it and wait for the one after: a picture every two refreshes, the machine
+    /// idle meanwhile and then late, some pictures left out for it to keep its speed. It is the
+    /// refresh that draws, always: of two pictures drawn between two refreshes, the browser shows
+    /// one.
+    pub fn catch_up<E: Env>(&mut self, env: &mut E) -> Result<(), String> {
+        if !self.running || !self.frames_between_refreshes() || self.frame_pending {
+            return Ok(());
+        }
+        // (no refresh comes to a page not shown: its pictures are not made)
+        let now = env.now();
+        if self.last_refresh.is_none_or(|last| now - last > DISPLAY_ASLEEP_MS) {
+            return Ok(());
+        }
+        if self.audio.is_none() {
+            let elapsed = self.last_time.map_or(0.0, |last| now - last);
+            self.last_time = Some(now);
+            self.owed = (self.owed + elapsed).min(4.0 * FRAME_MS);
+        }
+        let due = match self.audio {
+            Some(_) => self.frames_due(env),
+            None => ((self.owed + FRAME_MS) / FRAME_MS).floor().max(0.0) as u32,
+        };
+        if due == 0 {
+            return Ok(());
+        }
+        let completed = self.run_to_a_picture(env, due)?;
+        if self.audio.is_none() {
+            self.owed -= completed as f64 * FRAME_MS;
+        }
+        Ok(())
+    }
+
+    /// The frames to run now at the real speed: those the speakers will miss, or without sound
+    /// those the clock says.
+    fn frames_due<E: Env>(&mut self, env: &mut E) -> u32 {
+        let frames = match &self.audio {
+            // the sound's clock: keep a little of it ahead of the speakers
+            Some(audio) => ((audio.target - self.audio_buffered(env.now())) * 1000.0 / FRAME_MS).ceil(),
+            None => (self.owed / FRAME_MS).floor(),
+        };
+        frames.clamp(0.0, 4.0) as u32
+    }
+
     fn refresh<E: Env>(&mut self, env: &mut E, elapsed: f64) -> Result<(), String> {
         // Audio reports may have produced a picture since the last refresh. Present it before
         // doing more emulation: replacing it here loses a whole display opportunity.
-        if self.speed == 1.0 && self.audio.is_some() && self.frame_pending {
-            self.draw(env)?;
-            // (a slow machine has no time to lose until the sound's next report)
-            return if self.slow() { self.refill(env) } else { Ok(()) };
+        let between = self.frames_between_refreshes();
+        if self.speed == 1.0 && self.frame_pending && (self.audio.is_some() || between) {
+            if self.audio.is_none() {
+                self.owed = (self.owed + elapsed).min(4.0 * FRAME_MS);
+            }
+            // (the picture is on the screen once this refresh is over: a slow machine makes the
+            // next one after it, in `catch_up`)
+            return self.draw(env);
         }
         let budget = (elapsed * BUSY_SHARE).max(BUSY_MIN_MS).min(BUSY_MAX_MS);
         if self.speed == f64::INFINITY {
@@ -505,15 +583,10 @@ impl Pacer {
             }
             return Ok(());
         }
-        let frames = match &self.audio {
-            // the sound's clock: keep a little of it ahead of the speakers
-            Some(audio) => ((audio.target - self.audio_buffered(env.now())) * 1000.0 / FRAME_MS).ceil(),
-            None => {
-                self.owed = (self.owed + elapsed).min(4.0 * FRAME_MS);
-                (self.owed / FRAME_MS).floor()
-            }
+        if self.audio.is_none() {
+            self.owed = (self.owed + elapsed).min(4.0 * FRAME_MS);
         }
-        .clamp(0.0, 4.0) as u32;
+        let frames = self.frames_due(env);
         let start = env.now();
         let mut completed = 0;
         while completed < frames && (completed == 0 || env.now() - start < REALTIME_BUDGET_MS) {
@@ -587,11 +660,13 @@ mod test {
         unseen: u32,
         draws: u32,
         pending_audio: usize,
+        /// What a picture takes to draw (ms).
+        draw_cost: f64,
     }
 
     impl Fake {
         fn new(cost: f64) -> Self {
-            Fake { now: 0.0, cost, audio: 0, frames: 0, unseen: 0, draws: 0, pending_audio: 0 }
+            Fake { now: 0.0, cost, audio: 0, frames: 0, unseen: 0, draws: 0, pending_audio: 0, draw_cost: 0.0 }
         }
     }
 
@@ -611,6 +686,7 @@ mod test {
         }
         fn draw(&mut self) -> Result<(), String> {
             self.draws += 1;
+            self.now += self.draw_cost;
             Ok(())
         }
     }
@@ -811,6 +887,71 @@ mod test {
         }
         let (draws, frames) = first.unwrap();
         (env.draws - draws, env.frames - frames)
+    }
+
+    /// A second on a display at `hertz`, after two to settle: the pictures drawn, the frames run.
+    /// As measured in Chromium: a refresh that comes while the page still answers the one before is
+    /// lost, one that comes while it does anything else waits for its end.
+    fn a_second_on_a_display(cost: f64, draw: f64, hertz: f64, sound: bool) -> (u32, u32) {
+        let (mut p, mut env) = (Pacer::new(), Fake::new(cost));
+        env.draw_cost = draw;
+        if sound {
+            env.audio = 960 * 2;
+            p.attach_audio(&mut env, 48_000.0);
+        }
+        p.start();
+        let (beat, mut refreshed) = (1000.0 / hertz, -1.0);
+        let (mut next_report, mut received, mut played, mut playing) = (21.0, 0.0, 0.0, false);
+        let (mut underruns, mut told) = (0.0, 0.0);
+        let (mut again, mut first) = (false, None);
+        while env.now < 3000.0 {
+            if env.now >= 2000.0 && first.is_none() {
+                first = Some((env.draws, env.frames));
+            }
+            let refresh = (env.now / beat).floor();
+            if sound && env.now >= next_report {
+                // (the speakers start once the target is queued, and stop when nothing is)
+                received += p.take_outgoing().len() as f64 / 2.0;
+                playing |= received - played >= 48.0 * 60.0;
+                if playing {
+                    played += 48.0 * (env.now - told);
+                    if played > received {
+                        (played, playing, underruns) = (received, false, underruns + 1.0);
+                    }
+                }
+                told = env.now;
+                next_report = env.now + 21.0;
+                p.audio_report(&mut env, received - played, playing, received, underruns).unwrap();
+                again = true;
+            } else if refresh > refreshed {
+                tick(&mut p, &mut env, refresh * beat);
+                refreshed = (env.now / beat).floor();
+                again = true;
+            } else if again {
+                again = false;
+                p.catch_up(&mut env).unwrap();
+            } else {
+                env.now += 0.25;
+            }
+        }
+        let (draws, frames) = first.unwrap();
+        (env.draws - draws, env.frames - frames)
+    }
+
+    /// 0.99 times real time and 23 pictures a second, on a phone whose frames took 13.4 ms and
+    /// its pictures 3.4: just more than a refresh at 60 Hz.
+    #[test]
+    fn a_machine_with_the_time_for_every_picture_shows_them_all() {
+        for (cost, draw) in [(3.0, 1.0), (12.0, 3.0), (13.4, 3.4), (14.0, 5.0)] {
+            for hertz in [60.0, 90.0, 120.0] {
+                for sound in [false, true] {
+                    let (draws, frames) = a_second_on_a_display(cost, draw, hertz, sound);
+                    let of = format!("{cost} + {draw} ms at {hertz} Hz, sound {sound}: {draws} of {frames}");
+                    assert!((49..=52).contains(&frames), "{of}");
+                    assert!(draws >= 48, "{of}");
+                }
+            }
+        }
     }
 
     #[test]

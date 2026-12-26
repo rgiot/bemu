@@ -1,0 +1,20 @@
+; Shaker 27, module A, test AR alone, on CRTC 3: the mode taken where an HSYNC ends, its position moved by R2 and its width by R3.
+; Some of its screens need the ticks of the Gate Array (see README.md).
+csl_version 1.5
+crtc_select 3
+reset
+wait 3000000
+disk_insert '../Shaker_CSL/shaker27.dsk'
+key_delay 70000 70000 400000
+key_output 'RUN"SHAKE27A"\(RET)'
+wait 10000000
+key_output 'R'
+wait_ssm 0x00AF
+wait_ssm 0x00B4
+key_output ' '
+wait_ssm 0x00B5
+wait_ssm 0x00B6
+key_output ' '
+wait_ssm 0x00B7
+wait_ssm 0x00BC
+key_output ' '

@@ -105,6 +105,14 @@ function indicators(emu, bar) {
   // The figures of the last few seconds, averaged: a second's count depends on where the frames
   // fall against the second's ends, and a second catching up on a slow one counts 51 or 52.
   const recent = [];
+  // Longer figures may take a line more on a narrow screen: the room once taken is kept, for the
+  // page not to move up and down with them.
+  let width = 0;
+  const keepRoom = () => {
+    if (bar.clientWidth !== width) bar.style.minHeight = '';
+    width = bar.clientWidth;
+    bar.style.minHeight = `${bar.offsetHeight}px`;
+  };
   const onStats = ({ speed, performance }) => {
     const { frameMs, drawMs, drawFps } = performance;
     lastStats = lastTick;
@@ -115,12 +123,14 @@ function indicators(emu, bar) {
     rate.textContent = `${mean('drawFps').toFixed(0)} pictures/s, ${mean('speed').toFixed(2)}× real time`;
     // what a frame costs this computer, of the 20 ms it lasts
     cost.textContent = `emulation ${mean('frameMs').toFixed(1)} ms, drawing ${mean('drawMs').toFixed(1)} ms a frame`;
+    keepRoom();
   };
   emu.on('stats', onStats);
   return () => {
     cancelAnimationFrame(frame);
     emu.off('stats', onStats);
     bar.replaceChildren();
+    bar.style.minHeight = '';
     bar.hidden = true;
   };
 }

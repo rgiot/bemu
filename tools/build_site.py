@@ -5,12 +5,14 @@
 
 The folder holds site/ (the page, its scripts and site/catalog.json), the web library (the
 `pkg` that bemu-web/build.sh makes), the screenshots the first tab shows, and the validation
-files the catalog names, at their paths in the repository (the page fetches them there).
+files the catalog names, at their paths in the repository (the page fetches them there). The
+commit it is made from is shown at the top of the page, so that a report says which bemu ran.
 """
 
 import argparse
 import json
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -46,6 +48,22 @@ def catalog_files(catalog):
     return sorted(files)
 
 
+def commit_link():
+    """The commit the site is made from, a link to it: `+` when files have changed since."""
+
+    def git(*args):
+        return subprocess.run(["git", "-C", ROOT, *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    commit = git("rev-parse", "HEAD")
+    # (the lock files are the builds')
+    changed = "+" if git("status", "--porcelain", "--untracked-files=no", "--", ".", ":!*Cargo.lock") else ""
+    date = git("show", "-s", "--format=%cs", "HEAD")
+    return (
+        f'<a class="commit" href="https://github.com/rgiot/bemu/commit/{commit}" '
+        f'title="The commit this page and its emulator are built from, {date}">{commit[:8]}{changed}</a>'
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--pkg", required=True, type=Path, help="the web library (bemu-web/pkg)")
@@ -57,6 +75,10 @@ def main():
     if args.out.exists():
         shutil.rmtree(args.out)
     shutil.copytree(ROOT / "site", args.out)
+    page = (args.out / "index.html").read_text()
+    if page.count("<!-- commit -->") != 1:
+        sys.exit("site/index.html: no place for the commit")
+    (args.out / "index.html").write_text(page.replace("<!-- commit -->", commit_link()))
     shutil.copytree(args.pkg, args.out / "pkg")
     (args.out / "screenshots").mkdir()
     for name in SCREENSHOTS:

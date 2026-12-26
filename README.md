@@ -234,15 +234,17 @@ What that frame costs the host at the `ga` precision: 229 million instructions t
 
 ### Three precisions
 
-bemu steps the machine at 16 MHz, one tick of the Gate Array at a time (`--precision ga`). `nop` takes short cuts and makes the picture a character of the CRTC at a time: the same program and the same sound for about three times fewer instructions of the host, but not always the same picture. `auto`, the default in the window, takes the same short cuts and runs the Gate Array's own pixel logic only for the few ticks that need it.
+bemu steps the machine at 16 MHz, one tick of the Gate Array at a time (`--precision ga`). `nop` takes short cuts and makes the picture a character of the CRTC at a time: the same program and the same sound for four to five times fewer instructions of the host, but not always the same picture. `auto`, the default in the window, takes the same short cuts and runs the Gate Array's own pixel logic only for the few ticks that need it.
 
-The same demo 15 seconds later, a detail of its picture enlarged 15 times:
+Horny Bytes Lovers shows it, here on a CRTC 1 and a Gate Array 40007. The part framed on the screen is enlarged under it:
 
 | | | |
 |:---:|:---:|:---:|
-| <img src="doc/screenshots/precision-ga.png" width="270"><br>*`ga`: the reference<br>235 million instructions* | <img src="doc/screenshots/precision-nop.png" width="270"><br>*`nop`: two blocks are a pixel wider on their left (the second from the top, the last but one)<br>80 million* | <img src="doc/screenshots/precision-auto.png" width="270"><br>*`auto`: the picture of `ga`<br>81 million* |
+| <img src="doc/screenshots/precision-ga.png" width="270"><br>*`ga`, the reference: three yellow bars* | <img src="doc/screenshots/precision-nop.png" width="270"><br>*`nop`: a thin yellow edge, the rest brown* | <img src="doc/screenshots/precision-auto.png" width="270"><br>*`auto`: the very picture of `ga`* |
 
-The demo changes the screen mode where an HSYNC ends, while a byte is going through the Gate Array's shift register: for a pixel the chip is between two shift rates, which `nop` does not follow. The instructions are the host's to emulate that one frame (with its raw picture rendered and written: 299, 124 and 124 million); over the 75 seconds of the demo up to it, 865, 255 and 255 billion. `make -C doc/screenshots` retakes these pictures with the others, and fails if the picture of `auto` is not, byte for byte, the picture of `ga` ([what each precision does, and how it is checked](doc/MANUAL.md#precision)).
+The demo changes the screen mode in the middle of its lines, while a byte is going through the Gate Array's shift register: for a few pixels the chip is between two shift rates, which `nop` does not follow. `ga` takes 860 billion instructions of the host to get there (74 seconds of CPC), `nop` 194 and `auto` 195.
+
+Such pictures are rare. Of the demos bemu is checked against, only this one, Overflow Preview and Scroll Factory have some; in Shaker's five modules, on the five CRTCs, only two tests do ([the list](validation/precision/README.md)). `auto` shows the picture of `ga` in all of them. `make -C doc/screenshots` retakes these pictures with the others, and fails if the picture of `auto` is not, byte for byte, the picture of `ga` ([what each precision does, and how it is checked](doc/MANUAL.md#precision)).
 
 ## Accuracy
 

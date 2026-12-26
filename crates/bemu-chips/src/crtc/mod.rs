@@ -84,6 +84,11 @@ pub enum CrtcPin {
 
     /// The cursor output (on the CPC it only goes to the expansion port).
     CURSOR = 1 << 36,
+
+    /// The level of the HS pin in the second half of the tick (no other pin of the chip: HS has
+    /// a level a tick, and the pin of a CRTC 1 moves in the middle of one, see
+    /// `CrtcChip::hs_moves_in_mid_tick`).
+    HS_MID_TICK = 1 << 37,
 }
 
 impl From<CrtcPin> for u64 {
@@ -873,7 +878,7 @@ impl<C: CrtcChip> Crtc<C> {
     /// The chip's outputs for this tick, once it has done its work.
     fn drive_pins(&mut self) {
         self.drive_display();
-        self.core.drive_hs(self.chip.hs_output_delay_ticks());
+        self.core.drive_hs(self.chip.hs_output_delay_ticks(), self.chip.hs_moves_in_mid_tick());
         self.core.drive_vs(self.chip.vs_output_delay_ticks());
         let cursor = self.cursor_shown();
         self.core.set_pin(CrtcPin::CURSOR, cursor);

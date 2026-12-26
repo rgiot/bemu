@@ -103,12 +103,17 @@ hbl-lcd.png:
 hbl-ctm.png:
 	$(call band,ctm,crop=1440:380:0:340$(comma)scale=768:-2:flags=lanczos)
 
-# The same intro at 74 s, stepped at each precision (doc/MANUAL.md, Precision): a detail of its
-# picture, where the mode is taken while a byte is in the Gate Array's shift register. Raw
-# pixels, fifteen times their size.
+# The same intro at 74 s, on a CRTC 1 and a Gate Array 40007, stepped at each precision
+# (doc/MANUAL.md, Precision), raw: the whole screen, and under it the part framed on it, six times
+# its size. Its three bars are where a mode is taken while a byte is in the Gate Array's shift
+# register.
+FRAME := t=2:color=white
+DETAIL := [0]scale=768:544:flags=neighbor,split[all][part];\
+ [part]crop=128:88:460:142,scale=768:528:flags=neighbor,drawbox=$(FRAME)[part];\
+ [all]drawbox=x=458:y=140:w=132:h=92:$(FRAME),pad=768:1080[all];[all][part]overlay=0:552
 precision-%.png:
-	$(call run,$(HBLRUN) --precision $*,74,75,5,raw,$(TMP)/$@)
-	$(FFMPEG) -i $(TMP)/$@/frame_0000.png -vf crop=36:24:494:85,scale=540:720:flags=neighbor $@
+	$(call run,$(HBLRUN) --crtc 1 --ga 40007 --precision $*,74,75,5,raw,$(TMP)/$@)
+	$(FFMPEG) -i $(TMP)/$@/frame_0000.png -filter_complex "$(DETAIL)" $@
 # What the README says of them: auto shows the picture of ga, nop another one.
 precisions-checked: $(PRECISIONS)
 	cmp precision-ga.png precision-auto.png

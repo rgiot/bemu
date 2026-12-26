@@ -1040,15 +1040,19 @@ mod test {
         let mut lines = Vec::new();
         for (i, w) in video.windows(2).enumerate() {
             if w[0].1.hsync && !w[1].1.hsync {
-                lines.push(video[i + 1..].iter().take(24).map(|(rgb, _)| pen(*rgb)).collect());
+                lines.push(video[i + 1..].iter().take(28).map(|(rgb, _)| pen(*rgb)).collect());
             }
         }
         lines
     }
 
-    /// A mode changed within a byte, on a CRTC 0 (ACCC 9.3.4.3, its tables for an HSYNC that
-    /// ends inside the display, byte #B2): the 40007 and 40008 take one bit fewer from a mode 2
+    /// A mode changed within a byte (ACCC 9.3.4.3, its tables for an HSYNC that
+    /// ends inside the display, byte #B2), on the same pixel with a CRTC 0 and a CRTC 1, whose
+    /// HS pins do not move together: the 40007 and 40008 take one bit fewer from a mode 2
     /// left and read 1s for the bits gone, the 40010 0s; from mode 0 or 1 both show the same.
+    ///
+    /// Not the CRTC 2, whose mode is taken a pixel sooner here. The Compendium has the pixel of
+    /// the two others for it (9.3.4.1): an open difference.
     #[test]
     fn a_mode_changed_within_a_byte_shows_the_pens_of_the_compendium() {
         let (b, d) = ([1, 0, 1, 1, 0, 0, 1, 0], [13; 4]);
@@ -1065,14 +1069,46 @@ mod test {
             (GateArrayType::Ga40010, 1, 0, [3, 3, 3, 3, d[0], d[1], d[2], d[3]], [0, 0, 3, 3, 1, 1, 0, 0]),
             (GateArrayType::Ga40007_8, 1, 0, [11, 11, 11, 11, d[0], d[1], d[2], d[3]], [0, 0, 3, 3, 1, 1, 0, 0]),
         ] {
-            let lines = mode_split(builder(CrtcType::Crtc0, ga_type).build(), from, to);
-            for (a, z, pens) in [(from, to, there), (to, from, back)] {
-                assert!(
-                    lines.iter().any(|line| line[7..15] == pens),
-                    "{ga_type:?}, mode {a} to {z}: {pens:?} in none of\n{:?}",
-                    lines.iter().map(|line| &line[7..15]).collect::<std::collections::BTreeSet<_>>()
-                );
+            for crtc_type in [CrtcType::Crtc0, CrtcType::Crtc1A] {
+                let lines = mode_split(builder(crtc_type, ga_type).build(), from, to);
+                for (a, z, pens) in [(from, to, there), (to, from, back)] {
+                    assert!(
+                        lines.iter().any(|line| line[7..15] == pens),
+                        "{crtc_type:?}, {ga_type:?}, mode {a} to {z}: {pens:?} in none of\n{:?}",
+                        lines.iter().map(|line| &line[7..15]).collect::<std::collections::BTreeSet<_>>()
+                    );
+                }
             }
+        }
+    }
+
+    /// The same on the ASIC of the cost-down CPC (ACCC 9.3.4.5, CRTC 4), which takes the mode a
+    /// microsecond later: a pixel of the old mode, then the pens the ACCC reads in the rest of the
+    /// byte, all on the same place of the line.
+    #[test]
+    fn a_mode_changed_within_a_byte_on_a_crtc_4_shows_the_pens_of_the_compendium() {
+        let table: [(u8, u8, &[u8]); 9] = [
+            // b5, then (0, b2, b0, b4) (0, b1, 0, b3); (b0, b4) (0, b3) (0, b2); (0, 0, b0, b4)..
+            (2, 0, &[1, 1, 1, 4, 4, 4, 4]),
+            (2, 1, &[1, 1, 1, 0, 0, 0, 0]),
+            (2, 3, &[1, 1, 1, 0, 0, 0, 0]),
+            // (b1, b5, b3, b7), then (b3, b7) (b2, b6) (b1, b5); b7 to b3; (0, 0, b3, b7)..
+            (0, 1, &[13, 1, 1, 0, 0, 3, 3]),
+            (0, 2, &[13, 1, 0, 1, 1, 0]),
+            (0, 3, &[13, 1, 1, 0, 0, 0, 0]),
+            // (b3, b7), then (b0, b4, b2, b6) (0, b3, b1, b5); b6 to b2; (0, 0, b2, b6)..
+            (1, 0, &[1, 4, 4, 3, 3, 3, 3]),
+            (1, 2, &[1, 0, 1, 1, 0, 0]),
+            (1, 3, &[1, 0, 0, 3, 3, 3, 3]),
+        ];
+        for (from, to, pens) in table {
+            let lines =
+                mode_split(builder(CrtcType::Crtc4, GateArrayType::default()).build(), from, to);
+            assert!(
+                lines.iter().any(|line| line[20..].starts_with(pens)),
+                "mode {from} to {to}: {pens:?} in none of\n{:?}",
+                lines.iter().map(|line| &line[18..]).collect::<std::collections::BTreeSet<_>>()
+            );
         }
     }
 

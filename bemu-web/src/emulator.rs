@@ -898,7 +898,7 @@ impl Emulator {
         self.apply_keyboard();
         // the past kept for a step back has a checkpoint before each run, seen or not
         api_debugger(&mut self.ui, &mut self.debugger).before_running(&mut self.motherboard);
-        bemu::frame::run_unseen(&mut self.motherboard, FRAME_T_STATES);
+        bemu::frame::run_hidden(&mut self.motherboard, &mut self.monitor);
         api_debugger(&mut self.ui, &mut self.debugger).after_running(&self.motherboard);
         self.frames += 1;
         Ok(())
@@ -1018,6 +1018,11 @@ impl Emulator {
     pub fn pacer_tick(&mut self, time: f64) -> Result<JsValue, JsError> {
         let report = self.with_pacer(|pacer, env| pacer.tick(env, time))?;
         Ok(report.map_or(JsValue::UNDEFINED, |r| stats_object(&r)))
+    }
+
+    /// Between two refreshes: a slow machine makes the frame that the next one will draw.
+    pub fn pacer_catch_up(&mut self) -> Result<(), JsError> {
+        self.with_pacer(|pacer, env| pacer.catch_up(env))
     }
 
     /// The worklet's report of its queue: the new sound target (seconds) when an underrun made it

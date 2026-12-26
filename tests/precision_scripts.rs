@@ -243,6 +243,7 @@ demos_shown_alike! {
     batman_forever_is_shown_alike_from_its_side_a: "batman_3" in "batman" from "batman_forever.zip";
     batman_forever_is_shown_alike_from_its_side_b: "batman_35" in "batman" from "batman_forever.zip";
     borderline_is_shown_alike: "borderline" in "borderline" from "borderline.dsk";
+    breaking_baud_is_shown_alike: "breakingbaud" in "breakingbaud" from "Breaking_Baud.cdt";
     /// Lines of 24 characters whose HSYNC ends in the display, and a mode written on every
     /// line: the mode is taken in the middle of a displayed byte (`Ga::shortcut_mode_taken`).
     camembert_meeting_4_is_shown_alike: "camenbert4" in "camenbert4" from "camenbert4.dsk";
@@ -274,7 +275,47 @@ demos_shown_alike! {
     still_one_is_shown_alike: "stillone" in "stillone" from "stillone.dsk";
     still_rising_is_shown_alike: "stillrising" in "stillrising" from "stillrising.dsk";
     still_scrolling_is_shown_alike: "stillscrolling" in "stillscrolling" from "stillscrolling.dsk";
+    sugarlumps_is_shown_alike: "sugarlumps" in "sugarlumps" from "Sugarlumps.dsk";
     wake_up_is_shown_alike: "wcw" in "wcw" from "wcw.dsk";
+}
+
+// ---- the screens of Shaker that need the ticks: the auto precision ----
+
+/// A test per script of `validation/precision`: the two tests of Shaker with a screen the
+/// precision of a NOP does not show whole, on each CRTC where one is.
+macro_rules! shaker_shown_alike_by_auto {
+    ($($(#[$note:meta])* $test:ident: $name:literal;)*) => {$(
+        $(#[$note])*
+        #[test]
+        fn $test() {
+            let script = demo($name, "validation/precision", "../Shaker_CSL/shaker27.dsk");
+            if let Some(shown) = shown_alike_by_auto(script) {
+                assert!(!shown.other_pictures.is_empty(), "nop shows it whole: say so in the README");
+            }
+        }
+    )*};
+}
+
+shaker_shown_alike_by_auto! {
+    shaker_ar_is_shown_alike_by_auto_on_a_crtc_0: "ar_crtc0";
+    #[ignore = "slow"]
+    shaker_ar_is_shown_alike_by_auto_on_a_crtc_1: "ar_crtc1";
+    #[ignore = "slow"]
+    shaker_ar_is_shown_alike_by_auto_on_a_crtc_2: "ar_crtc2";
+    #[ignore = "slow"]
+    shaker_ar_is_shown_alike_by_auto_on_a_crtc_3: "ar_crtc3";
+    #[ignore = "slow"]
+    shaker_ar_is_shown_alike_by_auto_on_a_crtc_4: "ar_crtc4";
+    #[ignore = "slow"]
+    shaker_bi_is_shown_alike_by_auto_on_a_crtc_0: "bi_crtc0";
+    #[ignore = "slow"]
+    shaker_bi_is_shown_alike_by_auto_on_a_crtc_1: "bi_crtc1";
+    #[ignore = "slow"]
+    shaker_bi_is_shown_alike_by_auto_on_a_crtc_2: "bi_crtc2";
+    #[ignore = "slow"]
+    shaker_bi_is_shown_alike_by_auto_on_a_crtc_3: "bi_crtc3";
+    #[ignore = "slow"]
+    shaker_bi_is_shown_alike_by_auto_on_a_crtc_4: "bi_crtc4";
 }
 
 // ---- the demos that need the ticks: the auto precision ----
@@ -323,6 +364,7 @@ plus_programs! {
         from "Prehistorik II (UK,F,G) (1993) [CPC CPC+] [Original].dsk";
     /// The soft scroll written inside the lines.
     rewired_is_shown_alike_by_auto: "rewired" in "demos/rewired" from "RE-WIRED.zip";
+    sappy_is_shown_alike_by_auto: "sappy" in "demos/sappy" from "sappy.zip";
     sonic_is_shown_alike_by_auto: "sonic" in "games/sonic"
         from "Sonic the Hedgehog (UK) (64K) (2025) [Original].cpr";
     /// The rings lost on the spikes: sprites used several times in a frame.

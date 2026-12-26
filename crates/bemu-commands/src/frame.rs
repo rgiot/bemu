@@ -84,6 +84,66 @@ pub fn run_unseen(motherboard: &mut Motherboard, t_states: usize) {
     motherboard.run_unseen(t_states);
 }
 
+/// The machine's next frame, hidden: run without its picture ([`run_unseen`]), `monitor` left as
+/// it is meanwhile. It lasts as long as the program's frames do, to the tick: the monitor finds
+/// the syncs of the next one where it left them, and a still picture stays where it is.
+pub fn run_hidden(motherboard: &mut Motherboard, monitor: &mut dyn AnyMonitor) {
+    let hidden = HiddenFrame::starts(motherboard, monitor);
+    run_unseen(motherboard, hidden.without_picture(motherboard));
+    while !hidden.is_over(motherboard) {
+        hidden.last_steps(motherboard, monitor);
+    }
+}
+
+/// A frame the monitor is not shown (see [`run_hidden`]): where the machine started it, and its
+/// length.
+#[derive(Clone, Copy)]
+pub(crate) struct HiddenFrame {
+    start: usize,
+    ticks: usize,
+}
+
+impl HiddenFrame {
+    /// The ticks of the Gate Array in a T-state.
+    const TICKS: usize = 4;
+    /// The end of the frame is run an instruction at a time: more T-states than the longest one
+    /// takes.
+    const LAST_T_STATES: usize = 128;
+
+    pub(crate) fn starts(motherboard: &Motherboard, monitor: &mut dyn AnyMonitor) -> Self {
+        let ticks = monitor.hide_frame().map_or(FRAME_T_STATES * Self::TICKS, |ticks| ticks as usize);
+        HiddenFrame { start: motherboard.t_state_counter().value(), ticks }
+    }
+
+    /// The ticks left. (A script may put another machine there, whose time starts again: over.)
+    fn left(&self, motherboard: &Motherboard) -> usize {
+        let now = motherboard.t_state_counter().value();
+        now.checked_sub(self.start).map_or(0, |run| self.ticks.saturating_sub(run * Self::TICKS))
+    }
+
+    /// The T-states left to run without the picture, before the last instructions.
+    pub(crate) fn without_picture(&self, motherboard: &Motherboard) -> usize {
+        (self.left(motherboard) / Self::TICKS).saturating_sub(Self::LAST_T_STATES)
+    }
+
+    pub(crate) fn is_over(&self, motherboard: &Motherboard) -> bool {
+        self.left(motherboard) == 0
+    }
+
+    /// One of the last instructions: the one the frame ends in gives the monitor its ticks after
+    /// that end.
+    pub(crate) fn last_steps(&self, motherboard: &mut Motherboard, monitor: &mut dyn AnyMonitor) {
+        let mut hidden = self.left(motherboard);
+        motherboard.execute_next_opcode_with_video(|(levels, sync)| {
+            if hidden > 0 {
+                hidden -= 1;
+            } else {
+                monitor.receive(levels, sync);
+            }
+        });
+    }
+}
+
 /// Whether `debugger` sees the next instruction of `motherboard`: when it is active, or when
 /// the past is kept and a trigger on the PC may change the machine mid-frame (the past then
 /// needs a checkpoint just after it).
@@ -628,15 +688,25 @@ pub fn start_script(runner: &mut CslRunner, machine: &mut Motherboard) {
         .take_audio_output_from(machine.psg_mut());
 }
 
-/// Play `runner`'s script for a frame's time without any picture, as [`run_unseen`] does for a
+/// Play `runner`'s script for a frame without any picture, as [`run_hidden`] does for a
 /// machine without a script; with it where the picture is needed ([`CslRunner::can_run_unseen`]).
 pub fn play_unseen(runner: &mut CslRunner) -> ScriptStep {
     if !runner.can_run_unseen() {
         return play_frame(runner);
     }
-    runner.set_unseen(true);
-    let step = play_frame(runner);
-    runner.set_unseen(false);
+    let hidden = runner.hide_frame();
+    let step = loop {
+        let left = hidden.without_picture(runner.motherboard());
+        runner.set_unseen(left > 0);
+        // (the last instructions one at a time: `CslRunner::step`)
+        match runner.advance(left.max(1)) {
+            Ok(Progress::Done(report)) => break ScriptStep::Done(Ok(report)),
+            Err(e) => break ScriptStep::Done(Err(e)),
+            Ok(_) if hidden.is_over(runner.motherboard()) => break ScriptStep::Running,
+            Ok(_) => {}
+        }
+    };
+    runner.frame_hidden();
     step
 }
 
@@ -649,6 +719,66 @@ pub fn end_script(runner: &mut CslRunner) -> Motherboard {
 #[cfg(all(test, feature = "rewind"))]
 mod test {
     use super::*;
+
+    /// A still picture stays where it is on the monitor when a host that is late hides some of
+    /// its frames, whatever the length of the program's frames and where its instructions fall.
+    #[test]
+    fn a_still_picture_does_not_move_when_frames_are_hidden() {
+        // (R4, R5: 312 lines, 311, 313, 304, 320)
+        for (r4, r5) in [(38, 0), (37, 7), (38, 1), (37, 0), (39, 0)] {
+            let mut machine = Motherboard::default();
+            let mut monitor = Monitor::default();
+            for _ in 0..100 {
+                run_frame(&mut machine, &mut monitor, None, None, FRAME_T_STATES * 2);
+            }
+            #[rustfmt::skip]
+            let program = [
+                0xf3, // DI
+                0x01, 0x04, 0xbc, 0xed, 0x49, 0x01, r4, 0xbd, 0xed, 0x49,
+                0x01, 0x05, 0xbc, 0xed, 0x49, 0x01, r5, 0xbd, 0xed, 0x49,
+                0xe3, 0xe3, 0x18, 0xfc, // EX (SP),HL twice, JR to them: 15 us a turn
+            ];
+            machine.ram_banks_mut()[1][..program.len()].copy_from_slice(&program);
+            machine.set_pc(0x4000);
+            let mut still = None;
+            for _ in 0..100 {
+                still = run_frame(&mut machine, &mut monitor, None, None, FRAME_T_STATES * 2);
+            }
+            let still = still.expect("a picture");
+            let mut moved = 0;
+            for frame in 0..60 {
+                if frame % 3 != 0 {
+                    run_hidden(&mut machine, &mut monitor);
+                } else {
+                    let picture = run_frame(&mut machine, &mut monitor, None, None, FRAME_T_STATES * 2);
+                    moved += u32::from(picture.expect("a picture") != still);
+                }
+            }
+            assert_eq!(moved, 0, "R4 {r4}, R5 {r5}: pictures of 20 that moved");
+        }
+    }
+
+    /// The same while a script plays (the validation page of the web site).
+    #[test]
+    fn a_still_picture_does_not_move_when_a_script_hides_frames() {
+        let mut runner = CslRunner::new(std::env::temp_dir().join("bemu_hidden_script"));
+        runner.take_no_screenshots();
+        runner.start_text("csl_version 1.4\nreset\nwait 9000000\n", ".").unwrap();
+        for _ in 0..200 {
+            play_frame(&mut runner);
+        }
+        let still = runner.last_frame().expect("a picture").clone();
+        let mut moved = 0;
+        for frame in 0..90 {
+            if frame % 3 != 0 {
+                assert!(matches!(play_unseen(&mut runner), ScriptStep::Running));
+            } else {
+                assert!(matches!(play_frame(&mut runner), ScriptStep::Frame));
+                moved += u32::from(*runner.last_frame().expect("a picture") != still);
+            }
+        }
+        assert_eq!(moved, 0, "pictures of 30 that moved");
+    }
 
     /// A script played with the picture of one frame in three, as a host that is late does: the
     /// same machine at its end. Only a script without its screenshots leaves pictures out.
