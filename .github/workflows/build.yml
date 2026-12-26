@@ -553,6 +553,17 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      # the action downloads it too, but only once: an archive that comes damaged fails the job
+      - name: Download the emulator's system
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$sdkmanager" --licenses > /dev/null
+          for try in 1 2 3; do
+            "$sdkmanager" --install emulator 'system-images;android-34;google_apis;x86_64' > /dev/null && exit 0
+            echo "::warning::Try $try: the download failed"
+            sleep 20
+          done
+          exit 1
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
