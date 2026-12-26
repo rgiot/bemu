@@ -12,8 +12,64 @@ permissions:
   contents: read
 
 jobs:
+  # What every job below builds: one commit of cpclib for the whole run. A v* tag takes the one of
+  # cpclib.commit, so that it can be built again; the other runs take cpclib's last one.
+  source:
+    name: Versions
+    runs-on: ubuntu-24.04
+    outputs:
+      cpclib: ${{ steps.cpclib.outputs.commit }}
+    env:
+      TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: One version everywhere, and the tag's
+        run: python3 tools/version.py --check ${TAG:+"$TAG"}
+      - name: cpclib's commit
+        id: cpclib
+        run: |
+          if [ -n "$TAG" ]; then
+            commit=$(cat cpclib.commit)
+          else
+            commit=$(git ls-remote https://github.com/cpcsdk/rust.cpclib refs/heads/master | cut -f1)
+          fi
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          mkdir -p source notes
+          {
+            echo "bemu $(python3 tools/version.py) was built from:"
+            echo
+            echo "- https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA"
+            echo "- https://github.com/cpcsdk/rust.cpclib/tree/$commit"
+          } | tee source/SOURCE.txt
+      - name: The release's notes
+        run: |
+          if [ -n "$TAG" ]; then
+            # the section of CHANGELOG.md: a release candidate has its release's
+            version=${TAG#v}
+            awk -v title="## ${version%-rc*}" '/^## /{on = index($0 " ", title " ") == 1; next} on' CHANGELOG.md > notes/NOTES.md
+            grep -q '[^[:space:]]' notes/NOTES.md || { echo "::error::CHANGELOG.md says nothing of $TAG"; exit 1; }
+          else
+            echo "The last commit of master, for those who want it before the next release." > notes/NOTES.md
+          fi
+          { echo; echo "---"; echo; cat source/SOURCE.txt; } >> notes/NOTES.md
+          cat notes/NOTES.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source
+          path: source/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: notes/
+          if-no-files-found: error
+
   desktop:
     name: Desktop (${{ matrix.name }})
+    needs: source
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -43,6 +99,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: cpcsdk/rust.cpclib
+          ref: ${{ needs.source.outputs.cpclib }}
           path: rust.cpcdemotools
           submodules: recursive
           persist-credentials: false
@@ -62,6 +119,10 @@ jobs:
       # built while working on bemu (see Cargo.toml)
       - name: Build
         run: cargo build --profile dist --features gui
+      - uses: actions/download-artifact@v4
+        with:
+          name: source
+          path: bemu/dist
       - name: Prepare distribution
         shell: bash
         run: |
@@ -84,6 +145,7 @@ jobs:
   # wait for them.
   desktop-tests:
     name: Desktop tests
+    needs: source
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     defaults:
@@ -104,6 +166,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: cpcsdk/rust.cpclib
+          ref: ${{ needs.source.outputs.cpclib }}
           path: rust.cpcdemotools
           submodules: recursive
           persist-credentials: false
@@ -123,6 +186,7 @@ jobs:
 
   libretro:
     name: libretro core (${{ matrix.name }})
+    needs: source
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -151,6 +215,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: cpcsdk/rust.cpclib
+          ref: ${{ needs.source.outputs.cpclib }}
           path: rust.cpcdemotools
           submodules: recursive
           persist-credentials: false
@@ -171,10 +236,14 @@ jobs:
         run: cargo test
       - name: Build
         run: cargo build --release
+      - uses: actions/download-artifact@v4
+        with:
+          name: source
+          path: bemu/crates/bemu-libretro/dist
       - name: Prepare distribution
         shell: bash
         run: |
-          mkdir dist
+          mkdir -p dist
           cp "target/release/${{ matrix.library }}" bemu_libretro.info ../../NOTICE.md ../../LICENSE-MIT ../../LICENSE-APACHE ../../LICENSE-GPL-3.0 ../../third_party/licenses.json dist/
       - name: Archive Unix distribution
         if: runner.os != 'Windows'
@@ -190,6 +259,7 @@ jobs:
 
   web:
     name: Web
+    needs: source
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -202,6 +272,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: cpcsdk/rust.cpclib
+          ref: ${{ needs.source.outputs.cpclib }}
           path: rust.cpcdemotools
           submodules: recursive
           persist-credentials: false
@@ -229,6 +300,10 @@ jobs:
         run: |
           node bemu-web/tests/check-externref-table.mjs bemu-web/pkg/bemu_web_bg.wasm
           node bemu-web/tests/smoke-init.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          name: source
+          path: bemu/dist
       - name: Prepare distribution
         run: |
           mkdir -p dist
@@ -299,6 +374,7 @@ jobs:
   # it must follow the dependencies (tools/licenses.py writes it)
   licenses:
     name: Third-party licences
+    needs: source
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -311,6 +387,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: cpcsdk/rust.cpclib
+          ref: ${{ needs.source.outputs.cpclib }}
           path: rust.cpcdemotools
           submodules: recursive
           persist-credentials: false
@@ -320,6 +397,7 @@ jobs:
 
   android:
     name: Android (bemu-droid)
+    needs: source
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -346,6 +424,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: cpcsdk/rust.cpclib
+          ref: ${{ needs.source.outputs.cpclib }}
           path: rust.cpcdemotools
           submodules: recursive
           persist-credentials: false
@@ -408,9 +487,9 @@ jobs:
           done
       - name: Prepare distribution
         run: |
-          mkdir -p dist
+          mkdir -p dist debug
           apk=bemu-droid/app/build/outputs/apk
-          cp $apk/debug/app-universal-debug.apk dist/bemu-droid-debug.apk
+          cp $apk/debug/app-universal-debug.apk debug/bemu-droid-debug.apk
           cp $apk/release/app-universal-release.apk dist/bemu-droid.apk
           cp $apk/release/app-arm64-v8a-release.apk dist/bemu-droid-arm64.apk
           cp bemu-droid/app/build/outputs/bundle/release/app-release.aab dist/bemu-droid.aab
@@ -438,6 +517,12 @@ jobs:
             bemu/dist/*.apk
             bemu/dist/*.aab
           if-no-files-found: error
+      # for the smoke test: not a file of the release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug
+          path: bemu/debug/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: android-profile-symbols
@@ -461,7 +546,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: bemu-android
+          name: android-debug
           path: bemu/dist
       - name: Enable KVM
         run: |
@@ -480,7 +565,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: bemu-android-smoke
+          name: android-smoke
           path: bemu/smoke/
           if-no-files-found: warn
 
@@ -489,7 +574,7 @@ jobs:
   # that breaks the debugger is seen before it is released.
   cpclib-debugger:
     name: cpclib debug adapter end-to-end
-    needs: [desktop, web]
+    needs: [source, desktop, web]
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -501,6 +586,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: cpcsdk/rust.cpclib
+          ref: ${{ needs.source.outputs.cpclib }}
           path: rust.cpcdemotools
           submodules: recursive
           persist-credentials: false
@@ -545,10 +631,11 @@ jobs:
 
   # Make the distributions available on the GitHub release page:
   # - a push on master refreshes the "latest" development pre-release
-  # - a v* tag publishes a release for that tag
+  # - a v* tag publishes a release for that tag (v1.2.3-rc4: a pre-release)
+  # after everything above succeeded.
   release:
     name: Publish release
-    needs: [desktop, web, android]
+    needs: [desktop, desktop-tests, libretro, web, licenses, android, android-smoke, cpclib-debugger]
     runs-on: ubuntu-24.04
     if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
     permissions:
@@ -570,6 +657,11 @@ jobs:
         with:
           name: bemu-android
           path: release
+      - name: Download the notes
+        uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: notes
       - name: Archive web distribution
         run: |
           cd web-dist
@@ -589,7 +681,7 @@ jobs:
           tag: latest
           commit: ${{ github.sha }}
           name: Development Build
-          generateReleaseNotes: false
+          bodyFile: notes/NOTES.md
           artifacts: release/*
       - name: Publish tagged release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -598,7 +690,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           allowUpdates: true
           replacesArtifacts: true
-          prerelease: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
           draft: false
-          generateReleaseNotes: true
+          bodyFile: notes/NOTES.md
           artifacts: release/*

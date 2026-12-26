@@ -2,7 +2,7 @@
 # that render it on a GPU (wgpu: Vulkan, Metal, DX12, a page's WebGPU) or on CubeCL's CPU backend.
 [package]
 name = "bemu-crt"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 publish = false
 
