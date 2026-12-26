@@ -589,6 +589,15 @@ lines, zig-zag, by columns) for the sprites. The picture fits the window or is z
 its bytes and character rows. A rectangle dragged on it is what "Save picture" (PNG), "Save bytes"
 and "Copy as db" take; without one, all of it.
 
+It finds the graphics of a program too. "Tiles" lays the bytes out as tiles side by side, each `Tile`
+bytes wide and `Lines/row` high: a click chooses one, Shift+click up to another, a drag all those it
+touches; -1 and +1 move by a byte until they fall into place. The pixels are read as the screen's, with
+their bits together (graphics a program converts as it draws them), or as a CPC+'s sprites (a byte a
+pixel, 16 by 16, in the sprites' colours). "Draw" and "Fill" change them in the CPC's RAM with the pen
+chosen (the right button takes the pen under the pointer), the buttons beside a selection flip it or
+turn it, each tile by itself, and "Undo" puts back what was there. What is read from a ROM or from the
+ASIC's registers is not drawn on.
+
 The FDC window draws each disc as the drive turns it, the way C64 tools draw a 1541 disc: its
 tracks as rings (track 0 outside), each sector an arc where it lies on its track (from an HFE's
 timings, else from MFM's layout), its ID field in cyan then its data coloured by what it is

@@ -505,6 +505,7 @@ Tools,Disc tools,Convert disc image…,,tools-disc-convert,,Convert a DSK to HFE
 ,,,,assembler-language-server,,"Choose the cpclib-lsp program that colours the Assembler window's source and says basm's errors while it is typed","No menu item: a button of the window; without a choice, the one of the PATH",inp,,
 ,,,,screen-save-picture,,"Save what the Screen memory window shows (its selection, or all of it) as a PNG",No menu item: a button of the window; asks the file,inp,,
 ,,,,screen-save-bytes,,"Save the bytes the Screen memory window shows (its selection, or all of it), line by line",No menu item: a button of the window; asks the file,inp,,
+,,,,screen-write-bytes,,"Write bytes in banks of RAM (BANK:OFFSET=BYTE…): what the Screen memory window draws, turns and undoes",No menu item: the tools of the window,inp,,
 ,,,,file-write,,Write the bytes a window gives to a file,For the interface: the bytes are its argument,inp,,
 ,,,,basic-put,,"Put a BASIC listing in memory, not run; BASIC must be at its prompt",No menu item: the BASIC program window,inp,,
 ,,,,program-put,,"Put an AMSDOS binary in memory at its address, whatever the machine is doing","No menu item: the Assembler window's Assemble; File > Load file waits for the firmware",inp,,

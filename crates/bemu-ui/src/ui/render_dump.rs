@@ -230,6 +230,35 @@ fn status_bar_dump_on() {
     }
 }
 
+/// The Screen memory window: the characters of the firmware as tiles, then a CPC+'s sprites.
+#[test]
+#[ignore = "writes files: BEMU_UI_DUMP"]
+fn screen_dump() {
+    let Some(dir) = std::env::var_os("BEMU_UI_DUMP").map(std::path::PathBuf::from) else { return };
+    let mut mb = Motherboard::default();
+    for (at, byte) in (0..0x800u16).map(|at| (at, (at % 16 + at / 16 % 16) as u8 / 2)) {
+        mb.write_bank_byte(1, at, byte);
+    }
+    let target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
+    // (the machine has not started: inks of the window's)
+    let inks = [1, 24, 20, 6, 26, 0, 2, 8, 10, 12, 14, 16, 18, 22, 3, 15].map(Some);
+    for (name, state) in [
+        ("screen_tiles", serde_json::json!({
+            "address": "&3800", "width": "16", "tile": "1", "row_height": "8", "rows": "16", "mode": 2,
+            "order": "Tiles", "grid": true, "own_paging": true, "paging": { "follow": false },
+            "overrides": inks,
+        })),
+        ("screen_sprites", serde_json::json!({
+            "address": "&4000", "width": "64", "tile": "16", "row_height": "16", "rows": "2",
+            "order": "Tiles", "pixels": "Sprite", "grid": true, "overrides": inks,
+        })),
+    ] {
+        let mut gui = Gui::new();
+        gui.windows.get(ViewKey::of(View::Screen)).load(&state);
+        dump(&dir, name, &mut gui, View::Screen, &target, [900.0, 760.0]);
+    }
+}
+
 #[test]
 #[ignore]
 fn render_dump() {
