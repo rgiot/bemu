@@ -240,7 +240,7 @@ Horny Bytes Lovers shows it, here on a CRTC 1 and a Gate Array 40007. The part f
 
 | | | |
 |:---:|:---:|:---:|
-| <img src="doc/screenshots/precision-ga.png" width="270"><br>*`ga`, the reference: three yellow bars* | <img src="doc/screenshots/precision-nop.png" width="270"><br>*`nop`: the bars are nearly black* | <img src="doc/screenshots/precision-auto.png" width="270"><br>*`auto`: the very picture of `ga`* |
+| <img src="doc/screenshots/precision-ga.png" width="270"><br>*`ga`, the reference: three yellow bars* | <img src="doc/screenshots/precision-nop.png" width="270"><br>*`nop`: a thin yellow edge, the rest brown* | <img src="doc/screenshots/precision-auto.png" width="270"><br>*`auto`: the very picture of `ga`* |
 
 The demo changes the screen mode in the middle of its lines, while a byte is going through the Gate Array's shift register: for a few pixels the chip is between two shift rates, which `nop` does not follow. `ga` takes 860 billion instructions of the host to get there (74 seconds of CPC), `nop` 194 and `auto` 195.
 
