@@ -141,6 +141,9 @@ pub(crate) struct ScreenState {
     /// The pixel a line being drawn is at.
     #[serde(skip)]
     last: Option<(u16, u16)>,
+    /// The line being drawn changed something: what it changes next is undone with it.
+    #[serde(skip)]
+    drawing: bool,
     /// What the changes wrote over, the last at the end; a line drawn is one.
     #[serde(skip)]
     undo: Vec<Vec<Place>>,
@@ -193,13 +196,14 @@ impl ScreenState {
                 _ => return None,
             },
         };
-        Some((bank, address & 0x3fff))
+        (bank < mb.physical_bank_count()).then_some((bank, address & 0x3fff))
     }
 
     /// Have `bytes` (their index in the picture, and what they become) written to the RAM; what was
-    /// there is kept to undo it, with the change before when `goes_on` (a line being drawn).
-    fn write(&mut self, bytes: &[(usize, u8)], mb: &Motherboard, bus: &mut CommandBus, start: u16, shape: Shape, goes_on: bool) {
-        let Some(drawn) = &self.drawn else { return };
+    /// there is kept to undo it, with the change before when it is the same line being drawn.
+    /// Whether anything changes.
+    fn write(&mut self, bytes: &[(usize, u8)], mb: &Motherboard, bus: &mut CommandBus, start: u16, shape: Shape) -> bool {
+        let Some(drawn) = &self.drawn else { return false };
         let changed: Vec<(Place, u8)> = bytes
             .iter()
             .filter(|(at, byte)| drawn.bytes[*at] != *byte)
@@ -211,17 +215,18 @@ impl ScreenState {
             })
             .collect();
         if changed.is_empty() {
-            return;
+            return false;
         }
         send(bus, changed.iter().map(|&((bank, offset, _), byte)| (bank, offset, byte)));
         let before = changed.into_iter().map(|(place, _)| place);
         match self.undo.last_mut() {
-            Some(last) if goes_on => last.extend(before),
+            Some(last) if self.drawing => last.extend(before),
             _ => self.undo.push(before.collect()),
         }
         if self.undo.len() > UNDO {
             self.undo.remove(0);
         }
+        true
     }
 
     /// The bytes chosen, line by line (all of them without a selection).
@@ -286,8 +291,8 @@ pub(crate) fn byte_address(start: u16, width: u16, row_height: u16, line: u16, c
 
 fn field(ui: &mut egui::Ui, label: &str, text: &mut String, hint: String) {
     ui.label(label);
-    // what is no number is said so (the CRTC's value, the hint, is used meanwhile)
-    super::widgets::number_field(ui, text, &hint, 56.0, 10, "Not a number: the CRTC's value is used");
+    // what is no number is said so (the hint is used meanwhile)
+    super::widgets::number_field(ui, text, &hint, 56.0, 10, "Not a number: the value of the empty field is used");
 }
 
 fn number(text: &str) -> Option<u16> {
@@ -375,6 +380,9 @@ pub fn show(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus,
                 texture: state.texture.take(),
                 zoom: state.zoom,
                 grid: state.grid,
+                tool: state.tool,
+                pen: state.pen,
+                undo: std::mem::take(&mut state.undo),
                 ..ScreenState::default()
             };
         }
@@ -517,6 +525,11 @@ pub fn show(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus,
     }
     state.drawn = Some(Drawn { key, picture, bytes, width, lines, cell });
     }
+    // (what was chosen in another shape: the tiles it touches, or nothing)
+    state.selection = state.selection.filter(|s| s.columns.1 < width && s.lines.1 < lines);
+    if state.order == Order::Tiles {
+        state.selection = state.selection.map(|s| s.whole_tiles(shape));
+    }
     tools(ui, target, bus, state, start, shape, mode);
     let Some(texture) = state.texture.clone() else {
         return;
@@ -614,8 +627,6 @@ fn tools(
         }
         if state.selection.is_some() {
             // each tile by itself, or all that is chosen as one
-            // (what was chosen before the bytes were tiles: the tiles it touches)
-            let selection = if state.order == Order::Tiles { selection.whole_tiles(shape) } else { selection };
             let (w, h) = if state.order == Order::Tiles { (shape.tile, shape.row_height) } else { (selection.width(), selection.height()) };
             let square = w * state.pixels.per_byte(mode) == h;
             for (turn, name) in [(Turn::Across, "Flip across"), (Turn::Down, "Flip down"), (Turn::Left, "Turn left"), (Turn::Right, "Turn right")] {
@@ -633,7 +644,7 @@ fn tools(
                             changed.extend(places.into_iter().zip(turn.of(&tile, w.into(), state.pixels, mode)));
                         }
                     }
-                    state.write(&changed, target.motherboard(), bus, start, shape, false);
+                    state.write(&changed, target.motherboard(), bus, start, shape);
                 }
             }
             let first = ScreenState::at(state.order, start, shape, selection.lines.0, selection.columns.0);
@@ -695,7 +706,8 @@ fn picture(
         // a tile, or up to it; else nothing
         let shift = ui.input(|i| i.modifiers.shift);
         state.selection = response.interact_pointer_pos().filter(|_| tiles).map(byte_at).map(|to| {
-            let from = state.selection.filter(|_| shift).map_or(to, |s| (s.columns.0, s.lines.0));
+            let from = state.from.filter(|_| shift && state.selection.is_some()).unwrap_or(to);
+            state.from = Some(from);
             whole(Selection::between(from, to))
         });
     }
@@ -723,7 +735,7 @@ fn picture(
 /// Draw, or fill, where the pointer is.
 fn draw(response: &egui::Response, state: &mut ScreenState, mb: &Motherboard, bus: &mut CommandBus, start: u16, shape: Shape, mode: u8) {
     let Some(pos) = response.interact_pointer_pos().filter(|_| state.tool != Tool::Select) else {
-        state.last = None;
+        (state.last, state.drawing) = (None, false);
         return;
     };
     let Some(drawn) = &state.drawn else { return };
@@ -741,8 +753,13 @@ fn draw(response: &egui::Response, state: &mut ScreenState, mb: &Motherboard, bu
         return;
     }
     if !response.is_pointer_button_down_on() {
-        state.last = None;
+        (state.last, state.drawing) = (None, false);
         return;
+    }
+    let address = ScreenState::at(state.order, start, shape, to.1, to.0 / across);
+    if state.place(mb, address).is_none() {
+        // (a ROM, a register)
+        ctx.set_cursor_icon(egui::CursorIcon::NotAllowed);
     }
     let mut changed = std::collections::BTreeMap::new();
     let mut dot = |at: (u16, u16)| {
@@ -765,13 +782,16 @@ fn draw(response: &egui::Response, state: &mut ScreenState, mb: &Motherboard, bu
             let pen = |at: (u16, u16)| pixels.pen(mode, drawn.bytes[index(at)], at.0 % across);
             let old = pen(to);
             let (left, right) = (area.columns.0 * across, area.columns.1 * across + across - 1);
-            let mut seen = std::collections::HashSet::from([to]);
+            let across_all = usize::from(shape.width * across);
+            let mut seen = vec![false; across_all * usize::from(shape.lines)];
+            let mut new = |(x, y): (u16, u16)| !std::mem::replace(&mut seen[usize::from(y) * across_all + usize::from(x)], true);
+            new(to);
             let mut next = vec![to];
             while let Some((x, y)) = next.pop() {
                 dot((x, y));
                 let around = [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)];
                 next.extend(around.into_iter().filter(|&(x, y)| {
-                    (left..=right).contains(&x) && (area.lines.0..=area.lines.1).contains(&y) && pen((x, y)) == old && seen.insert((x, y))
+                    (left..=right).contains(&x) && (area.lines.0..=area.lines.1).contains(&y) && pen((x, y)) == old && new((x, y))
                 }));
             }
         }
@@ -786,7 +806,7 @@ fn draw(response: &egui::Response, state: &mut ScreenState, mb: &Motherboard, bu
     }
     state.last = Some(to);
     let changed: Vec<(usize, u8)> = changed.into_iter().collect();
-    state.write(&changed, mb, bus, start, shape, !first);
+    state.drawing |= state.write(&changed, mb, bus, start, shape);
 }
 
 /// The colour of a pen as the window shows it, and what it is: the window's own ink, else the
@@ -930,6 +950,12 @@ mod test {
             self.frame(vec![]);
         }
 
+        fn undo(&mut self) {
+            let before = self.state.undo.pop().expect("a change");
+            send(&mut self.bus, before.into_iter());
+            self.frame(vec![]);
+        }
+
         fn ram(&self) -> Vec<u8> {
             (0..32).map(|offset| self.target.0.read_bank_byte(1, offset).unwrap()).collect()
         }
@@ -969,10 +995,16 @@ mod test {
         // the right button takes the pen under it
         window.drag((16, 8), (15, 7), (15, 7), Secondary);
         assert_eq!((window.state.pen, window.ram()[15]), (0, 0));
+        // a line that begins where nothing changes is undone alone, not with the change before
+        window.state.tool = Tool::Draw;
+        window.state.pen = 1;
+        let filled = window.ram();
+        window.drag((16, 8), (4, 1), (15, 1), Primary);
+        assert_eq!(window.ram()[9], 0xff);
+        window.undo();
+        assert_eq!(window.ram(), filled);
         for expected in [line, blank] {
-            let before = window.state.undo.pop().expect("a change");
-            send(&mut window.bus, before.into_iter());
-            window.frame(vec![]);
+            window.undo();
             assert_eq!(window.ram(), expected);
         }
         assert!(window.state.undo.is_empty());
@@ -988,6 +1020,14 @@ mod test {
         window.drag((16, 8), (2, 2), (12, 4), Primary);
         assert_eq!(window.state.selection, Some(Selection { columns: (0, 1), lines: (0, 7) }));
         assert_eq!(window.ram(), [0; 32], "nothing drawn");
+        // larger tiles: the one it is now in; then a picture it is not in
+        window.state.selection = Some(Selection { columns: (1, 1), lines: (0, 7) });
+        window.state.tile = "2".into();
+        window.frame(vec![]);
+        assert_eq!(window.state.selection, Some(Selection { columns: (0, 1), lines: (0, 7) }));
+        (window.state.tile, window.state.width) = ("1".into(), "1".into());
+        window.frame(vec![]);
+        assert_eq!(window.state.selection, None);
     }
 
     /// What was chosen before the bytes were shown as tiles is the tiles it touches: none is cut.
@@ -1007,6 +1047,14 @@ mod test {
         let mut window = Window::new(state);
         window.drag((16, 8), (0, 0), (15, 7), egui::PointerButton::Primary);
         assert!(window.state.undo.is_empty());
+        // nor is a bank the machine has not
+        window.state.paging.ram_config = 4;
+        window.state.paging.page = 40;
+        window.state.address = "&4000".into();
+        window.frame(vec![]);
+        window.drag((16, 8), (0, 0), (15, 7), egui::PointerButton::Primary);
+        assert!(window.state.undo.is_empty());
+        assert!(window.bus.take_reports().all(|report| report.result.is_ok()));
     }
 
     /// A CPC+'s sprite: a byte a pixel, 16 by 16.
