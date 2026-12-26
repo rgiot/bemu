@@ -37,6 +37,16 @@ impl ExpansionDevice for AmDrum {
         true
     }
 
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_only_takes_outputs(&self, _permit: Shortcuts) -> bool {
+        true
+    }
+
+    /// SHORTCUT: only at the precision of a NOP, never on the ticks.
+    fn shortcut_output(&mut self, _permit: Shortcuts, address: u16, byte: u8) {
+        self.write(address, byte);
+    }
+
     fn tick(&mut self, port: &mut ExpansionPort) {
         if let Some((address, byte)) = port.io_write_started() {
             self.write(address, byte);

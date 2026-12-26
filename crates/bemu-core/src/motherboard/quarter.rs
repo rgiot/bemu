@@ -571,8 +571,9 @@ impl<V: VideoChips> Board<V> {
     /// way or about to start or just over, at an address that is not the CRTC's (which then stays
     /// quiet).
     ///
-    /// Not one where something looks at the cycle tick by tick: a card on the expansion port,
-    /// the CPC+'s ASIC, the debugger's bus log.
+    /// Not one where something looks at the cycle tick by tick: a card on the expansion port (but one
+    /// that only takes outputs, [`Self::shortcut_cards_take_output`]), the CPC+'s ASIC, the debugger's
+    /// bus log.
     ///
     /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
     #[inline(always)]
@@ -596,7 +597,7 @@ impl<V: VideoChips> Board<V> {
         // (the first quarter after a reset: the PSG has yet to see its clock as it is)
         let clocked = self.shortcut_lazy.clocks || self.video.ga_cclk(permit) == self.psg.get_pin(PsgPin::CLOCK);
         !V::IS_PLUS
-            && self.expansion_port.is_none()
+            && self.expansion_port.as_ref().is_none_or(|port| port.shortcut_only_takes_outputs(permit))
             && self.bus_log.is_none()
             && clocked
             && self.cpu.shortcut_no_acknowledge(permit)
@@ -617,7 +618,9 @@ impl<V: VideoChips> Board<V> {
         let over = cpu.get_pin(Z80Pin::Neg_IORQ) && cpu.shortcut_no_io_in_next_t_state(permit);
         let written = address & SELECTS == CRTC_ALONE && !cpu.get_pin(Z80Pin::A9);
         let period = self.video.ga_period();
+        // (the cards are told of the CRTC's ticks, which it counts itself here: none plugged)
         (over || written)
+            && self.expansion_port.is_none()
             && self.shortcut_io_is_the_chips_alone(permit)
             && self.video.shortcut_syncs_are_quiet(permit)
             && self.video.crtc().shortcut_write_moves_no_sync(
@@ -797,6 +800,9 @@ impl<V: VideoChips> Board<V> {
         debug_assert!(IO || self.cpu.get_pin(Z80Pin::Neg_IORQ), "no I/O cycle in a quiet quarter");
         if IO {
             self.shortcut_io_wires(permit, bus, clock_rises);
+            if !CRTC && self.expansion_port.is_some() {
+                self.shortcut_cards_take_output(permit, bus);
+            }
         }
         if CRTC {
             self.shortcut_crtc_tick(permit, period + 1);
@@ -917,6 +923,10 @@ impl<V: VideoChips> Board<V> {
                 self.video.ga_mut().set_byte_on_pins(GaPin::D0, byte);
             }
             let bus = self.cpu.pins_buffer().1;
+            if !CRTC {
+                // (the cards see the pins of the tick before: these, on the tick of the fall)
+                self.z80_wires_to_expansion_port();
+            }
             self.cpu.falling_edge();
             self.shortcut_io_wires(permit, bus, false);
             if CRTC {
@@ -988,6 +998,7 @@ impl<V: VideoChips> Board<V> {
             lazy.crtc_ticks += if character { 1 } else { 4 };
         }
         lazy.int_n_before = int_n_wired;
+        lazy.cards_before_fall = IO && !CRTC;
         (lazy.wires, lazy.ga, lazy.clocks) = (!IO, true, true);
         if CRTC {
             *calm = self.shortcut_board_is_calm(permit);
@@ -1082,15 +1093,39 @@ impl<V: VideoChips> Board<V> {
         }
     }
 
+    /// The byte of an output that began with the T-state done, given to the cards of the expansion port,
+    /// which only take those ([`ExpansionPort::shortcut_only_takes_outputs`]). `bus`: the Z80's pins
+    /// before it.
+    ///
+    /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
+    #[inline(never)]
+    fn shortcut_cards_take_output(&mut self, permit: Shortcuts, bus: u64) {
+        // (as `ExpansionPort::io_write_started`)
+        let output = |pins: u64| {
+            pins & (Z80Pin::Neg_IORQ as u64 | Z80Pin::Neg_WR as u64) == 0 && pins & Z80Pin::Neg_M1 as u64 != 0
+        };
+        if output(self.cpu.pins_buffer().1) && !output(bus) {
+            let (address, byte) = (self.cpu.get_address_from_pins(), self.cpu.get_data_from_pins());
+            if let Some(port) = self.expansion_port.as_deref_mut() {
+                port.shortcut_output(permit, address, byte);
+            }
+        }
+    }
+
     /// The pins of the expansion port as its last tick in a quarter that is done left them
     /// (CLK4 is low then), and on the tick before it, for each the CRTC's CURSOR.
     ///
     /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
     fn shortcut_cards_pins(&mut self, permit: Shortcuts, cursor_before: bool, cursor: bool) {
+        let moved = std::mem::take(&mut self.shortcut_lazy.cards_before_fall);
+        let before = self.expansion_port.as_deref().filter(|_| moved).map(|port| port.shortcut_pins(permit));
         self.wires_to_expansion_port(permit, cursor);
         if let Some(port) = self.expansion_port.as_deref_mut() {
             port.set_pin(ExpansionPin::CLK4, false);
-            port.shortcut_pins_rested(permit, cursor_before);
+            match before {
+                Some(before) => port.shortcut_pins_moved(permit, cursor_before, before),
+                None => port.shortcut_pins_rested(permit, cursor_before),
+            }
         }
     }
 
@@ -1482,6 +1517,9 @@ pub(super) struct Lazy {
     /// The Gate Array's /INT a period before the end of the last quiet quarter, as the
     /// expansion port's wire gives it: what the Z80's pin had on the tick before.
     int_n_before: bool,
+    /// The pins of the expansion port are the Z80's before the fall of its clock that ended the last
+    /// quarter, one of an I/O cycle, which moves them.
+    cards_before_fall: bool,
     /// The CRTC's CURSOR when the cards that rest were last told of the time.
     cursor_before: bool,
     /// The periods of the (steady) Gate Array whose picture has not gone out.

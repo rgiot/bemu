@@ -1136,6 +1136,16 @@ impl<V: VideoChips> Board<V> {
     pub(super) fn wires_to_expansion_port<S: Stepping>(&mut self, stepping: S, cursor: bool) {
         // the Gate Array's /ROMEN and /RAMRD: a memory read, from a ROM or from the RAM
         let (romen, ramrd) = self.video.ga_memory_pins(stepping);
+        self.z80_wires_to_expansion_port();
+        if let Some(port) = self.expansion_port.as_deref_mut() {
+            // the Gate Array's /ROMEN and /RAMRD, the CRTC's CURSOR
+            bemu_base::set_pins!(port, ExpansionPin;
+                Neg_ROMEN => romen, Neg_RAMRD => ramrd, CURSOR => cursor);
+        }
+    }
+
+    /// The Z80's bus lines and clock on the expansion port's pins.
+    pub(super) fn z80_wires_to_expansion_port(&mut self) {
         let Some(port) = self.expansion_port.as_deref_mut() else {
             return;
         };
@@ -1158,9 +1168,6 @@ impl<V: VideoChips> Board<V> {
                 ExpansionPin::Neg_HALT, ExpansionPin::Neg_BUSAK, ExpansionPin::CLK4,
             ],
         );
-        // the Gate Array's /ROMEN and /RAMRD, the CRTC's CURSOR
-        bemu_base::set_pins!(port, ExpansionPin;
-            Neg_ROMEN => romen, Neg_RAMRD => ramrd, CURSOR => cursor);
     }
 
     /// The cards' sound for the coming microsecond.
