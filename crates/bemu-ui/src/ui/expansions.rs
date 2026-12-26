@@ -16,6 +16,11 @@ pub(super) struct ExpansionsWindow {
     plugged: bool,
 }
 
+#[cfg(feature = "ext-speech")]
+fn speech(silent: bool) -> Facts {
+    vec![("Speaking", widgets::fmt::on_off(!silent).into())]
+}
+
 /// What the card of the submenu `name` is doing; `None`: it is not plugged.
 fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
     #[allow(unused_variables)]
@@ -57,6 +62,29 @@ fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
         "AmDrum" => {
             let card = port?.device::<bemu_core::sound_cards::AmDrum>()?;
             Some(vec![("Level", format!("{:+.2}", card.sample()))])
+        }
+        #[cfg(feature = "ext-speech")]
+        "SSA-1" => Some(speech(port?.device::<bemu_core::sound_cards::Ssa1>()?.chip().standby())),
+        #[cfg(feature = "ext-speech")]
+        "DK'Tronics speech" => Some(speech(port?.device::<bemu_core::sound_cards::DkSpeech>()?.chip().standby())),
+        #[cfg(feature = "ext-speech")]
+        "Techni-Musique speech" => {
+            Some(speech(!port?.device::<bemu_core::sound_cards::TechniMusique>()?.chip().speaks()))
+        }
+        #[cfg(feature = "ext-play2cpc")]
+        "Play2CPC" => {
+            let card = port?.device::<bemu_core::sound_cards::Play2Cpc>()?;
+            let cartridge = card.cartridge().map_or("none".into(), |cartridge| {
+                let kind = if card.is_rewritable() { "can be written" } else { "read only" };
+                let (slot, count) = (cartridge.slot() + 1, cartridge.slot_count());
+                format!("{}K, {kind}, slot {slot} of {count}", cartridge.page_count() * 16)
+            });
+            Some(vec![
+                ("Cartridge", cartridge),
+                ("Page at the bottom", card.bottom_page().to_string()),
+                ("ROM chosen", format!("&{:02X}", card.rom())),
+                ("NMI on the CURSOR", on(card.interrupts()).into()),
+            ])
         }
         #[cfg(feature = "ext-playcity")]
         "PlayCity" => {
@@ -152,12 +180,19 @@ fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
         }
         #[cfg(feature = "ext-multiface")]
         "Multiface II" => {
+            use bemu_ext_multiface::StopCard;
             let card = port?.device::<bemu_ext_multiface::multiface::Multiface2>()?;
             Some(vec![
                 ("Hidden", on(!card.is_visible()).into()),
                 ("Paged in", on(card.is_paged()).into()),
                 ("Program stopped", on(card.is_stopped()).into()),
             ])
+        }
+        #[cfg(feature = "ext-multiface")]
+        "Mirage Imager" => {
+            use bemu_ext_multiface::StopCard;
+            let card = port?.device::<bemu_ext_multiface::mirage::MirageImager>()?;
+            Some(vec![("Paged in", on(card.is_paged()).into()), ("Program stopped", on(card.is_stopped()).into())])
         }
         _ => {
             let _ = (port, printer);
@@ -175,6 +210,7 @@ fn window(name: &str) -> Option<View> {
         "X-MEM" => View::XMem,
         "PicoGX" => View::PicoGx,
         "Multiface II" => View::Multiface,
+        "Mirage Imager" => View::MirageImager,
         _ => return None,
     })
 }
@@ -202,14 +238,18 @@ fn card(ui: &mut egui::Ui, cx: &mut Cx, name: &str, specs: &[&CommandSpec], fact
     });
 }
 
+/// Every card: its kind, its name, its commands.
+fn cards() -> impl Iterator<Item = (&'static str, &'static str, Vec<&'static CommandSpec>)> {
+    machine::groups("Expansions").into_iter().filter_map(|(menus, specs)| match menus {
+        [kind, name] => Some((*kind, *name, specs)),
+        _ => None,
+    })
+}
+
 impl ViewWindow for ExpansionsWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let mb = cx.target.motherboard();
-        let cards: Vec<_> = machine::groups("Expansions")
-            .into_iter()
-            .filter(|(name, _)| !name.is_empty())
-            .map(|(name, specs)| (name, specs, facts(mb, name)))
-            .collect();
+        let cards: Vec<_> = cards().map(|(kind, name, specs)| (kind, name, specs, facts(mb, name))).collect();
         let count = cards.iter().filter(|(.., facts)| facts.is_some()).count();
         ui.horizontal(|ui| {
             ui.label(format!("{count} plugged"));
@@ -217,8 +257,13 @@ impl ViewWindow for ExpansionsWindow {
         });
         widgets::rule(ui);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            for (name, specs, facts) in &cards {
+            let mut last = None;
+            for (kind, name, specs, facts) in &cards {
                 if facts.is_some() || !self.plugged {
+                    if last.replace(kind) != Some(kind) {
+                        ui.add_space(4.0);
+                        ui.strong(*kind);
+                    }
                     card(ui, cx, name, specs, facts.as_ref());
                 }
             }
@@ -247,7 +292,7 @@ mod test {
     #[test]
     fn a_plugged_card_says_what_it_does() {
         let mut mb = Motherboard::default();
-        assert!(machine::groups("Expansions").iter().all(|(name, _)| facts(&mb, name).is_none()));
+        assert!(cards().all(|(_, name, _)| facts(&mb, name).is_none()));
         mb.plug_expansion(Box::<bemu_core::mice::KempstonMouse>::default());
         assert_eq!(facts(&mb, "Kempston mouse").unwrap()[0].0, "X, Y");
     }
@@ -255,11 +300,12 @@ mod test {
     /// Every submenu of the cards has its facts (all the features in).
     #[test]
     fn the_windows_are_the_menus() {
-        let names: Vec<&str> = machine::groups("Expansions").iter().map(|(name, _)| *name).collect();
+        let names: Vec<&str> = cards().map(|(_, name, _)| name).collect();
         for name in ["Printer", "PlayCity", "C4CPC", "PicoGX", "Multiface II", "Kempston mouse", "M4", "Booster",
-            "Dandanator", "Willy", "Nova", "Albireo", "Digiblaster", "AmDrum", "X-MEM", "X-MASS", "MultiPlay"] {
+            "Dandanator", "Willy", "Nova", "Albireo", "Digiblaster", "AmDrum", "X-MEM", "X-MASS", "MultiPlay",
+            "SSA-1", "DK'Tronics speech", "Techni-Musique speech", "Play2CPC", "Mirage Imager"] {
             assert!(names.contains(&name), "{name}");
         }
-        assert!(names.len() == 18, "a card with no facts: {names:?}");
+        assert!(names.len() == 22, "a card with no facts: {names:?}");
     }
 }

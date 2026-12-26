@@ -209,6 +209,20 @@ const MONITOR_CREEP_RATE: [(i64, i64); 5] = [(0, 0), (16, 74), (32, 77), (48, 95
 const MONITOR_CREEP_LINES: i32 = 64;
 /// From this to that far after the line sync, the creeping fades out.
 const MONITOR_CREEP_FADE: [(i64, i64); 3] = [(0, 1000), (20 * 16, 1000), (28 * 16, 0)];
+/// A second sync that follows the line sync inside the same sync complex (closer than
+/// [`MONITOR_PULL_DEADZONE`], and not glued to it) makes no step, but the picture creeps all the
+/// same, up to a limit, and starts again from nothing at each frame. Shaker D1 on the real CTM 644
+/// (CRTC 0, 1 and 2: two C-HSYNC of 2 usec, 5 usec apart, on every line of the frame): the picture
+/// leans to the left from the top of the display, 2.9 to 3.3 pixels every 8 lines, and stands 48 to
+/// 53 pixels further from its line 130 to 145 on.
+///
+/// The rate is that of [`MONITOR_CREEP_RATE`] times this gain (thousandths), and the limit is in
+/// ticks, counted from where the line oscillator has locked again after the VSYNC (some 55 lines
+/// before the display): both FITTED on these three photos, for 2 usec syncs 5 usec apart only (the
+/// other widths and distances are taken to follow the same law, unmeasured). The CPC+ (CRTC 3 and
+/// 4) leans a quarter as far on its photos: not explained, not modelled.
+const MONITOR_NEAR_CREEP_GAIN: i64 = 1270;
+const MONITOR_NEAR_CREEP_LIMIT: i32 = 71;
 /// Further ahead, from 12 to 28 characters before the line sync (two HSYNC positions a line, the
 /// screen splitting of Onescreen Colonies #1), a second sync pulls the picture right by
 /// [`MONITOR_AHEAD_PULL`] (1/16 ticks, interpolated on the pulse's width in ticks), tapered by
@@ -683,6 +697,9 @@ pub struct MonitorOf<M: MonitorModel, F: FullFrame = Cropped> {
     /// How far the picture has crept with a late second sync, 1/256 tick (see
     /// [`MONITOR_CREEP_RATE`]).
     creep: i32,
+    /// The creeping is that of a second sync inside the line sync's complex: the next frame starts
+    /// it again (see [`MONITOR_NEAR_CREEP_GAIN`]).
+    creep_restarts: bool,
     /// When the last sync of more than [`MONITOR_MIN_HSYNC_TICKS`] ended.
     long_sync_at: u64,
     /// What the discriminator decided at the last sync: the beam follows it
@@ -822,6 +839,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             train_lines: 0,
             train_pull: 0,
             creep: 0,
+            creep_restarts: false,
             long_sync_at: 0,
             next_shift: 0,
             releasing: 0,
@@ -1581,7 +1599,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
     fn discriminate(&mut self, start: u64) {
         let mut target = 0i32;
         let mut ahead_target = None;
-        // (the creeping's rate and limit, 1/256 tick)
+        // (the creeping's rate and limit, 1/256 tick, and whether a frame starts it again)
         let mut creeping = None;
         // with several other pulses in the line (Shaker AT/F: R2 rewritten during the HSYNC makes three
         // pulses a line) AMSpiriT, and the real CPC's photo, go by the last one before the line sync:
@@ -1620,7 +1638,18 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
                     * interpolate(&MONITOR_CREEP_FADE, after)
                     / 1000;
                 if !glued && rate > 0 {
-                    creeping = Some(-(rate as i32));
+                    let rate = -(rate as i32);
+                    creeping = Some((rate, rate * MONITOR_CREEP_LINES, false));
+                }
+            }
+            // the only other pulse, behind the line sync and inside its complex: no step, the
+            // picture only creeps (see `MONITOR_NEAR_CREEP_GAIN`)
+            if self.pulses.len() == 1 && (1..*MONITOR_PULL_GLUED.start()).contains(&after) {
+                let rate = interpolate(&MONITOR_CREEP_RATE, i64::from((*width).clamp(0, 64)))
+                    * MONITOR_NEAR_CREEP_GAIN
+                    / 1000;
+                if rate > 0 {
+                    creeping = Some((-(rate as i32), -MONITOR_NEAR_CREEP_LIMIT * 256, true));
                 }
             }
             // a second sync BEFORE the line sync pulls the picture right: by `MONITOR_NEAR_AHEAD_PULL`
@@ -1643,9 +1672,10 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         // the creeping shows from the next line on, as the pull does
         let crept = (self.creep + 128).div_euclid(256);
         self.creep = match creeping {
-            Some(rate) if !train => (self.creep + rate).max(rate * MONITOR_CREEP_LINES),
+            Some((rate, limit, _)) if !train => (self.creep + rate).max(limit),
             _ => self.creep * 3 / 4,
         };
+        self.creep_restarts = matches!(creeping, Some((_, _, true)) if !train);
         self.shift = self.next_shift + self.ahead.line(ahead_target) + crept;
         self.train_lines = if train { self.train_lines + 1 } else { 0 };
         if train {
@@ -1747,6 +1777,10 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         }
         self.frame_t0 = self.now;
         self.synchronised = true;
+        // (Shaker D1 on the real CTM 644: the lean is the same on every frame)
+        if std::mem::take(&mut self.creep_restarts) {
+            self.creep = 0;
+        }
     }
 
     fn end_frame(&mut self) {
@@ -2459,6 +2493,53 @@ mod test {
         assert!((-29..=-25).contains(&shifts[20]), "{shifts:?}");
         assert!((-55..=-52).contains(&shifts[88]), "{shifts:?}");
         assert_eq!(shifts[108], 0, "{shifts:?}");
+    }
+
+    /// Two syncs of 2 usec 5 usec apart on every line (Shaker D1): the monitor takes the first for
+    /// the line sync, the second makes no step but the picture creeps to the left, from nothing at
+    /// each frame. On the real CTM 644 the display (which starts 70 lines after the C-VSYNC) shows
+    /// 48 to 53 pixels of it, 20 to 26 after 64 lines, and no more from its line 145 on.
+    #[test]
+    fn a_second_sync_in_the_sync_complex_creeps_from_each_frame_start() {
+        let mut mon = Monitor::default();
+        let mut shifts = Vec::new();
+        for l in 0..4 * 312 {
+            for t in 0..RASTER_LINE_LENGTH {
+                let hsync = (736..768).contains(&t) || (816..848).contains(&t);
+                // (the Gate Array's C-VSYNC: two lines)
+                let vsync = l % 312 < 2;
+                mon.receive((100., 0., 0.).into(), Sync { vsync, hsync });
+            }
+            shifts.push(mon.shift);
+        }
+        // the creeping starts again where the line oscillator has locked again after the VSYNC
+        let start = 312 + shifts[312..].iter().position(|&shift| shift == 0).unwrap();
+        assert!(start < 312 + 20, "{shifts:?}");
+        let frame = &shifts[start..start + 312];
+        // the creeping's end, held to the next frame
+        assert_eq!(frame[311], -71, "{frame:?}");
+        // the top of the display, and what the photos show from there
+        let top = 312 + 70 - start;
+        let lean = |line: usize| frame[top + line] - frame[top];
+        assert!((-26..=-20).contains(&lean(64)), "{frame:?}");
+        assert!((-53..=-48).contains(&lean(145)), "{frame:?}");
+        assert_eq!(lean(199), lean(145), "{frame:?}");
+        // the same on every frame
+        assert_eq!(shifts[start + 312..start + 624], *frame);
+    }
+
+    /// One sync of 4 usec a line (Shaker D1's other screen) leaves the picture where it is.
+    #[test]
+    fn a_single_sync_does_not_creep() {
+        let mut mon = Monitor::default();
+        for l in 0..2 * 312 {
+            for t in 0..RASTER_LINE_LENGTH {
+                let hsync = (736..800).contains(&t);
+                let vsync = l % 312 < 2;
+                mon.receive((100., 0., 0.).into(), Sync { vsync, hsync });
+            }
+            assert_eq!(mon.shift, 0);
+        }
     }
 
     /// A second sync 29 characters after the line sync (Shaker AY): the beam

@@ -1,6 +1,6 @@
 #![cfg(all(feature = "ext-playcity", feature = "ext-digiblaster"))]
-//! The PlayCity and the Digiblaster driven by Z80 code, as a program does, heard through the
-//! emulator's sound output.
+//! The PlayCity, the Play2CPC, the speech synthesisers and the Digiblaster driven by Z80 code, as a
+//! program does, heard through the emulator's sound output.
 
 use bemu::motherboard::{Motherboard, MotherboardBuilder};
 use bemu::psg::AudioConfig;
@@ -14,7 +14,7 @@ fn machine(program: &[u8]) -> Motherboard {
         .disable_lower_rom()
         .disable_upper_rom()
         .enable_interruptions()
-        .plug_playcity()
+        .plug::<bemu::sound_cards::PlayCity>()
         .plug_digiblaster();
     let mut motherboard = builder.build();
     motherboard.write_buffer(0x100, program);
@@ -206,4 +206,71 @@ fn ctc_timer_interrupts_through_its_im2_vector() {
         (i32::from(interrupts) - 62).abs() <= 2,
         "{interrupts} interrupts, not 62"
     );
+}
+
+/// The speech synthesisers are heard, at their ports.
+#[cfg(feature = "ext-speech")]
+#[test]
+fn the_speech_synthesisers_speak() {
+    use bemu::expansion_port::ExpansionDevice;
+    use bemu::sound_cards::{DkSpeech, Ssa1, TechniMusique};
+    /// What is heard of a card given `bytes` at `port`.
+    fn heard<T: ExpansionDevice + Default>(port: u16, bytes: &[u8]) -> f32 {
+        let [low, high] = port.to_le_bytes();
+        let mut program = vec![0xf3, 0x01, low, high]; // di : ld bc,port
+        for byte in bytes {
+            program.extend([0x3e, *byte, 0xed, 0x79]); // ld a,byte : out (c),a
+        }
+        program.extend([0x18, 0xfe]); // jr $
+        let mut motherboard = machine(&program);
+        motherboard.plug_expansion(Box::<T>::default());
+        energy(&listen(&mut motherboard, 0.2).0)
+    }
+    // the allophone OW, 240 ms
+    assert!(heard::<Ssa1>(0xfbee, &[0x35]) > 1e-4);
+    assert!(heard::<DkSpeech>(0xfbfe, &[0x35]) > 1e-4);
+    assert!(heard::<Ssa1>(0xfbfe, &[0x35]) < 1e-6, "not its port");
+    // the pitch, then a frame
+    assert!(heard::<TechniMusique>(0xfbfe, &[60, 0xa9, 0xb0, 0xc6, 0x60]) > 1e-5);
+}
+
+/// The Play2CPC on a CPC of its own firmware: its AY at the ports of the PlayCity's left one, the RAM in the
+/// place of a ROM, and the interrupt of the CURSOR.
+#[cfg(feature = "ext-play2cpc")]
+#[test]
+fn the_play2cpc_gives_an_ay_a_ram_and_an_interrupt() {
+    let program = cpclib_macros::assemble!(
+        "
+        org 0x100
+        di : ld sp,0x1000
+        ld bc,0xf988 : ld a,1 : out (c),a : ld b,0xf8 : out (c),a
+        ld b,0xf9 : ld a,7 : out (c),a : ld b,0xf8 : ld a,0x3e : out (c),a
+        ld b,0xf9 : ld a,8 : out (c),a : ld b,0xf8 : ld a,15 : out (c),a
+        ld bc,0x7f85 : out (c),c
+        ld bc,0xdfe3 : out (c),c
+        ld a,0x5a : ld (0xc123),a
+        ld a,(0xc123) : ld (0x2000),a
+        ld bc,0x7f8d : out (c),c
+        ld a,(0xc123) : ld (0x2001),a
+        ld bc,0xbc0a : out (c),c : ld bc,0xbd00 : out (c),c
+        ld bc,0xbc0e : out (c),c : ld bc,0xbd30 : out (c),c
+        ld bc,0xbc0f : out (c),c : ld bc,0xbd00 : out (c),c
+        ld bc,0x7e8d : out (c),c
+        loop: jr loop
+        "
+    );
+    let mut motherboard = machine(program);
+    motherboard.unplug_expansion::<bemu::sound_cards::PlayCity>();
+    motherboard.plug_expansion(Box::new(bemu::sound_cards::Play2Cpc::default()));
+    // the NMI: counted at &2002
+    motherboard.write_buffer(0x66, &[0x21, 0x02, 0x20, 0x34, 0xed, 0x45]);
+    motherboard.write_byte(0xc123, 0x11);
+    let (left, _) = listen(&mut motherboard, 0.5);
+    let measured = frequency(&left);
+    let expected = 2_000_000.0 / 16.0 / 256.0;
+    assert!((measured - expected).abs() < expected * 0.03, "{measured} Hz, not {expected}");
+    assert_eq!(motherboard.read_byte(0x2000), 0x5a, "the RAM of the card, as the ROM &E3");
+    assert_eq!(motherboard.read_byte(0x2001), 0x11, "the CPC's under it kept its byte");
+    let interrupts = motherboard.read_byte(0x2002);
+    assert!(interrupts > 0, "the CURSOR gives an NMI");
 }

@@ -109,6 +109,16 @@ pub struct SpriteState<'a> {
     pub pixels: &'a [u8; 256],
 }
 
+/// The quarter of the memory RMR2 puts the lower ROM in (its bits 4 and 3; 3 is the first, with the
+/// registers in the second).
+#[inline(always)]
+pub const fn lower_rom_quarter(rmr2: u8) -> u8 {
+    match rmr2 >> 3 & 3 {
+        3 => 0,
+        quarter => quarter,
+    }
+}
+
 impl SpriteState<'_> {
     /// Shown: neither magnification is 0.
     pub fn shown(&self) -> bool {
@@ -400,7 +410,7 @@ impl Asic {
     /// ROM 7 (&C072), so a 464 Plus that showed BASIC there missed the cartridge's start. Without a
     /// disc controller AMSDOS leaves the tape in place by itself. (TuxAPE's finding, checked here.)
     #[inline]
-    pub fn cartridge_page_of_rom(&self, number: u8) -> u8 {
+    pub fn cartridge_page_of_rom(number: u8) -> u8 {
         match number {
             0x80.. => number & 0x1f,
             7 => 3,
@@ -418,7 +428,7 @@ impl Asic {
     pub fn load_rom_number(&mut self, number: u8) {
         self.rom_number = number;
         if self.z80_bus & UPPER_QUARTER == UPPER_QUARTER {
-            self.set_cartridge_page(self.cartridge_page_of_rom(number));
+            self.set_cartridge_page(Self::cartridge_page_of_rom(number));
         }
     }
 
@@ -456,7 +466,7 @@ impl Asic {
     #[inline(always)]
     fn follow_cartridge_page(&mut self, video: &AsicVideo) {
         let page = if self.z80_bus & UPPER_QUARTER == UPPER_QUARTER {
-            self.cartridge_page_of_rom(self.rom_number)
+            Self::cartridge_page_of_rom(self.rom_number)
         } else {
             video.rmr2 & 7
         };

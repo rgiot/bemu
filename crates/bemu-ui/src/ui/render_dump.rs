@@ -195,7 +195,7 @@ fn status_bar_dump_on() {
         ("status_auto_too_slow", |_| {}, Precision::Auto, Fallback::TooSlow),
         ("status_ga", |_| {}, Precision::Ga, Fallback::None),
         ("status_nop", |_| {}, Precision::Nop, Fallback::None),
-        ("status_card", |builder| drop(builder.plug_kempston_mouse()), Precision::Auto, Fallback::None),
+        ("status_card", |builder| drop(builder.plug::<bemu_core::mice::KempstonMouse>()), Precision::Auto, Fallback::None),
     ];
     for (name, configure, precision, fallback) in machines {
         let mut builder = MotherboardBuilder::default();
@@ -841,7 +841,7 @@ fn gallery_on() {
         dump_after(&dir, name, gui, view, target, size, wait);
     };
     // the windows of another machine, and the sites' catalogues (they ask the network)
-    let apart = [View::Script, View::Palette, View::Asic, View::Tape, View::Multiface, View::C4Cpc, View::PicoGx, View::CslLog,
+    let apart = [View::Script, View::Palette, View::Asic, View::Tape, View::Multiface, View::MirageImager, View::C4Cpc, View::PicoGx, View::CslLog,
         View::Demozoo, View::Pouet, View::CpcPower, View::CpcRulez];
     for view in View::ALL {
         if !apart.contains(&view) {
@@ -917,9 +917,12 @@ fn gallery_on() {
     #[cfg(feature = "ext-multiface")]
     {
         let mut mb = Motherboard::default();
+        use bemu_ext_multiface::StopCard;
         mb.plug_expansion(Box::new(bemu_ext_multiface::multiface::Multiface2::with_bundled_rom()));
+        mb.plug_expansion(Box::new(bemu_ext_multiface::mirage::MirageImager::with_bundled_rom()));
         let target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
         shoot(&mut gui, View::Multiface, "multiface", &target);
+        shoot(&mut gui, View::MirageImager, "imager", &target);
     }
     #[cfg(any(feature = "ext-c4cpc", feature = "ext-picogx"))]
     {

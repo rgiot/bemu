@@ -1,4 +1,4 @@
-//! Machine > Expansions > X-MEM > Window: the card's switches, and the ROMs in its flash.
+//! Machine > Expansions > Memory and ROMs > X-MEM > Window: the card's switches, and the ROMs in its flash.
 
 use super::window::Cx;
 

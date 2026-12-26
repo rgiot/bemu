@@ -7,7 +7,7 @@ use bemu::motherboard::{CpcModel, MotherboardBuilder};
 use bemu::ppi::Brand;
 use serde::Deserialize;
 
-/// `{ model, crtc, gateArray, ramKb, discInterface, driveA, driveB, playcity, digiblaster, amdrum, dmp2000, dmp2000Charset, willyOpl3, mouse, language, brand, display, curvature, blackLevel }`, each optional:
+/// `{ model, crtc, gateArray, ramKb, discInterface, driveA, driveB, playcity, digiblaster, amdrum, speech, dmp2000, dmp2000Charset, willyOpl3, mouse, language, brand, display, curvature, blackLevel }`, each optional:
 /// a 6128 with its own disc interface, CRTC 0, Gate Array 40010, ctm display by default.
 #[derive(Deserialize, Default, Clone, Debug)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
@@ -39,6 +39,8 @@ pub struct Config {
     pub digiblaster: Option<bool>,
     /// An AmDrum plugged (a DAC at &FFxx).
     pub amdrum: Option<bool>,
+    /// A speech synthesiser plugged: "ssa1", "dktronics" or "technimusique".
+    pub speech: Option<String>,
     /// An Amstrad DMP2000 printer on the printer port; what it prints comes back with `printout()`.
     pub dmp2000: Option<bool>,
     /// The DMP2000's character set: "usa", "france", "germany", "uk", "denmark", "sweden", "italy",
@@ -142,16 +144,32 @@ impl Config {
         if let Some(brand) = &self.brand {
             builder.set_brand(brand_of(brand)?);
         }
-        if self.playcity == Some(true) {
-            #[cfg(feature = "ext-playcity")]
-            builder.plug_playcity();
-            #[cfg(not(feature = "ext-playcity"))]
-            return Err("playcity: this build has no PlayCity".into());
+        // the cards that need no file
+        macro_rules! plug {
+            ($(($wanted:expr, $feature:literal, $card:ident),)*) => {$(
+                if $wanted {
+                    #[cfg(feature = $feature)]
+                    builder.plug::<bemu::sound_cards::$card>();
+                    #[cfg(not(feature = $feature))]
+                    return Err(concat!("this build has no ", stringify!($card)).into());
+                }
+            )*};
+        }
+        let speech = self.speech.as_deref();
+        plug!(
+            (self.playcity == Some(true), "ext-playcity", PlayCity),
+            (self.amdrum == Some(true), "ext-digiblaster", AmDrum),
+            (speech == Some("ssa1"), "ext-speech", Ssa1),
+            (speech == Some("dktronics"), "ext-speech", DkSpeech),
+            (speech == Some("technimusique"), "ext-speech", TechniMusique),
+        );
+        if let Some(other) = speech.filter(|name| !["ssa1", "dktronics", "technimusique"].contains(name)) {
+            return Err(format!("speech must be ssa1, dktronics or technimusique, not {other:?}"));
         }
         match self.mouse.as_deref() {
             None | Some("none") => {},
             Some("kempston") => {
-                builder.plug_kempston_mouse();
+                builder.plug::<bemu::mice::KempstonMouse>();
             },
             Some("amx") => {
                 builder.plug_amx_mouse();
@@ -166,12 +184,6 @@ impl Config {
             builder.plug_digiblaster();
             #[cfg(not(feature = "ext-digiblaster"))]
             return Err("digiblaster: this build has no Digiblaster".into());
-        }
-        if self.amdrum == Some(true) {
-            #[cfg(feature = "ext-digiblaster")]
-            builder.plug_amdrum();
-            #[cfg(not(feature = "ext-digiblaster"))]
-            return Err("amdrum: this build has no AmDrum".into());
         }
         if self.dmp2000 == Some(true) {
             builder.plug_dmp2000();

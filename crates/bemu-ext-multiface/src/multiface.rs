@@ -18,12 +18,11 @@
 
 use std::any::Any;
 
-use bemu_base::chip::Chip;
 use bemu_base::shortcut::Shortcuts;
 use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort};
 
-/// The size of the ROM and of the RAM.
-pub const SIZE: usize = 0x2000;
+use crate::Program;
+pub use crate::{StopCard, SIZE};
 
 /// How long the stop button pulls /NMI, in the port's ticks.
 const NMI_TICKS: u8 = 16;
@@ -52,9 +51,8 @@ pub mod saved {
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Multiface2 {
-    /// Its ROM, the machine's configuration: not in its state.
-    #[serde(skip, default = "Multiface2::no_rom")]
-    rom: Box<[u8; SIZE]>,
+    #[serde(skip)]
+    rom: Program,
     #[serde(with = "bemu_base::serde_arrays::boxed")]
     ram: Box<[u8; SIZE]>,
     /// Answers OUT &FEE8 and &FEEA.
@@ -71,26 +69,17 @@ pub struct Multiface2 {
     fetching: Option<u16>,
 }
 
-/// The 8K program bemu comes with: the Multiface II's 1986 ROM (Romantic Robot's), embedded
-/// packed and unpacked when first used.
-pub use bemu_base::roms::MULTIFACE2 as BUNDLED_ROM;
+impl StopCard for Multiface2 {
+    const NAME: &'static str = "Multiface II";
 
-impl Multiface2 {
-    /// A card with the ROM bemu comes with ([`BUNDLED_ROM`]).
-    pub fn with_bundled_rom() -> Self {
-        Self::new(BUNDLED_ROM.get()).expect("the bundled ROM is 8K")
+    /// The 1986 version.
+    fn bundled_rom() -> &'static [u8] {
+        bemu_base::roms::MULTIFACE2.get()
     }
 
-    /// A card with `rom`, its program: 8K, or 8K after an AMSDOS header (a file saved on a
-    /// CPC's disc).
-    pub fn new(rom: &[u8]) -> Result<Self, String> {
-        let rom = match rom.len() {
-            SIZE => rom,
-            n if n == SIZE + 128 => &rom[128..],
-            n => return Err(format!("a Multiface II's ROM is 8K, not {n} bytes")),
-        };
-        let mut card = Self {
-            rom: Box::new([0; SIZE]),
+    fn new(rom: &[u8]) -> Result<Self, String> {
+        Ok(Self {
+            rom: Program::read(Self::NAME, rom)?,
             ram: Box::new([0; SIZE]),
             visible: true,
             paged: false,
@@ -98,14 +87,11 @@ impl Multiface2 {
             leaving: false,
             nmi: 0,
             fetching: None,
-        };
-        card.rom.copy_from_slice(rom);
-        Ok(card)
+        })
     }
 
-    /// The stop button (the red one): the card pages in and stops the program with an NMI,
-    /// unless a program it stopped is still to be given back.
-    pub fn stop(&mut self) -> bool {
+    /// The card pages in, and stops the program with an NMI.
+    fn stop(&mut self) -> bool {
         if self.stopped {
             return false;
         }
@@ -118,17 +104,18 @@ impl Multiface2 {
         true
     }
 
-    pub fn is_visible(&self) -> bool {
-        self.visible
+    fn is_stopped(&self) -> bool {
+        self.stopped
     }
 
-    pub fn is_paged(&self) -> bool {
+    fn is_paged(&self) -> bool {
         self.paged
     }
+}
 
-    /// A program it stopped is not given back yet.
-    pub fn is_stopped(&self) -> bool {
-        self.stopped
+impl Multiface2 {
+    pub fn is_visible(&self) -> bool {
+        self.visible
     }
 
     /// Its RAM (the Z80 sees it at &2000-&3FFF).
@@ -186,29 +173,7 @@ impl Multiface2 {
     }
 }
 
-impl bemu_chips::expansion_port::DeviceState for Multiface2 {
-    fn state_code(&self) -> [u8; 4] {
-        *b"MF2 "
-    }
-
-    fn save_state(&self) -> Vec<u8> {
-        bemu_chips::expansion_port::encode_state(self)
-    }
-
-    /// Its ROM stays.
-    fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
-        let mut saved: Multiface2 = bemu_chips::expansion_port::decode_state(state)?;
-        saved.rom = std::mem::replace(&mut self.rom, Multiface2::no_rom());
-        *self = saved;
-        Ok(())
-    }
-}
-
-impl Multiface2 {
-    fn no_rom() -> Box<[u8; SIZE]> {
-        Box::new([0; SIZE])
-    }
-}
+bemu_chips::device_state!(Multiface2, b"MF2 ", keeping rom);
 
 impl ExpansionDevice for Multiface2 {
     bemu_chips::device_state_hooks!();
@@ -225,35 +190,17 @@ impl ExpansionDevice for Multiface2 {
             self.io_write(address, value);
         }
 
-        let mreq = !port.get_pin(ExpansionPin::Neg_MREQ);
-        let refresh = !port.get_pin(ExpansionPin::Neg_RFSH);
-        let address = port.address();
-        if self.paged && mreq && !refresh && address < 0x4000 {
-            let offset = usize::from(address) & (SIZE - 1);
-            if let Some(address) = port.memory_read() {
-                // in place of the CPC's ROM or RAM
-                let rom = !port.get_pin(ExpansionPin::Neg_ROMEN);
-                port.assert(if rom {
-                    ExpansionPin::ROMDIS
-                } else {
-                    ExpansionPin::RAMDIS
-                });
-                port.drive_data(if address < 0x2000 {
-                    self.rom[offset]
-                } else {
-                    self.ram[offset]
-                });
-                if !port.get_pin(ExpansionPin::Neg_M1) {
-                    self.fetching = Some(address);
-                }
-            } else if !port.get_pin(ExpansionPin::Neg_WR) {
-                // the CPC's RAM keeps what it had
-                port.assert(ExpansionPin::RAMDIS);
-            }
-            if let Some((address, value)) = port.memory_write_started() {
-                if address >= 0x2000 {
-                    self.ram[offset] = value;
-                }
+        let offset = |address: u16| usize::from(address) % SIZE;
+        let here = |address: &u16| self.paged && *address < 0x4000;
+        if let Some(address) = port.memory_read().filter(here) {
+            let memory = if address < 0x2000 { self.rom[offset(address)] } else { self.ram[offset(address)] };
+            port.replace_memory(memory);
+            self.fetching = port.opcode_fetch().or(self.fetching);
+        } else if port.memory_write().filter(here).is_some() {
+            // the CPC's RAM keeps what it had
+            port.assert(ExpansionPin::RAMDIS);
+            if let Some((address, value)) = port.memory_write_started().filter(|(address, _)| *address >= 0x2000) {
+                self.ram[offset(address)] = value;
             }
         }
         // the opcode fetched: &0065 hides or shows the card, once the fetch is over

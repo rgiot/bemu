@@ -144,7 +144,7 @@ impl Config {
         }
         #[cfg(feature = "ext-playcity")]
         if self.playcity {
-            builder.plug_playcity();
+            builder.plug::<bemu_core::sound_cards::PlayCity>();
         }
         #[cfg(not(feature = "ext-playcity"))]
         if self.playcity {

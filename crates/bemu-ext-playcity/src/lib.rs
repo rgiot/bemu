@@ -1,3 +1,5 @@
+//! The PlayCity, and the Play2CPC (the feature `play2cpc`) made of the same parts.
+//!
 //! The PlayCity: two more AY chips and a Z80 CTC, on the expansion port.
 //!
 //! It works from the port's pins, as the real card does.
@@ -14,6 +16,14 @@
 //!   16 bits;
 //! - the right AY: select at &F984, data at &F884; the left one: &F988 and &F888;
 //! - &F8FF resets the card (the CTC and both AYs).
+
+#[cfg(feature = "play2cpc")]
+mod opn3;
+#[cfg(feature = "play2cpc")]
+mod play2cpc;
+
+#[cfg(feature = "play2cpc")]
+pub use play2cpc::Play2Cpc;
 
 use std::any::Any;
 
@@ -408,6 +418,31 @@ impl PlayCity {
         self.ay_clock_source = source;
     }
 
+    /// The card between two accesses of the Z80: its clocks, and the lines it pulls.
+    pub(crate) fn run(&mut self, port: &mut ExpansionPort) {
+        self.ctc.watch_bus(port);
+
+        let edge = port.is_upfront(ExpansionPin::CLK4) || port.is_downfront(ExpansionPin::CLK4);
+        self.clocks(port.get_pin(ExpansionPin::CLK4), edge, port.get_pin(ExpansionPin::CURSOR));
+
+        if self.ctc.interrupt().is_some() {
+            port.assert(ExpansionPin::Neg_INT);
+        }
+        if self.ctc.zc_to(1) {
+            port.assert(ExpansionPin::Neg_NMI);
+        }
+    }
+
+    /// The state of `saved`; the AYs keep their sound output (see [`Psg::restore`]).
+    pub(crate) fn restore(&mut self, mut saved: PlayCity) {
+        for (mine, saved) in self.ays.iter_mut().zip(&mut saved.ays) {
+            mine.restore(std::mem::take(saved));
+        }
+        self.ctc = saved.ctc;
+        self.ay_clock = saved.ay_clock;
+        self.ay_clock_source = saved.ay_clock_source;
+    }
+
     /// The two AYs, right then left.
     pub fn ays(&self) -> &[Psg; 2] {
         &self.ays
@@ -447,15 +482,8 @@ impl bemu_chips::expansion_port::DeviceState for PlayCity {
         bemu_chips::expansion_port::encode_state(self)
     }
 
-    /// The AYs keep their sound output (see [`Psg::restore`]).
     fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
-        let mut saved: PlayCity = bemu_chips::expansion_port::decode_state(state)?;
-        for (mine, saved) in self.ays.iter_mut().zip(&mut saved.ays) {
-            mine.restore(std::mem::take(saved));
-        }
-        self.ctc = saved.ctc;
-        self.ay_clock = saved.ay_clock;
-        self.ay_clock_source = saved.ay_clock_source;
+        self.restore(bemu_chips::expansion_port::decode_state(state)?);
         Ok(())
     }
 }
@@ -471,17 +499,7 @@ impl ExpansionDevice for PlayCity {
         if let Some(value) = port.io_read().and_then(|address| self.read(address)) {
             port.drive_data(value);
         }
-        self.ctc.watch_bus(port);
-
-        let edge = port.is_upfront(ExpansionPin::CLK4) || port.is_downfront(ExpansionPin::CLK4);
-        self.clocks(port.get_pin(ExpansionPin::CLK4), edge, port.get_pin(ExpansionPin::CURSOR));
-
-        if self.ctc.interrupt().is_some() {
-            port.assert(ExpansionPin::Neg_INT);
-        }
-        if self.ctc.zc_to(1) {
-            port.assert(ExpansionPin::Neg_NMI);
-        }
+        self.run(port);
     }
 
     /// No memory cycle does anything to it, and while its CTC is quiet it pulls no line.

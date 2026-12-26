@@ -26,6 +26,9 @@ pub struct Cartridge {
     /// The file's chunks other than its pages, `(code, data)`: the debug information an assembler
     /// wrote (REMU, BRKC...), as in a snapshot.
     chunks: Vec<(String, Vec<u8>)>,
+    /// Its file is an XPR (not in a saved state: only who reads the file asks).
+    #[serde(skip)]
+    expanded: bool,
 }
 
 impl std::fmt::Debug for Cartridge {
@@ -120,7 +123,7 @@ impl Cartridge {
         for (number, data) in banks {
             *pages[number] = Bank::from_bytes(data);
         }
-        Ok(Self::of(pages, fold, others))
+        Ok(Self { expanded: &bytes[8..12] == b"CXME", ..Self::of(pages, fold, others) })
     }
 
     /// A cartridge as the bytes of its ROM, page after page (`.bin`).
@@ -139,7 +142,7 @@ impl Cartridge {
     fn of(pages: Vec<Box<Bank>>, fold: Option<usize>, chunks: Vec<(String, Vec<u8>)>) -> Self {
         let most = pages.len().min(SLOT_PAGES);
         let fold = fold.map_or(most, |fold| fold.next_power_of_two().min(most));
-        Self { pages, fold, slot: 0, chunks }
+        Self { pages, fold, slot: 0, chunks, expanded: false }
     }
 
     /// The cartridge copied to a cartridge of 512K of RAM: what it leaves of it is erased, where
@@ -197,6 +200,11 @@ impl Cartridge {
     /// `bemu_snapshot::snapshot::breakpoints_of_cartridge`).
     pub fn chunks(&self) -> &[(String, Vec<u8>)] {
         &self.chunks
+    }
+
+    /// Read from an XPR: a cartridge a program can rewrite.
+    pub fn is_expanded(&self) -> bool {
+        self.expanded
     }
 
     /// Page `number` as the cartridge's address lines see it: of the slot that is there.

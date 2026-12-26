@@ -35,7 +35,7 @@ fn main() {
         Ok("ram") => { builder.plug_large_ram_expansion(64); }
         Ok("digiblaster") => { builder.plug_digiblaster(); }
         Ok("dmp2000") => { builder.plug_dmp2000(); }
-        Ok("playcity" | "site") => { builder.plug_playcity(); }
+        Ok("playcity" | "site") => { builder.plug::<bemu::sound_cards::PlayCity>(); }
         Ok("m4") | Err(_) => {}
         Ok(other) => panic!("no card {other}"),
     }

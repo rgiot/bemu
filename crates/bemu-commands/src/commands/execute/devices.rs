@@ -283,49 +283,16 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-xmem"))]
             Err(CommandError::Unsupported)
         }
+        #[cfg(feature = "ext-multiface")]
         "expansion-multiface-toggle" | "multiface-select-rom" | "multiface-stop" => {
-            #[cfg(feature = "ext-multiface")]
-            {
-                use bemu_ext_multiface::multiface::Multiface2;
-                if id == "multiface-stop" {
-                    let card = target
-                        .motherboard_mut()
-                        .expansion_port_mut()
-                        .and_then(|port| port.device_mut::<Multiface2>())
-                        .ok_or_else(|| failed("no Multiface II: plug it (Machine > Expansions)"))?;
-                    return said(if card.stop() {
-                        "Multiface II: stopped"
-                    } else {
-                        "Multiface II: already stopped (give the program back first)"
-                    });
-                }
-                let plugged = target.motherboard().has_expansion::<Multiface2>();
-                if id == "expansion-multiface-toggle" && plugged {
-                    target.motherboard_mut().unplug_expansion::<Multiface2>();
-                    return said("the Multiface II is unplugged");
-                }
-                let mut files = devices(target)?;
-                if id == "multiface-select-rom" {
-                    let arg = arg!(
-                        command,
-                        "The Multiface II's ROM (8K)",
-                        ArgKind::OpenFile(&["rom", "bin"])
-                    );
-                    let (name, data) = arg.bytes()?;
-                    files.multiface = Some((name, data.into()));
-                }
-                // the ROM chosen, else the one bemu comes with
-                let card = match &files.multiface {
-                    Some((_, rom)) => Multiface2::new(rom),
-                    None => Ok(Multiface2::with_bundled_rom()),
-                };
-                replug(target.motherboard_mut(), card)?;
-                settings(target)?.devices = files;
-                said("the Multiface II is plugged")
-            }
-            #[cfg(not(feature = "ext-multiface"))]
-            Err(CommandError::Unsupported)
+            stop_card::<bemu_ext_multiface::multiface::Multiface2>(command, target, |files| &mut files.multiface)
         }
+        #[cfg(feature = "ext-multiface")]
+        "expansion-imager-toggle" | "imager-select-rom" | "imager-stop" => {
+            stop_card::<bemu_ext_multiface::mirage::MirageImager>(command, target, |files| &mut files.mirage_imager)
+        }
+        #[cfg(feature = "ext-play2cpc")]
+        "expansion-play2cpc-toggle" | "play2cpc-select-cartridge" | "play2cpc-eject" => play2cpc(command, target),
         "expansion-nova-toggle" | "nova-select-file" => {
             #[cfg(feature = "ext-nova")]
             {
@@ -421,36 +388,17 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-digiblaster"))]
             Err(CommandError::Unsupported)
         }
-        "expansion-amdrum-toggle" => {
-            #[cfg(feature = "ext-digiblaster")]
-            {
-                use bemu_core::sound_cards::AmDrum;
-                let mb = target.motherboard_mut();
-                if mb.has_expansion::<AmDrum>() {
-                    mb.unplug_expansion::<AmDrum>();
-                } else {
-                    mb.plug_expansion(Box::new(AmDrum::default()));
-                }
-                done()
-            }
-            #[cfg(not(feature = "ext-digiblaster"))]
-            Err(CommandError::Unsupported)
-        }
-        "expansion-playcity-toggle" => {
-            #[cfg(feature = "ext-playcity")]
-            {
-                use bemu_core::sound_cards::PlayCity;
-                let mb = target.motherboard_mut();
-                if mb.has_expansion::<PlayCity>() {
-                    mb.unplug_expansion::<PlayCity>();
-                } else {
-                    mb.plug_expansion(Box::new(PlayCity::default()));
-                }
-                done()
-            }
-            #[cfg(not(feature = "ext-playcity"))]
-            Err(CommandError::Unsupported)
-        }
+        #[cfg(feature = "ext-digiblaster")]
+        "expansion-amdrum-toggle" => toggle::<bemu_core::sound_cards::AmDrum>(target),
+        #[cfg(feature = "ext-playcity")]
+        "expansion-playcity-toggle" => toggle::<bemu_core::sound_cards::PlayCity>(target),
+        #[cfg(feature = "ext-speech")]
+        "expansion-ssa1-toggle" => toggle::<bemu_core::sound_cards::Ssa1>(target),
+        #[cfg(feature = "ext-speech")]
+        "expansion-dk-speech-toggle" => toggle::<bemu_core::sound_cards::DkSpeech>(target),
+        #[cfg(feature = "ext-speech")]
+        "expansion-techni-musique-toggle" => toggle::<bemu_core::sound_cards::TechniMusique>(target),
+        "expansion-kempston-mouse-toggle" => toggle::<bemu_core::mice::KempstonMouse>(target),
         "joystick-amx-mouse-toggle" => {
             use bemu_core::mice::AmxMouse;
             let mb = target.motherboard_mut();
@@ -468,16 +416,6 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 mb.unplug_joystick_port();
             } else {
                 mb.plug_joystick_port(Box::new(Gunstick::default()));
-            }
-            done()
-        }
-        "expansion-kempston-mouse-toggle" => {
-            use bemu_core::mice::KempstonMouse;
-            let mb = target.motherboard_mut();
-            if mb.has_expansion::<KempstonMouse>() {
-                mb.unplug_expansion::<KempstonMouse>();
-            } else {
-                mb.plug_expansion(Box::new(KempstonMouse::default()));
             }
             done()
         }
@@ -630,6 +568,85 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
     }
 }
 
+/// Plug a card that needs no file, or take it out.
+fn toggle<T: bemu_chips::expansion_port::ExpansionDevice + Default>(target: &mut dyn CommandTarget) -> CommandResult {
+    let mb = target.motherboard_mut();
+    if mb.unplug_expansion::<T>().is_none() {
+        mb.plug_expansion(Box::<T>::default());
+    }
+    done()
+}
+
+/// The commands of a card with a stop button: its switch, another ROM (kept in `rom_of` the files), the
+/// button.
+#[cfg(feature = "ext-multiface")]
+fn stop_card<T: bemu_ext_multiface::StopCard>(
+    command: &Command,
+    target: &mut dyn CommandTarget,
+    rom_of: fn(&mut crate::commands::DeviceFiles) -> &mut Option<(String, std::sync::Arc<[u8]>)>,
+) -> CommandResult {
+    let name = T::NAME;
+    if command.id.ends_with("-stop") {
+        let card = target.motherboard_mut().expansion_port_mut().and_then(|port| port.device_mut::<T>());
+        let card = card.ok_or_else(|| failed(format!("no {name}: plug it (Machine > Expansions)")))?;
+        return said(if card.stop() {
+            format!("{name}: stopped")
+        } else {
+            format!("{name}: already stopped (give the program back first)")
+        });
+    }
+    if command.id.ends_with("-toggle") && target.motherboard_mut().unplug_expansion::<T>().is_some() {
+        return said(format!("the {name} is unplugged"));
+    }
+    let mut files = devices(target)?;
+    if command.id.ends_with("-select-rom") {
+        let arg = arg!(command, "Its ROM (8K)", ArgKind::OpenFile(&["rom", "bin"]));
+        let (file, data) = arg.bytes()?;
+        *rom_of(&mut files) = Some((file, data.into()));
+    }
+    // the ROM chosen, else the one bemu comes with
+    let card = match rom_of(&mut files) {
+        Some((_, rom)) => T::new(rom),
+        None => Ok(T::with_bundled_rom()),
+    };
+    replug(target.motherboard_mut(), card)?;
+    settings(target)?.devices = files;
+    said(format!("the {name} is plugged"))
+}
+
+/// The commands of the Play2CPC: with a cartridge put in it or taken out, the machine restarts.
+#[cfg(feature = "ext-play2cpc")]
+fn play2cpc(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
+    use bemu_core::sound_cards::Play2Cpc;
+    let (card, cartridge, message) = match command.id {
+        "play2cpc-select-cartridge" => {
+            if target.motherboard().model().is_plus() {
+                return Err(CommandError::Unavailable("a CPC+ has its own cartridge port: File > Cartridge".into()));
+            }
+            let arg = arg!(command, "The cartridge in the Play2CPC", ArgKind::OpenFile(&["cpr", "xpr", "zip"]));
+            let (name, data) = arg.bytes()?;
+            let message = format!("the Play2CPC: {name}");
+            (Some(Play2Cpc::from_bytes(&data, &name, None).map_err(failed)?), Some(name), message)
+        }
+        "play2cpc-eject" => (Some(Play2Cpc::default()), None, "the Play2CPC has no cartridge".to_owned()),
+        _ if target.motherboard().has_expansion::<Play2Cpc>() => (None, None, "the Play2CPC is unplugged".to_owned()),
+        _ => (Some(Play2Cpc::default()), None, "the Play2CPC is plugged".to_owned()),
+    };
+    let mb = target.motherboard_mut();
+    let had = mb.unplug_expansion::<Play2Cpc>();
+    let had = had.and_then(|card| Some(card.as_any().downcast_ref::<Play2Cpc>()?.cartridge().is_some())) == Some(true);
+    if let Some(card) = card {
+        mb.plug_expansion(Box::new(card));
+    }
+    if had || cartridge.is_some() {
+        mb.restart();
+    }
+    if let Some(settings) = target.settings_mut() {
+        settings.devices.play2cpc = cartridge;
+    }
+    said(message)
+}
+
 /// How `id` shows, if it is one of this area's.
 #[allow(unused_variables)]
 pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
@@ -751,15 +768,32 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
             checked: mb.has_expansion::<bemu_ext_xmem::xmass::XMass>(),
         },
         #[cfg(feature = "ext-multiface")]
-        "expansion-multiface-toggle" => CommandState::checked(
-            mb.has_expansion::<bemu_ext_multiface::multiface::Multiface2>(),
-        ),
+        "expansion-multiface-toggle" => expansion(mb.has_expansion::<bemu_ext_multiface::multiface::Multiface2>()),
         #[cfg(feature = "ext-multiface")]
-        "multiface-select-rom" => needs_settings,
+        "expansion-imager-toggle" => expansion(mb.has_expansion::<bemu_ext_multiface::mirage::MirageImager>()),
         #[cfg(feature = "ext-multiface")]
-        "multiface-stop" => CommandState::enabled(
-            mb.has_expansion::<bemu_ext_multiface::multiface::Multiface2>(),
-        ),
+        "multiface-select-rom" | "imager-select-rom" => needs_settings,
+        #[cfg(feature = "ext-multiface")]
+        "multiface-stop" => {
+            CommandState::enabled(mb.has_expansion::<bemu_ext_multiface::multiface::Multiface2>())
+        }
+        #[cfg(feature = "ext-multiface")]
+        "imager-stop" => CommandState::enabled(mb.has_expansion::<bemu_ext_multiface::mirage::MirageImager>()),
+        #[cfg(feature = "ext-play2cpc")]
+        "expansion-play2cpc-toggle" => expansion(mb.has_expansion::<bemu_core::sound_cards::Play2Cpc>()),
+        #[cfg(feature = "ext-play2cpc")]
+        "play2cpc-select-cartridge" => CommandState::enabled(!mb.model().is_plus()),
+        #[cfg(feature = "ext-play2cpc")]
+        "play2cpc-eject" => {
+            let card = mb.expansion_port().and_then(|port| port.device::<bemu_core::sound_cards::Play2Cpc>());
+            CommandState::enabled(card.is_some_and(|card| card.cartridge().is_some()))
+        }
+        #[cfg(feature = "ext-speech")]
+        "expansion-ssa1-toggle" => expansion(mb.has_expansion::<bemu_core::sound_cards::Ssa1>()),
+        #[cfg(feature = "ext-speech")]
+        "expansion-dk-speech-toggle" => expansion(mb.has_expansion::<bemu_core::sound_cards::DkSpeech>()),
+        #[cfg(feature = "ext-speech")]
+        "expansion-techni-musique-toggle" => expansion(mb.has_expansion::<bemu_core::sound_cards::TechniMusique>()),
         #[cfg(feature = "ext-nova")]
         "expansion-nova-toggle" => CommandState {
             enabled: true,
