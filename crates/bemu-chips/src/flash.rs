@@ -80,50 +80,65 @@ impl Flash {
 
     #[inline]
     pub fn read(&self, address: usize) -> u8 {
-        if self.registers.named {
-            ID[address & 1]
-        } else {
-            self.bytes[address % SIZE]
-        }
+        self.registers.read(&self.bytes, address)
     }
 
     pub fn write(&mut self, address: usize, value: u8) {
-        let address = address % SIZE;
+        self.changed |= self.registers.write(&mut self.bytes, address, value);
+    }
+}
+
+/// The chip over contents kept elsewhere (a cartridge's pages).
+impl Registers {
+    #[inline]
+    pub fn read(&self, bytes: &[u8], address: usize) -> u8 {
+        if self.named {
+            ID[address & 1]
+        } else {
+            bytes[address % bytes.len()]
+        }
+    }
+
+    /// True when it changed the contents.
+    pub fn write(&mut self, bytes: &mut [u8], address: usize, value: u8) -> bool {
+        let address = address % bytes.len();
         let place = address & 0x7fff;
-        self.registers.command = match (self.registers.command, place, value) {
+        let mut changed = false;
+        self.command = match (self.command, place, value) {
             // (whatever the byte is: &F0 is one as another)
             (Command::Program, ..) => {
-                self.bytes[address] &= value;
-                self.changed = true;
+                bytes[address] &= value;
+                changed = true;
                 Command::None
             }
             (Command::Unlock1, 0x2aaa, 0x55) => Command::Unlock2,
             (Command::Unlock2, 0x5555, 0xa0) => Command::Program,
             (Command::Unlock2, 0x5555, 0x80) => Command::Erase,
             (Command::Unlock2, 0x5555, 0x90) => {
-                self.registers.named = true;
+                self.named = true;
                 Command::None
             }
             (Command::Erase, 0x5555, 0xaa) => Command::EraseUnlock1,
             (Command::EraseUnlock1, 0x2aaa, 0x55) => Command::EraseUnlock2,
             (Command::EraseUnlock2, _, 0x30) => {
                 let sector = address & !(SECTOR - 1);
-                self.bytes[sector..sector + SECTOR].fill(0xff);
-                self.changed = true;
+                bytes[sector..sector + SECTOR].fill(0xff);
+                changed = true;
                 Command::None
             }
             (Command::EraseUnlock2, 0x5555, 0x10) => {
-                self.bytes.fill(0xff);
-                self.changed = true;
+                bytes.fill(0xff);
+                changed = true;
                 Command::None
             }
             (_, _, 0xf0) => {
-                self.registers.named = false;
+                self.named = false;
                 Command::None
             }
             (Command::None, 0x5555, 0xaa) => Command::Unlock1,
             _ => Command::None,
         };
+        changed
     }
 }
 

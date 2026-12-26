@@ -16,6 +16,7 @@ bemu-ext-dmp2000 = { path = "../bemu-ext-dmp2000" }
 bemu-ext-mice = { path = "../bemu-ext-mice" }
 bemu-ext-playcity = { path = "../bemu-ext-playcity", optional = true }
 bemu-ext-digiblaster = { path = "../bemu-ext-digiblaster", optional = true }
+bemu-ext-speech = { path = "../bemu-ext-speech", optional = true }
 bemu-ext-willy = { path = "../bemu-ext-willy", optional = true }
 # the types of the debug API (the machine's state as it describes it)
 bemu-api = { package = "cpclib-bemu-api", path = "../../../rust.cpcdemotools/cpclib-bemu-api" }
@@ -30,5 +31,7 @@ delegate = "0.13"
 [features]
 # the extensions the motherboard wires itself (the others plug into its ports)
 ext-playcity = ["dep:bemu-ext-playcity"]
+ext-play2cpc = ["ext-playcity", "bemu-ext-playcity/play2cpc"]
 ext-digiblaster = ["dep:bemu-ext-digiblaster"]
+ext-speech = ["dep:bemu-ext-speech"]
 ext-willy = ["dep:bemu-ext-willy"]

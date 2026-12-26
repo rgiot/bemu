@@ -1860,10 +1860,7 @@ impl<V: GaKind> Ga<V> {
     /// [`Self::rom`] for an address in this `quarter` of the memory.
     #[inline(always)]
     fn rom_in(&self, quarter: u8) -> bool {
-        let lower_quarter = self.plus.get().map_or(0, |plus| match plus.video.rmr2 >> 3 & 3 {
-            3 => 0,
-            quarter => quarter,
-        });
+        let lower_quarter = self.plus.get().map_or(0, |plus| crate::asic::lower_rom_quarter(plus.video.rmr2));
         (!self.lower_rom_off && quarter == lower_quarter)
             || (!self.upper_rom_off && quarter == 3)
     }

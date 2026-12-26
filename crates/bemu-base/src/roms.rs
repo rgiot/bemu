@@ -143,6 +143,10 @@ pub(crate) static SYMBOS_D: PackedRom = rom!("symbos-d.rom");
 pub static SYMBOS_PLUS: PackedFile = file!("symbos-plus.cpr");
 /// The 8K ROM of the Multiface Two.
 pub static MULTIFACE2: PackedFile = file!("multiface2.rom");
+/// The 8K ROM of the Mirage Imager.
+pub static MIRAGE_IMAGER: PackedFile = file!("mirageimager.rom");
+/// The 2K inside the SP0256-AL2: its allophones (the SSA-1, dk'tronics' speech synthesiser).
+pub static SP0256_AL2: PackedFile = file!("sp0256-al2.rom");
 /// Orgams (BDC/Madram & co), the assembler and its tools, beta J (2025-12-28).
 #[cfg(feature = "app-orgams")]
 pub static ORGAMS: PackedRom = rom!("orgams.rom");
@@ -327,8 +331,13 @@ mod packed_test {
             let bytes = std::fs::read(roms.join(file)).unwrap();
             assert_eq!(&rom.get()[..], &bytes[..], "{file}");
         }
-        let multiface = std::fs::read(roms.join("multiface2.rom")).unwrap();
-        assert_eq!(super::MULTIFACE2.get(), &multiface[..]);
+        for (rom, file) in [
+            (super::MULTIFACE2.get(), "multiface2.rom"),
+            (super::MIRAGE_IMAGER.get(), "mirageimager.rom"),
+            (super::SP0256_AL2.get(), "sp0256-al2.rom"),
+        ] {
+            assert_eq!(rom, &std::fs::read(roms.join(file)).unwrap()[..], "{file}");
+        }
         let cartridge = std::fs::read(roms.join("plus_basic_es.cpr")).unwrap();
         assert_eq!(super::PLUS_SYSTEM_ES.get(), &cartridge[..]);
     }

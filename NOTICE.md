@@ -54,11 +54,13 @@ CPC+ system cartridges, five bytes of which start BASIC without their menu.
 | `hxc` | The HxC manager 5.1 for the CPC (`HXC51.ROM` of `HxC_Manager_V51.zip`, 2026-12-01, <https://www.norecess464.com/productions/hxc-manager-v4/index.html>; its source is published there). No licence is stated. | Arnaud Storq (NoRecess), after Jean-François Del Nero's |
 | `dmp2000` | The EPROM of the Amstrad DMP2000 printer (its characters; the Spanish version, dumped by the CPC community and published on CPCWiki's DMP2000 page) | Amstrad |
 | `multiface2` | The Multiface II's 8K ROM, its 1986 version | Romantic Robot |
+| `mirageimager` | The Mirage Imager's 8K ROM. No permission was found. | Mirage Microcomputers |
+| `sp0256-al2` | The 2K of allophones inside the SP0256-AL2, the speech chip of the SSA-1 and of dk'tronics' synthesiser. No permission was found. | General Instrument (now Microchip Technology) |
 | `rulezcharge` | RulezCharge 0.9b3m4 for the M4 | CPCrulez (<https://cpcrulez.fr>); its licence is unknown. |
 | `symbos-a`, `symbos-b`, `symbos-c`, `symbos-d`, `symbos-plus.cpr` | SymbOS 4.0 for the CPC: its four ROMs, from the preview "4.0 (improved)" of 4 March 2025 (<https://www.symbos.org/store/get.php?file=14>, `symbos-d` padded to 16K with zeros), and its CPC Plus cartridge, from `SymbOS-CPC40-ROM.zip` of <http://www.symbos.de/download/20250131-V40/symbos-cpc40.zip>. Its applications for a mass storage are not here: bemu downloads them from the same site when they are asked for. | Prodatron / SymbiosiS (<http://www.symbos.org>) |
 
 Anyone who owns one of these and does not want it here can ask for its removal. Each sits behind
-a Cargo feature (`os-unidos`, `os-symbos`, `app-orgams`, `app-hxc`, `ext-m4`, `ext-m4-wifi`, `ext-multiface`), so a build can also leave it out.
+a Cargo feature (`os-unidos`, `os-symbos`, `app-orgams`, `app-hxc`, `ext-m4`, `ext-m4-wifi`, `ext-multiface`, `ext-speech`), so a build can also leave it out.
 
 ### The disc drive's sounds
 
@@ -82,6 +84,10 @@ the next. The code that plays it is bemu's own. A build without the `drive-sound
 - **nuked-opl3** (Willy's OPL3: the `ext-willy` feature): [GNU LGPL 2.1 or later](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html),
   linked statically. The source offer above lets its users relink it against a modified nuked-opl3.
   A build without the `ext-willy` feature leaves it out.
+- **MAME's speech chips** (the `ext-speech` feature): the SP0256 (Joseph Zbiciak, Tim Lindner) and the MEA 8000
+  (Antoine Mine) are ported from it, under the BSD-3-Clause licence.
+- **ymfm** (the Play2CPC's sound chip: the `ext-play2cpc` feature), by Aaron Giles, through `ymfm-sys`:
+  BSD-3-Clause.
 - **buildid** (MPL-2.0), used unmodified.
 - **egui's default fonts** (OFL-1.1, Ubuntu Font Licence) are in the desktop and web builds.
 - **webpki-roots** (CDLA-Permissive-2.0) and the Unicode-3.0 crates (ICU4X) are used too.

@@ -310,38 +310,52 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
             dot(ui);
         }
         let mut cards: Vec<&str> = Vec::new();
-        #[cfg(feature = "ext-playcity")]
-        if mb.has_expansion::<bemu_core::sound_cards::PlayCity>() {
-            cards.push("PlayCity");
+        macro_rules! expansions {
+            ($($(#[$built:meta])* $card:ty => $name:literal,)*) => {$(
+                $(#[$built])*
+                if mb.has_expansion::<$card>() {
+                    cards.push($name);
+                }
+            )*};
         }
-        if mb.has_expansion::<bemu_core::mice::KempstonMouse>() {
-            cards.push("Kempston mouse");
-        }
-        if mb.has_expansion::<bemu_core::mice::MultiPlay>() {
-            cards.push("MultiPlay");
-        }
-        #[cfg(feature = "ext-digiblaster")]
-        if mb.has_expansion::<bemu_core::sound_cards::AmDrum>() {
-            cards.push("AmDrum");
-        }
+        expansions!(
+            #[cfg(feature = "ext-playcity")]
+            bemu_core::sound_cards::PlayCity => "PlayCity",
+            #[cfg(feature = "ext-play2cpc")]
+            bemu_core::sound_cards::Play2Cpc => "Play2CPC",
+            bemu_core::mice::KempstonMouse => "Kempston mouse",
+            bemu_core::mice::MultiPlay => "MultiPlay",
+            #[cfg(feature = "ext-digiblaster")]
+            bemu_core::sound_cards::AmDrum => "AmDrum",
+            #[cfg(feature = "ext-speech")]
+            bemu_core::sound_cards::Ssa1 => "SSA-1",
+            #[cfg(feature = "ext-speech")]
+            bemu_core::sound_cards::DkSpeech => "DK'Tronics speech",
+            #[cfg(feature = "ext-speech")]
+            bemu_core::sound_cards::TechniMusique => "Techni-Musique speech",
+            #[cfg(feature = "ext-m4")]
+            bemu_ext_m4::m4::M4Board => "M4",
+            #[cfg(feature = "ext-albireo")]
+            bemu_ext_albireo::ch376::Albireo => "Albireo",
+            #[cfg(feature = "ext-multiface")]
+            bemu_ext_multiface::multiface::Multiface2 => "Multiface II",
+            #[cfg(feature = "ext-multiface")]
+            bemu_ext_multiface::mirage::MirageImager => "Mirage Imager",
+            #[cfg(feature = "ext-nova")]
+            bemu_ext_nova::nova::Nova => "Nova",
+            #[cfg(feature = "ext-xmem")]
+            bemu_ext_xmem::xmem::XMem => "X-MEM",
+            #[cfg(feature = "ext-xmem")]
+            bemu_ext_xmem::xmass::XMass => "X-MASS",
+            #[cfg(feature = "ext-dandanator")]
+            bemu_ext_dandanator::dandanator::Dandanator => "Dandanator",
+            #[cfg(feature = "ext-booster")]
+            bemu_ext_booster::booster::Booster => "Booster",
+            #[cfg(feature = "ext-willy")]
+            bemu_ext_willy::willy::Opl3Lpt => "Willy",
+        );
         if let Some(device) = mb.joystick_port() {
             cards.push(device.name());
-        }
-        #[cfg(feature = "ext-m4")]
-        if mb.has_expansion::<bemu_ext_m4::m4::M4Board>() {
-            cards.push("M4");
-        }
-        #[cfg(feature = "ext-albireo")]
-        if mb.has_expansion::<bemu_ext_albireo::ch376::Albireo>() {
-            cards.push("Albireo");
-        }
-        #[cfg(feature = "ext-multiface")]
-        if mb.has_expansion::<bemu_ext_multiface::multiface::Multiface2>() {
-            cards.push("Multiface II");
-        }
-        #[cfg(feature = "ext-nova")]
-        if mb.has_expansion::<bemu_ext_nova::nova::Nova>() {
-            cards.push("Nova");
         }
         #[cfg(feature = "ext-c4cpc")]
         if mb.cartridge_device::<bemu_ext_c4cpc::c4cpc::C4Cpc>().is_some() {
@@ -351,29 +365,9 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
         if mb.cartridge_device::<bemu_ext_picogx::picogx::PicoGx>().is_some() {
             cards.push("PicoGX");
         }
-        #[cfg(feature = "ext-xmem")]
-        if mb.has_expansion::<bemu_ext_xmem::xmem::XMem>() {
-            cards.push("X-MEM");
-        }
-        #[cfg(feature = "ext-xmem")]
-        if mb.has_expansion::<bemu_ext_xmem::xmass::XMass>() {
-            cards.push("X-MASS");
-        }
         #[cfg(feature = "ext-gotek")]
         if mb.fdc().device_names().next().is_some() {
             cards.push("Gotek");
-        }
-        #[cfg(feature = "ext-dandanator")]
-        if mb.has_expansion::<bemu_ext_dandanator::dandanator::Dandanator>() {
-            cards.push("Dandanator");
-        }
-        #[cfg(feature = "ext-booster")]
-        if mb.has_expansion::<bemu_ext_booster::booster::Booster>() {
-            cards.push("Booster");
-        }
-        #[cfg(feature = "ext-willy")]
-        if mb.has_expansion::<bemu_ext_willy::willy::Opl3Lpt>() {
-            cards.push("Willy");
         }
         if mb
             .printer_port()

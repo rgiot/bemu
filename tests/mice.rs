@@ -9,7 +9,7 @@ fn machine(program: &[u8]) -> Motherboard {
     builder
         .disable_lower_rom()
         .disable_upper_rom()
-        .plug_kempston_mouse();
+        .plug::<bemu::mice::KempstonMouse>();
     let mut motherboard = builder.build();
     motherboard.write_buffer(0x100, program);
     motherboard.cpu_mut().reg16_mut(Reg16::Pc).set(0x100);
@@ -153,7 +153,7 @@ fn the_mice_ask_for_the_hosts_pointer_the_gun_does_not() {
         builder.build().wants_relative_pointer()
     };
     assert!(!wants(|b| b));
-    assert!(wants(|b| b.plug_kempston_mouse()));
+    assert!(wants(|b| b.plug::<bemu::mice::KempstonMouse>()));
     assert!(wants(|b| b.plug_amx_mouse()));
     assert!(!wants(|b| b.plug_gunstick()), "it aims: the pointer stays free");
 }

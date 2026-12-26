@@ -52,17 +52,17 @@ pub(super) fn control(ui: &mut egui::Ui, cx: &mut Cx, spec: &CommandSpec) {
     };
 }
 
-/// The commands of Machine > `menu`, by submenu ("" for those of none).
-pub(super) fn groups(menu: &str) -> Vec<(&'static str, Vec<&'static CommandSpec>)> {
+/// The commands of Machine > `menu`, by the submenus they are in (none: those of the menu itself).
+pub(super) fn groups(menu: &str) -> Vec<(&'static [&'static str], Vec<&'static CommandSpec>)> {
     let specs = commands::all()
         .iter()
         .filter(|spec| spec.path.len() > 2 && spec.path[..2] == ["Machine", menu] && !commands::absent(spec.id));
-    let mut groups: Vec<(&str, Vec<&CommandSpec>)> = Vec::new();
+    let mut groups: Vec<(&[&str], Vec<&CommandSpec>)> = Vec::new();
     for spec in specs {
-        let name = if spec.path.len() > 3 { spec.path[2] } else { "" };
-        match groups.iter_mut().find(|(group, _)| *group == name) {
+        let menus = &spec.path[2..spec.path.len() - 1];
+        match groups.iter_mut().find(|(group, _)| *group == menus) {
             Some((_, group)) => group.push(spec),
-            None => groups.push((name, vec![spec])),
+            None => groups.push((menus, vec![spec])),
         }
     }
     groups
@@ -71,20 +71,27 @@ pub(super) fn groups(menu: &str) -> Vec<(&'static str, Vec<&'static CommandSpec>
 /// The commands of Machine > `menu`, those of a submenu under its name.
 fn menu(ui: &mut egui::Ui, cx: &mut Cx, menu: &str) {
     ui.strong(menu);
-    for (name, specs) in groups(menu) {
-        if name.is_empty() {
+    let mut kind = None;
+    for (menus, specs) in groups(menu) {
+        // (a submenu of submenus: its name once, above them)
+        if let [group, _] = menus {
+            if kind.replace(group) != Some(group) {
+                ui.weak(*group);
+            }
+        }
+        let Some(name) = menus.last() else {
             ui.horizontal_wrapped(|ui| {
                 for spec in specs {
                     control(ui, cx, spec);
                 }
             });
-        } else {
-            egui::CollapsingHeader::new(name).id_salt((menu, name)).default_open(specs.len() <= 3).show(ui, |ui| {
-                for spec in specs {
-                    control(ui, cx, spec);
-                }
-            });
-        }
+            continue;
+        };
+        egui::CollapsingHeader::new(*name).id_salt((menu, name)).default_open(specs.len() <= 3).show(ui, |ui| {
+            for spec in specs {
+                control(ui, cx, spec);
+            }
+        });
     }
     ui.add_space(8.0);
 }

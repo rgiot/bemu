@@ -953,7 +953,10 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
     let named = |file: &String| Some((file.clone(), std::fs::read(file).ok()?.into()));
     devices.dandanator = args.dandanator.as_ref().and_then(named);
     devices.dandanator_writable = args.dandanator_writable;
-    devices.multiface = args.multiface2.as_ref().filter(|rom| !rom.is_empty()).and_then(named);
+    let own_rom = |rom: &Option<String>| rom.as_ref().filter(|rom| !rom.is_empty()).and_then(named);
+    devices.multiface = own_rom(&args.multiface2);
+    devices.mirage_imager = own_rom(&args.mirage_imager);
+    devices.play2cpc = args.play2cpc.clone().filter(|file| !file.is_empty());
     devices.roms = args.roms.iter().cloned().collect();
     settings
 }

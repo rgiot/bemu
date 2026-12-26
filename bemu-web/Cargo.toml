@@ -26,10 +26,11 @@ console_error_panic_hook = "0.1"
 [features]
 # a headless speed measure for node, see src/bench.rs
 bench = []
-default = ["ext-playcity", "ext-digiblaster", "ext-willy", "ext-nova", "ext-dandanator", "ext-albireo", "ext-m4"]
-# the sound expansions a page can ask for (config playcity / digiblaster / willyOpl3)
+default = ["ext-playcity", "ext-digiblaster", "ext-speech", "ext-willy", "ext-nova", "ext-dandanator", "ext-albireo", "ext-m4"]
+# the sound expansions a page can ask for (config playcity / digiblaster / speech / willyOpl3)
 ext-playcity = ["bemu/ext-playcity"]
 ext-digiblaster = ["bemu/ext-digiblaster"]
+ext-speech = ["bemu/ext-speech"]
 ext-willy = ["bemu/ext-willy"]
 # the Nova (its NVRAM in memory) and the Dandanator (its romset uploaded, not written back)
 ext-nova = ["bemu/ext-nova"]

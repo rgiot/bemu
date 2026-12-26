@@ -833,6 +833,7 @@ dependencies = [
  "bemu-ext-dmp2000",
  "bemu-ext-mice",
  "bemu-ext-playcity",
+ "bemu-ext-speech",
  "bemu-ext-willy",
  "bemu-input",
  "bemu-media",
@@ -1031,6 +1032,16 @@ dependencies = [
 
 [[package]]
 name = "bemu-ext-playcity"
+version = "1.0.0-rc1"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "serde",
+ "ymfm-sys",
+]
+
+[[package]]
+name = "bemu-ext-speech"
 version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
@@ -12435,6 +12446,17 @@ name = "ym2149-common"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28dd3a5849ef612e3df0b869ab7df6ac50270018f6f366d07d66a719be41222b"
+
+[[package]]
+name = "ymfm-sys"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54ce65c4e6ab1ec02b03480f3ae9db2922faf5164ec8affc59f0d6e850c41ab2"
+dependencies = [
+ "cc",
+ "cxx",
+ "cxx-build",
+]
 
 [[package]]
 name = "yoke"

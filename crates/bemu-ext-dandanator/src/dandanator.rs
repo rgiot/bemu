@@ -272,12 +272,7 @@ impl ExpansionDevice for Dandanator {
         if let Some(address) = port.memory_read() {
             let rom = !port.get_pin(ExpansionPin::Neg_ROMEN);
             if let Some(byte) = self.read(address, rom) {
-                port.assert(if rom {
-                    ExpansionPin::ROMDIS
-                } else {
-                    ExpansionPin::RAMDIS
-                });
-                port.drive_data(byte);
+                port.replace_memory(byte);
             }
         }
         // the opcodes fetched: the byte on the bus while /M1 and /MREQ are low (the last tick's: the

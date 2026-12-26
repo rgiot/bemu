@@ -56,6 +56,14 @@ fn scoped(key: &str) -> (&str, &'static str) {
     }
 }
 
+/// The menus of a row, then its label. A cell may name several menus: `Sound > PlayCity`.
+fn levels<'a>(cell: &impl Fn(usize) -> &'a str) -> Vec<&'a str> {
+    (0..4).flat_map(|column| cell(column).split(" > ")).filter(|level| !level.is_empty()).collect()
+}
+
+/// A radio group of the configuration: its order, key, scope, choices and default.
+type ConfigGroup<'a> = (usize, String, &'a str, Vec<String>, Option<String>);
+
 fn main() {
     println!("cargo:rerun-if-changed=../../doc/menu-ui.csv");
     println!("cargo:rerun-if-changed=build.rs");
@@ -71,7 +79,7 @@ fn main() {
     let mut pending_separator: Option<usize> = None;
     // the configuration's radio groups (column `Config`: `order:key`, `*` after the default); a
     // key written `machine.key` is of the machine, `host.key` of the host alone (see `scoped`)
-    let mut config_groups: Vec<(usize, String, &str, Vec<String>, Option<String>)> = Vec::new();
+    let mut config_groups: Vec<ConfigGroup> = Vec::new();
     // the configuration's values (an input's `key`)
     let mut config_values: Vec<(String, &str, String)> = Vec::new();
     // the configuration's switches (a toggle's `key`)
@@ -81,7 +89,7 @@ fn main() {
     for row in rows.iter().skip(1) {
         let cell = |i: usize| row.get(i).map(|s| s.trim()).unwrap_or("");
         if cell(8) == "sep" {
-            pending_separator = Some((0..4).map(cell).filter(|s| !s.is_empty()).count());
+            pending_separator = Some(levels(&cell).len());
             continue;
         }
         let id = cell(4);
@@ -101,7 +109,7 @@ fn main() {
             separators.push((id.to_owned(), depth));
         }
         assert!(seen.insert(id.to_owned()), "doc/menu-ui.csv: {id} twice");
-        let path: Vec<&str> = (0..4).map(cell).filter(|s| !s.is_empty()).collect();
+        let path = levels(&cell);
         let kind = match cell(8) {
             "act" => "Kind::Action",
             "tog" => "Kind::Toggle",

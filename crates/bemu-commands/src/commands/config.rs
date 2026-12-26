@@ -204,8 +204,13 @@ fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
     if !keys.is_empty() {
         devices.insert("gotek".to_owned(), Value::Object(keys));
     }
-    if let (true, Some((rom, _))) = (plugged("expansion-multiface-toggle"), &files.multiface) {
-        devices.insert("multifaceRom".to_owned(), json!(rom));
+    for card in &STOP_CARDS {
+        if let (true, Some((rom, _))) = (plugged(card.toggle), (card.rom_ref)(&files)) {
+            devices.insert(card.key.to_owned(), json!(rom));
+        }
+    }
+    if let (true, Some(cartridge)) = (plugged("expansion-play2cpc-toggle"), &files.play2cpc) {
+        devices.insert("play2cpcCartridge".to_owned(), json!(cartridge));
     }
     if !plugged("booster-none") {
         let mut booster = serde_json::Map::new();
@@ -270,6 +275,35 @@ fn load_device_settings(target: &mut dyn CommandTarget, devices: &Value, notes: 
         }
     }
 }
+
+type Rom = Option<(String, std::sync::Arc<[u8]>)>;
+
+/// A card with a stop button, and a ROM of its own maybe: its commands, its key in the configuration, its
+/// place in the files.
+struct StopCard {
+    toggle: &'static str,
+    select: &'static str,
+    key: &'static str,
+    rom_ref: fn(&super::DeviceFiles) -> &Rom,
+    rom_mut: fn(&mut super::DeviceFiles) -> &mut Rom,
+}
+
+const STOP_CARDS: [StopCard; 2] = [
+    StopCard {
+        toggle: "expansion-multiface-toggle",
+        select: "multiface-select-rom",
+        key: "multifaceRom",
+        rom_ref: |files| &files.multiface,
+        rom_mut: |files| &mut files.multiface,
+    },
+    StopCard {
+        toggle: "expansion-imager-toggle",
+        select: "imager-select-rom",
+        key: "imagerRom",
+        rom_ref: |files| &files.mirage_imager,
+        rom_mut: |files| &mut files.mirage_imager,
+    },
+];
 
 /// Run the command `id` for the configuration: what it refuses is a note about `what`.
 fn run(
@@ -432,25 +466,39 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
         let arg = Some(Arg::Path(soundfont.into()));
         run(target, "willy-s2p-select-soundfont", arg, soundfont, notes);
     }
-    // the Multiface II is plugged by its switch, with the ROM bemu comes with: its own ROM
-    let multiface = "expansion-multiface-toggle";
-    let own = target.settings().is_some_and(|s| s.devices.multiface.is_some());
-    match file("multifaceRom") {
-        Some(rom) if plugged(target, multiface) => {
-            if found(rom, notes) {
-                run(target, "multiface-select-rom", Some(Arg::Path(rom.into())), rom, notes);
+    // the Play2CPC is plugged by its switch: its cartridge
+    if plugged(target, "expansion-play2cpc-toggle") {
+        match file("play2cpcCartridge").filter(|cartridge| found(cartridge, notes)) {
+            Some(cartridge) => {
+                run(target, "play2cpc-select-cartridge", Some(Arg::Path(cartridge.into())), cartridge, notes);
             }
+            None if target.settings().is_some_and(|s| s.devices.play2cpc.is_some()) => {
+                run(target, "play2cpc-eject", None, "play2cpc-eject", notes);
+            }
+            None => {}
         }
-        _ if own => {
-            if let Some(settings) = target.settings_mut() {
-                settings.devices.multiface = None;
+    }
+    // the cards with a stop button are plugged by their switch, with the ROM bemu comes with: their own
+    // ROM
+    for card in &STOP_CARDS {
+        let own = target.settings().is_some_and(|s| (card.rom_ref)(&s.devices).is_some());
+        match file(card.key) {
+            Some(rom) if plugged(target, card.toggle) => {
+                if found(rom, notes) {
+                    run(target, card.select, Some(Arg::Path(rom.into())), rom, notes);
+                }
             }
-            if plugged(target, multiface) {
-                run(target, multiface, None, multiface, notes);
-                run(target, multiface, None, multiface, notes);
+            _ if own => {
+                if let Some(settings) = target.settings_mut() {
+                    *(card.rom_mut)(&mut settings.devices) = None;
+                }
+                if plugged(target, card.toggle) {
+                    run(target, card.toggle, None, card.toggle, notes);
+                    run(target, card.toggle, None, card.toggle, notes);
+                }
             }
+            _ => {}
         }
-        _ => {}
     }
 }
 
@@ -883,6 +931,8 @@ mod tests {
             "audio-keyboard-toggle",
             #[cfg(feature = "ext-digiblaster")]
             "expansion-amdrum-toggle",
+            #[cfg(feature = "ext-speech")]
+            "expansion-ssa1-toggle",
             "expansion-multiplay-toggle",
             "multiplay-mouse-b-toggle",
             "ui-menu-toggle",
@@ -976,7 +1026,7 @@ mod tests {
         ] {
             Command::with_arg(id, arg).unwrap().execute(&mut host).unwrap_or_else(|e| panic!("{id}: {e}"));
         }
-        for id in ["booster-mini", "expansion-playcity-toggle", "expansion-multiface-toggle", "willy-opl3-toggle"] {
+        for id in ["booster-mini", "expansion-playcity-toggle", "expansion-multiface-toggle", "expansion-imager-toggle", "willy-opl3-toggle"] {
             Command::new(id).unwrap().execute(&mut host).unwrap_or_else(|e| panic!("{id}: {e}"));
         }
         let eeprom = Arg::Path(dir.join("eeprom.bin"));
@@ -989,6 +1039,7 @@ mod tests {
             "booster-mini",
             "expansion-playcity-toggle",
             "expansion-multiface-toggle",
+            "expansion-imager-toggle",
             "willy-opl3-toggle",
         ] {
             assert!(state(id, &fresh).checked, "{id}");
