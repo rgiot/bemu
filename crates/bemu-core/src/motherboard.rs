@@ -3405,15 +3405,12 @@ impl<V: VideoChips> Board<V> {
     }
 
     /// Fit or remove a disc interface (a DDI-1 on a 464): AMSDOS as upper
-    /// ROM 7 and the FDC on its ports.
+    /// ROM 7 and the FDC on its ports (the FDC alone on a CPC+: AMSDOS is a page of its cartridge,
+    /// which the ASIC shows as ROM 7 with a drive or not).
     pub fn set_disc_interface(&mut self, fitted: bool) {
         self.host_changed();
         self.disc_interface = fitted;
         self.memory.set_amsdos(fitted);
-        // (the CPC+: AMSDOS is a page of the cartridge, which the ASIC selects for ROM 7)
-        if let Some(asic) = self.video.plus_asic_mut() {
-            asic.set_disc_rom(fitted);
-        }
     }
 
     pub fn has_disc_interface(&self) -> bool {
@@ -5162,6 +5159,22 @@ mod model_test {
             mb.read_byte(0x4006),
             "ROM 7 is AMSDOS (page 3), not BASIC"
         );
+        // so it is on a CPC+ with no disc drive: the start of the system cartridge calls it
+        for model in [CpcModel::Cpc464Plus, CpcModel::Gx4000] {
+            let mut other: Board<bemu_chips::video::PlusAsic> =
+                MotherboardBuilder::default().set_model(model).build().into_board();
+            assert!(!other.has_disc_interface());
+            let mut page = |rom_number| {
+                other.force_rom_config(RomConfig {
+                    upper_rom: Flag::Enable,
+                    rom_number,
+                    ..other.memory_config().0
+                });
+                (0xc000..0xc100).map(|at| other.read_byte(at)).collect::<Vec<_>>()
+            };
+            assert_eq!(page(7), page(0x83), "{model:?}: ROM 7 is page 3");
+            assert_ne!(page(7), page(0), "{model:?}: not BASIC");
+        }
 
         let gx: Board<bemu_chips::video::PlusAsic> = MotherboardBuilder::default()
             .set_model(CpcModel::Gx4000)
