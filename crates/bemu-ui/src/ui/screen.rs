@@ -2,9 +2,17 @@
 //! CRTC's start address, width and character height and the Gate Array's mode and inks - or from
 //! the address, width, height and mode given (a sprite sheet, a screen not shown yet). The picture
 //! is cpclib-dap's (`screen_view_matrix`, what its VS Code screen view draws).
+//!
+//! The graphics of a program are looked for with it too: the bytes as tiles side by side, as a CPC+'s
+//! sprites, or with the bits of a pixel together; drawn over, turned over and turned in the RAM.
 
-use bemu_commands::commands::{CommandBus, CommandTarget};
+use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
 use bemu_core::motherboard::Motherboard;
+
+use super::pixels::{Pixels, Turn};
+
+/// The width of a tile when none is given, in bytes.
+const TILE: u16 = 4;
 
 /// The order of the bytes in the memory.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -18,16 +26,44 @@ pub(crate) enum Order {
     ZigZag,
     /// A column of bytes after the other.
     Columns,
+    /// Tiles side by side, each a line after the other: a tile is `Tile` bytes by `Lines/row` lines.
+    Tiles,
 }
 
 impl Order {
-    const ALL: [(Self, &'static str); 4] = [
+    const ALL: [(Self, &'static str); 5] = [
         (Self::Crtc, "The CRTC's"),
         (Self::Lines, "Lines"),
         (Self::ZigZag, "Zig-zag lines"),
         (Self::Columns, "Columns"),
+        (Self::Tiles, "Tiles"),
     ];
 }
+
+/// What the pointer does on the picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Tool {
+    #[default]
+    Select,
+    Draw,
+    Fill,
+}
+
+/// The picture's shape, in bytes and lines.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Shape {
+    width: u16,
+    lines: u16,
+    row_height: u16,
+    /// The width of a tile ([`Order::Tiles`]).
+    tile: u16,
+}
+
+/// What was in the RAM: a bank, an offset in it, the byte.
+type Place = (u16, u16, u8);
+
+/// How many changes can be undone.
+const UNDO: usize = 100;
 
 /// How large the picture is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -41,7 +77,7 @@ enum Zoom {
 
 /// The bytes and the lines of the picture chosen, both ends in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Selection {
+pub(super) struct Selection {
     columns: (u16, u16),
     lines: (u16, u16),
 }
@@ -52,6 +88,11 @@ impl Selection {
             columns: (a.0.min(b.0), a.0.max(b.0)),
             lines: (a.1.min(b.1), a.1.max(b.1)),
         }
+    }
+    /// Made larger to whole tiles.
+    fn whole_tiles(self, shape: Shape) -> Self {
+        let whole = |(from, to): (u16, u16), size: u16| (from / size * size, to / size * size + size - 1);
+        Self { columns: whole(self.columns, shape.tile), lines: whole(self.lines, shape.row_height) }
     }
     fn width(self) -> u16 {
         self.columns.1 - self.columns.0 + 1
@@ -69,6 +110,8 @@ struct Drawn {
     bytes: Vec<u8>,
     width: u16,
     lines: u16,
+    /// The width of a byte in the picture, in its pixels.
+    cell: u16,
 }
 
 /// The window's fields (empty: the CRTC's / Gate Array's).
@@ -82,11 +125,25 @@ pub(crate) struct ScreenState {
     /// `None`: the Gate Array's mode.
     mode: Option<u8>,
     order: Order,
+    /// The width of a tile, in bytes.
+    tile: String,
+    pixels: Pixels,
     zoom: Zoom,
     /// The bytes and the character rows ruled.
     grid: bool,
     #[serde(skip)]
     selection: Option<Selection>,
+    #[serde(skip)]
+    tool: Tool,
+    /// The pen drawn with.
+    #[serde(skip)]
+    pen: u8,
+    /// The pixel a line being drawn is at.
+    #[serde(skip)]
+    last: Option<(u16, u16)>,
+    /// What the changes wrote over, the last at the end; a line drawn is one.
+    #[serde(skip)]
+    undo: Vec<Vec<Place>>,
     /// The byte and the line a selection being dragged started at.
     #[serde(skip)]
     from: Option<(u16, u16)>,
@@ -109,15 +166,62 @@ impl ScreenState {
     }
 
     /// Where byte `column` of picture line `line` is.
-    fn at(order: Order, start: u16, (width, lines, row_height): (u16, u16, u16), line: u16, column: u16) -> u16 {
+    fn at(order: Order, start: u16, shape: Shape, line: u16, column: u16) -> u16 {
+        let Shape { width, lines, row_height, tile } = shape;
         let offset = match order {
             Order::Crtc => return byte_address(start, width, row_height, line, column),
             Order::Lines => line.wrapping_mul(width).wrapping_add(column),
             Order::ZigZag if line % 2 == 1 => line.wrapping_mul(width).wrapping_add(width - 1 - column),
             Order::ZigZag => line.wrapping_mul(width).wrapping_add(column),
             Order::Columns => column.wrapping_mul(lines).wrapping_add(line),
+            Order::Tiles => (line / row_height * (width / tile) + column / tile)
+                .wrapping_mul(tile * row_height)
+                .wrapping_add(line % row_height * tile + column % tile),
         };
         start.wrapping_add(offset)
+    }
+
+    /// The bank of RAM and the offset in it of what is shown at `address`; `None`: a ROM, a register.
+    fn place(&self, mb: &Motherboard, address: u16) -> Option<(u16, u16)> {
+        use bemu_debug::paging::Source;
+        let block = address / 0x4000;
+        let bank = match self.own_paging {
+            false => block,
+            true if self.paging.writes => self.paging.write_bank(mb, block),
+            true => match self.paging.source(mb, block) {
+                Source::Ram(bank) => bank,
+                _ => return None,
+            },
+        };
+        Some((bank, address & 0x3fff))
+    }
+
+    /// Have `bytes` (their index in the picture, and what they become) written to the RAM; what was
+    /// there is kept to undo it, with the change before when `goes_on` (a line being drawn).
+    fn write(&mut self, bytes: &[(usize, u8)], mb: &Motherboard, bus: &mut CommandBus, start: u16, shape: Shape, goes_on: bool) {
+        let Some(drawn) = &self.drawn else { return };
+        let changed: Vec<(Place, u8)> = bytes
+            .iter()
+            .filter(|(at, byte)| drawn.bytes[*at] != *byte)
+            .filter_map(|&(at, byte)| {
+                let (line, column) = (at / usize::from(shape.width), at % usize::from(shape.width));
+                let address = Self::at(self.order, start, shape, line as u16, column as u16);
+                let (bank, offset) = self.place(mb, address)?;
+                Some(((bank, offset, drawn.bytes[at]), byte))
+            })
+            .collect();
+        if changed.is_empty() {
+            return;
+        }
+        send(bus, changed.iter().map(|&((bank, offset, _), byte)| (bank, offset, byte)));
+        let before = changed.into_iter().map(|(place, _)| place);
+        match self.undo.last_mut() {
+            Some(last) if goes_on => last.extend(before),
+            _ => self.undo.push(before.collect()),
+        }
+        if self.undo.len() > UNDO {
+            self.undo.remove(0);
+        }
     }
 
     /// The bytes chosen, line by line (all of them without a selection).
@@ -141,11 +245,12 @@ impl ScreenState {
         if id == "screen-save-bytes" {
             return Some(bytes);
         }
+        let cell = u32::from(self.drawn.as_ref()?.cell);
         let picture = image::imageops::crop_imm(
             &self.drawn.as_ref()?.picture,
-            u32::from(selection.columns.0) * 8,
+            u32::from(selection.columns.0) * cell,
             u32::from(selection.lines.0) * 2,
-            u32::from(selection.width()) * 8,
+            u32::from(selection.width()) * cell,
             u32::from(selection.height()) * 2,
         )
         .to_image();
@@ -158,6 +263,12 @@ impl ScreenState {
     pub(crate) fn has_texture(&self) -> bool {
         self.texture.is_some()
     }
+}
+
+/// Have the machine write `places` (the last first: a byte drawn on twice gets back its first value).
+fn send(bus: &mut CommandBus, places: impl DoubleEndedIterator<Item = Place>) {
+    let text: Vec<String> = places.rev().map(|(bank, offset, byte)| format!("{bank}:{offset:04X}={byte:02X}")).collect();
+    bus.push_with("screen-write-bytes", Some(Arg::Text(text.join(" "))));
 }
 
 /// Where the byte `column` of picture line `line` is: the CRTC's addressing (each character row
@@ -196,11 +307,15 @@ pub fn show(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus,
             &mut state.address,
             super::widgets::fmt::address(crtc_start),
         );
-        let page = number(&state.width).unwrap_or(crtc_width as u16).wrapping_mul(8);
+        let tiles = state.order == Order::Tiles;
+        let high = if tiles { number(&state.row_height).unwrap_or(crtc_height as u16) } else { 8 };
+        let page = number(&state.width).unwrap_or(crtc_width as u16).wrapping_mul(high);
         let at = number(&state.address).unwrap_or(crtc_start);
         for (label, to, tip) in [
-            ("-", at.wrapping_sub(page), "Eight lines of bytes before"),
-            ("+", at.wrapping_add(page), "Eight lines of bytes further"),
+            ("-", at.wrapping_sub(page), if tiles { "A row of tiles before" } else { "Eight lines of bytes before" }),
+            ("−1", at.wrapping_sub(1), "A byte before"),
+            ("+1", at.wrapping_add(1), "A byte further"),
+            ("+", at.wrapping_add(page), if tiles { "A row of tiles further" } else { "Eight lines of bytes further" }),
         ] {
             if ui.small_button(label).on_hover_text(tip).clicked() {
                 state.address = super::widgets::fmt::address(to);
@@ -233,6 +348,28 @@ pub fn show(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus,
             })
             .response
             .on_hover_text("How the bytes follow each other: the CRTC's interleaving, or a sprite sheet's order");
+        if state.order == Order::Tiles {
+            field(ui, "Tile", &mut state.tile, TILE.to_string());
+        }
+        ui.label("Pixels");
+        let before = state.pixels;
+        egui::ComboBox::from_id_salt("screen-pixels")
+            .selected_text(state.pixels.name())
+            .show_ui(ui, |ui| {
+                for pixels in Pixels::ALL {
+                    ui.selectable_value(&mut state.pixels, pixels, pixels.name()).on_hover_text(pixels.says());
+                }
+            })
+            .response
+            .on_hover_text(state.pixels.says());
+        if state.pixels == Pixels::Sprite && before != Pixels::Sprite {
+            // the CPC+'s: 16 by 16, a byte a pixel
+            state.order = Order::Tiles;
+            state.tile = "16".into();
+            state.row_height = "16".into();
+            state.width = "128".into();
+            state.selection = None;
+        }
         if ui.button("The CRTC's").clicked() {
             *state = ScreenState {
                 texture: state.texture.take(),
@@ -259,12 +396,15 @@ pub fn show(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus,
     let row_height = number(&state.row_height)
         .unwrap_or(crtc_height as u16)
         .clamp(1, 32);
+    let tile = number(&state.tile).unwrap_or(TILE).clamp(1, width);
+    // (whole tiles side by side)
+    let width = if state.order == Order::Tiles { width / tile * tile } else { width };
     let rows = number(&state.rows)
         .unwrap_or(u16::from(crtc[6]))
         .clamp(1, 64);
     let mode = state.mode.unwrap_or(ga_mode);
     let lines = rows * row_height;
-    let shape = (width, lines, row_height);
+    let shape = Shape { width, lines, row_height, tile };
     // the RAM the CRTC reads (the base 64K, whatever the CPU has paged in), or the window's paging
     let read = |state: &ScreenState, address: u16| {
         if state.own_paging {
@@ -293,25 +433,34 @@ pub fn show(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus,
     let key = {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        (&bytes, &pens, width, lines, mode, state.overrides)
-            .hash(&mut hasher);
+        (&bytes, &pens, width, lines, mode, state.overrides, state.pixels).hash(&mut hasher);
         if let Some(video) = plus {
-            for pen in 0..17 {
+            for pen in 0..32 {
                 super::chips::rgb_color(video.rgb(pen)).to_array().hash(&mut hasher);
             }
         }
         hasher.finish()
     };
+    let cell = if state.pixels == Pixels::Sprite { 2 } else { 8 };
     if state.texture.is_none() || state.drawn.as_ref().map(|drawn| drawn.key) != Some(key) {
+    let picture = if state.pixels == Pixels::Sprite {
+        // a byte a pixel, as wide as high
+        let colours: Vec<[u8; 3]> = (0..16).map(|pen| pen_colour(mb, state, pen).0).map(|c| [c.r(), c.g(), c.b()]).collect();
+        image::RgbImage::from_fn(u32::from(width) * 2, u32::from(lines) * 2, |x, y| {
+            image::Rgb(colours[usize::from(bytes[(y / 2 * u32::from(width) + x / 2) as usize] & 15)])
+        })
+    } else {
     let palette =
         cpclib_dap::inspect::palette_from_raw_ga(&pens.try_into().expect("16 pens and the border"));
+    // (the bits of the pixels where the Gate Array takes them)
+    let shown: Vec<u8> = bytes.iter().map(|&byte| state.pixels.as_the_gate_array_s(mode, byte)).collect();
     let matrix = match cpclib_dap::inspect::screen_view_matrix(
         0,
         usize::from(width),
         usize::from(lines),
         mode,
         &palette,
-        &bytes,
+        &shown,
         usize::from(row_height),
         &if plus.is_some() {
             // the overrides are coloured below, with the pens read back
@@ -355,6 +504,8 @@ pub fn show(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus,
             }
         }
     }
+    image::RgbImage::from_raw(picture.width(), picture.height(), picture.into_raw()).expect("its size")
+    };
     let (w, h) = (picture.width() as usize, picture.height() as usize);
     let image = egui::ColorImage::from_rgb([w, h], picture.as_raw());
     match &mut state.texture {
@@ -364,15 +515,14 @@ pub fn show(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus,
                 Some(ui.ctx().load_texture("screen-memory", image, egui::TextureOptions::NEAREST));
         }
     }
-    let picture = image::RgbImage::from_raw(w as u32, h as u32, picture.into_raw()).expect("its size");
-    state.drawn = Some(Drawn { key, picture, bytes, width, lines });
+    state.drawn = Some(Drawn { key, picture, bytes, width, lines, cell });
     }
-    tools(ui, target, bus, state, start, shape);
+    tools(ui, target, bus, state, start, shape, mode);
     let Some(texture) = state.texture.clone() else {
         return;
     };
-    // a byte is 8 mode 2 pixels wide, a line two high
-    let natural = egui::vec2(f32::from(width) * 8.0, f32::from(lines) * 2.0);
+    // a byte is 8 mode 2 pixels wide (a sprite's pixel is as wide as it is high), a line two high
+    let natural = egui::vec2(f32::from(width) * f32::from(cell), f32::from(lines) * 2.0);
     let space = ui.available_size() - egui::vec2(0.0, 4.0);
     let scale = match state.zoom {
         Zoom::Fit => (space.x / natural.x).min(space.y.max(120.0) / natural.y).max(0.1),
@@ -385,6 +535,7 @@ pub fn show(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus,
             let sized = egui::load::SizedTexture::new(texture.id(), natural * scale);
             let response = ui.add(egui::Image::new(sized).sense(egui::Sense::click_and_drag()));
             picture(ui, &response, state, scale, start, shape, |state, address| read(state, address));
+            draw(&response, state, mb, bus, start, shape, mode);
         });
 }
 
@@ -395,7 +546,8 @@ fn tools(
     bus: &mut CommandBus,
     state: &mut ScreenState,
     start: u16,
-    shape: (u16, u16, u16),
+    shape: Shape,
+    mode: u8,
 ) {
     ui.horizontal_wrapped(|ui| {
         ui.label("Zoom");
@@ -412,7 +564,34 @@ fn tools(
                 }
             });
         ui.checkbox(&mut state.grid, "Grid")
-            .on_hover_text("The bytes and the character rows (Lines/row) ruled");
+            .on_hover_text("The bytes (or the tiles) and the character rows (Lines/row) ruled");
+        ui.separator();
+        for (tool, name, tip) in [
+            (Tool::Select, "Select", "A drag chooses bytes, or whole tiles (a click: one, with Shift: up to it)"),
+            (Tool::Draw, "Draw", "Draw in the CPC's memory with the pen; the right button takes the pen under the pointer"),
+            (Tool::Fill, "Fill", "Fill the area of one colour under the pointer, within its tile or the selection"),
+        ] {
+            ui.selectable_value(&mut state.tool, tool, name).on_hover_text(tip);
+        }
+        if state.tool != Tool::Select {
+            let count = state.pixels.pens(mode);
+            state.pen = state.pen.min(count - 1);
+            for pen in 0..count {
+                let (rect, response) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::click());
+                ui.painter().rect_filled(rect, 2.0, pen_colour(target.motherboard(), state, pen.into()).0);
+                if pen == state.pen {
+                    ui.painter().rect_stroke(rect, 2.0, ui.visuals().selection.stroke, egui::StrokeKind::Outside);
+                }
+                if response.on_hover_text(format!("Draw with pen {pen}")).clicked() {
+                    state.pen = pen;
+                }
+            }
+        }
+        if ui.add_enabled(!state.undo.is_empty(), egui::Button::new("Undo")).on_hover_text("Put back the bytes the last change wrote over").clicked() {
+            if let Some(before) = state.undo.pop() {
+                send(bus, before.into_iter());
+            }
+        }
         ui.separator();
         let Some((selection, bytes)) = state.chosen() else {
             return;
@@ -434,6 +613,29 @@ fn tools(
             ui.copy_text(lines.join("\n") + "\n");
         }
         if state.selection.is_some() {
+            // each tile by itself, or all that is chosen as one
+            // (what was chosen before the bytes were tiles: the tiles it touches)
+            let selection = if state.order == Order::Tiles { selection.whole_tiles(shape) } else { selection };
+            let (w, h) = if state.order == Order::Tiles { (shape.tile, shape.row_height) } else { (selection.width(), selection.height()) };
+            let square = w * state.pixels.per_byte(mode) == h;
+            for (turn, name) in [(Turn::Across, "Flip across"), (Turn::Down, "Flip down"), (Turn::Left, "Turn left"), (Turn::Right, "Turn right")] {
+                let enabled = square || matches!(turn, Turn::Across | Turn::Down);
+                let button = ui.add_enabled(enabled, egui::Button::new(name).small()).on_disabled_hover_text("As many pixels wide as lines high only");
+                if button.clicked() {
+                    let mut changed = Vec::new();
+                    for line in (selection.lines.0..=selection.lines.1).step_by(h.into()) {
+                        for column in (selection.columns.0..=selection.columns.1).step_by(w.into()) {
+                            let places: Vec<usize> = (line..line + h)
+                                .flat_map(|line| (column..column + w).map(move |column| usize::from(line) * usize::from(shape.width) + usize::from(column)))
+                                .collect();
+                            let all = &state.drawn.as_ref().expect("chosen in it").bytes;
+                            let tile: Vec<u8> = places.iter().map(|&at| all[at]).collect();
+                            changed.extend(places.into_iter().zip(turn.of(&tile, w.into(), state.pixels, mode)));
+                        }
+                    }
+                    state.write(&changed, target.motherboard(), bus, start, shape, false);
+                }
+            }
             let first = ScreenState::at(state.order, start, shape, selection.lines.0, selection.columns.0);
             ui.weak(format!(
                 "{} bytes × {} lines from {}",
@@ -445,7 +647,7 @@ fn tools(
                 state.selection = None;
             }
         } else {
-            ui.weak(format!("{} bytes × {} lines", shape.0, shape.1))
+            ui.weak(format!("{} bytes × {} lines", shape.width, shape.lines))
                 .on_hover_text("Drag on the picture to choose some of it");
         }
     });
@@ -458,16 +660,18 @@ fn picture(
     state: &mut ScreenState,
     scale: f32,
     start: u16,
-    shape: (u16, u16, u16),
+    shape: Shape,
     read: impl Fn(&ScreenState, u16) -> u8,
 ) {
-    let (width, lines, row_height) = shape;
+    let Shape { width, lines, row_height, tile } = shape;
+    let tiles = state.order == Order::Tiles;
     let rect = response.rect;
-    let (cell_w, cell_h) = (8.0 * scale, 2.0 * scale);
+    let (cell_w, cell_h) = (rect.width() / f32::from(width), 2.0 * scale);
     let painter = ui.painter_at(rect.intersect(ui.clip_rect()));
-    if state.grid && cell_w >= 4.0 {
+    let ruled = if tiles { tile } else { 1 };
+    if state.grid && cell_w * f32::from(ruled) >= 4.0 {
         let stroke = egui::Stroke::new(1.0, egui::Color32::from_white_alpha(70));
-        for column in 0..=width {
+        for column in (0..=width).step_by(ruled.into()) {
             painter.vline(rect.left() + f32::from(column) * cell_w, rect.y_range(), stroke);
         }
         for line in (0..=lines).step_by(usize::from(row_height)) {
@@ -479,14 +683,21 @@ fn picture(
         let line = ((pos.y - rect.top()) / cell_h).clamp(0.0, f32::from(lines - 1)) as u16;
         (column, line)
     };
-    if response.drag_started() {
+    let whole = |selection: Selection| if tiles { selection.whole_tiles(shape) } else { selection };
+    let selecting = state.tool == Tool::Select;
+    if selecting && response.drag_started() {
         state.from = ui.input(|i| i.pointer.press_origin()).map(byte_at);
     }
-    if let (true, Some(from), Some(pos)) = (response.dragged(), state.from, response.interact_pointer_pos()) {
-        state.selection = Some(Selection::between(from, byte_at(pos)));
+    if let (true, Some(from), Some(pos)) = (selecting && response.dragged(), state.from, response.interact_pointer_pos()) {
+        state.selection = Some(whole(Selection::between(from, byte_at(pos))));
     }
-    if response.clicked() {
-        state.selection = None;
+    if selecting && response.clicked() {
+        // a tile, or up to it; else nothing
+        let shift = ui.input(|i| i.modifiers.shift);
+        state.selection = response.interact_pointer_pos().filter(|_| tiles).map(byte_at).map(|to| {
+            let from = state.selection.filter(|_| shift).map_or(to, |s| (s.columns.0, s.lines.0));
+            whole(Selection::between(from, to))
+        });
     }
     if let Some(Selection { columns, lines }) = state.selection {
         let corner = |column: u16, line: u16| {
@@ -509,37 +720,107 @@ fn picture(
     }
 }
 
+/// Draw, or fill, where the pointer is.
+fn draw(response: &egui::Response, state: &mut ScreenState, mb: &Motherboard, bus: &mut CommandBus, start: u16, shape: Shape, mode: u8) {
+    let Some(pos) = response.interact_pointer_pos().filter(|_| state.tool != Tool::Select) else {
+        state.last = None;
+        return;
+    };
+    let Some(drawn) = &state.drawn else { return };
+    let (pixels, across) = (state.pixels, state.pixels.per_byte(mode));
+    let within = |share: f32, count: u16| (share * f32::from(count)).clamp(0.0, f32::from(count - 1)) as u16;
+    let rect = response.rect;
+    let to = (
+        within((pos.x - rect.left()) / rect.width(), shape.width * across),
+        within((pos.y - rect.top()) / rect.height(), shape.lines),
+    );
+    let index = |(x, y): (u16, u16)| usize::from(y) * usize::from(shape.width) + usize::from(x / across);
+    let ctx = &response.ctx;
+    if ctx.input(|i| i.pointer.secondary_down()) {
+        state.pen = pixels.pen(mode, drawn.bytes[index(to)], to.0 % across);
+        return;
+    }
+    if !response.is_pointer_button_down_on() {
+        state.last = None;
+        return;
+    }
+    let mut changed = std::collections::BTreeMap::new();
+    let mut dot = |at: (u16, u16)| {
+        let byte = changed.entry(index(at)).or_insert(drawn.bytes[index(at)]);
+        *byte = pixels.with_pen(mode, *byte, at.0 % across, state.pen);
+    };
+    let first = state.last.is_none();
+    if state.tool == Tool::Fill {
+        if first {
+            // within its tile, or the selection it is in
+            let here = Selection::between((to.0 / across, to.1), (to.0 / across, to.1));
+            let inside = |s: &Selection| {
+                (s.columns.0..=s.columns.1).contains(&here.columns.0) && (s.lines.0..=s.lines.1).contains(&here.lines.0)
+            };
+            let all = Selection { columns: (0, shape.width - 1), lines: (0, shape.lines - 1) };
+            let area = match state.order {
+                Order::Tiles => here.whole_tiles(shape),
+                _ => state.selection.filter(inside).unwrap_or(all),
+            };
+            let pen = |at: (u16, u16)| pixels.pen(mode, drawn.bytes[index(at)], at.0 % across);
+            let old = pen(to);
+            let (left, right) = (area.columns.0 * across, area.columns.1 * across + across - 1);
+            let mut seen = std::collections::HashSet::from([to]);
+            let mut next = vec![to];
+            while let Some((x, y)) = next.pop() {
+                dot((x, y));
+                let around = [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)];
+                next.extend(around.into_iter().filter(|&(x, y)| {
+                    (left..=right).contains(&x) && (area.lines.0..=area.lines.1).contains(&y) && pen((x, y)) == old && seen.insert((x, y))
+                }));
+            }
+        }
+    } else {
+        // a line from where the pointer was
+        let from = state.last.unwrap_or(to);
+        let (dx, dy) = (i32::from(to.0) - i32::from(from.0), i32::from(to.1) - i32::from(from.1));
+        let steps = dx.abs().max(dy.abs()).max(1);
+        for step in 0..=steps {
+            dot(((i32::from(from.0) + dx * step / steps) as u16, (i32::from(from.1) + dy * step / steps) as u16));
+        }
+    }
+    state.last = Some(to);
+    let changed: Vec<(usize, u8)> = changed.into_iter().collect();
+    state.write(&changed, mb, bus, start, shape, !first);
+}
+
+/// The colour of a pen as the window shows it, and what it is: the window's own ink, else the
+/// machine's (the CPC+'s 12 bits; the sprites have a palette of their own there).
+fn pen_colour(mb: &Motherboard, state: &ScreenState, pen: usize) -> (egui::Color32, String) {
+    use super::widgets::ink_color;
+    let sprite = state.pixels == Pixels::Sprite;
+    match (state.overrides[pen], mb.ga_plus()) {
+        (Some(ink), _) => (ink_color(ink), format!("pen {pen}: ink {ink} (the window's; a click: another)")),
+        _ if sprite && pen == 0 => (egui::Color32::from_gray(40), "pen 0: a sprite is transparent there".to_owned()),
+        (None, Some(video)) => {
+            let entry = if sprite { 16 + pen } else { pen };
+            (
+                super::chips::rgb_color(video.rgb(entry)),
+                format!("pen {pen}: &{:03X} (the ASIC's; a click: an ink instead)", video.palette_entry(entry)),
+            )
+        }
+        (None, None) => {
+            let ink = mb.ga_inks()[pen].number();
+            (ink_color(ink), format!("pen {pen}: ink {ink} (the Gate Array's; a click: another)"))
+        }
+    }
+}
+
 /// The pens as the window draws them: the Gate Array's inks, or the window's own for the pens
 /// clicked (cpclib's VS Code screen view: to read a sprite in other colours). A click on a pen
 /// shows the 27 inks to pick from.
 fn pens(ui: &mut egui::Ui, mb: &Motherboard, state: &mut ScreenState) {
-    use super::widgets::{colour_picker, ink_color, Picked};
-    let palette = mb.ga_inks();
+    use super::widgets::{colour_picker, Picked};
     let plus = mb.ga_plus();
     ui.horizontal(|ui| {
         ui.label("Pens");
         for pen in 0..16 {
-            // the window's ink, else the machine's colour (a CPC+'s 12 bits)
-            let (colour, tooltip) = match (state.overrides[pen], plus) {
-                (Some(ink), _) => (
-                    ink_color(ink),
-                    format!("pen {pen}: ink {ink} (the window's; a click: another)"),
-                ),
-                (None, Some(video)) => (
-                    super::chips::rgb_color(video.rgb(pen)),
-                    format!(
-                        "pen {pen}: &{:03X} (the ASIC's; a click: an ink instead)",
-                        video.palette_entry(pen)
-                    ),
-                ),
-                (None, None) => (
-                    ink_color(palette[pen].number()),
-                    format!(
-                        "pen {pen}: ink {} (the Gate Array's; a click: another)",
-                        palette[pen].number()
-                    ),
-                ),
-            };
+            let (colour, tooltip) = pen_colour(mb, state, pen);
             let id = egui::Id::unique(("screen-pen", pen));
             match colour_picker(
                 ui,
@@ -574,13 +855,168 @@ fn pens(ui: &mut egui::Ui, mb: &Motherboard, state: &mut ScreenState) {
 mod test {
     use super::*;
 
+    const SHAPE: Shape = Shape { width: 4, lines: 16, row_height: 8, tile: 2 };
+
     #[test]
     fn the_bytes_follow_the_order_chosen() {
-        let at = |order, line, column| ScreenState::at(order, 0x4000, (4, 16, 8), line, column);
+        let at = |order, line, column| ScreenState::at(order, 0x4000, SHAPE, line, column);
         assert_eq!(at(Order::Crtc, 1, 0), 0x4800);
         assert_eq!(at(Order::Lines, 1, 1), 0x4005);
         assert_eq!((at(Order::ZigZag, 0, 1), at(Order::ZigZag, 1, 0)), (0x4001, 0x4007));
         assert_eq!(at(Order::Columns, 3, 2), 0x4000 + 2 * 16 + 3);
+        // tiles of 2 bytes by 8 lines: the second is 16 bytes on, the third (the next row) 32
+        assert_eq!((at(Order::Tiles, 0, 1), at(Order::Tiles, 1, 0)), (0x4001, 0x4002));
+        assert_eq!((at(Order::Tiles, 0, 2), at(Order::Tiles, 9, 3)), (0x4010, 0x4000 + 48 + 3));
+    }
+
+    /// The window over a machine, and a pointer on it.
+    struct Window {
+        ctx: egui::Context,
+        state: ScreenState,
+        target: crate::ui::tests::Target,
+        bus: CommandBus,
+        shown: egui::Rect,
+        time: f64,
+    }
+
+    impl Window {
+        fn new(state: ScreenState) -> Self {
+            let mut target = crate::ui::tests::Target(
+                Motherboard::default(),
+                bemu_commands::commands::debugger(),
+                bemu_commands::commands::HostSettings::default(),
+            );
+            for offset in 0..64 {
+                target.0.write_bank_byte(1, offset, 0);
+            }
+            let (ctx, bus) = (egui::Context::default(), CommandBus::default());
+            let mut window = Self { ctx, state, target, bus, shown: egui::Rect::NOTHING, time: 0.0 };
+            window.frame(vec![]);
+            window.frame(vec![]);
+            window
+        }
+
+        /// A frame, then the commands it gave.
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            self.time += 0.02;
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let (target, bus, state) = (&self.target, &mut self.bus, &mut self.state);
+            let mut output = self.ctx.run_ui(raw, |ui| show(ui, target, bus, state));
+            output.textures_delta.clear();
+            let texture = self.state.texture.as_ref().expect("a picture").id();
+            let picture = output.shapes.iter().find(|shape| shape.shape.texture_id() == texture).expect("shown");
+            self.shown = picture.shape.visual_bounding_rect();
+            self.bus.run(&mut self.target);
+        }
+
+        /// From a pixel to another (of a picture of `size` pixels), the button down.
+        fn drag(&mut self, size: (u16, u16), from: (u16, u16), to: (u16, u16), button: egui::PointerButton) {
+            let shown = self.shown;
+            let at = |(x, y): (u16, u16)| {
+                shown.min + shown.size() * egui::vec2((f32::from(x) + 0.5) / f32::from(size.0), (f32::from(y) + 0.5) / f32::from(size.1))
+            };
+            let press = |pos, pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::NONE };
+            self.frame(vec![egui::Event::PointerMoved(at(from))]);
+            self.frame(vec![press(at(from), true)]);
+            if to != from {
+                self.frame(vec![egui::Event::PointerMoved(at(to))]);
+            }
+            self.frame(vec![press(at(to), false)]);
+            self.frame(vec![]);
+        }
+
+        fn ram(&self) -> Vec<u8> {
+            (0..32).map(|offset| self.target.0.read_bank_byte(1, offset).unwrap()).collect()
+        }
+    }
+
+    /// Two tiles of 8 by 8 pixels in mode 2 at &4000, side by side.
+    fn two_tiles() -> ScreenState {
+        ScreenState {
+            address: "&4000".into(),
+            width: "2".into(),
+            tile: "1".into(),
+            row_height: "8".into(),
+            rows: "1".into(),
+            mode: Some(2),
+            order: Order::Tiles,
+            pen: 1,
+            ..Default::default()
+        }
+    }
+
+    /// The pointer draws in the CPC's RAM: a line across two tiles, a fill that stays in its tile, and
+    /// each is undone.
+    #[test]
+    fn the_pointer_draws_in_the_ram() {
+        use egui::PointerButton::{Primary, Secondary};
+        let mut window = Window::new(ScreenState { tool: Tool::Draw, ..two_tiles() });
+        let blank = vec![0; 32];
+        assert_eq!(window.ram(), blank);
+        window.drag((16, 8), (4, 1), (11, 1), Primary);
+        let mut line = blank.clone();
+        (line[1], line[9]) = (0x0f, 0xf0);
+        assert_eq!(window.ram(), line, "line 1 of both tiles");
+        window.state.tool = Tool::Fill;
+        window.drag((16, 8), (0, 5), (0, 5), Primary);
+        assert_eq!(window.ram()[..8], [0xff; 8]);
+        assert_eq!(window.ram()[8..], line[8..], "the other tile");
+        // the right button takes the pen under it
+        window.drag((16, 8), (15, 7), (15, 7), Secondary);
+        assert_eq!((window.state.pen, window.ram()[15]), (0, 0));
+        for expected in [line, blank] {
+            let before = window.state.undo.pop().expect("a change");
+            send(&mut window.bus, before.into_iter());
+            window.frame(vec![]);
+            assert_eq!(window.ram(), expected);
+        }
+        assert!(window.state.undo.is_empty());
+    }
+
+    /// A click chooses a whole tile, a drag all those it touches; a tile is turned by itself.
+    #[test]
+    fn tiles_are_chosen_whole() {
+        use egui::PointerButton::Primary;
+        let mut window = Window::new(two_tiles());
+        window.drag((16, 8), (9, 3), (9, 3), Primary);
+        assert_eq!(window.state.selection, Some(Selection { columns: (1, 1), lines: (0, 7) }));
+        window.drag((16, 8), (2, 2), (12, 4), Primary);
+        assert_eq!(window.state.selection, Some(Selection { columns: (0, 1), lines: (0, 7) }));
+        assert_eq!(window.ram(), [0; 32], "nothing drawn");
+    }
+
+    /// What was chosen before the bytes were shown as tiles is the tiles it touches: none is cut.
+    #[test]
+    fn a_selection_grows_to_whole_tiles() {
+        let chosen = Selection { columns: (1, 2), lines: (3, 9) };
+        let whole = chosen.whole_tiles(SHAPE);
+        assert_eq!(whole, Selection { columns: (0, 3), lines: (0, 15) });
+        assert!(whole.columns.1 < SHAPE.width && whole.lines.1 < SHAPE.lines);
+    }
+
+    /// What is in a ROM is not drawn on.
+    #[test]
+    fn a_rom_is_not_written() {
+        let mut state = ScreenState { tool: Tool::Draw, own_paging: true, address: "&0000".into(), ..two_tiles() };
+        state.paging.follow = false;
+        let mut window = Window::new(state);
+        window.drag((16, 8), (0, 0), (15, 7), egui::PointerButton::Primary);
+        assert!(window.state.undo.is_empty());
+    }
+
+    /// A CPC+'s sprite: a byte a pixel, 16 by 16.
+    #[test]
+    fn the_pixels_of_a_sprite_are_bytes() {
+        let state = ScreenState { tool: Tool::Draw, pixels: Pixels::Sprite, width: "16".into(), tile: "16".into(), pen: 9, row_height: "16".into(), ..two_tiles() };
+        let mut window = Window::new(state);
+        window.drag((16, 16), (3, 1), (3, 1), egui::PointerButton::Primary);
+        assert_eq!(window.ram()[16 + 3], 9);
+        assert_eq!(window.state.drawn.as_ref().unwrap().picture.dimensions(), (32, 32));
     }
 
     #[test]
@@ -593,6 +1029,7 @@ mod test {
                 bytes: (0..8).collect(),
                 width: 4,
                 lines: 2,
+                cell: 8,
             }),
             ..Default::default()
         };
