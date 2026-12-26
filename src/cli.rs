@@ -408,6 +408,18 @@ pub struct Args {
     #[arg(long, help_heading = EXPANSIONS)]
     pub amdrum: bool,
 
+    /// Amstrad's SSA-1 speech synthesiser (an SP0256-AL2 at &FBEE).
+    #[arg(long, help_heading = EXPANSIONS)]
+    pub ssa1: bool,
+
+    /// dk'tronics' speech synthesiser (an SP0256-AL2 at &FBFE).
+    #[arg(long, help_heading = EXPANSIONS)]
+    pub dk_speech: bool,
+
+    /// Techni-Musique's speech synthesiser (an MEA 8000 at &FBFE and &FBFF).
+    #[arg(long, help_heading = EXPANSIONS)]
+    pub techni_musique: bool,
+
     /// The DMP2000's character set: usa, france, germany, uk, denmark, sweden, italy, spain, japan
     /// (the printer's DIP switches; ESC R n changes it). The CPC's own £ is not the printer's:
     /// uk makes code &23 a £.
@@ -466,9 +478,19 @@ pub struct Args {
     pub albireo_mouse: bool,
 
     /// Romantic Robot's Multiface II: with the ROM bemu comes with, or FILE.rom (a dump of its 8K
-    /// program). Its buttons: Machine > Expansions > Multiface II > Window (Stop: right Alt+Shift+F8).
+    /// program). Its buttons: Machine > Expansions > Stop buttons > Multiface II > Window (Stop: right Alt+Shift+F8).
     #[arg(long, value_name = "FILE.rom", num_args = 0..=1, default_missing_value = "", help_heading = EXPANSIONS)]
     pub multiface2: Option<String>,
+
+    /// The Mirage Imager: with the ROM bemu comes with, or FILE.rom (a dump of its 8K program). Its
+    /// buttons: Machine > Expansions > Stop buttons > Mirage Imager > Window.
+    #[arg(long, value_name = "FILE.rom", num_args = 0..=1, default_missing_value = "", help_heading = EXPANSIONS)]
+    pub mirage_imager: Option<String>,
+
+    /// A Play2CPC (FM sound, 512K of V-ROM, an NMI at any line). With a cartridge in it (.cpr, or .xpr:
+    /// one a program can write, in memory), the CPC boots on it.
+    #[arg(long, value_name = "CARTRIDGE", num_args = 0..=1, default_missing_value = "", help_heading = EXPANSIONS)]
+    pub play2cpc: Option<String>,
 
     /// A Nova (32K NVRAM, a clock), the NVRAM kept in the file.
     #[arg(long, value_name = "FILE", help_heading = EXPANSIONS)]

@@ -1,4 +1,4 @@
-# The PlayCity: two more AY chips and a Z80 CTC, on the expansion port.
+# The PlayCity (two more AY chips and a Z80 CTC, on the expansion port) and the Play2CPC.
 [package]
 name = "bemu-ext-playcity"
 version.workspace = true
@@ -11,3 +11,9 @@ publish = false
 serde = { version = "1", features = ["derive"] }
 bemu-base = { path = "../bemu-base" }
 bemu-chips = { path = "../bemu-chips" }
+# the Play2CPC's sound chip (C++)
+ymfm-sys = { version = "0.6", optional = true }
+
+[features]
+# the Play2CPC
+play2cpc = ["dep:ymfm-sys"]

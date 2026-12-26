@@ -233,7 +233,8 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::GotekA => plain(|ui, cx| super::gotek::show(ui, cx.target.motherboard(), FdcDrive::A, cx.bus)),
         View::GotekB => plain(|ui, cx| super::gotek::show(ui, cx.target.motherboard(), FdcDrive::B, cx.bus)),
         View::PicoGx => plain(|ui, cx| super::picogx::show(ui, cx.target.motherboard(), cx.bus)),
-        View::Multiface => plain(|ui, cx| super::multiface::show(ui, cx.target.motherboard(), cx.bus)),
+        View::Multiface => plain(|ui, cx| super::multiface::multiface(ui, cx.target.motherboard(), cx.bus)),
+        View::MirageImager => plain(|ui, cx| super::multiface::imager(ui, cx.target.motherboard(), cx.bus)),
         #[cfg(all(feature = "databases", not(target_arch = "wasm32")))]
         View::Demozoo => crate::catalogue_view::demozoo(),
         #[cfg(all(feature = "databases", not(target_arch = "wasm32")))]

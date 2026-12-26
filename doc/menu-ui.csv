@@ -247,72 +247,83 @@ Machine,Joystick,Gunstick,,joystick-gunstick-toggle,,"A Gunstick (light gun) on 
 Machine,,,,,,,,sep,,
 Machine,Expansions,Expansions window,,view-expansions,,"Open the expansions: every card, plugged or not, what it is doing and its settings",,act,,
 Machine,Expansions,,,,,,,sep,,
-Machine,Expansions,Albireo,Plugged,expansion-albireo-toggle,,Plug / unplug the Albireo (CH376 at &FE80),Checkable; plugging asks the USB path (albireo-select-path),tog,,
-Machine,Expansions,Albireo,USB mouse,albireo-mouse-toggle,,"A mouse in the Albireo's USB port, moved by the host's (SymbOS uses it): a click on the CPC's screen captures the pointer, Ctrl+Alt gives it back","Checkable; plugs the Albireo (&FE80) if it is not. Its key, if there is one, is then on a second Albireo (&FE40)",tog,,machine.albireoMouse,ext-albireo
-Machine,Expansions,Nova,Plugged,expansion-nova-toggle,,"Plug / unplug the Nova (32K NVRAM, a clock)",Checkable; plugging asks the NVRAM file,tog,,
-Machine,Expansions,Nova,,,,,,sep,,
-Machine,Expansions,Nova,NVRAM file…,nova-select-file,,Choose the file that keeps the NVRAM,,inp,,
-Machine,Expansions,Printer,DMP2000,expansion-dmp2000-toggle,,Plug / unplug an Amstrad DMP2000 on the printer port,"Checkable; asks the output prefix (PREFIX.txt, .prn, _001.png…)",tog,,
-Machine,Expansions,Printer,,,,,,sep,,
-Machine,Expansions,Printer,Character set: USA,printer-charset-usa,,DMP2000 character set: usa,Radio; the printer DIP switches (ESC R n changes it),rad,,
-Machine,Expansions,Printer,Character set: France,printer-charset-france,,DMP2000 character set: france,Radio,rad,,
-Machine,Expansions,Printer,Character set: Germany,printer-charset-germany,,DMP2000 character set: germany,Radio,rad,,
-Machine,Expansions,Printer,Character set: UK,printer-charset-uk,,DMP2000 character set: uk,Radio,rad,,
-Machine,Expansions,Printer,Character set: Denmark,printer-charset-denmark,,DMP2000 character set: denmark,Radio,rad,,
-Machine,Expansions,Printer,Character set: Sweden,printer-charset-sweden,,DMP2000 character set: sweden,Radio,rad,,
-Machine,Expansions,Printer,Character set: Italy,printer-charset-italy,,DMP2000 character set: italy,Radio,rad,,
-Machine,Expansions,Printer,Character set: Spain,printer-charset-spain,,DMP2000 character set: spain,Radio,rad,,
-Machine,Expansions,Printer,Character set: Japan,printer-charset-japan,,DMP2000 character set: japan,Radio,rad,,
-Machine,Expansions,Printer,,,,,,sep,,
-Machine,Expansions,Printer,Real-time printing,printer-realtime-toggle,,"105 characters a second, 200 ms a line feed (BUSY meanwhile)",Checkable,tog,,
-Machine,Expansions,Printer,Alternate EPROM…,printer-select-rom,,Another 16K EPROM for the printer's characters,,inp,,
-Machine,Expansions,Printer,,,,,,sep,,
-Machine,Expansions,Printer,Save printout now,printer-save-printout,,"Write what was printed (text, bytes, sheets) without waiting for the end",Enable only when printed,act,,
-Machine,Expansions,MultiPlay,Plugged,expansion-multiplay-toggle,,"A MultiPlay on the expansion port (&F990 to &F995): two more ports, with the third and the fourth joysticks of the computer (the first or the second when Machine > Joystick does not use it)",Checkable,tog,,machine.multiplay
-Machine,Expansions,MultiPlay,Mouse in the port A,multiplay-mouse-a-toggle,,"The switch of its port A: a mouse, moved by the host's, not a joystick",Checkable; enable only with a MultiPlay,tog,,machine.multiplayMouseA
-Machine,Expansions,MultiPlay,Mouse in the port B,multiplay-mouse-b-toggle,,"The switch of its port B: a mouse, moved by the host's, not a joystick (SymbOS uses this one)",Checkable; enable only with a MultiPlay,tog,,machine.multiplayMouseB
-Machine,Expansions,Digiblaster,Plugged,expansion-digiblaster-toggle,,DAC on the printer port (&EFxx),Checkable,tog,,machine.digiblaster
-Machine,Expansions,AmDrum,Plugged,expansion-amdrum-toggle,,Cheetah's drum kit: a DAC on the expansion port (&FFxx),Checkable,tog,,machine.amdrum
-Machine,Expansions,PlayCity,Plugged,expansion-playcity-toggle,,Two more AYs and a CTC on the expansion port,Checkable,tog,,machine.playCity
-Machine,Expansions,Kempston mouse,Plugged,expansion-kempston-mouse-toggle,,"A Kempston mouse on the expansion port (&FBEE, &FBEF, &FAEF), moved by the host's mouse over the CPC's screen",Checkable,tog,,machine.kempstonMouse
-Machine,Expansions,Willy,OPL3LPT,willy-opl3-toggle,,Plug / unplug Willy's OPL3LPT (OPL3 at &FEBC …),Checkable,tog,,machine.willyOpl3
-Machine,Expansions,Willy,OPL3LPT base address…,willy-opl3-set-address,,"Willy's jumper: &FEBC, &FEAC, &FEA4, &FE9C, &FE94, &FE8C, &FE84",Radio list of the 7 values (single command with an argument),inp,,
-Machine,Expansions,Willy,,,,,,sep,,
-Machine,Expansions,Willy,S2P (General MIDI),willy-s2p-toggle,,Plug / unplug Willy's S2P,Checkable; plugging asks the SoundFont,tog,,
-Machine,Expansions,Willy,S2P SoundFont…,willy-s2p-select-soundfont,,Choose the .sf2 file,,inp,,
-Machine,Expansions,Willy,S2P base address…,willy-s2p-set-address,,Willy's jumper for the S2P (as the OPL3LPT),,inp,,
-Machine,Expansions,M4,Plugged,expansion-m4-toggle,,Plug / unplug the M4 board,Checkable; plugging asks the SD folder (m4-select-folder),tog,,
-Machine,Expansions,M4,WiFi,m4-wifi-toggle,,The M4's WiFi on / off (the host's network),Checkable; on by default,tog,,
-Machine,Expansions,M4,,,,,,sep,,
-Machine,Expansions,M4,ROM…,m4-select-rom,,Another ROM than the bundled v2.0.8,,inp,,
-Machine,Expansions,M4,ROM slot…,m4-set-slot,,The slot of the M4's ROM (6 by default),,inp,,
-Machine,Expansions,Booster,None,booster-none,,No CPC Booster,Radio; default,rad,,19:machine.booster*
-Machine,Expansions,Booster,Booster+,booster-plus,,CPC Booster+ at &FF00-&FF27,Radio,rad,,19:machine.booster
-Machine,Expansions,Booster,MiniBooster,booster-mini,,The Booster+'s variant (&FF01 reads 238),Radio,rad,,19:machine.booster
-Machine,Expansions,Booster,,,,,,sep,,
-Machine,Expansions,Booster,UART…,booster-set-uart,,"Loopback, or a TCP null modem (listen:ADDR, connect:ADDR)",Enable only with a Booster,inp,,
-Machine,Expansions,Booster,EEPROM file…,booster-select-eeprom,,File that keeps the 512 bytes of EEPROM,Enable only with a Booster,inp,,
-Machine,Expansions,Booster,Program memory file…,booster-select-flash,,File of the 16K program memory (a dump of the BIOS),Enable only with a Booster,inp,,
-Machine,Expansions,Booster,ADC input file…,booster-select-adc,,"What the ADC samples (WAV or raw bytes), looped",Enable only with a Booster,inp,,
-Machine,Expansions,X-MEM,Plugged,expansion-xmem-toggle,,"Plug / unplug the X-MEM: 512K of RAM, 32 ROMs in 512K of flash memory (the file it had, or else one to choose)",Checkable; the CPC restarts,tog,,
-Machine,Expansions,X-MEM,,,,,,sep,,
-Machine,Expansions,X-MEM,Flash file…,xmem-select-file,,Choose the file that keeps the X-MEM's flash memory,Made when the flash is first written,inp,,
-Machine,Expansions,X-MEM,Load a ROM…,xmem-set-rom,,"Put a ROM in a place of the flash: PLACE=FILE. 7 is the firmware (32K: with its BASIC) and 0 the BASIC it boots with",Enable only with an X-MEM,inp,,
-Machine,Expansions,X-MEM,Boot from the X-MEM,xmem-boot-toggle,,"Its BOOT switch on ROM: the firmware and the BASIC are those of its flash",The CPC restarts,tog,,
-Machine,Expansions,X-MEM,Flash can be written,xmem-free-toggle,,Its ROM LOCK/FREE switch: whether a program of the CPC can write its flash,,tog,,
-Machine,Expansions,X-MEM,Hide its ROMs,xmem-hidden-toggle,,"Its READ ROM switch on NO: the CPC sees none of its ROMs, to start one they stop",The CPC restarts,tog,,
-Machine,Expansions,X-MEM,Window,xmem-window,,"Open the X-MEM: its switches, and the ROMs in its flash",,act,,
-Machine,Expansions,X-MASS,Plugged,expansion-xmass-toggle,,"Plug / unplug the X-MASS: an IDE disc of 512 MB at &FD06-&FD0F, as the SYMBiFACE II's (the file it had, or else one to choose)",Checkable,tog,,
-Machine,Expansions,X-MASS,Disc file…,xmass-select-file,,"Choose the file that is the X-MASS's disc: a raw image, which grows as it is written",,inp,,
-Machine,Expansions,C4CPC,Plugged,expansion-c4cpc-toggle,,"Plug / unplug the C4CPC, a CPC+ cartridge filled from a micro SD card (the card it had, or else one to choose)",Same as c4cpc-select-folder / -remove,tog,,
-Machine,Expansions,PicoGX,Plugged,expansion-picogx-toggle,,"Plug / unplug the PicoGX, a CPC+ cartridge filled from a micro SD card (the card it had, or else one to choose)",Same as picogx-select-folder / -remove,tog,,
-Machine,Expansions,Dandanator,Writable,dandanator-writable-toggle,,What the CPC programs into the flash goes back to the romset file,Checkable; enable only with a romset,tog,,
-Machine,Expansions,Dandanator,Plugged,expansion-dandanator-toggle,,Plug / unplug the Dandanator,Same as dandanator-select-romset / -eject,tog,,
-Machine,Expansions,Multiface II,Plugged,expansion-multiface-toggle,,"Plug / unplug Romantic Robot's Multiface II (its 8K ROM, 8K RAM, stop button)",Checkable; the ROM bemu comes with unless another was chosen (multiface-select-rom),tog,,machine.multiface
-Machine,Expansions,Multiface II,ROM…,multiface-select-rom,,Another ROM for the Multiface II: a dump of Romantic Robot's 8K program (with or without an AMSDOS header),Plugs it,inp,,
-Machine,Expansions,Multiface II,,,,,,sep,,
-Machine,Expansions,Multiface II,Window,multiface-window,,"Open the Multiface II: its Stop and Reset buttons, and whether it is hidden, paged in, a program stopped",,act,,
-Machine,Expansions,Multiface II,Stop button,multiface-stop,,"The red button: stops the program, the Multiface's menu takes over (an NMI)",Enable only when plugged; does nothing until the program stopped is given back,act,Emu+Shift+F8,
+Machine,Expansions,Sound > PlayCity,Plugged,expansion-playcity-toggle,,Two more AYs and a CTC on the expansion port,Checkable,tog,,machine.playCity
+Machine,Expansions,Sound > Digiblaster,Plugged,expansion-digiblaster-toggle,,DAC on the printer port (&EFxx),Checkable,tog,,machine.digiblaster
+Machine,Expansions,Sound > AmDrum,Plugged,expansion-amdrum-toggle,,Cheetah's drum kit: a DAC on the expansion port (&FFxx),Checkable,tog,,machine.amdrum
+Machine,Expansions,Sound > Willy,OPL3LPT,willy-opl3-toggle,,Plug / unplug Willy's OPL3LPT (OPL3 at &FEBC …),Checkable,tog,,machine.willyOpl3
+Machine,Expansions,Sound > Willy,OPL3LPT base address…,willy-opl3-set-address,,"Willy's jumper: &FEBC, &FEAC, &FEA4, &FE9C, &FE94, &FE8C, &FE84",Radio list of the 7 values (single command with an argument),inp,,
+Machine,Expansions,Sound > Willy,,,,,,sep,,
+Machine,Expansions,Sound > Willy,S2P (General MIDI),willy-s2p-toggle,,Plug / unplug Willy's S2P,Checkable; plugging asks the SoundFont,tog,,
+Machine,Expansions,Sound > Willy,S2P SoundFont…,willy-s2p-select-soundfont,,Choose the .sf2 file,,inp,,
+Machine,Expansions,Sound > Willy,S2P base address…,willy-s2p-set-address,,Willy's jumper for the S2P (as the OPL3LPT),,inp,,
+Machine,Expansions,Sound > SSA-1,Plugged,expansion-ssa1-toggle,,"Amstrad's speech synthesiser: an SP0256-AL2 on the expansion port (&FBEE)",Checkable,tog,,machine.ssa1
+Machine,Expansions,Sound > DK'Tronics speech,Plugged,expansion-dk-speech-toggle,,"dk'tronics' speech synthesiser: an SP0256-AL2 on the expansion port (&FBFE)",Checkable,tog,,machine.dkSpeech
+Machine,Expansions,Sound > Techni-Musique speech,Plugged,expansion-techni-musique-toggle,,"Techni-Musique's speech synthesiser: an MEA 8000 on the expansion port (&FBFE, &FBFF)",Checkable,tog,,machine.techniMusique
+Machine,Expansions,Cartridges > Play2CPC,Plugged,expansion-play2cpc-toggle,,"Plug / unplug the Play2CPC: a CPC+'s cartridge on a CPC, 512K of V-ROM, a sound chip, an NMI on the CRTC's CURSOR",Checkable; with no cartridge the CPC starts as without it,tog,,machine.play2cpc
+Machine,Expansions,Cartridges > Play2CPC,Cartridge…,play2cpc-select-cartridge,,"Another cartridge in the Play2CPC (.cpr; .xpr: one the CPC can write, in memory only)",Plugs it; the CPC restarts,inp,,
+Machine,Expansions,Cartridges > Play2CPC,Eject the cartridge,play2cpc-eject,,The Play2CPC without a cartridge,Enable only with one; the CPC restarts,act,,
+Machine,Expansions,Cartridges > C4CPC,Plugged,expansion-c4cpc-toggle,,"Plug / unplug the C4CPC, a CPC+ cartridge filled from a micro SD card (the card it had, or else one to choose)",Same as c4cpc-select-folder / -remove,tog,,
+Machine,Expansions,Cartridges > PicoGX,Plugged,expansion-picogx-toggle,,"Plug / unplug the PicoGX, a CPC+ cartridge filled from a micro SD card (the card it had, or else one to choose)",Same as picogx-select-folder / -remove,tog,,
+Machine,Expansions,Cartridges > Dandanator,Writable,dandanator-writable-toggle,,What the CPC programs into the flash goes back to the romset file,Checkable; enable only with a romset,tog,,
+Machine,Expansions,Cartridges > Dandanator,Plugged,expansion-dandanator-toggle,,Plug / unplug the Dandanator,Same as dandanator-select-romset / -eject,tog,,
+Machine,Expansions,Storage > Albireo,Plugged,expansion-albireo-toggle,,Plug / unplug the Albireo (CH376 at &FE80),Checkable; plugging asks the USB path (albireo-select-path),tog,,
+Machine,Expansions,Storage > Albireo,USB mouse,albireo-mouse-toggle,,"A mouse in the Albireo's USB port, moved by the host's (SymbOS uses it): a click on the CPC's screen captures the pointer, Ctrl+Alt gives it back","Checkable; plugs the Albireo (&FE80) if it is not. Its key, if there is one, is then on a second Albireo (&FE40)",tog,,machine.albireoMouse,ext-albireo
+Machine,Expansions,Storage > M4,Plugged,expansion-m4-toggle,,Plug / unplug the M4 board,Checkable; plugging asks the SD folder (m4-select-folder),tog,,
+Machine,Expansions,Storage > M4,WiFi,m4-wifi-toggle,,The M4's WiFi on / off (the host's network),Checkable; on by default,tog,,
+Machine,Expansions,Storage > M4,,,,,,sep,,
+Machine,Expansions,Storage > M4,ROM…,m4-select-rom,,Another ROM than the bundled v2.0.8,,inp,,
+Machine,Expansions,Storage > M4,ROM slot…,m4-set-slot,,The slot of the M4's ROM (6 by default),,inp,,
+Machine,Expansions,Storage > X-MASS,Plugged,expansion-xmass-toggle,,"Plug / unplug the X-MASS: an IDE disc of 512 MB at &FD06-&FD0F, as the SYMBiFACE II's (the file it had, or else one to choose)",Checkable,tog,,
+Machine,Expansions,Storage > X-MASS,Disc file…,xmass-select-file,,"Choose the file that is the X-MASS's disc: a raw image, which grows as it is written",,inp,,
+Machine,Expansions,Memory and ROMs > X-MEM,Plugged,expansion-xmem-toggle,,"Plug / unplug the X-MEM: 512K of RAM, 32 ROMs in 512K of flash memory (the file it had, or else one to choose)",Checkable; the CPC restarts,tog,,
+Machine,Expansions,Memory and ROMs > X-MEM,,,,,,sep,,
+Machine,Expansions,Memory and ROMs > X-MEM,Flash file…,xmem-select-file,,Choose the file that keeps the X-MEM's flash memory,Made when the flash is first written,inp,,
+Machine,Expansions,Memory and ROMs > X-MEM,Load a ROM…,xmem-set-rom,,"Put a ROM in a place of the flash: PLACE=FILE. 7 is the firmware (32K: with its BASIC) and 0 the BASIC it boots with",Enable only with an X-MEM,inp,,
+Machine,Expansions,Memory and ROMs > X-MEM,Boot from the X-MEM,xmem-boot-toggle,,"Its BOOT switch on ROM: the firmware and the BASIC are those of its flash",The CPC restarts,tog,,
+Machine,Expansions,Memory and ROMs > X-MEM,Flash can be written,xmem-free-toggle,,Its ROM LOCK/FREE switch: whether a program of the CPC can write its flash,,tog,,
+Machine,Expansions,Memory and ROMs > X-MEM,Hide its ROMs,xmem-hidden-toggle,,"Its READ ROM switch on NO: the CPC sees none of its ROMs, to start one they stop",The CPC restarts,tog,,
+Machine,Expansions,Memory and ROMs > X-MEM,Window,xmem-window,,"Open the X-MEM: its switches, and the ROMs in its flash",,act,,
+Machine,Expansions,Memory and ROMs > Nova,Plugged,expansion-nova-toggle,,"Plug / unplug the Nova (32K NVRAM, a clock)",Checkable; plugging asks the NVRAM file,tog,,
+Machine,Expansions,Memory and ROMs > Nova,,,,,,sep,,
+Machine,Expansions,Memory and ROMs > Nova,NVRAM file…,nova-select-file,,Choose the file that keeps the NVRAM,,inp,,
+Machine,Expansions,Stop buttons > Multiface II,Plugged,expansion-multiface-toggle,,"Plug / unplug Romantic Robot's Multiface II (its 8K ROM, 8K RAM, stop button)",Checkable; the ROM bemu comes with unless another was chosen (multiface-select-rom),tog,,machine.multiface
+Machine,Expansions,Stop buttons > Multiface II,ROM…,multiface-select-rom,,Another ROM for the Multiface II: a dump of Romantic Robot's 8K program (with or without an AMSDOS header),Plugs it,inp,,
+Machine,Expansions,Stop buttons > Multiface II,,,,,,sep,,
+Machine,Expansions,Stop buttons > Multiface II,Window,multiface-window,,"Open the Multiface II: its Stop and Reset buttons, and whether it is hidden, paged in, a program stopped",,act,,
+Machine,Expansions,Stop buttons > Multiface II,Stop button,multiface-stop,,"The red button: stops the program, the Multiface's menu takes over (an NMI)",Enable only when plugged; does nothing until the program stopped is given back,act,Emu+Shift+F8,
+Machine,Expansions,Stop buttons > Mirage Imager,Plugged,expansion-imager-toggle,,"Plug / unplug the Mirage Imager (its 8K ROM, 8K RAM, red button)",Checkable; the ROM bemu comes with unless another was chosen (imager-select-rom),tog,,machine.imager
+Machine,Expansions,Stop buttons > Mirage Imager,ROM…,imager-select-rom,,Another ROM for the Mirage Imager: a dump of its 8K program (with or without an AMSDOS header),Plugs it,inp,,
+Machine,Expansions,Stop buttons > Mirage Imager,,,,,,sep,,
+Machine,Expansions,Stop buttons > Mirage Imager,Window,imager-window,,"Open the Mirage Imager: its red button and the CPC's reset, and whether its ROM is there, a program stopped",,act,,
+Machine,Expansions,Stop buttons > Mirage Imager,Stop button,imager-stop,,"The red button: stops the program, the Imager's menu takes over (an NMI)",Enable only when plugged; does nothing until the program stopped is given back,act,,
+Machine,Expansions,Joysticks and mice > Kempston mouse,Plugged,expansion-kempston-mouse-toggle,,"A Kempston mouse on the expansion port (&FBEE, &FBEF, &FAEF), moved by the host's mouse over the CPC's screen",Checkable,tog,,machine.kempstonMouse
+Machine,Expansions,Joysticks and mice > MultiPlay,Plugged,expansion-multiplay-toggle,,"A MultiPlay on the expansion port (&F990 to &F995): two more ports, with the third and the fourth joysticks of the computer (the first or the second when Machine > Joystick does not use it)",Checkable,tog,,machine.multiplay
+Machine,Expansions,Joysticks and mice > MultiPlay,Mouse in the port A,multiplay-mouse-a-toggle,,"The switch of its port A: a mouse, moved by the host's, not a joystick",Checkable; enable only with a MultiPlay,tog,,machine.multiplayMouseA
+Machine,Expansions,Joysticks and mice > MultiPlay,Mouse in the port B,multiplay-mouse-b-toggle,,"The switch of its port B: a mouse, moved by the host's, not a joystick (SymbOS uses this one)",Checkable; enable only with a MultiPlay,tog,,machine.multiplayMouseB
+Machine,Expansions,Printer and serial > Printer,DMP2000,expansion-dmp2000-toggle,,Plug / unplug an Amstrad DMP2000 on the printer port,"Checkable; asks the output prefix (PREFIX.txt, .prn, _001.png…)",tog,,
+Machine,Expansions,Printer and serial > Printer,,,,,,sep,,
+Machine,Expansions,Printer and serial > Printer,Character set: USA,printer-charset-usa,,DMP2000 character set: usa,Radio; the printer DIP switches (ESC R n changes it),rad,,
+Machine,Expansions,Printer and serial > Printer,Character set: France,printer-charset-france,,DMP2000 character set: france,Radio,rad,,
+Machine,Expansions,Printer and serial > Printer,Character set: Germany,printer-charset-germany,,DMP2000 character set: germany,Radio,rad,,
+Machine,Expansions,Printer and serial > Printer,Character set: UK,printer-charset-uk,,DMP2000 character set: uk,Radio,rad,,
+Machine,Expansions,Printer and serial > Printer,Character set: Denmark,printer-charset-denmark,,DMP2000 character set: denmark,Radio,rad,,
+Machine,Expansions,Printer and serial > Printer,Character set: Sweden,printer-charset-sweden,,DMP2000 character set: sweden,Radio,rad,,
+Machine,Expansions,Printer and serial > Printer,Character set: Italy,printer-charset-italy,,DMP2000 character set: italy,Radio,rad,,
+Machine,Expansions,Printer and serial > Printer,Character set: Spain,printer-charset-spain,,DMP2000 character set: spain,Radio,rad,,
+Machine,Expansions,Printer and serial > Printer,Character set: Japan,printer-charset-japan,,DMP2000 character set: japan,Radio,rad,,
+Machine,Expansions,Printer and serial > Printer,,,,,,sep,,
+Machine,Expansions,Printer and serial > Printer,Real-time printing,printer-realtime-toggle,,"105 characters a second, 200 ms a line feed (BUSY meanwhile)",Checkable,tog,,
+Machine,Expansions,Printer and serial > Printer,Alternate EPROM…,printer-select-rom,,Another 16K EPROM for the printer's characters,,inp,,
+Machine,Expansions,Printer and serial > Printer,,,,,,sep,,
+Machine,Expansions,Printer and serial > Printer,Save printout now,printer-save-printout,,"Write what was printed (text, bytes, sheets) without waiting for the end",Enable only when printed,act,,
+Machine,Expansions,Printer and serial > Booster,None,booster-none,,No CPC Booster,Radio; default,rad,,19:machine.booster*
+Machine,Expansions,Printer and serial > Booster,Booster+,booster-plus,,CPC Booster+ at &FF00-&FF27,Radio,rad,,19:machine.booster
+Machine,Expansions,Printer and serial > Booster,MiniBooster,booster-mini,,The Booster+'s variant (&FF01 reads 238),Radio,rad,,19:machine.booster
+Machine,Expansions,Printer and serial > Booster,,,,,,sep,,
+Machine,Expansions,Printer and serial > Booster,UART…,booster-set-uart,,"Loopback, or a TCP null modem (listen:ADDR, connect:ADDR)",Enable only with a Booster,inp,,
+Machine,Expansions,Printer and serial > Booster,EEPROM file…,booster-select-eeprom,,File that keeps the 512 bytes of EEPROM,Enable only with a Booster,inp,,
+Machine,Expansions,Printer and serial > Booster,Program memory file…,booster-select-flash,,File of the 16K program memory (a dump of the BIOS),Enable only with a Booster,inp,,
+Machine,Expansions,Printer and serial > Booster,ADC input file…,booster-select-adc,,"What the ADC samples (WAV or raw bytes), looped",Enable only with a Booster,inp,,
 BASIC,Load listing…,,,basic-load,,Put a BASIC listing (text) in memory and RUN it,,inp,,
 BASIC,Export listing…,,,basic-export,,Save the BASIC program in RAM as text,,inp,,
 BASIC,,,,,,,,sep,,
@@ -405,11 +416,11 @@ Debug,Chips,Beam position,,view-beam,,Show the beam position and the CPU / CRTC 
 Debug,Chips,Gate Array,,view-ga,,"Open the Gate Array state (mode, pens, ROM / RAM banking)",A CPC only: a CPC+ or a GX4000 has the ASIC (view-asic),act,,
 Debug,Chips,ASIC (CPC+),,view-asic,,"Open the CPC+ ASIC: the Gate Array's part (mode, registers), its 12-bit palette, lock, raster interrupt, split, soft scroll, RMR2, DMA, hardware sprites",A CPC+ or a GX4000 only,act,,
 Debug,Chips,PSG,,view-psg,,"Open the PSG registers, decoded",,act,,
-Debug,Chips,PlayCity,,view-playcity,,"Open the PlayCity card: its two AYs (registers, notes, envelope, levels, at the clock its CTC gives them) and its CTC's four channels",A PlayCity has to be plugged (Expansions > PlayCity),act,,
+Debug,Chips,PlayCity,,view-playcity,,"Open the PlayCity card: its two AYs (registers, notes, envelope, levels, at the clock its CTC gives them) and its CTC's four channels",A PlayCity has to be plugged (Expansions > Sound > PlayCity),act,,
 Debug,Chips,PPI,,view-ppi,,"Open the PPI: its ports decoded (VSYNC, brand, cassette, motor, PSG control) and the keyboard matrix",,act,,
 Debug,Chips,FDC,,view-fdc,,"Open the FDC status, motor, heads",,act,,
 Debug,Chips,Tape,,view-tape,,"Open the cassette deck: its keys (PLAY lit while down), the tape's bar (click or drag it to wind the tape), motor, level, the recording, and on a 464 or a 464 Plus the tape heard on the speaker",,act,,
-Debug,Chips,Printer,,view-printer,,"Open the printer: what the DMP2000 printed, as text (ASCII) and as the paper (the sheets, to scroll)",A DMP2000 has to be plugged (Expansions > DMP2000),act,,
+Debug,Chips,Printer,,view-printer,,"Open the printer: what the DMP2000 printed, as text (ASCII) and as the paper (the sheets, to scroll)",A DMP2000 has to be plugged (Expansions > Printer and serial > DMP2000),act,,
 Debug,,,,,,,,sep,,
 Debug,Memory block,Bounds…,,memory-block-set,,"Choose the block of memory the commands below work on: START END, or START +LENGTH","The screen (&C000-&FFFF) at first; addresses or symbols",inp,,
 Debug,Memory block,Fill…,,memory-block-fill,,"Fill the block with a byte, or with several repeated","00, E5 00, a text between quotes",inp,,

@@ -702,6 +702,7 @@ dependencies = [
  "bemu-ext-dmp2000",
  "bemu-ext-mice",
  "bemu-ext-playcity",
+ "bemu-ext-speech",
  "bemu-ext-willy",
  "bemu-input",
  "bemu-media",
@@ -852,6 +853,15 @@ dependencies = [
 
 [[package]]
 name = "bemu-ext-playcity"
+version = "1.0.0-rc1"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "serde",
+]
+
+[[package]]
+name = "bemu-ext-speech"
 version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",

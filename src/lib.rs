@@ -48,7 +48,7 @@ pub use bemu_ext_m4::m4_net;
 #[cfg(feature = "ext-nova")]
 pub use bemu_ext_nova::nova;
 #[cfg(feature = "ext-multiface")]
-pub use bemu_ext_multiface::multiface;
+pub use bemu_ext_multiface::{mirage, multiface};
 pub use bemu_display::overlay;
 pub use bemu_display::keys_shown;
 pub use bemu_chips::pal;
@@ -61,7 +61,7 @@ pub use bemu_base::roms;
 pub use bemu_commands::shakerland;
 pub use bemu_commands::session_store;
 pub use bemu_snapshot::snapshot;
-#[cfg(any(feature = "ext-playcity", feature = "ext-digiblaster"))]
+#[cfg(any(feature = "ext-playcity", feature = "ext-digiblaster", feature = "ext-speech"))]
 pub use bemu_core::sound_cards;
 pub use bemu_commands::sound_export;
 pub use bemu_core::state;

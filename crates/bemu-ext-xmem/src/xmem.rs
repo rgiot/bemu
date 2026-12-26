@@ -218,8 +218,7 @@ impl ExpansionDevice for XMem {
         }
         if !port.get_pin(ExpansionPin::Neg_ROMEN) {
             if let Some(byte) = port.memory_read().and_then(|address| self.read(address)) {
-                port.assert(ExpansionPin::ROMDIS);
-                port.drive_data(byte);
+                port.replace_memory(byte);
             }
         }
     }

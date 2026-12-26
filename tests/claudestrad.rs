@@ -292,7 +292,7 @@ fn machine(machine: Machine, playcity: bool) -> MotherboardBuilder {
     }
     if playcity {
         #[cfg(all(feature = "ext-playcity", feature = "ext-digiblaster"))]
-        builder.plug_playcity();
+        builder.plug::<bemu::sound_cards::PlayCity>();
     }
     builder
 }

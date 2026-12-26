@@ -222,14 +222,26 @@ fn main() {
     if let Some(fitted) = args.disc_interface() {
         builder.set_disc_interface(fitted);
     }
-    if args.playcity {
-        #[cfg(feature = "ext-playcity")]
-        builder.plug_playcity();
-        #[cfg(not(feature = "ext-playcity"))]
-        without_feature("--playcity", "playcity");
+    // the cards that need no file
+    macro_rules! plug {
+        ($(($wanted:expr, $flag:literal, $feature:literal, $card:ident),)*) => {$(
+            if $wanted {
+                #[cfg(feature = $feature)]
+                builder.plug::<bemu::sound_cards::$card>();
+                #[cfg(not(feature = $feature))]
+                without_feature($flag, $feature.trim_start_matches("ext-"));
+            }
+        )*};
     }
+    plug!(
+        (args.playcity, "--playcity", "ext-playcity", PlayCity),
+        (args.amdrum, "--amdrum", "ext-digiblaster", AmDrum),
+        (args.ssa1, "--ssa1", "ext-speech", Ssa1),
+        (args.dk_speech, "--dk-speech", "ext-speech", DkSpeech),
+        (args.techni_musique, "--techni-musique", "ext-speech", TechniMusique),
+    );
     if args.kempston_mouse {
-        builder.plug_kempston_mouse();
+        builder.plug::<bemu::mice::KempstonMouse>();
     }
     if args.amx_mouse {
         builder.plug_amx_mouse();
@@ -242,12 +254,6 @@ fn main() {
         builder.plug_digiblaster();
         #[cfg(not(feature = "ext-digiblaster"))]
         without_feature("--digiblaster", "digiblaster");
-    }
-    if args.amdrum {
-        #[cfg(feature = "ext-digiblaster")]
-        builder.plug_amdrum();
-        #[cfg(not(feature = "ext-digiblaster"))]
-        without_feature("--amdrum", "digiblaster");
     }
     if let Some(path) = &args.dmp2000_rom {
         let eprom = bemu::roms::load_rom(path).unwrap_or_else(|e| panic!("--dmp2000-rom {e}"));
@@ -312,19 +318,39 @@ fn main() {
         motherboard.plug_expansion(Box::new(board));
     }
     #[cfg(not(feature = "ext-multiface"))]
-    if args.multiface2.is_some() {
-        without_feature("--multiface2", "multiface");
+    if args.multiface2.is_some() || args.mirage_imager.is_some() {
+        without_feature("--multiface2 and --mirage-imager", "multiface");
     }
     #[cfg(feature = "ext-multiface")]
-    if let Some(file) = &args.multiface2 {
-        let card = if file.is_empty() {
-            bemu::multiface::Multiface2::with_bundled_rom()
-        } else {
-            let rom = std::fs::read(file).unwrap_or_else(|e| panic!("--multiface2: {file}: {e}"));
-            bemu::multiface::Multiface2::new(&rom).unwrap_or_else(|e| panic!("--multiface2: {file}: {e}"))
+    {
+        use bemu::multiface::StopCard;
+        /// The card of `flag`: with the ROM of the file, or the one bemu comes with (no name).
+        fn plug<T: StopCard>(motherboard: &mut bemu::motherboard::Motherboard, flag: &str, rom: &Option<String>) {
+            let Some(file) = rom else { return };
+            let card = if file.is_empty() {
+                Ok(T::with_bundled_rom())
+            } else {
+                std::fs::read(file).map_err(|e| e.to_string()).and_then(|rom| T::new(&rom))
+            };
+            motherboard.plug_expansion(Box::new(card.unwrap_or_else(|e| panic!("{flag}: {file}: {e}"))));
+            eprintln!("the {} is plugged (Machine > Expansions has its stop button)", T::NAME);
+        }
+        plug::<bemu::multiface::Multiface2>(&mut motherboard, "--multiface2", &args.multiface2);
+        plug::<bemu::mirage::MirageImager>(&mut motherboard, "--mirage-imager", &args.mirage_imager);
+    }
+    #[cfg(not(feature = "ext-play2cpc"))]
+    if args.play2cpc.is_some() {
+        without_feature("--play2cpc", "play2cpc");
+    }
+    #[cfg(feature = "ext-play2cpc")]
+    if let Some(cartridge) = &args.play2cpc {
+        use bemu::sound_cards::Play2Cpc;
+        let card = match cartridge.as_str() {
+            "" => Play2Cpc::default(),
+            file => Play2Cpc::open(file).unwrap_or_else(|e| panic!("--play2cpc: {e}")),
         };
         motherboard.plug_expansion(Box::new(card));
-        eprintln!("the Multiface II is plugged (right Alt+Shift+F8: its stop button)");
+        eprintln!("the Play2CPC is plugged{}", if cartridge.is_empty() { "" } else { ", its cartridge in it" });
     }
     #[cfg(not(feature = "ext-nova"))]
     if args.nova.is_some() {

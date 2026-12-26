@@ -11,7 +11,8 @@ The first release. Until now there were only development builds.
 - **Media**: discs (DSK, HFE), cartridges (CPR, XPR), snapshots, tapes (CDT, WAV, VOC), BASIC and
   binary files, straight from an archive.
 - **Expansions**: Albireo, C4CPC, CPC Booster+, Dandanator, Digiblaster, DMP2000, Gotek, M4,
-  MultiPlay, Multiface II, Nova, PicoGX, PlayCity, Willy, X-MASS, X-MEM, mice and a light gun.
+  Mirage Imager, MultiPlay, Multiface II, Nova, PicoGX, Play2CPC, PlayCity, Willy, X-MASS, X-MEM, three
+  speech synthesisers, mice and a light gun.
 - **For developers**: debugger windows, a kept past to step back in, breakpoints with conditions,
   a profiler, a BASIC debugger, an HTTP debug API, an assembler, `bndbuild` projects, CSL scripts.
 - **Programs**: Linux x86-64, macOS ARM64, Windows x86-64 and ARM64, Android, a libretro core, and

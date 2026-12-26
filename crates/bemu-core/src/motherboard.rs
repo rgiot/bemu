@@ -444,6 +444,9 @@ pub enum BusAccessKind {
     IoWrite,
 }
 
+/// The cards [`MotherboardBuilder::plug`] takes.
+const MOST_CARDS: usize = 16;
+
 /// TODO add the other kinds of varitions
 #[derive(Default, Clone, Copy)]
 pub struct MotherboardBuilder {
@@ -459,14 +462,10 @@ pub struct MotherboardBuilder {
     /// in the boot banner.
     brand: Option<Brand>,
     keyboard_layout: Option<bemu_input::keyboard::KeyboardLayout>,
-    #[cfg(feature = "ext-playcity")]
-    playcity: bool,
+    /// The cards of the expansion port that need no file (see [`Self::plug`]).
+    cards: [Option<fn() -> Box<dyn ExpansionDevice>>; MOST_CARDS],
     #[cfg(feature = "ext-digiblaster")]
     digiblaster: bool,
-    #[cfg(feature = "ext-digiblaster")]
-    amdrum: bool,
-    /// A Kempston mouse on the expansion port.
-    kempston_mouse: bool,
     /// An AMX mouse on the joystick port.
     amx_mouse: bool,
     /// A Gunstick on the joystick port.
@@ -534,16 +533,10 @@ impl MotherboardBuilder {
         self
     }
 
-    /// Plug a PlayCity (two more AYs and a CTC).
-    #[cfg(feature = "ext-playcity")]
-    pub fn plug_playcity(&mut self) -> &mut Self {
-        self.playcity = true;
-        self
-    }
-
-    /// Plug a Kempston mouse (&FBEE, &FBEF, &FAEF).
-    pub fn plug_kempston_mouse(&mut self) -> &mut Self {
-        self.kempston_mouse = true;
+    /// Plug a card that needs no file, as it is when switched on.
+    pub fn plug<T: ExpansionDevice + Default>(&mut self) -> &mut Self {
+        let place = self.cards.iter_mut().find(|card| card.is_none()).expect("a place for the card");
+        *place = Some(|| Box::<T>::default());
         self
     }
 
@@ -595,13 +588,6 @@ impl MotherboardBuilder {
     #[cfg(feature = "ext-digiblaster")]
     pub fn plug_digiblaster(&mut self) -> &mut Self {
         self.digiblaster = true;
-        self
-    }
-
-    /// Plug an AmDrum (an 8-bit DAC at &FFxx).
-    #[cfg(feature = "ext-digiblaster")]
-    pub fn plug_amdrum(&mut self) -> &mut Self {
-        self.amdrum = true;
         self
     }
 
@@ -717,12 +703,8 @@ impl MotherboardBuilder {
                 eprintln!("{e}");
             }
         }
-        #[cfg(feature = "ext-playcity")]
-        if self.playcity {
-            motherboard.plug_expansion(Box::new(crate::sound_cards::PlayCity::default()));
-        }
-        if self.kempston_mouse {
-            motherboard.plug_expansion(Box::new(crate::mice::KempstonMouse::default()));
+        for card in self.cards.into_iter().flatten() {
+            motherboard.plug_expansion(card());
         }
         if self.amx_mouse {
             motherboard.plug_joystick_port(Box::new(crate::mice::AmxMouse::default()));
@@ -737,10 +719,6 @@ impl MotherboardBuilder {
         #[cfg(feature = "ext-digiblaster")]
         if self.digiblaster {
             motherboard.plug_printer(Box::new(crate::sound_cards::Digiblaster::default()));
-        }
-        #[cfg(feature = "ext-digiblaster")]
-        if self.amdrum {
-            motherboard.plug_expansion(Box::new(crate::sound_cards::AmDrum::default()));
         }
         if self.dmp2000 {
             let mut printer = bemu_ext_dmp2000::dmp2000::Dmp2000::with_os_rom(bemu_base::roms::OS6128.get());
@@ -2900,10 +2878,7 @@ impl<V: VideoChips> Board<V> {
         let (lower_rom_page, lower_rom_quarter) = match self.video.ga_plus() {
             Some(plus) => (
                 plus.rmr2 & 7,
-                match plus.rmr2 >> 3 & 3 {
-                    3 => 0,
-                    quarter => quarter,
-                },
+                bemu_chips::asic::lower_rom_quarter(plus.rmr2),
             ),
             None => (0, 0),
         };
@@ -2919,7 +2894,7 @@ impl<V: VideoChips> Board<V> {
             upper_rom_page: self
                 .video
                 .plus_asic()
-                .map_or(1, |asic| asic.cartridge_page_of_rom(rom_number)),
+                .map_or(1, |_| bemu_chips::asic::Asic::cartridge_page_of_rom(rom_number)),
         }
     }
 
@@ -3371,7 +3346,7 @@ impl<V: VideoChips> Board<V> {
         if self.memory.upper_rom(number).is_some() {
             return None;
         }
-        Some(self.video.plus_asic()?.cartridge_page_of_rom(number))
+        self.video.plus_asic().map(|_| bemu_chips::asic::Asic::cartridge_page_of_rom(number))
     }
 
     /// The CPC+'s register page is at &4000-&7FFF now (RMR2 bits 4-3 at 3).

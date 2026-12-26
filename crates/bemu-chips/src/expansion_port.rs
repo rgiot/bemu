@@ -171,9 +171,10 @@ pub fn decode_with_memory<T: serde::de::DeserializeOwned>(
 /// [`DeviceState`] for a device whose whole struct is its state (serde), and the hooks of its
 /// device trait: `device_state!(Type, b"CODE")` in that crate, then
 /// `device_state_hooks!()` in its `impl ExpansionDevice` (or `PrinterDevice`, `JoystickPortDevice`).
+/// `keeping field`: this field stays the device's (its ROM, serde leaves it out).
 #[macro_export]
 macro_rules! device_state {
-    ($ty:ty, $code:expr) => {
+    ($ty:ty, $code:expr $(, keeping $kept:ident)*) => {
         impl $crate::expansion_port::DeviceState for $ty {
             fn state_code(&self) -> [u8; 4] {
                 *$code
@@ -184,7 +185,10 @@ macro_rules! device_state {
             }
 
             fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
-                *self = $crate::expansion_port::decode_state(state)?;
+                #[allow(unused_mut)]
+                let mut saved: Self = $crate::expansion_port::decode_state(state)?;
+                $(std::mem::swap(&mut saved.$kept, &mut self.$kept);)*
+                *self = saved;
                 Ok(())
             }
         }
@@ -673,6 +677,26 @@ impl ExpansionPort {
     pub fn memory_read(&self) -> Option<u16> {
         let low = ExpansionPin::Neg_MREQ as u64 | ExpansionPin::Neg_RD as u64;
         (self.pins.1 & low == 0).then(|| self.address())
+    }
+
+    /// A card answers the memory read under way with `value`, in place of the CPC's ROM, or of its RAM
+    /// where no ROM is read.
+    pub fn replace_memory(&mut self, value: u8) {
+        let rom = !self.get_pin(ExpansionPin::Neg_ROMEN);
+        self.assert(if rom { ExpansionPin::ROMDIS } else { ExpansionPin::RAMDIS });
+        self.drive_data(value);
+    }
+
+    /// A memory write, for as long as it lasts: its address. (With RAMDIS then, the CPC's RAM keeps what it
+    /// had.)
+    pub fn memory_write(&self) -> Option<u16> {
+        let low = ExpansionPin::Neg_MREQ as u64 | ExpansionPin::Neg_WR as u64;
+        (self.pins.1 & low == 0).then(|| self.address())
+    }
+
+    /// An opcode fetch, once its read has begun: its address.
+    pub fn opcode_fetch(&self) -> Option<u16> {
+        self.memory_read().filter(|_| !self.get_pin(ExpansionPin::Neg_M1))
     }
 
     /// The CPU begins an IN this tick (a device answering it reads its register once).

@@ -14,7 +14,6 @@
 use std::any::Any;
 use std::path::PathBuf;
 
-use bemu_base::chip::Chip;
 use bemu_base::shortcut::Shortcuts;
 use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPin, ExpansionPort, Rested};
 
@@ -269,8 +268,7 @@ impl ExpansionDevice for Nova {
             }
         }
         // the CPC's RAM keeps what it had under the page: SymbOS knows the card by that
-        let low = |pin| !port.get_pin(pin);
-        if low(ExpansionPin::Neg_MREQ) && low(ExpansionPin::Neg_WR) && self.mapped(port.address()).is_some() {
+        if port.memory_write().and_then(|address| self.mapped(address)).is_some() {
             port.assert(ExpansionPin::RAMDIS);
         }
         if let Some((address, value)) = port.memory_write_started() {
@@ -279,14 +277,7 @@ impl ExpansionDevice for Nova {
             }
         }
         if let Some(offset) = port.memory_read().and_then(|address| self.mapped(address)) {
-            // in place of the ROM or the RAM there
-            let rom = !port.get_pin(ExpansionPin::Neg_ROMEN);
-            port.assert(if rom {
-                ExpansionPin::ROMDIS
-            } else {
-                ExpansionPin::RAMDIS
-            });
-            port.drive_data(self.read(offset));
+            port.replace_memory(self.read(offset));
         }
     }
 

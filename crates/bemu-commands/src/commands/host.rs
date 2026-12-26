@@ -410,6 +410,10 @@ pub struct DeviceFiles {
     pub xmass: Option<PathBuf>,
     /// The Multiface II's ROM (Romantic Robot's program).
     pub multiface: Option<(String, Arc<[u8]>)>,
+    /// The Mirage Imager's.
+    pub mirage_imager: Option<(String, Arc<[u8]>)>,
+    /// The cartridge of the Play2CPC, a file.
+    pub play2cpc: Option<String>,
     /// The upper ROMs fitted by name (Machine > ROMs: a file, or `inner://NAME`), by slot: what
     /// a session keeps of the slots, as long as each still holds its ROM.
     pub roms: std::collections::BTreeMap<u8, String>,
@@ -467,6 +471,8 @@ impl Default for DeviceFiles {
             xmem_place: None,
             xmass: None,
             multiface: None,
+            mirage_imager: None,
+            play2cpc: None,
             roms: Default::default(),
         }
     }
@@ -618,6 +624,8 @@ pub enum View {
     Keyboard,
     /// The Multiface II's buttons.
     Multiface,
+    /// The Mirage Imager's.
+    MirageImager,
     /// The C4CPC: its card, its switches, its button.
     C4Cpc,
     /// The PicoGX: its card, its menu.
@@ -708,7 +716,7 @@ impl ViewInfo {
 
 impl View {
     /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 59] = [
+    pub const ALL: [View; 60] = [
         View::Z80,
         View::Stack,
         View::Crtc,
@@ -742,6 +750,7 @@ impl View {
         View::Joystick,
         View::Keyboard,
         View::Multiface,
+        View::MirageImager,
         View::C4Cpc,
         View::PicoGx,
         View::GotekA,
@@ -829,6 +838,7 @@ impl View {
             View::Joystick => I::debugger("joystick-simulated-window", "Joystick"),
             View::Keyboard => I::debugger("keyboard-view", "Keyboard").resizable(820.0, 300.0),
             View::Multiface => I::debugger("multiface-window", "Multiface II"),
+            View::MirageImager => I::debugger("imager-window", "Mirage Imager"),
             View::C4Cpc => I::debugger("c4cpc-window", "C4CPC").resizable(400.0, 460.0),
             View::XMem => I::debugger("xmem-window", "X-MEM").resizable(400.0, 460.0),
             View::GotekA => I::debugger("drive-a-gotek-window", "Gotek, drive A").resizable(400.0, 480.0),

@@ -43,6 +43,31 @@
   },
   {
    "kind": "rom",
+   "name": "Mirage Imager ROM",
+   "version": "",
+   "license": "Owner's terms (see the text)",
+   "owner": "Mirage Microcomputers",
+   "builds": [
+    "desktop"
+   ],
+   "text": "Copyright Mirage Microcomputers. Distributed with bemu, unmodified, to emulate the Mirage Imager; it remains its owner's property. Its owner can ask for its removal.",
+   "note": "mirageimager"
+  },
+  {
+   "kind": "rom",
+   "name": "SP0256-AL2 allophones",
+   "version": "",
+   "license": "Owner's terms (see the text)",
+   "owner": "General Instrument (Microchip Technology)",
+   "builds": [
+    "desktop",
+    "web"
+   ],
+   "text": "Copyright General Instrument (Microchip Technology). Distributed with bemu, unmodified, to emulate the SSA-1 and dk'tronics' speech synthesiser; it remains its owner's property. Its owner can ask for its removal.",
+   "note": "sp0256-al2"
+  },
+  {
+   "kind": "rom",
    "name": "SymbOS",
    "version": "4.0",
    "license": "Owner's terms (see the text)",
@@ -134,6 +159,19 @@
    "text": "Copyright Arnaud Storq (NoRecess) and Jean-François Del Nero. Distributed with bemu, unmodified, as a free download from its author, whose source is published at https://www.norecess464.com; it remains their property under their terms. Its authors can ask for its removal.",
    "note": "hxc",
    "url": "https://www.norecess464.com/productions/hxc-manager-v4/index.html"
+  },
+  {
+   "kind": "c-library",
+   "name": "MAME's SP0256 and MEA 8000 (ported)",
+   "license": "BSD-3-Clause",
+   "owner": "Joseph Zbiciak, Tim Lindner, Antoine Mine",
+   "builds": [
+    "desktop",
+    "web"
+   ],
+   "text": "Copyright (c) Joseph Zbiciak, Tim Lindner\nCopyright (c) Antoine Mine\n\nRedistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:\n\n1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.\n\n2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.\n\n3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.\n\nTHIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.",
+   "note": "The speech synthesisers (the SSA-1, dk'tronics', Techni-Musique's).",
+   "url": "https://github.com/mamedev/mame"
   },
   {
    "kind": "c-library",

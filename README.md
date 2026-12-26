@@ -43,12 +43,14 @@
 - C4CPC and PicoGX (CPC+ flash cartridges, their SD card a folder)
 - X-MEM (512K of RAM, 32 ROMs in flash memory) and X-MASS (an IDE disc)
 - Dandanator Mini
+- Play2CPC (a CPC+'s cartridges on a CPC, 512K of V-ROM, FM sound)
 - AmDrum
 - Digiblaster
+- Speech: Amstrad's SSA-1, dk'tronics' and Techni-Musique's synthesisers
 - DMP2000 printer, which prints to PNG pages
 - Kempston mouse, AMX mouse, Gunstick (light gun)
 - M4 board, with Wi-Fi
-- Multiface II
+- Multiface II and Mirage Imager
 - MultiPlay (two more joysticks, or mice)
 - Nova, on this computer's time
 - PlayCity

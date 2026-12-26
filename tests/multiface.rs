@@ -1,11 +1,13 @@
 #![cfg(feature = "ext-multiface")]
 //! The Multiface II stopping a program, with a ROM of our own in place of Romantic Robot's (the
 //! same NMI, the same return: &0065, then OUT &FEEA), and with Romantic Robot's, the one bemu
-//! comes with.
+//! comes with. The Mirage Imager with its own.
 
 use bemu::expansion_port::ExpansionPort;
+use bemu::keyboard::CpcKey;
 use bemu::motherboard::{Motherboard, MotherboardBuilder};
-use bemu::multiface::{saved, Multiface2, SIZE};
+use bemu::mirage::MirageImager;
+use bemu::multiface::{saved, Multiface2, StopCard, SIZE};
 use bemu::z80::{HasValue, Reg16};
 
 /// The ROM: a RET at &0065; at &0066 (the NMI), what Romantic Robot's does in short: it keeps a
@@ -27,10 +29,10 @@ fn rom() -> Vec<u8> {
     rom
 }
 
-fn card(motherboard: &mut Motherboard) -> &mut Multiface2 {
+fn card<T: StopCard>(motherboard: &mut Motherboard) -> &mut T {
     motherboard
         .expansion_port_mut()
-        .and_then(|port: &mut ExpansionPort| port.device_mut::<Multiface2>())
+        .and_then(|port: &mut ExpansionPort| port.device_mut::<T>())
         .unwrap()
 }
 
@@ -68,9 +70,9 @@ loop
     let counted = motherboard.read_byte(0x9000);
     assert!(counted > 0, "the program runs");
 
-    assert!(card(&mut motherboard).stop());
+    assert!(card::<Multiface2>(&mut motherboard).stop());
     run(&mut motherboard, 1000);
-    let card_state = card(&mut motherboard);
+    let card_state = card::<Multiface2>(&mut motherboard);
     assert!(!card_state.is_paged() && !card_state.is_visible() && !card_state.is_stopped());
     assert_eq!(card_state.ram()[saved::CRTC_SELECT], 7);
     assert_eq!(card_state.ram()[0], 0x42, "the Multiface's RAM took the write");
@@ -83,37 +85,61 @@ loop
     assert_ne!(motherboard.read_byte(0x9000), counted_after, "and it runs on");
 }
 
-/// Romantic Robot's ROM (the one bemu comes with) on a 6128 at BASIC's prompt: the stop button runs it
-/// (its menu waits for a key), R gives BASIC back with the card hidden, and the button works
-/// again.
-#[test]
-fn romantic_robots_rom_stops_and_gives_basic_back() {
-    use bemu::keyboard::CpcKey;
+/// The ROM bemu comes with, on a 6128 at BASIC's prompt: the stop button runs it (its menu waits for a
+/// key), `keys` give BASIC back, and the button works again. `in_menu` is what else its menu shows (with the
+/// PC), `gone` what else BASIC given back does.
+fn the_bundled_rom_stops_and_gives_basic_back<T: StopCard>(
+    keys: &[CpcKey],
+    in_menu: fn(&T, u16) -> bool,
+    gone: fn(&T) -> bool,
+) {
     let mut motherboard = MotherboardBuilder::default().build();
-    motherboard.plug_expansion(Box::new(Multiface2::with_bundled_rom()));
+    motherboard.plug_expansion(Box::new(T::with_bundled_rom()));
     // BASIC's prompt
     run(&mut motherboard, 3_000_000);
 
-    assert!(card(&mut motherboard).stop());
+    assert!(card::<T>(&mut motherboard).stop());
     run(&mut motherboard, 2_000_000);
     let pc = motherboard.cpu().reg16(Reg16::Pc).value();
-    let card_state = card(&mut motherboard);
-    assert!(card_state.is_paged() && card_state.is_stopped(), "its menu runs");
-    assert!(pc < 0x4000, "in the card's ROM or RAM: PC {pc:04X}");
+    let card_state = card::<T>(&mut motherboard);
+    assert!(card_state.is_stopped() && in_menu(card_state, pc), "its menu runs: PC {pc:04X}");
 
-    // R: return
-    motherboard.keyboard_mut().set_pressed(CpcKey::R, true);
-    run(&mut motherboard, 400_000);
-    motherboard.keyboard_mut().set_pressed(CpcKey::R, false);
-    run(&mut motherboard, 1_000_000);
-    let card_state = card(&mut motherboard);
-    assert!(
-        !card_state.is_paged() && !card_state.is_visible() && !card_state.is_stopped(),
-        "BASIC given back, the card hidden"
-    );
+    for &key in keys {
+        motherboard.keyboard_mut().set_pressed(key, true);
+        // (the Imager wants a key seen three times, some 20 ms apart)
+        run(&mut motherboard, 800_000);
+        motherboard.keyboard_mut().set_pressed(key, false);
+        run(&mut motherboard, 1_000_000);
+    }
+    // (the Imager waits for some frames before it goes)
+    run(&mut motherboard, 4_000_000);
+    let card_state = card::<T>(&mut motherboard);
+    assert!(!card_state.is_paged() && !card_state.is_stopped() && gone(card_state), "BASIC given back");
 
     // and again
-    assert!(card(&mut motherboard).stop(), "the button works again");
+    assert!(card::<T>(&mut motherboard).stop(), "the button works again");
     run(&mut motherboard, 2_000_000);
-    assert!(card(&mut motherboard).is_paged(), "its menu runs again");
+    let pc = motherboard.cpu().reg16(Reg16::Pc).value();
+    let card_state = card::<T>(&mut motherboard);
+    assert!(card_state.is_stopped() && in_menu(card_state, pc), "its menu runs again");
+}
+
+#[test]
+fn romantic_robots_rom_stops_and_gives_basic_back() {
+    the_bundled_rom_stops_and_gives_basic_back::<Multiface2>(
+        // return
+        &[CpcKey::R],
+        |card, pc| card.is_paged() && pc < 0x4000,
+        |card| !card.is_visible(),
+    );
+}
+
+#[test]
+fn the_mirage_imagers_rom_stops_and_gives_basic_back() {
+    the_bundled_rom_stops_and_gives_basic_back::<MirageImager>(
+        // its title goes (a key it knows: not the space bar), then "Run"
+        &[CpcKey::R, CpcKey::R, CpcKey::Return],
+        |_, _| true,
+        |_| true,
+    );
 }

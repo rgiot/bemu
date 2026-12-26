@@ -151,7 +151,8 @@ The RAM expansions, up to the cards of 4M, and what is on the printer port (a pr
 Digiblaster) do not need it. Nor does a card on the expansion port while it only waits for the
 program to talk to it; the machine goes through every tick, at `nop` and at `auto`, while the
 card has more to do: a PlayCity whose timers count (but the one that clocks its sound chips), an
-M4 whose ROM is paged in, a Nova or a Multiface in the memory, a Dandanator always. The
+M4 whose ROM is paged in, a Nova, a Multiface or a Mirage Imager in the memory,
+a Dandanator always. The
 precision is not part of the
 machine's state: a snapshot, a saved state or the past kept for a step back made under one runs
 under another. In the library: `MotherboardBuilder::set_precision`, `Motherboard::set_precision`,
@@ -286,7 +287,7 @@ shows what was chosen: an option is not kept, unless the menus change the same c
 the run). The session is the machine (platform, CRTC,
 Gate Array, RAM, disc interface, drives, ROM language, brand, speed), its cards and its media.
 The cards: the AMX mouse, the Gunstick, the Kempston mouse, the Digiblaster, the AmDrum, the PlayCity, the
-Multiface II (and its ROM), Willy's OPL3LPT and S2P (their bases, the SoundFont), the Booster
+Play2CPC (and its cartridge), the speech synthesisers, the Multiface II and the Mirage Imager (and their ROMs), Willy's OPL3LPT and S2P (their bases, the SoundFont), the Booster
 (its UART and files), the Albireo's USB key, the M4 (its folder, ROM, slot and WiFi), the Nova's
 NVRAM file, the DMP2000 (its printout's prefix, character set and real-time printing), the
 Dandanator (its romset, writable or not), the C4CPC (its folder and switches) and the PicoGX (its
@@ -926,7 +927,7 @@ that starts something.
 File > C4CPC > Window has the four switches, the reset button and a browser of the card, which opens
 on the switches' slot: a click enters a folder or starts a cartridge, without a menu on the card.
 
-Taken out (Machine > Expansions > C4CPC > Plugged) and put back, the C4CPC keeps its card and its
+Taken out (Machine > Expansions > Cartridges > C4CPC > Plugged) and put back, the C4CPC keeps its card and its
 switches; another cartridge inserted takes its place.
 
 CprSelect works as on the C4CPC: it browses the card, shows the texts and starts any cartridge. It
@@ -965,7 +966,7 @@ The X-MEM is 512K of RAM (the machine has 576K with it) and 512K of flash memory
 `--xmem FILE` plugs one: the file (512K) keeps its flash, and is made when the flash is first written; a ROM
 is not one, it goes in the flash by the window below. The CPC
 sees the ROM of each number, but 7, which stays the machine's own AMSDOS, and 0, its BASIC. Machine >
-Expansions > X-MEM > Window lists the ROMs, loads and erases them, and has the card's switches:
+Expansions > Memory and ROMs > X-MEM > Window lists the ROMs, loads and erases them, and has the card's switches:
 
 - Boot from the X-MEM (`--xmem-switches boot`): the firmware in the place 7 and the BASIC in the place 0
   take the place of the machine's. A file of 32K loaded in the place 7, as the card's firmware is, fills both.
@@ -1064,15 +1065,15 @@ browsing of folders with the buttons, and its files `FF.CFG` and `IMG.CFG`.
 ## Multiface II
 
 Romantic Robot's Multiface II comes with its 1986 ROM: `--multiface2`, or Machine > Expansions >
-Multiface II > Plugged. Another dump of its 8K program can replace it: `--multiface2 FILE.rom`, or
+Stop buttons > Multiface II > Plugged. Another dump of its 8K program can replace it: `--multiface2 FILE.rom`, or
 ROM… in the same menu. A file saved on a CPC's disc, with its 128-byte AMSDOS header, is taken
 too.
 
-Machine > Expansions > Multiface II > Window shows the card with its two buttons, Stop (the red
+Machine > Expansions > Stop buttons > Multiface II > Window shows the card with its two buttons, Stop (the red
 one) and Reset (the CPC's), and what the card is doing: hidden or not, paged in or not, a program
 stopped or not.
 
-Its stop button is also Machine > Expansions > Multiface II > Stop button, or right Alt+Shift+F8: the program
+Its stop button is also Machine > Expansions > Stop buttons > Multiface II > Stop button, or right Alt+Shift+F8: the program
 stops and the Multiface's menu takes over. The button does nothing more until the menu gives
 the program back. Then, as the real card does, the Multiface hides itself: OUT &FEE8 (page in)
 and &FEEA (page out) only work after a reset or a stop, so the program it gave back can't find
@@ -1082,6 +1083,43 @@ While paged in, its ROM is at &0000-&1FFF and its RAM at &2000-&3FFF, in place o
 ROM or RAM there; the writes there go to its RAM, the CPC's keeps its bytes. It keeps in its
 RAM what the CPU writes to the Gate Array, the CRTC, the PPI's control and the ROM select, for
 its program to save and restore the machine.
+
+## Mirage Imager
+
+`--mirage-imager`, or Machine > Expansions > Stop buttons > Mirage Imager > Plugged: Mirage Microcomputers' card with a
+red button, as the Multiface II. It comes with its ROM (`--mirage-imager FILE.rom`, or ROM… in the same menu, for
+another), and has its window and its Stop button in its menu. Stopped, a program is given back by a letter (its
+title goes), then R (Run) and RETURN.
+
+## Play2CPC
+
+The Play2CPC (`--play2cpc`, or Machine > Expansions > Cartridges > Play2CPC > Plugged) adds to a CPC what a program made for
+it uses:
+
+- 512K of V-ROM: RAM in the place of the upper ROMs &E0 to &FF;
+- a Yamaha OPN3 (YMF288): three AY channels, where the PlayCity has its left AY, and six FM channels. A register
+  is chosen at &F988 (first page) or &F984 (second), its value goes to &F888. Its drums are silent: their samples
+  are in a ROM inside the chip, which bemu does not have. It answers at &F98A, &F98B, &F88A and &F88B too, the
+  ports of the one program known for it (`validation/play2cpc`): inferred, no document says so;
+- an NMI on the CRTC's CURSOR, as the PlayCity's: `OUT &7Exx` starts it, `OUT &7Fxx` stops it.
+
+With a cartridge in it (`--play2cpc FILE.cpr`, or Cartridge… in the same menu), the CPC restarts on it, paged as on a
+CPC+; it needs a cartridge that does without the CPC+'s own chips. An `.xpr` is a rewritable cartridge: what
+the program writes stays in memory (and in the snapshots), not in the file. On a CPC+, the cartridge goes in the
+machine's own port.
+
+## Speech synthesisers
+
+Machine > Expansions > Sound has three, which a program drives by itself, or through the software that came with them:
+
+| card | option | chip | ports |
+|---|---|---|---|
+| Amstrad's SSA-1 | `--ssa1` | SP0256-AL2 | &FBEE |
+| dk'tronics' | `--dk-speech` | SP0256-AL2 | &FBFE |
+| Techni-Musique's (TMPI) | `--techni-musique` | MEA 8000 | &FBFE, &FBFF |
+
+Their software (`|SAY`...) is not in bemu: the SSA-1's came on a tape; dk'tronics' is a 16K ROM, to load in an upper
+ROM slot (Machine > ROMs).
 
 ## Keyboard
 
@@ -1130,7 +1168,8 @@ them all and changes them (kept with the preferences).
 
 ## Mouse
 
-A Kempston mouse (`--kempston-mouse`, or Machine > Expansions > Kempston mouse) follows the
+A Kempston mouse (`--kempston-mouse`, or Machine > Expansions > Joysticks and mice >
+Kempston mouse) follows the
 host's mouse while it is over the CPC's screen, in the default window (`--frontend winit`): its
 counters, read at &FBEE (X) and &FBEF (Y), count a mode 1 pixel for each one the pointer
 crosses, X to the right and Y upwards. Its left and right buttons are bits 0 and 1 of &FAEF,
@@ -1143,12 +1182,12 @@ a direction bit low (0 up, 1 down, 2 left, 3 right) for 1/300 s, the time betwee
 interrupts, as the real one does. A faster move than 12 steps ahead is cut short. Its buttons
 are bits 4 (left), 5 (right) and 6 (middle), low when held; bit 7 stays the keyboard's DEL.
 
-An Albireo has a USB port, where a mouse goes (`--albireo-mouse`, or Machine > Expansions > Albireo >
+An Albireo has a USB port, where a mouse goes (`--albireo-mouse`, or Machine > Expansions > Storage > Albireo >
 USB mouse; it plugs the Albireo when it is not): SymbOS uses it. One board does a mouse or a key, not both:
 the folder or the image, if there is one, is then on a second Albireo at &FE40, which UniDOS knows, and the
 mouse on the first at &FE80, where SymbOS looks for it. SymbOS reads the key there.
 
-A MultiPlay (`--multiplay`, or Machine > Expansions > MultiPlay) has two ports of its own, each for a joystick or
+A MultiPlay (`--multiplay`, or Machine > Expansions > Joysticks and mice > MultiPlay) has two ports of its own, each for a joystick or
 a mouse. Its joysticks are the third and the fourth of the computer, for games with four players; the first goes to
 the port A, and the second to the port B, when Machine > Joystick gives them to nothing else. `--multiplay
 joystick,mouse`, or "Mouse in the port B", puts the mouse where SymbOS looks for it.

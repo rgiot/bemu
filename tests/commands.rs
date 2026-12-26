@@ -208,22 +208,55 @@ fn the_picogx_goes_in_the_cartridge_slot() {
     std::fs::remove_dir_all(&card).unwrap();
 }
 
-/// The Multiface II comes with its ROM: plugged without asking a file, its stop button works.
+/// The cards with a stop button come with their ROM: plugged without asking a file, the button works.
 #[cfg(feature = "ext-multiface")]
 #[test]
-fn the_multiface_is_plugged_with_the_rom_bemu_comes_with() {
+fn a_card_with_a_stop_button_is_plugged_with_the_rom_bemu_comes_with() {
+    use bemu::multiface::StopCard;
+    fn check<T: StopCard>(toggle: &str, stop: &str) {
+        let mut host = Host::new();
+        assert!(host.run(stop).is_err(), "{stop}: no card");
+        host.run(toggle).unwrap();
+        assert!(state(toggle, &host).checked);
+        // (the machine has started: its reset is done)
+        for _ in 0..1000 {
+            host.motherboard.execute_next_opcode_no_video();
+        }
+        host.run(stop).unwrap();
+        // (the Imager's program is stopped once the Z80 takes the NMI)
+        let stopped = |host: &Host| host.motherboard.expansion_port().unwrap().device::<T>().unwrap().is_stopped();
+        assert!((0..1000).any(|_| {
+            host.motherboard.execute_next_opcode_no_video();
+            stopped(&host)
+        }), "{stop}");
+        host.run(toggle).unwrap();
+        assert!(!state(toggle, &host).checked);
+    }
+    check::<bemu::multiface::Multiface2>("expansion-multiface-toggle", "multiface-stop");
+    check::<bemu::mirage::MirageImager>("expansion-imager-toggle", "imager-stop");
+}
+
+/// The Play2CPC takes a cartridge, on which the CPC starts, and gives it back.
+#[cfg(feature = "ext-play2cpc")]
+#[test]
+fn the_play2cpc_takes_a_cartridge() {
+    use bemu::sound_cards::Play2Cpc;
     let mut host = Host::new();
-    host.run("expansion-multiface-toggle").unwrap();
-    assert!(state("expansion-multiface-toggle", &host).checked);
-    host.run("multiface-stop").unwrap();
-    let card = host
-        .motherboard
-        .expansion_port()
-        .and_then(|port| port.device::<bemu::multiface::Multiface2>())
-        .unwrap();
-    assert!(card.is_stopped());
-    host.run("expansion-multiface-toggle").unwrap();
-    assert!(!state("expansion-multiface-toggle", &host).checked);
+    host.run("expansion-play2cpc-toggle").unwrap();
+    assert!(!state("play2cpc-eject", &host).enabled);
+    let file = std::env::temp_dir().join(format!("bemu-play2cpc-{}.cpr", std::process::id()));
+    std::fs::write(&file, bemu::roms::PLUS_SYSTEM_ES.get()).unwrap();
+    host.run_with("play2cpc-select-cartridge", Arg::Path(file.clone())).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let has_cartridge =
+        |host: &Host| host.motherboard.expansion_port().unwrap().device::<Play2Cpc>().unwrap().cartridge().is_some();
+    assert!(has_cartridge(&host) && host.settings.devices.play2cpc.is_some());
+    host.run("play2cpc-eject").unwrap();
+    assert!(!has_cartridge(&host) && host.settings.devices.play2cpc.is_none());
+    host.run("expansion-play2cpc-toggle").unwrap();
+    assert!(!state("expansion-play2cpc-toggle", &host).checked);
+    host.run("machine-platform-cpc6128plus").unwrap();
+    assert!(!state("play2cpc-select-cartridge", &host).enabled, "a CPC+ has its own port");
 }
 
 #[test]

@@ -1521,8 +1521,7 @@ impl ExpansionDevice for M4Board {
             && address >= 0xc000
             && self.selected_rom == self.slot
         {
-            port.assert(ExpansionPin::ROMDIS);
-            port.drive_data(self.rom[usize::from(address & 0x3fff)]);
+            port.replace_memory(self.rom[usize::from(address & 0x3fff)]);
         }
     }
 

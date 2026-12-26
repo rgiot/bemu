@@ -288,7 +288,7 @@ fn the_precision_is_not_in_the_state() {
 #[test]
 fn what_is_watched_on_every_tick_keeps_the_board_on_the_ticks() {
     let mut builder = MotherboardBuilder::default();
-    builder.set_precision(Precision::Nop).plug_kempston_mouse();
+    builder.set_precision(Precision::Nop).plug::<bemu::mice::KempstonMouse>();
     let mut machine = builder.build();
     assert_eq!(machine.ticks_forced_by(), None);
     assert_eq!((machine.precision_in_force(), machine.precision_shown()), (Precision::Nop, "nop"));
@@ -437,7 +437,7 @@ mod cards {
     use bemu::ch376::Albireo;
     use bemu::dandanator::Dandanator;
     use bemu::m4::{M4Board, MemoryCard};
-    use bemu::multiface::Multiface2;
+    use bemu::multiface::{Multiface2, StopCard as _};
     use bemu::nova::Nova;
     use bemu::sound_cards::PlayCity;
     use bemu::willy::{Opl3Lpt, OPL3_BASE};
@@ -616,6 +616,37 @@ mod cards {
                 Runs(&[0x01, 0xbc, 0xfe, 0x3e, 0x83, 0xed, 0x79, 0x0c, 0x3e, 0x77, 0xed, 0x79]),
                 Runs(&[0x01, 0xbc, 0xfe, 0x3e, 0xb0, 0xed, 0x79, 0x0c, 0x3e, 0x31, 0xed, 0x79]),
                 Runs(&[0x01, 0xbc, 0xfe, 0x3e, 0xb0, 0xed, 0x79, 0x0c, 0x3e, 0x11, 0xed, 0x79]),
+            ]),
+            ("a Mirage Imager", |machine| {
+                machine.plug_expansion(Box::new(bemu::mirage::MirageImager::with_bundled_rom()));
+            }, 0.7, vec![
+                // (its page follows the mode; its other ports wait for a program to be stopped)
+                Out(0x7f00, &[0x8e, 0x8f]), Out(0xfe00, &[]), Out(0xfc10, &[]), In(0xfc10), Read(0x0100), Write(0x2100),
+                Read(0x2100),
+            ]),
+            #[cfg(feature = "ext-speech")]
+            ("an SSA-1", |machine| machine.plug_expansion(Box::new(bemu::sound_cards::Ssa1::default())), 0.7, vec![
+                Out(0xfbee, &[0x04, 0x0a, 0x1b, 0x24, 0x37]), In(0xfbee),
+            ]),
+            #[cfg(feature = "ext-speech")]
+            ("a dk'tronics' speech", |machine| {
+                machine.plug_expansion(Box::new(bemu::sound_cards::DkSpeech::default()));
+            }, 0.7, vec![Out(0xfbfe, &[0x04, 0x4a, 0x9b, 0xe4]), In(0xfbfe)]),
+            #[cfg(feature = "ext-speech")]
+            ("a Techni-Musique", |machine| {
+                machine.plug_expansion(Box::new(bemu::sound_cards::TechniMusique::default()));
+            }, 0.7, vec![
+                Out(0xfbff, &[0x1a, 0x10]), Out(0xfbfe, &[]), Out(0xfbfe, &[]), Out(0xfbfe, &[]), In(0xfbff),
+            ]),
+            #[cfg(feature = "ext-play2cpc")]
+            ("a Play2CPC", |machine| {
+                machine.plug_expansion(Box::new(bemu::sound_cards::Play2Cpc::default()));
+            }, 0.4, vec![
+                // the AY's registers, a voice of the FM, the timers, the V-ROM
+                Out(0xf988, &[0, 1, 7, 8, 0x24, 0x27, 0x28, 0x29, 0x30, 0x40, 0x5c, 0x9c, 0xa0, 0xa4, 0xb0, 0xb4]),
+                Out(0xf984, &[0x30, 0x4c, 0xa0, 0xa4, 0xb4]), Out(0xf888, &[]), Out(0xf888, &[]),
+                In(0xf988), In(0xf984), In(0xf888), Out(0xdf00, &[0xe0, 0xff, 0, 7]),
+                Out(0x7f00, &[0x81, 0x89, 0x8c, 0x84]), Read(0xc000), Write(0xc100), Read(0xc100),
             ]),
             // (which looks at every opcode fetched: on whole ticks, always)
             ("a Dandanator", |machine| machine.plug_expansion(Box::new(Dandanator::new(&[]))), 0.0, vec![
