@@ -397,6 +397,10 @@ pub struct Args {
     #[arg(long, help_heading = EXPANSIONS)]
     pub digiblaster: bool,
 
+    /// Cheetah's AmDrum: a DAC on the expansion port (an unsigned byte written to &FFxx).
+    #[arg(long, help_heading = EXPANSIONS)]
+    pub amdrum: bool,
+
     /// The DMP2000's character set: usa, france, germany, uk, denmark, sweden, italy, spain, japan
     /// (the printer's DIP switches; ESC R n changes it). The CPC's own £ is not the printer's:
     /// uk makes code &23 a £.

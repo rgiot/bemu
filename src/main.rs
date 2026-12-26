@@ -243,6 +243,12 @@ fn main() {
         #[cfg(not(feature = "ext-digiblaster"))]
         without_feature("--digiblaster", "digiblaster");
     }
+    if args.amdrum {
+        #[cfg(feature = "ext-digiblaster")]
+        builder.plug_amdrum();
+        #[cfg(not(feature = "ext-digiblaster"))]
+        without_feature("--amdrum", "digiblaster");
+    }
     if let Some(path) = &args.dmp2000_rom {
         let eprom = bemu::roms::load_rom(path).unwrap_or_else(|e| panic!("--dmp2000-rom {e}"));
         builder.set_dmp2000_font(Box::leak(eprom.into_boxed_slice()));

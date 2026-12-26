@@ -272,6 +272,7 @@ Machine,Expansions,MultiPlay,Plugged,expansion-multiplay-toggle,,"A MultiPlay on
 Machine,Expansions,MultiPlay,Mouse in the port A,multiplay-mouse-a-toggle,,"The switch of its port A: a mouse, moved by the host's, not a joystick",Checkable; enable only with a MultiPlay,tog,,machine.multiplayMouseA
 Machine,Expansions,MultiPlay,Mouse in the port B,multiplay-mouse-b-toggle,,"The switch of its port B: a mouse, moved by the host's, not a joystick (SymbOS uses this one)",Checkable; enable only with a MultiPlay,tog,,machine.multiplayMouseB
 Machine,Expansions,Digiblaster,Plugged,expansion-digiblaster-toggle,,DAC on the printer port (&EFxx),Checkable,tog,,machine.digiblaster
+Machine,Expansions,AmDrum,Plugged,expansion-amdrum-toggle,,Cheetah's drum kit: a DAC on the expansion port (&FFxx),Checkable,tog,,machine.amdrum
 Machine,Expansions,PlayCity,Plugged,expansion-playcity-toggle,,Two more AYs and a CTC on the expansion port,Checkable,tog,,machine.playCity
 Machine,Expansions,Kempston mouse,Plugged,expansion-kempston-mouse-toggle,,"A Kempston mouse on the expansion port (&FBEE, &FBEF, &FAEF), moved by the host's mouse over the CPC's screen",Checkable,tog,,machine.kempstonMouse
 Machine,Expansions,Willy,OPL3LPT,willy-opl3-toggle,,Plug / unplug Willy's OPL3LPT (OPL3 at &FEBC …),Checkable,tog,,machine.willyOpl3

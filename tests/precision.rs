@@ -557,6 +557,10 @@ mod cards {
                 Out(0xff0f, &[]), Out(0xff21, &[]), Out(0xff22, &[]), In(0xff05), In(0xff06), In(0xff11),
                 In(0xff23), In(0xff24),
             ]),
+            #[cfg(feature = "ext-digiblaster")]
+            ("an AmDrum", |machine| machine.plug_expansion(Box::new(bemu::sound_cards::AmDrum::default())), 0.7, vec![
+                Out(0xff00, &[]), Out(0xff50, &[]), Out(0xfe50, &[]), In(0xff50),
+            ]),
             ("a Kempston mouse", |machine| {
                 machine.plug_expansion(Box::new(bemu::mice::KempstonMouse::default()));
             }, 0.7, vec![In(0xfbee), In(0xfbef), In(0xfaef)]),

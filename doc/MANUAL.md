@@ -282,7 +282,7 @@ the raw picture whatever was chosen last, nothing else changes, and the next sta
 shows what was chosen: an option is not kept, unless the menus change the same choice during
 the run). The session is the machine (platform, CRTC,
 Gate Array, RAM, disc interface, drives, ROM language, brand, speed), its cards and its media.
-The cards: the AMX mouse, the Gunstick, the Kempston mouse, the Digiblaster, the PlayCity, the
+The cards: the AMX mouse, the Gunstick, the Kempston mouse, the Digiblaster, the AmDrum, the PlayCity, the
 Multiface II (and its ROM), Willy's OPL3LPT and S2P (their bases, the SoundFont), the Booster
 (its UART and files), the Albireo's USB key, the M4 (its folder, ROM, slot and WiFi), the Nova's
 NVRAM file, the DMP2000 (its printout's prefix, character set and real-time printing), the

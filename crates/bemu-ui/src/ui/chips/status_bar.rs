@@ -320,6 +320,10 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
         if mb.has_expansion::<bemu_core::mice::MultiPlay>() {
             cards.push("MultiPlay");
         }
+        #[cfg(feature = "ext-digiblaster")]
+        if mb.has_expansion::<bemu_core::sound_cards::AmDrum>() {
+            cards.push("AmDrum");
+        }
         if let Some(device) = mb.joystick_port() {
             cards.push(device.name());
         }
