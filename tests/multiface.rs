@@ -165,9 +165,9 @@ stay    jr stay
     let stay = 0xc000 + program.len() as u16 - 2;
     let mut motherboard = MotherboardBuilder::default().build();
     motherboard.plug_expansion(Box::new(Hackit::new(&rom).unwrap()));
-    let hackit = |motherboard: &mut Motherboard| -> &mut Hackit {
+    fn hackit(motherboard: &mut Motherboard) -> &mut Hackit {
         motherboard.expansion_port_mut().and_then(|port: &mut ExpansionPort| port.device_mut::<Hackit>()).unwrap()
-    };
+    }
     run(&mut motherboard, 3_000_000);
     assert_ne!(motherboard.read_bank_byte(2, 0), Some(0x55), "the switch is off: BASIC");
     motherboard.write_byte(0x9000, 0x42);
