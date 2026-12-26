@@ -6,6 +6,8 @@
 //! &F992 (right positive) and &F993 (down positive), that of the port B at &F994 and &F995. (As the
 //! drivers of FutureOS and of SymbOS read them; SymbOS finds the card because a second reading gives 0,
 //! and takes its mouse on the port B.)
+//!
+//! It does not decode A8: &F890 to &F895 are the same registers.
 
 use std::any::Any;
 
@@ -16,6 +18,9 @@ use bemu_input::joystick_port::Pointer;
 
 /// The longest move a reading gives (FutureOS's manual); what is left is for the next one.
 const LONGEST: f32 = 15.0;
+
+/// The address line the card leaves out.
+const A8: u16 = 0x0100;
 
 /// One of its two ports.
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -66,10 +71,10 @@ impl MultiPlay {
 
     /// The register at `address`, read: a move is given once.
     fn read(&mut self, address: u16) -> Option<u8> {
-        match address {
+        match address | A8 {
             0xf990 | 0xf991 => Some(self.ports[usize::from(address & 1)].held),
             0xf992..=0xf995 => {
-                let register = usize::from(address - 0xf992);
+                let register = usize::from((address | A8) - 0xf992);
                 let rest = &mut self.ports[register / 2].moved[register % 2];
                 let step = rest.trunc().clamp(-LONGEST, LONGEST);
                 *rest -= step;
@@ -100,7 +105,7 @@ impl ExpansionDevice for MultiPlay {
         if port.io_read_started() {
             self.read_latch = self.read(address);
         }
-        if let Some(value) = self.read_latch.filter(|_| matches!(address, 0xf990..=0xf995)) {
+        if let Some(value) = self.read_latch.filter(|_| matches!(address | A8, 0xf990..=0xf995)) {
             port.drive_data(value);
         }
     }
@@ -159,5 +164,15 @@ mod tests {
         // (a joystick is not read in its place)
         card.set_joysticks([JoystickState { x: 1, ..Default::default() }; 2]);
         assert_eq!((card.read(0xf990), card.read(0xf991)), (Some(0x08), Some(0x10)));
+    }
+
+    #[test]
+    fn its_registers_are_at_f890_too() {
+        let mut card = MultiPlay::new([false, true]);
+        card.set_joysticks([JoystickState { x: 1, ..Default::default() }; 2]);
+        card.pointer(&Pointer { dx: 3.0 / PICTURE_MODE1_PIXELS, ..Default::default() });
+        assert_eq!((card.read(0xf890), card.read(0xf891)), (Some(0x08), Some(0)));
+        assert_eq!((card.read(0xf894), card.read(0xf994)), (Some(3), Some(0)), "the same move, given once");
+        assert_eq!((card.read(0xf896), card.read(0xfa90), card.read(0xf790)), (None, None, None));
     }
 }

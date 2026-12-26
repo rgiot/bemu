@@ -329,6 +329,11 @@ impl Ch376 {
                     });
                 if mounted {
                     if self.command == CMD_DISK_MOUNT {
+                        // a disc just mounted: at its root, nothing open
+                        self.directory.clear();
+                        self.open = None;
+                        self.enumeration = None;
+                        self.transfer = Transfer::None;
                         // (the host may have changed the folder)
                         if let Some(Err(e)) = self.volume.as_mut().map(|volume| volume.refresh()) {
                             eprintln!("the Albireo's key: {e}");
@@ -1221,6 +1226,20 @@ mod test {
 
         set_name(&mut chip, "/NOWHERE.TXT");
         assert_eq!(command(&mut chip, CMD_FILE_OPEN, &[]), Some(ERR_MISS_FILE));
+    }
+
+    #[test]
+    fn a_disc_mounted_again_is_at_its_root() {
+        let mut chip = chip(&[("ONE.BAS", b"10")]);
+        mount(&mut chip);
+        set_name(&mut chip, "/GAMES");
+        assert_eq!(command(&mut chip, CMD_DIR_CREATE, &[]), Some(USB_INT_SUCCESS));
+        set_name(&mut chip, "ONE.BAS");
+        assert_eq!(command(&mut chip, CMD_FILE_OPEN, &[]), Some(ERR_MISS_FILE), "in GAMES");
+        mount(&mut chip);
+        assert_eq!(command(&mut chip, CMD_FILE_OPEN, &[]), Some(USB_INT_SUCCESS));
+        mount(&mut chip);
+        assert_eq!(command(&mut chip, CMD_BYTE_LOCATE, &[0; 4]), Some(ERR_MISS_FILE), "nothing open");
     }
 
     #[test]
