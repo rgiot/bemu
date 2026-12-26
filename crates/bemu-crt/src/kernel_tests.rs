@@ -157,7 +157,7 @@ fn a_black_picture_shows_the_veil() {
     let black = field([0, 0, 0]);
     for (profile, tint) in [
         (CrtProfile::Ctm644, [1.0, 1.0, 1.0]),
-        (CrtProfile::Gt65, [0.12, 1.0, 0.16]),
+        (CrtProfile::Gt65, [0.06, 1.0, 0.31]),
     ] {
         let mut filter = KernelCrt::new(flat_light(profile), Warp::FLAT, Backend::Cpu).unwrap();
         let (w, h) = filter.output_size();
@@ -269,6 +269,7 @@ fn unbent_glass_reads_the_beam_as_the_flat_model() {
     for k in [0.0, 1e-9] {
     let mut curved = KernelCrt::new(bare(CrtProfile::Ctm644), Warp {
         k: (k, k),
+        edge: (k, k),
         corner: 1e-6,
     }, Backend::Cpu).unwrap();
     let mut dst = vec![0; w * h];
@@ -606,7 +607,7 @@ fn a_mono_tube_veils_in_its_phosphors_colour() {
     let (dst, ..) = render_with(&mut filter, &field([0, 0, 0]));
     let p = dst[0];
     let (r, g, b) = ((p >> 16 & 255) as f64, (p >> 8 & 255) as f64, (p & 255) as f64);
-    // the green phosphor [0.12, 1.0, 0.16]: green well above blue above red, the white balance not applied
+    // the green phosphor [0.06, 1.0, 0.31]: green well above blue above red, the white balance not applied
     assert!(g > b && b > r && r > 0.0, "{r} {g} {b}");
     assert!(dst.iter().all(|&q| q == p), "the veil is the same everywhere");
 }

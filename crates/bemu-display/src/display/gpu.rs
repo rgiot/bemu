@@ -15,7 +15,8 @@ struct WarpUniforms {
     edged: f32,
     /// 1: the texels kept sharp at any zoom (`blit.wgsl`).
     sharp: f32,
-    pad: [f32; 3],
+    pad: f32,
+    edge: [f32; 2],
 }
 
 /// The last pass of a frontend drawing on the GPU (`blit.wgsl`): a picture, the monitor's frame
@@ -120,7 +121,8 @@ impl Blit {
             corner: warp.corner,
             edged: if warp.is_flat() { 0.0 } else { 1.0 },
             sharp: 1.0,
-            pad: [0.0; 3],
+            pad: 0.0,
+            edge: [warp.edge.0, warp.edge.1],
         };
         let _ = smooth;
         let buffer = wgpu::util::DeviceExt::create_buffer_init(

@@ -1,7 +1,7 @@
 # bemu-crt: the CRT model of bemu, written once
 
 All of bemu's CRT rendering lives here. One Rust source serves every backend:
-- the parameters of the tubes (`params.rs`): CTM644, Trinitron, GT65, MM12 and Atari, with the glass and the slot mask;
+- the parameters of the tubes (`params.rs`): CTM644, Trinitron, GT65, MM12 and Atari, with the glass and the slot mask (none on the monochrome GT65 and MM12);
 - the CubeCL kernels (`kernel.rs`, feature `kernels`), which run:
   - on a GPU through wgpu (Vulkan, Metal, DX12, a page's WebGPU),
   - or on CubeCL's CPU backend (LLVM; where tracel publishes it: Linux x86_64/aarch64, macOS aarch64, Windows x86_64).

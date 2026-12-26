@@ -42,8 +42,8 @@ pub enum CrtProfile {
     CtmKrusty,
     /// Aperture grille (vertical wires): no gap between the vertical slots.
     Trinitron,
-    /// Amstrad GT64 / GT65, the green monitors: the CTM's slot mask and scanlines in one green
-    /// phosphor. The colours are shown as their luminance.
+    /// Amstrad GT64 / GT65, the green monitors: one gun on an even layer of green phosphor, no
+    /// mask. The colours are shown as their luminance.
     Gt65,
     /// Amstrad MM12, a grey monochrome monitor: as the GT65, in a grey phosphor.
     Mm12,
@@ -59,8 +59,12 @@ impl CrtProfile {
     }
 
     /// The bulge of the tube's glass, `(kx, ky)` of [`Warp`] at curvature 1: the 14" monitors
-    /// of the CPC (CTM644, GT65) curve both ways, the Trinitron's cylinder only across, the TV the
-    /// most. Eyeballed, not measured, but for Krusty's.
+    /// of the CPC curve both ways, the Trinitron's cylinder only across, the TV the most.
+    /// Eyeballed, not measured, but for Krusty's and the GT65's.
+    ///
+    /// The GT65's is measured on photographs of one (`tests/fixtures/claudestrad/photos`, the
+    /// `*_gt65.avif`), put square by the outline of its face: 0.044, 0.047 and 0.047 across from
+    /// 38 to 41 vertical bars (HALTTEST, HALTTST2), 0.038 down from the 57 lines of CADRAGE.
     ///
     /// Krusty's is measured on a photograph of the calibration grid (`krusty1/P1000798.JPG`,
     /// taken from a little to the right of the axis): the outer horizontal lines of the 640 x
@@ -71,9 +75,22 @@ impl CrtProfile {
     pub fn curvature(self) -> (f32, f32) {
         match self {
             CrtProfile::CtmKrusty => (0.0, 0.022),
-            CrtProfile::Ctm644 | CrtProfile::Gt65 | CrtProfile::Mm12 => (0.025, 0.035),
+            CrtProfile::Gt65 => (0.045, 0.038),
+            CrtProfile::Ctm644 | CrtProfile::Mm12 => (0.025, 0.035),
             CrtProfile::Trinitron => (0.0, 0.025),
             CrtProfile::AtariColor => (0.035, 0.045),
+        }
+    }
+
+    /// The outline of the tube's face: its bulge, as [`Self::curvature`], and the radius of its
+    /// corners in half-sizes of the picture. The picture's own but for the GT65, whose small tube
+    /// is much rounder than the lines drawn on it: fitted on the five photographs that show its
+    /// whole face lit (0.097 to 0.112 across, 0.135 to 0.178 down, corners of 0.16 to 0.19, the
+    /// outline followed to half a hundredth of its half-size).
+    pub fn outline(self) -> ((f32, f32), f32) {
+        match self {
+            CrtProfile::Gt65 => ((0.10, 0.17), 0.17),
+            other => (other.curvature(), 0.08),
         }
     }
 }
@@ -86,6 +103,8 @@ pub struct Warp {
     /// Horizontal and vertical bulge: a point at (x, y) of [-1, 1]² shows the flat picture's
     /// `(x (1 + kx y²), y (1 + ky x²))`.
     pub k: (f32, f32),
+    /// The bulge of the glass's outline, which cuts the picture (see [`CrtProfile::outline`]).
+    pub edge: (f32, f32),
     /// Radius of the glass's corners, in half-sizes of the picture.
     pub corner: f32,
 }
@@ -93,6 +112,7 @@ pub struct Warp {
 impl Warp {
     pub const FLAT: Warp = Warp {
         k: (0.0, 0.0),
+        edge: (0.0, 0.0),
         corner: 0.0,
     };
 
@@ -102,9 +122,11 @@ impl Warp {
             return Self::FLAT;
         }
         let (kx, ky) = profile.curvature();
+        let ((ex, ey), corner) = profile.outline();
         Warp {
             k: (kx * scale, ky * scale),
-            corner: 0.08,
+            edge: (ex * scale, ey * scale),
+            corner,
         }
     }
 
@@ -122,10 +144,10 @@ impl Warp {
         let alpha = if self.is_flat() {
             1.0
         } else {
-            // distance to the rounded rectangle |w| <= 1 (negative inside), in half-sizes
+            // distance to the glass's bulging rounded rectangle (negative inside), in half-sizes
             let r = self.corner;
-            let qx = wx.abs() - (1.0 - r);
-            let qy = wy.abs() - (1.0 - r);
+            let qx = (x * (1.0 + self.edge.0 * y * y)).abs() - (1.0 - r);
+            let qy = (y * (1.0 + self.edge.1 * x * x)).abs() - (1.0 - r);
             let outside = qx.max(0.0).hypot(qy.max(0.0));
             let distance = outside + qx.max(qy).min(0.0) - r;
             // a pixel is 2 * pixel half-sizes
@@ -281,6 +303,17 @@ pub(crate) fn gauss_taps(sigma: f32) -> Vec<f32> {
 /// What the real CTMs' photographs show of the edges, see [`CrtParams::vignette`].
 pub(crate) const VIGNETTE: f32 = 0.55;
 
+/// The height of a CTM's beam, in lines (its Gaussian's sigma at a white): one line runs into the
+/// next, so a CTM shows no scan lines, where a GT65 does. On Krusty's photographs of plain colours
+/// (`krusty1`, eight pixels to a line) the lines modulate the light by 0.005 to 0.02 for the bright
+/// ones and 0.04 for the grey (a Gaussian of 0.44 to 0.55 of a line, the camera's blur included);
+/// what is seen there is the stripes of the phosphor. With 0.38, and 0.73 of it at a black, the grey
+/// here had 0.32 of them.
+pub(crate) const CTM_BEAM: f32 = 0.5;
+/// And at a black, of [`CTM_BEAM`]: the darkest colours of the same photographs (red 6, green 9
+/// where the phosphor fades) still have 0.09 to 0.13.
+pub(crate) const CTM_BEAM_THIN: f32 = 0.85;
+
 /// Krusty's white: a cold one, 9300 K as light of the sRGB primaries (0.70, 1, 1.17 of the
 /// green's, here with the luminance of a white kept). The camera, its white balance at 7300 K,
 /// sees that tube's white at 0.71, 1, 1.37, room lit or dark: colder still than 9300 K, which
@@ -303,6 +336,10 @@ pub(crate) const KRUSTY_VIGNETTE: f32 = VIGNETTE * 0.27 / 0.30;
 /// light back (13 % of the white on Krusty with the lamp on). A tenth of it is kept, and the
 /// close part as it was ([`GLOW_HALO`] is divided by this).
 pub(crate) const KRUSTY_GLOW: f32 = 0.1;
+
+/// The [`CrtParams::slot_fill`] of a tube with no mask: slots larger than their cells, so that no
+/// edge of one ever shows.
+pub(crate) const NO_MASK: (f32, f32) = (3.0, 3.0);
 
 /// The luminance of a pixel's light: the green screen of the CPC shows the colours as the
 /// luminance they would have on a black and white television.
@@ -333,13 +370,31 @@ impl CrtParams {
             white: [1.0; 3],
             persistence: [7.0, 6.0, 5.0],
         };
+        // A monochrome monitor: a single gun on an even layer of phosphor, so no slot nor triad, only
+        // the scan lines (close-ups of the GT65's photographs show nothing else). One gun has no
+        // convergence to miss, and its beam is finer than a colour tube's: the scan lines of the
+        // photographs are modulated by 0.23 to 0.27 of their light, a Gaussian of 0.27 to 0.29 of a
+        // line once the camera's own blur is taken off. TuxAPE, on photographs of another GT65, finds
+        // it finer in the middle tones than in the brightest (0.23 to 0.39): between the two. The
+        // white of a full screen falls by less than a tenth towards the edges (nothing measurable up
+        // to 0.9 of the way).
+        let mono = Self {
+            slot_fill: NO_MASK,
+            stagger: 0.0,
+            spill: 0.0,
+            gain: 1.0,
+            beam_sigma_v: 0.34,
+            beam_thin: 0.73,
+            ..base.clone()
+        };
         match profile {
             // what TuxAPE measured on photographs of a CTM: a blue gun a fifth of a pixel off and
-            // wider, a beam finer at low light, a cold white
+            // wider, a cold white
             CrtProfile::Ctm644 => Self {
                 blue_shift: 0.4,
                 blue_width: 1.5,
-                beam_thin: 0.73,
+                beam_sigma_v: CTM_BEAM,
+                beam_thin: CTM_BEAM_THIN,
                 white: [0.95, 0.99, 1.05],
                 persistence: [8.0, 7.0, 6.0],
                 ..base
@@ -350,7 +405,8 @@ impl CrtParams {
             CrtProfile::CtmKrusty => Self {
                 blue_shift: 0.4,
                 blue_width: 1.5,
-                beam_thin: 0.73,
+                beam_sigma_v: CTM_BEAM,
+                beam_thin: CTM_BEAM_THIN,
                 white: KRUSTY_WHITE,
                 vignette: KRUSTY_VIGNETTE,
                 glow: KRUSTY_GLOW,
@@ -365,21 +421,22 @@ impl CrtParams {
                 gain: 3.0,
                 ..base
             },
-            // the CTM's slot mask and grid in one phosphor: every slot is lit, so a third of the
-            // colour tubes' gain
             CrtProfile::Gt65 => Self {
-                gain: 1.0,
-                // a P31 green phosphor: green, a little blue and less red
-                phosphor: Some([0.12, 1.0, 0.16]),
-                // the green monitors are remembered for their trails
-                persistence: [10.0; 3],
-                ..base
+                // The green of the 310GNB31 (service manual), out of what a camera or an sRGB screen
+                // can hold, so each camera has its own idea of it. Red and blue for a green of 1: 0.21
+                // and 0.17, or 0.02 and 0.60, on the photographs here (the same monitor), 0.13 and
+                // 0.23, or 0.03 and 0.42, for the two cameras of TuxAPE's. Their geometric mean.
+                phosphor: Some([0.06, 1.0, 0.31]),
+                vignette: 0.10,
+                // a fast phosphor: TuxAPE filmed a square put out, and a twentieth of its light is
+                // left at the next frame
+                persistence: [6.7; 3],
+                ..mono
             },
             CrtProfile::Mm12 => Self {
-                gain: 1.0,
                 phosphor: Some([0.78, 0.80, 0.84]),
                 persistence: [8.0; 3],
-                ..base
+                ..mono
             },
             CrtProfile::AtariColor => Self {
                 slot_fill: (1.0, 1.2),
@@ -672,10 +729,58 @@ mod test {
         }
     }
 
+    /// The monochrome monitors have one gun and no mask: every point of the screen is lit alike.
+    #[test]
+    fn a_monochrome_tube_has_no_mask() {
+        for profile in [CrtProfile::Gt65, CrtProfile::Mm12] {
+            for level in [1, 2, 3] {
+                let p = profile.params().scaled(level);
+                for y in 0..2 * p.pitch_rows() {
+                    for x in 0..2 * p.triad_px {
+                        assert_eq!(coverage(p.slot_distance(x, y), p.spill, 0.0), 1.0, "{profile:?} ({x}, {y})");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The scan lines show on a GT65, not on a CTM: how much the light of a plain colour changes from
+    /// the middle of a line to between two lines.
+    #[test]
+    fn a_gt65_shows_its_scan_lines_a_ctm_does_not() {
+        let modulation = |profile: CrtProfile, light: f32| {
+            let p = profile.params();
+            let sigma = p.beam_sigma_v * (p.beam_thin + (1.0 - p.beam_thin) * light);
+            2.0 * (-2.0 * (std::f32::consts::PI * sigma).powi(2)).exp()
+        };
+        for light in [0.1, 0.25, 0.5] {
+            assert!(modulation(CrtProfile::Gt65, light) > 0.3);
+            assert!(modulation(CrtProfile::Ctm644, light) < 0.06);
+            assert!(modulation(CrtProfile::CtmKrusty, light) < 0.06);
+        }
+    }
+
+    /// The face of a GT65 is rounder than its picture's lines: the corners are cut, a text screen's
+    /// (640 x 200 of the 768 x 272) are not.
+    #[test]
+    fn the_glass_of_a_gt65_cuts_the_border_not_the_text() {
+        let warp = Warp::of(CrtProfile::Gt65, 1.0);
+        let alpha = |x: f32, y: f32| warp.source((x + 1.0) / 2.0, (y + 1.0) / 2.0, (1e-3, 1e-3)).2;
+        for (sx, sy) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+            assert_eq!(alpha(640.0 / 768.0 * sx, 200.0 / 272.0 * sy), 1.0);
+            assert_eq!(alpha(0.93 * sx, 0.93 * sy), 0.0);
+        }
+        assert_eq!(alpha(0.99, 0.0), 1.0);
+        // the CTM's still shows there
+        assert_eq!(Warp::of(CrtProfile::Ctm644, 1.0).source(0.965, 0.965, (1e-3, 1e-3)).2, 1.0);
+    }
+
     #[test]
     fn calibrated_gain_makes_up_for_the_mask() {
-        let ctm = CrtProfile::Ctm644.params().white_norm();
-        let grille = CrtProfile::Trinitron.params().white_norm();
+        // (the masks alone: the same beam)
+        let grille = CrtProfile::Trinitron.params();
+        let ctm = CrtParams { beam_sigma_v: grille.beam_sigma_v, ..CrtProfile::Ctm644.params() }.white_norm();
+        let grille = grille.white_norm();
         assert!(ctm > grille, "{ctm} {grille}");
     }
 
