@@ -285,14 +285,13 @@ impl Core {
     /// Nothing else shapes the pin: an HSYNC of two characters (R3l=2) is a plain pulse on every
     /// chip (doc/R3-2-CRTC0.md).
     ///
-    /// `mid_tick`: the pin moves half a tick sooner than `delay` says, in the middle of the tick
-    /// before (see `CrtcChip::hs_moves_in_mid_tick`).
-    pub(super) fn drive_hs(&mut self, delay: u8, mid_tick: bool) {
+    /// `falls_late`: see `CrtcChip::hs_falls_in_mid_tick`.
+    pub(super) fn drive_hs(&mut self, delay: u8, falls_late: bool) {
         self.hs_line = (self.hs_line & !1) | u8::from(self.hsync_on);
-        let level = |delay: u8| self.hs_line >> delay & 1 != 0 && !self.hs_glitch;
-        let (whole, half) = (level(delay), level(delay - u8::from(mid_tick)));
-        self.set_pin(CrtcPin::HS, whole);
-        self.set_pin(CrtcPin::HS_MID_TICK, half);
+        let pin = self.hs_line >> delay & 1 != 0 && !self.hs_glitch;
+        let falls = falls_late && self.hs_line >> (delay + 1) & 1 != 0;
+        self.set_pin(CrtcPin::HS, pin);
+        self.set_pin(CrtcPin::HS_AT_CLOCK, pin || falls);
     }
 
     /// The level the chip decides for its VS pin: [`Core::drive_vs`] puts it there.
@@ -325,7 +324,7 @@ impl Core {
         self.hs_glitch = false;
         self.hs_line = if on { 0xff } else { 0 };
         self.set_pin(CrtcPin::HS, on);
-        self.set_pin(CrtcPin::HS_MID_TICK, on);
+        self.set_pin(CrtcPin::HS_AT_CLOCK, on);
     }
 
     /// The character is displayed (`true`) or BORDER, as a whole. The DE pin follows, and

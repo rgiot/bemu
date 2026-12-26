@@ -78,14 +78,14 @@ pub trait GaKind:
     /// HSYNC's black edges 2 more (module A: AT, AY, AR), and the pictures the monitor locks on
     /// with two HSYNCs a line (module D: D3) 1 to 3 pixels off.
     ///
-    /// The HSYNC (black and monitor's) is also taken from the pin taken in once per 4 MHz cycle
-    /// (see [`GaKind::HSYNC_SAMPLE_PERIOD`]): the CRTC 0, 1 and 2 move their HS pins a tick
-    /// apart, the older automaton drew the same picture with the three. A monitor's HSYNC cut
+    /// The monitor's HSYNC is also taken from the pin taken in once per 4 MHz cycle (see
+    /// [`GaKind::HSYNC_SAMPLE_PERIOD`]): the CRTC 0, 1 and 2 move their HS pins a tick
+    /// apart, the older automaton gave the same syncs with the three. A monitor's HSYNC cut
     /// short by the HSYNC (R3 below 6) ends a tick after the HSYNC so taken in: 3 characters
     /// long with an R3 of 5, where the schematic's ends with the pin, 1 to 3 ticks later. The
     /// monitor's VSYNC starts and ends a tick after an HSYNC so taken in has ended (the
-    /// schematic's: with the pin, up to 3 ticks sooner). The mode is taken from the pin itself:
-    /// taken in, it moved Shaker AR on a CRTC 0.
+    /// schematic's: with the pin, up to 3 ticks sooner). The mode is taken on a count of CCLKs,
+    /// see [`GaKind::MODE_TICKS`].
     ///
     /// The colour written to an ink still meets the same pixels: the colour numbers are delayed
     /// once made, after the inks were looked up. The interrupt is not delayed.
@@ -100,8 +100,10 @@ pub trait GaKind:
     /// FITTED: the colours, see [`GaKind::SYNC_TICKS`]. Below [`COLOUR_RING`].
     const COLOUR_TICKS: usize = 7 - Self::PIXELS_LATE as usize;
 
-    /// FITTED: the ticks from the HSYNC taken in to the black on the RGB pins (the schematic's
-    /// flip-flops are reset by the pin at once, sheet 18), see [`GaKind::SYNC_TICKS`].
+    /// FITTED: the ticks from the HSYNC pin to the black on the RGB pins (the schematic's
+    /// flip-flops are reset by the pin at once, sheet 18), see [`GaKind::SYNC_TICKS`]. It follows
+    /// the pin to the tick: it starts on the 4th, 5th or 6th pixel of the character with a CRTC 2,
+    /// 0 or 1 (ACCC 14.7.1), and ends as in the drawings of 9.3.4.2 and 14.5.4.
     ///
     /// The ASICs' black corresponds to the character the Gate Array displays: later, by as many
     /// ticks as the older automaton's lag is longer there (ACCC 14.6.2, see
@@ -109,8 +111,8 @@ pub trait GaKind:
     const HSYNC_BLACK_TICKS: usize = 8;
 
     /// FITTED: the ticks from the vertical blanking to the black on the RGB pins: as late as the
-    /// colours on the 40010; on the ASICs exactly as late as their HSYNC's black (Shaker DT on
-    /// CRTC 4, its first line, a tick sooner otherwise).
+    /// colours on the 40010; on the ASICs as late as their HSYNC's black, whose pin is a
+    /// tick sooner (Shaker DT on CRTC 4, its first line, a tick sooner otherwise).
     const VBLANK_BLACK_TICKS: usize = 7;
 
     /// FITTED, NOT FROM THE SCHEMATIC: an HSYNC that falls on the period after the one the
@@ -136,14 +138,10 @@ pub trait GaKind:
     const VSYNC_COUNT_SETTLES: bool = true;
 
     /// FITTED: the periods of the chip (one in [`crate::ga::HSYNC_SAMPLE_PERIOD`], numbered
-    /// after the clock edge) on which its HSYNC pin is taken in for the black and the monitor's
-    /// HSYNC, once per cycle of the Z80's clock. No measurement gives the period, nor shows that
-    /// the chip re-times its HSYNC this way: it is what puts the black of the HSYNC on the same
-    /// pixel with the three CRTCs, whose HS pins move 0, 1 or 2 ticks after the character clock,
-    /// as the emulators the pictures are checked against draw it (ACCC 14.7.1 says the black
-    /// starts on the 4th, 5th or 6th pixel with a CRTC 2, 0 or 1: a Gate Array that follows the
-    /// pin to the tick). With it the display resumes at the 4th pixel-M2 of a byte (ACCC
-    /// 9.3.4.3.1 and 9.3.4.3.3).
+    /// after the clock edge) on which its HSYNC pin is taken in for the monitor's HSYNC and VSYNC,
+    /// once per cycle of the Z80's clock. No measurement gives the period, nor shows that the chip
+    /// re-times its HSYNC this way: it is what gives the monitor the same syncs with the three
+    /// CRTCs, whose HS pins move 0, 1 or 2 ticks after the character clock.
     const HSYNC_SAMPLE_PERIOD: u8 = 2;
 
     /// FITTED, NOT FROM THE SCHEMATIC: the tick of the monitor's HSYNC history (the next to go
@@ -154,16 +152,31 @@ pub trait GaKind:
     /// the text stays straight.
     const RESTART_CUT: u8 = 1 << (Self::SYNC_TICKS - 1);
 
-    /// FITTED: the ticks from the end of the monitor's HSYNC, where the 40010 takes the mode
-    /// (sheet 10), to the mode taken. None on the discrete chips, a microsecond or a
-    /// little less on the ASICs of the cost-down CPC and of the CPC+ (CRTC 4 and 3), seen two ways:
+    /// FITTED: the ticks from the start of the monitor's HSYNC, the third microsecond of the
+    /// CRTC's, to the mode taken. From there the mode shown is the register's as long as the
+    /// monitor's HSYNC lasts: its two flip-flops (U1003 and U1004, sheet 10) are latches, open
+    /// while MODE_SYNC is low, as those of the registers (sheet 4) are.
+    ///
+    /// The schematic draws them clocked by the rise of MODE_SYNC, the end of the monitor's HSYNC
+    /// ("not verified against real 40010"). After an HSYNC of 2 microseconds nothing tells the
+    /// two apart: it ends where the monitor's starts. After one of 3 the last byte under the black
+    /// is a whole byte of the new mode already (Shaker BI H, the photo of a real CRTC 0, and
+    /// AMSpiriT), which a mode taken at the end would cut in two. And no pin of the CRTC is in it,
+    /// but a count of the chip's own character clock: "On CRTC's 0, 1 and 2, the Gate Array
+    /// switches the mode update to the 6th pixel mode 2" (ACCC 9.3.4.1), though their HS pins
+    /// do not move together, and an R3 written during the third microsecond (R3.JIT) does not
+    /// move it (Shaker BI C).
+    ///
+    /// Two on the discrete chips: that 6th pixel. A microsecond or a little less more on the ASICs
+    /// of the cost-down CPC and of the CPC+ (CRTC 4 and 3), whose latches also close as late,
+    /// seen two ways:
     ///
     /// - after an HSYNC that ends inside the display, the byte whose pixels are cut in two by
     ///   the change (ACCC 9.3.4.5 for the CRTC 4, see [`CostDownAsicGa`], and Shaker AR on a
     ///   photographed CPC+, see [`PlusAsicGa`]);
     /// - in a long HSYNC, a mode written after the monitor's HSYNC ended and still taken
     ///   (Shaker AE, "marker 08"): it is the mode there is on the tick it is taken on.
-    const MODE_TICKS: u8 = 0;
+    const MODE_TICKS: u8 = 2;
 
     /// FITTED, NOT FROM THE SCHEMATIC (only the 40010 was drawn): the periods the pixels run
     /// late, sheets 10, 11 and 13: the shift register takes its byte that many periods after
@@ -172,17 +185,21 @@ pub trait GaKind:
     /// clock of mode 0 (PHI) is as late, and the colours come out as many ticks sooner (the
     /// default [`GaKind::COLOUR_TICKS`]): a steady picture is where the 40010 puts it.
     ///
-    /// What moves is what the pixels meet at a set time, the mode taken (unless
-    /// [`GaKind::MODE_LATE`]) and an ink written: a mode taken at the same time meets a byte
+    /// What moves is what the pixels meet at a set time, the mode taken (but for
+    /// [`GaKind::MODE_2_LATE`]) and an ink written: a mode taken at the same time meets a byte
     /// with fewer of its bits shifted out, an ink written reaches pixels that many ticks sooner
     /// ([`GaKind::INKS_LATE`] takes one back). See [`Ga40007_8`] for what the ACCC shows of it.
     const PIXELS_LATE: u8 = 0;
 
-    /// FITTED: the mode the pixels are decoded in is taken a period late too (see
-    /// [`GaKind::PIXELS_LATE`], meant for a single period), but for the rate of mode 2: the shift
-    /// register stops shifting at that rate when the mode taken is no longer 2, a period sooner
-    /// than the pens change.
-    const MODE_LATE: bool = false;
+    /// FITTED: a mode 2 entered reaches the video control a period late, as the pixels run
+    /// ([`GaKind::PIXELS_LATE`], meant for a single period); a mode 2 left does not.
+    const MODE_2_LATE: bool = false;
+
+    /// FITTED: the mode the pens are decoded in, and it alone, is taken a period late: "on CRTC's 0
+    /// and 2, the first pixel displayed is in MODE 2", b3 of the byte whose next bits make the four
+    /// pixels of the new mode (ACCC 9.3.4.3.1, page 59; the same from the other modes). The pixel
+    /// that takes its colour as the mode changes is the old mode's.
+    const PENS_LATE: bool = false;
 
     /// FITTED: the other way round, the shift register and the clock of the pixels (sheet 10)
     /// keep the rate of the old mode for two periods after the pens are decoded in the new one:
@@ -686,11 +703,12 @@ const INKS_PLUS: [RgbLevels; 32] = {
     inks
 };
 
-/// The 40010: the schematic as drawn.
+/// The 40010: the schematic as drawn, and what the FITTED constants of [`GaKind`] say.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Ga40010;
 impl GaKind for Ga40010 {
     type Plus = ();
+    const PENS_LATE: bool = true;
 }
 
 /// The 40007 and the 40008.
@@ -707,10 +725,9 @@ impl GaKind for Ga40010 {
 /// and the last pixel of mode 2 is b4 for b3; mode 2 to 1 gives (1, b3) (1, b2) for (0, b2)
 /// (0, b1). From mode 0, 1 or 3 its tables are the 40010's.
 ///
-/// How: the pixels run a period late ([`GaKind::PIXELS_LATE`]), the mode they are decoded in
-/// too ([`GaKind::MODE_LATE`]), but the rate of mode 2 follows the mode taken: a mode 2 left
-/// stops a tick sooner, one entered starts as late as the rest. The ACCC's "ahead" read as the
-/// mode decoded for the rate a period ahead of the one for the pens.
+/// How: the pixels run a period late ([`GaKind::PIXELS_LATE`]), and the mode taken meets them
+/// where it meets the 40010's: a mode 2 left stops a pixel sooner in the byte. One entered
+/// starts as late as the rest ([`GaKind::MODE_2_LATE`]).
 ///
 /// Not modelled:
 /// - the HSYNC's black a tick longer (ACCC 14.5.4; its tables of 9.3.4.3 draw it as the
@@ -724,7 +741,8 @@ pub struct Ga40007_8;
 impl GaKind for Ga40007_8 {
     type Plus = ();
     const PIXELS_LATE: u8 = 1;
-    const MODE_LATE: bool = true;
+    const MODE_2_LATE: bool = true;
+    const PENS_LATE: bool = true;
     const SHIFTED_IN: u8 = 1;
     const TYPE: crate::ga::GateArrayType = crate::ga::GateArrayType::Ga40007_8;
 }
@@ -739,7 +757,7 @@ impl GaKind for Ga40007_8 {
 /// ([`GaKind::INKS_LATE`]): only mode 2, a pixel a tick, shows it.
 ///
 /// The mode is taken a microsecond after the 40010's ([`GaKind::MODE_TICKS`]): the ACCC's table of
-/// the pens a byte then shows (9.3.4.5) comes out whole with 16 ticks, and with no other number.
+/// the pens a byte then shows (9.3.4.5) comes out whole with 17 ticks, and with no other number.
 ///
 /// Not modelled: the HSYNC's black ends a tick sooner here than the ACCC draws it, which has one
 /// pixel of the old mode before the new one and not two (as AMSpiriT, Shaker AR).
@@ -749,10 +767,10 @@ impl GaKind for CostDownAsicGa {
     type Plus = ();
     const VSYNC_COUNT_SETTLES: bool = false;
     const INKS_LATE: bool = true;
-    const HSYNC_BLACK_TICKS: usize = Ga40010::HSYNC_BLACK_TICKS
+    const HSYNC_BLACK_TICKS: usize = Self::VBLANK_BLACK_TICKS + 1;
+    const VBLANK_BLACK_TICKS: usize = Ga40010::VBLANK_BLACK_TICKS + 1
         + (crate::ga::CRTC4_SYNC_BLACK_LAG_TICKS - crate::ga::SYNC_BLACK_LAG_TICKS);
-    const VBLANK_BLACK_TICKS: usize = Self::HSYNC_BLACK_TICKS;
-    const MODE_TICKS: u8 = 16;
+    const MODE_TICKS: u8 = 17;
 }
 
 /// The Gate Array inside the ASIC of the CPC+ (whose CRTC is called 3), with the CPC+'s video
@@ -779,10 +797,10 @@ pub struct PlusAsicGa;
 impl GaKind for PlusAsicGa {
     type Plus = PlusVideo;
     const VSYNC_COUNT_SETTLES: bool = false;
-    const HSYNC_BLACK_TICKS: usize = Ga40010::HSYNC_BLACK_TICKS
+    const HSYNC_BLACK_TICKS: usize = Self::VBLANK_BLACK_TICKS + 1;
+    const VBLANK_BLACK_TICKS: usize = Ga40010::VBLANK_BLACK_TICKS + 1
         + (crate::ga::CRTC3_SYNC_BLACK_LAG_TICKS - crate::ga::SYNC_BLACK_LAG_TICKS);
-    const VBLANK_BLACK_TICKS: usize = Self::HSYNC_BLACK_TICKS;
-    const MODE_TICKS: u8 = 13;
+    const MODE_TICKS: u8 = 14;
     const RATE_LATE: bool = true;
     const INKS: [RgbLevels; 32] = INKS_PLUS;
 }
@@ -823,9 +841,11 @@ pub struct Outputs {
     colours: u64,
     /// The vertical blanking on the last ticks, newest in bit 0.
     vblank: u32,
-    /// The HSYNC pin taken in on the last ticks, newest in bit 0 (see
-    /// [`GaKind::HSYNC_BLACK_TICKS`]).
-    hsync: u32,
+    /// The HSYNC pin on the last ticks, newest in bit 0 (see [`GaKind::HSYNC_BLACK_TICKS`]).
+    black: u32,
+    /// The HSYNC taken in on the last ticks, newest in bit 0 (see
+    /// [`GaKind::HSYNC_SAMPLE_PERIOD`]).
+    hsync: u8,
     /// The monitor's HSYNC on the last ticks, newest in bit 0 (see [`GaKind::SYNC_TICKS`]).
     monitor: u8,
     /// The HS pin on the last two ticks (bits 0 and 1, newest in bit 0) and the VS pin on the
@@ -858,6 +878,7 @@ impl Default for Outputs {
             int: 0xff,
             colours: u64::from_ne_bytes([NO_COLOUR; COLOUR_RING]),
             vblank: 0,
+            black: 0,
             hsync: 0,
             monitor: 0,
             pins: 0,
@@ -898,10 +919,9 @@ pub enum GaPin {
     HSYNC = 1 << 14,
     VSYNC = 1 << 15,
     DISPEN = 1 << 16,
-    /// The level of the HSYNC pin in the second half of the period, when it moved in its middle
-    /// (no other pin of the chip, see `CrtcPin::HS_MID_TICK`): what the next edge of the clock
-    /// finds.
-    HSYNC_MID_TICK = 1 << 17,
+    /// The level of the HSYNC pin where the chip's clock finds it (no other pin of the chip, see
+    /// `CrtcPin::HS_AT_CLOCK`): the black follows it. No gate reads it, see [`INPUT_PINS`].
+    HSYNC_AT_CLOCK = 1 << 17,
 
     // outputs
     /// The CRTC's clock.
@@ -948,18 +968,20 @@ impl ModesBefore {
     fn clocked<V: GaKind>(&mut self, shown: u8) -> PixelModes {
         let (last, before_last) = (self.0 & 3, self.0 >> 2 & 3);
         self.0 = last << 2 | shown & 3;
-        if V::MODE_LATE {
-            PixelModes { pens: last, control: last, rate_2: shown == 2 }
-        } else if V::RATE_LATE {
-            PixelModes { pens: shown, control: before_last, rate_2: before_last == 2 }
-        } else {
-            PixelModes { pens: shown, control: shown, rate_2: shown == 2 }
+        if V::RATE_LATE {
+            return PixelModes { pens: shown, control: before_last, rate_2: before_last == 2 };
+        }
+        PixelModes {
+            pens: if V::PENS_LATE { last } else { shown },
+            control: if V::MODE_2_LATE && last != 2 { last } else { shown },
+            rate_2: shown == 2,
         }
     }
 }
 
 /// The mode, for each part of the pixels' path: the same one, but for some periods after a mode is
-/// taken (see [`GaKind::MODE_LATE`] and [`GaKind::RATE_LATE`]).
+/// taken (see [`GaKind::PENS_LATE`], [`GaKind::MODE_2_LATE`] and
+/// [`GaKind::RATE_LATE`]).
 #[derive(Clone, Copy)]
 struct PixelModes {
     /// The one the pens are decoded in (sheet 13).
@@ -970,8 +992,8 @@ struct PixelModes {
     rate_2: bool,
 }
 
-/// The input pins (D0-D7 and the control lines): bits 0-17.
-const INPUT_PINS: u64 = ((GaPin::HSYNC_MID_TICK as u64) << 1) - 1;
+/// The input pins (D0-D7 and the control lines): bits 0-16.
+const INPUT_PINS: u64 = ((GaPin::DISPEN as u64) << 1) - 1;
 
 /// The input pins as the chip takes them in: a view of its pin word.
 #[derive(Clone, Copy)]
@@ -979,16 +1001,9 @@ struct Inputs(u64);
 
 bemu_base::pin_view!(Inputs, GaPin;
     m1_n: Neg_M1, iorq_n: Neg_IORQ, rd_n: Neg_RD, mreq_n: Neg_MREQ, a15: A15, a14: A14,
-    hsync: HSYNC, hsync_mid_tick: HSYNC_MID_TICK, vsync: VSYNC, dispen: DISPEN);
+    hsync: HSYNC, hsync_at_clock: HSYNC_AT_CLOCK, vsync: VSYNC, dispen: DISPEN);
 
 impl Inputs {
-    /// The HSYNC as the pixels' clock finds it, on the edge that ends the period: over for them
-    /// where the pin falls in the middle of this one (see `CrtcChip::hs_moves_in_mid_tick`).
-    #[inline(always)]
-    fn hsync_for_the_pixels(self) -> bool {
-        self.hsync() && self.hsync_mid_tick()
-    }
-
     /// D0-D7.
     #[inline(always)]
     fn d(self) -> u8 {
@@ -1180,8 +1195,8 @@ mod control {
 /// Sheet 10, the video control: what a clock gives the flip-flops of [`control`], for all it
 /// reads. The index, from bit 0: [`control::HALF_RATE`], [`control::DISPEN_LOADED`],
 /// [`control::LOAD`]; DISPEN in the video buffer; [`clocks::PHI_LATE`]; the next load
-/// ([`EDGE_LOAD`]); the mode the pixels are decoded in (2 bits); the mode taken is 2 (the
-/// rate of mode 2, see [`GaKind::MODE_LATE`]).
+/// ([`EDGE_LOAD`]); the control's mode (2 bits); the mode taken is 2 (the rate
+/// of mode 2). See [`PixelModes`].
 const CONTROL: [u8; 512] = {
     let mut table = [0; 512];
     let mut index = 0;
@@ -1562,14 +1577,15 @@ pub struct Ga<V: GaKind> {
     dispen: bool,
 
     // sheet 10: video control
-    /// The mode the pixels are decoded in (U1003/U1004), taken when the monitor's HSYNC ends.
+    /// The mode the pixels are decoded in (U1003/U1004, see [`GaKind::MODE_TICKS`]).
     shown_mode: u8,
     /// [`Self::shown_mode`] on the two periods before, for the pixels (see [`PixelModes`]).
     modes_before: ModesBefore,
     /// The inks of a period before (see [`GaKind::INKS_LATE`]).
     inks_late: [u8; 16],
     mode_sync: bool,
-    /// The ticks to go before the mode is taken (see [`GaKind::MODE_TICKS`]); 0: none to take.
+    /// The ticks to go before the mode's latches open, or close (see [`GaKind::MODE_TICKS`]); 0:
+    /// none.
     mode_wait: u8,
     /// The flip-flops that steer the pixels: see [`control`].
     control: u8,
@@ -1708,7 +1724,7 @@ impl Outputs {
     /// The black of the HSYNC and of the vertical blanking: the video is blanked on this tick.
     #[inline(always)]
     fn is_black<V: GaKind>(&self) -> bool {
-        self.hsync >> V::HSYNC_BLACK_TICKS & 1 != 0 || self.vblank >> V::VBLANK_BLACK_TICKS & 1 != 0
+        self.black >> V::HSYNC_BLACK_TICKS & 1 != 0 || self.vblank >> V::VBLANK_BLACK_TICKS & 1 != 0
     }
 }
 
@@ -1942,7 +1958,8 @@ impl<V: GaKind> Ga<V> {
         } else {
             out.hsync & 1 != 0
         };
-        out.hsync = out.hsync << 1 | u32::from(taken);
+        out.hsync = out.hsync << 1 | u8::from(taken);
+        out.black = out.black << 1 | u32::from(cpu.hsync_at_clock());
         // (FITTED: the monitor's HSYNC a tick sooner, see `EARLY_HSYNC`)
         let pins = out.pins;
         let restarted = cpu.hsync() && pins & 0b011 == 0b010;
@@ -1967,6 +1984,9 @@ impl<V: GaKind> Ga<V> {
         if restarted {
             // (FITTED: the monitor's HSYNC that was running ends a tick sooner)
             history &= !V::RESTART_CUT;
+            // (the low of a tick between two HSYNCs that chain is not seen: "an invisible end of
+            // HSYNC", ACCC 15.3.4, CRTC 1)
+            out.black |= 2;
         }
         out.monitor = history;
         // (FITTED: the monitor's VSYNC, a tick after the HSYNC so taken in has ended)
@@ -2115,6 +2135,9 @@ impl<V: GaKind> Ga<V> {
                 self.upper_rom_off = d & 8 != 0;
                 self.lower_rom_off = d & 4 != 0;
                 self.mode = d & 3;
+                if self.mode_is_open() {
+                    self.shown_mode = self.mode;
+                }
                 self.irq_reset = d & 0x10 != 0;
             }
             _ => {}
@@ -2187,7 +2210,7 @@ impl<V: GaKind> Ga<V> {
         bemu_base::set_pins!(self, GaPin;
             Neg_M1 => pins.m1_n, Neg_IORQ => pins.iorq_n, Neg_RD => pins.rd_n,
             Neg_MREQ => pins.mreq_n, A15 => pins.a15, A14 => pins.a14,
-            HSYNC => pins.hsync, HSYNC_MID_TICK => pins.hsync, VSYNC => pins.vsync,
+            HSYNC => pins.hsync, HSYNC_AT_CLOCK => pins.hsync, VSYNC => pins.vsync,
             DISPEN => pins.dispen);
         self.set_byte_on_pins(GaPin::D0, pins.d);
         self.inputs_moved();
@@ -2421,6 +2444,13 @@ impl<V: GaKind> Ga<V> {
         }
     }
 
+    /// The latches of the mode shown are open: they follow the register (see
+    /// [`GaKind::MODE_TICKS`]).
+    #[inline(always)]
+    fn mode_is_open(&self) -> bool {
+        self.monitor_hsync() && self.mode_wait == 0
+    }
+
     /// Sheet 4, U401: the Z80 writes a register (an I/O request that is no interrupt
     /// acknowledge, at the chip's address) and the sequencer opens the latches.
     #[inline(always)]
@@ -2469,16 +2499,15 @@ impl<V: GaKind> Ga<V> {
         } else if self.hcount & 8 != 0 {
             self.hcount = 8;
         }
-        // sheet 10: the mode is taken when the monitor's HSYNC ends
-        // (FITTED, the ASICs: some ticks later, see `GaKind::MODE_TICKS`)
-        // (the count is still there where the HSYNC ends in the middle of this period)
-        let mode_sync = !(self.monitor_hsync() && p.hsync_for_the_pixels());
-        if mode_sync && !self.mode_sync {
-            if V::MODE_TICKS == 0 {
-                self.shown_mode = self.mode;
-            } else {
-                self.mode_wait = V::MODE_TICKS;
-            }
+        // sheet 10: the latches of the mode are open while the monitor's HSYNC lasts (see
+        // `GaKind::MODE_TICKS`), from some ticks after its start; on the ASICs to as long after
+        // its end
+        let mode_sync = !self.monitor_hsync();
+        if mode_sync != self.mode_sync
+            && self.mode_wait == 0
+            && (!mode_sync || V::MODE_TICKS > Ga40010::MODE_TICKS)
+        {
+            self.mode_wait = V::MODE_TICKS;
         }
         self.mode_sync = mode_sync;
     }
@@ -2695,7 +2724,7 @@ impl<V: GaKind> Ga<V> {
                 given = true;
             }
         }
-        if V::MODE_TICKS > 0 && self.mode_wait > 0 {
+        if self.mode_wait > 0 {
             self.mode_wait -= 1;
             if self.mode_wait == 0 {
                 self.shown_mode = self.mode;
@@ -2768,7 +2797,7 @@ impl<V: GaKind> Ga<V> {
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     pub fn shortcut_tick_without_pixels(&mut self, permit: Shortcuts, drive: bool) {
         // (a mode taken inside the display: the only event of the chip's logic the characters
-        // given have to hear of. To be read where the monitor's HSYNC ends, once the chip is
+        // given have to hear of. To be read where the monitor's HSYNC starts, once the chip is
         // no longer clocked on every tick.)
         let mode = self.shown_mode;
         self.clock_with(permit);
@@ -2858,7 +2887,8 @@ impl<V: GaKind> Ga<V> {
         let out = &self.out;
         let levels = self.history_levels(hsync);
         self.shortcut_keeps_its_levels(permit, hsync, vsync, true)
-            & (out.hsync == if levels.hsync { u32::MAX } else { 0 })
+            & (out.black == if levels.hsync { u32::MAX } else { 0 })
+            & (out.hsync == if levels.hsync { 0xff } else { 0 })
             & (out.monitor == if levels.monitor { 0xff } else { 0 })
             & (out.int == if levels.int { 0xff } else { 0 })
             & (out.vblank == if levels.lines { u32::MAX } else { 0 })
@@ -2885,7 +2915,7 @@ impl<V: GaKind> Ga<V> {
         self.shortcut_keeps_its_levels(permit, p.hsync(), p.vsync(), self.period == 9)
             // (the HSYNC taken in, and gone past the steps the monitor's syncs look at)
             && out.hsync & 3 == if levels.hsync { 3 } else { 0 }
-            && kept(out.hsync, levels.hsync, V::HSYNC_BLACK_TICKS)
+            && kept(out.black, levels.hsync, V::HSYNC_BLACK_TICKS)
             && kept(out.monitor.into(), levels.monitor, usize::from(V::SYNC_TICKS))
             && kept(out.vblank, levels.lines, V::VBLANK_BLACK_TICKS)
             && kept(out.int.into(), levels.int, usize::from(V::INTERRUPT_RIPPLE_PERIODS))
@@ -2899,7 +2929,8 @@ impl<V: GaKind> Ga<V> {
         let levels = self.history_levels(self.inputs().hsync());
         let two = |level: bool| if level { 3 } else { 0 };
         let out = &mut self.out;
-        out.hsync = out.hsync << 2 | two(levels.hsync);
+        out.black = out.black << 2 | two(levels.hsync);
+        out.hsync = out.hsync << 2 | two(levels.hsync) as u8;
         out.monitor = out.monitor << 2 | two(levels.monitor) as u8;
         out.vblank = out.vblank << 2 | two(levels.lines);
         out.int = out.int << 2 | two(levels.int) as u8;
@@ -2941,7 +2972,7 @@ impl<V: GaKind> Ga<V> {
         // (the CPC+: no interrupt waits for its line's end)
         let waits = self.plus.get().is_some_and(|plus| plus.interrupt_wait > 0);
         (hsync == p.hsync())
-            & (hsync == p.hsync_mid_tick())
+            & (hsync == p.hsync_at_clock())
             & (vsync == p.vsync())
             & (p.iorq_n() | p.m1_n())
             & !waits
@@ -3098,13 +3129,15 @@ impl<V: GaKind> Ga<V> {
 
     /// Whether a chip that [`Self::shortcut_is_steady`] stays so when it takes the byte `d` in
     /// a register: a pen, an ink, the mode to come and the ROMs move none of its syncs. The
-    /// reset of the interrupt counter does.
+    /// reset of the interrupt counter does, and a mode shown at once ([`Self::mode_is_open`]) is
+    /// another matter.
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
     pub fn shortcut_takes_quietly(&self, _permit: Shortcuts, d: u8) -> bool {
         const INTERRUPT_RESET: u8 = 0x10;
-        d >> 6 != 2 || d & INTERRUPT_RESET == 0
+        d >> 6 != 2
+            || d & INTERRUPT_RESET == 0 && (!self.mode_is_open() || d & 3 == self.shown_mode)
     }
 
     /// The byte `d` of the Z80's I/O request, taken in the register it is for by a chip that is
@@ -3704,8 +3737,9 @@ impl<V: GaKind> Ga<V> {
         }
     }
 
-    /// The mode was taken on this tick (an HSYNC has ended) while pens are on their way: an
-    /// HSYNC inside the display. The chip decodes its shift register in the mode it shows on
+    /// The mode was taken on this tick (an HSYNC reached its third character, see
+    /// [`GaKind::MODE_TICKS`]) while pens are on their way: an HSYNC inside the display. The chip
+    /// decodes its shift register in the mode it shows on
     /// each tick, and shifts it at that mode's rate: the pens that have not gone out are made
     /// again, from the mode shown until now (`old`).
     ///
@@ -3724,16 +3758,12 @@ impl<V: GaKind> Ga<V> {
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[cold]
     fn shortcut_mode_taken(&mut self, permit: Shortcuts, old: u8) {
-        // (the HSYNC's fall ends the monitor's HSYNC as the inputs settle, before the pixels'
-        // clock; the count of CCLKs ends it after it, see `clock_edges`; the wait of the ASICs
-        // is over before it)
-        let first = usize::from(V::MODE_TICKS == 0 && self.inputs().hsync_for_the_pixels());
         if <V::Plus as PlusPart>::PLUS {
             if self.characters.detail {
                 if let Some(plus) = self.plus.get_mut() {
                     self.characters.shortcut_raw_pens(permit, &mut plus.raw);
                 }
-                self.pens_through_a_mode_taken(old, first);
+                self.pens_through_a_mode_taken(old);
                 if let Some(plus) = self.plus.get_mut() {
                     let characters = &mut self.characters;
                     plus.shortcut_pens_again(permit, &mut characters.pens, usize::from(characters.at));
@@ -3745,11 +3775,11 @@ impl<V: GaKind> Ga<V> {
             self.pens_decoded_again();
             return;
         }
-        let last = self.pens_through_a_mode_taken(old, first);
+        let last = self.pens_through_a_mode_taken(old);
         // the pens that took their colour on the tick before and on this one are decoded by
         // the chip's own path a tick later than they are taken here (see `INK_TICKS`): in the
         // mode just taken, where it was by then. Their colours are on their way: made again.
-        let decoded_from = first + usize::from(V::MODE_LATE);
+        let decoded_from = usize::from(V::PENS_LATE);
         for (tick, pen) in last.into_iter().enumerate().skip(decoded_from) {
             let place = 8 * (1 - tick);
             let colours = self.characters.colours;
@@ -3774,13 +3804,13 @@ impl<V: GaKind> Ga<V> {
     ///
     /// The pens that took their colour on the tick before and on this one are decoded by the
     /// chip's own path a tick later than they are taken here (see [`INK_TICKS`]), in the mode
-    /// just taken (one pen less where the mode the pixels are decoded in is a period late,
-    /// see [`GaKind::MODE_LATE`]). Their colours are on their way: made again.
+    /// just taken (one pen less where the mode the pens are decoded in is a period late,
+    /// see [`GaKind::PENS_LATE`]). Their colours are on their way: made again.
     fn pens_decoded_again(&mut self) {
         let mode = usize::from(self.shown_mode & 3);
         let at = usize::from(self.characters.at);
         let mut changed_at = None;
-        let back = 2 - usize::from(V::MODE_LATE);
+        let back = 2 - usize::from(V::PENS_LATE);
         let mut colour = (self.characters.colours >> (8 * back)) as u8;
         for back in (1..=back).rev() {
             if (self.characters.colours >> (8 * (back - 1))) as u8 == NO_COLOUR {
@@ -3818,13 +3848,13 @@ impl<V: GaKind> Ga<V> {
     /// what the chip's own would be. The byte in the register is then decoded in the new
     /// mode from where it stands, and shifted at the new rate from where the control says.
     ///
-    /// `first`: the first of the pixels' clocks that finds the new mode, 0 for this period's,
-    /// 1 for the next. The chip decodes a pen a tick after it takes its colour here (see
+    /// This period's clock is the first that finds the new mode: it is taken before it (see
+    /// [`Self::clock_edges`]). The chip decodes a pen a tick after it takes its colour here (see
     /// [`INK_TICKS`]), two ticks after the clock that loads its byte in modes 0, 1 and 3.
     ///
     /// The pens still to take their colour are written; those of the tick before and of this
     /// one, which have taken theirs, are returned.
-    fn pens_through_a_mode_taken(&mut self, old: u8, first: usize) -> [u8; 2] {
+    fn pens_through_a_mode_taken(&mut self, old: u8) -> [u8; 2] {
         // (the clocks before this period's: two characters)
         const BACK: usize = 32;
         const { assert!(BACK % 16 == 0) };
@@ -3842,7 +3872,7 @@ impl<V: GaKind> Ga<V> {
         for clock in 0..BACK + 2 + ahead {
             // (the sequencer is on the period after this one's; BACK is whole characters)
             let period = (usize::from(self.period) + 15 + clock) & 15;
-            let modes = before.clocked::<V>(if clock < BACK + first { old & 3 } else { new });
+            let modes = before.clocked::<V>(if clock < BACK { old & 3 } else { new });
             let characters = &self.characters;
             let taken = Self::pixels_clocked(&mut pixels, period, modes, || {
                 let later = if <V::Plus as PlusPart>::PLUS { later } else { 0 };

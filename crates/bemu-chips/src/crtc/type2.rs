@@ -96,6 +96,10 @@ impl CrtcChip for Crtc2 {
         0
     }
 
+    fn hs_falls_in_mid_tick(&self) -> bool {
+        true
+    }
+
     fn name(&self) -> &'static str {
         "MC6845"
     }

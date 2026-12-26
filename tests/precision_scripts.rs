@@ -4,7 +4,8 @@
 //!
 //! At the precision of a NOP every program must run as on the ticks: the same state every
 //! millisecond, but for what only the Gate Array's pixels read, the same RAM and the same sound
-//! samples. Then:
+//! samples. Its monitor must be given the same syncs, to the tick: every line starts where the
+//! ticks start it, with the same pull. Then:
 //!
 //! - the programs of [`shown_alike`] must also show, strictly, the picture of the ticks in
 //!   every frame. Four games (`validation/games/<game>/<game>.csl`: the cracker's questions
@@ -29,6 +30,7 @@
 //! instructions of the first one show another colour.
 
 use bemu::csl_runner::{CslRunner, Progress};
+use bemu::monitor::BeamLine;
 use bemu::motherboard::{MotherboardBuilder, Precision};
 use bemu::psg::AudioConfig;
 
@@ -82,6 +84,19 @@ fn differing(a: &[(&'static str, Vec<u8>)], b: &[(&'static str, Vec<u8>)]) -> Ve
     a.iter().zip(b).filter(|(a, b)| a != b).map(|((part, _), _)| *part).collect()
 }
 
+/// The lines the monitor of a machine swept since the last call (where each starts, its sync,
+/// how far the picture is pulled), and where its beam is.
+fn monitor_lines(runner: &mut CslRunner) -> (Vec<BeamLine>, (usize, usize)) {
+    let monitor = runner.monitor_mut();
+    (monitor.take_beam_log(), monitor.beam())
+}
+
+/// Two machines gave their monitors the same syncs (panics otherwise).
+fn swept_alike(what: &str, a: &(Vec<BeamLine>, (usize, usize)), b: &(Vec<BeamLine>, (usize, usize))) {
+    let first = a.0.iter().zip(&b.0).find(|(a, b)| a != b);
+    assert!(a == b, "{what}: the monitor sweeps other lines, first {first:?}, beam {:?} for {:?}", b.1, a.1);
+}
+
 /// The script played to its end on the ticks and at the precision of a NOP: the same program
 /// all along (panics otherwise), and what the pictures were. With `auto`, a third machine at
 /// the auto precision, by the short cuts too, which must show what the ticks show: their
@@ -91,6 +106,10 @@ fn side_by_side(script: Script, auto: bool) -> Option<Shown> {
     let mut reference = started(script, Precision::Ga)?;
     let mut shortcuts = started(script, Precision::Nop)?;
     let mut automatic = if auto { Some(started(script, Precision::Auto)?) } else { None };
+    for runner in [&mut reference, &mut shortcuts].into_iter().chain(&mut automatic) {
+        runner.monitor_mut().log_beam();
+    }
+    let mut lines = 0;
     let mut shown = Shown { frames: 0, other_pictures: Vec::new(), colours: 0, heard: false };
     loop {
         // (the script builds its machine again: the runner keeps its precision)
@@ -102,6 +121,9 @@ fn side_by_side(script: Script, auto: bool) -> Option<Shown> {
             std::mem::discriminant(&got),
             "{name}, {at:.3} s: the two scripts stop on the same thing"
         );
+        let swept = monitor_lines(&mut reference);
+        lines += swept.0.len();
+        swept_alike(&format!("{name}, {at:.3} s"), &swept, &monitor_lines(&mut shortcuts));
         let (a, b) = (reference.motherboard(), shortcuts.motherboard());
         let parts = differing(&a.state_parts_without_pixels(), &b.state_parts_without_pixels());
         assert!(parts.is_empty(), "{name}, {at:.3} s: another program, the state differs in {parts:?}");
@@ -122,6 +144,7 @@ fn side_by_side(script: Script, auto: bool) -> Option<Shown> {
         if let Some(automatic) = &mut automatic {
             let got = automatic.advance(CHUNK).expect("the machine at the auto precision runs");
             assert_eq!(std::mem::discriminant(&expected), std::mem::discriminant(&got), "{name}, {at:.3} s");
+            swept_alike(&format!("{name}, {at:.3} s: auto"), &swept, &monitor_lines(automatic));
             let (a, c) = (reference.motherboard(), automatic.motherboard());
             let parts = differing(&a.state_parts_without_pixels(), &c.state_parts_without_pixels());
             assert!(parts.is_empty(), "{name}, {at:.3} s: auto is not the ticks' machine in {parts:?}");
@@ -138,6 +161,7 @@ fn side_by_side(script: Script, auto: bool) -> Option<Shown> {
             break;
         }
     }
+    assert!(lines > 0, "{name}: no line of the monitor was compared");
     let board = shortcuts.motherboard();
     let share = board.quarters_run() as f64 / board.t_state_counter().value() as f64;
     assert!(share > 0.99, "{name}: {share} of the T-states took the short cuts");
