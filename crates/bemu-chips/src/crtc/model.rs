@@ -316,6 +316,14 @@ pub trait CrtcChip: Debug + Send {
         true
     }
 
+    /// The ticks a register write is held before the chip has it, inside a character. FITTED: an R2
+    /// or an R3 written by an `OUT (C),r` starts or ends the HSYNC 4 pixels of mode 2 after the
+    /// place it has without it on a CRTC 0 and 2, and 3 on a CRTC 1, whose pin is a tick later
+    /// (ACCC 14.7.1, 14.5.4; Shaker BI on AMSpiriT).
+    fn write_setup_ticks(&self) -> u8 {
+        2
+    }
+
     /// Whether a register access present on the character clock edge (an OUTI's I/O, from the
     /// start of its microsecond) is taken before the character is counted: the write then still
     /// counts for the line the edge ends (an R0 written on the edge takes C0's wrap back, CRTC 1:
@@ -424,14 +432,27 @@ pub trait CrtcChip: Debug + Send {
     /// interrupt misses its T-state and the CRTC 2's does not (INTPOS, see
     /// `LOADED_INTERRUPT_DELAY_TICKS`).
     ///
-    /// (The picture does not show these delays here: the Gate Array takes its HSYNC pin in on
-    /// one period in four for the black, see `GaKind::HSYNC_SAMPLE_PERIOD`, and takes its mode on
-    /// a count of its own character clock, see `GaKind::MODE_TICKS`.)
+    /// (The black of the HSYNC shows them; the mode does not, which the Gate Array takes on a
+    /// count of its own character clock, see `GaKind::MODE_TICKS`.)
     ///
     /// 1 is the CRTC 0's, and the ASICs' (ACCC 27.7.2: the CRTCs 2, 3 and 4 generally give the
     /// CRTC 0's results).
     fn hs_output_delay_ticks(&self) -> u8 {
         1
+    }
+
+    /// Whether the HS pin falls in the middle of a tick, half a tick after the place
+    /// [`Self::hs_output_delay_ticks`] gives: the CRTC 2's. FITTED: with it the black of the HSYNC
+    /// ends on the same pixel as with a CRTC 0, though it starts one sooner (ACCC 9.3.4.2 and
+    /// 14.5.4, their drawings; Shaker BI on AMSpiriT).
+    ///
+    /// The chip's pins have one level a tick here, so half a tick is seen as one of the two around
+    /// it, by what reads the pin: the Gate Array's interrupt counter is clocked by the pin itself,
+    /// no clock between, and still finds it before the CRTC 0's (`CrtcPin::HS`, see
+    /// [`Self::hs_output_delay_ticks`]); the black is clocked, and finds both on the same edge
+    /// (`CrtcPin::HS_AT_CLOCK`).
+    fn hs_falls_in_mid_tick(&self) -> bool {
+        false
     }
 
     /// The ticks (16 MHz) between the chip's VSYNC and its VS pin. One on the three chips of the
@@ -694,6 +715,16 @@ impl CrtcChip for Box<dyn CrtcChip> {
     #[inline]
     fn samples_write_at(&self, phase: u8) -> bool {
         (**self).samples_write_at(phase)
+    }
+
+    #[inline]
+    fn write_setup_ticks(&self) -> u8 {
+        (**self).write_setup_ticks()
+    }
+
+    #[inline]
+    fn hs_falls_in_mid_tick(&self) -> bool {
+        (**self).hs_falls_in_mid_tick()
     }
 
     #[inline]

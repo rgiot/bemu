@@ -230,6 +230,10 @@ impl CrtcChip for Crtc1 {
         2
     }
 
+    fn write_setup_ticks(&self) -> u8 {
+        0
+    }
+
     fn zero_r3_cancels_running_hsync(&self) -> bool {
         true
     }

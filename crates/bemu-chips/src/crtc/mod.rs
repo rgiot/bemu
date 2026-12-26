@@ -84,6 +84,11 @@ pub enum CrtcPin {
 
     /// The cursor output (on the CPC it only goes to the expansion port).
     CURSOR = 1 << 36,
+
+    /// The level of the HS pin where the clock of the Gate Array finds it, at the end of the tick
+    /// (no other pin of the chip: HS has a level a tick, and a CRTC 2's falls in the middle of
+    /// one, see `CrtcChip::hs_falls_in_mid_tick`).
+    HS_AT_CLOCK = 1 << 37,
 }
 
 impl From<CrtcPin> for u64 {
@@ -598,7 +603,8 @@ impl<C: CrtcChip> Crtc<C> {
     pub fn shortcut_outputs_are_quiet(&self, _permit: Shortcuts) -> bool {
         let core = &self.core;
         // (the steps of each line a tick still reads: the newest, to the one on the pin)
-        let hs_way = (2u8 << self.chip.hs_output_delay_ticks()) - 1;
+        let hs_steps = self.chip.hs_output_delay_ticks() + u8::from(self.chip.hs_falls_in_mid_tick());
+        let hs_way = (2u8 << hs_steps) - 1;
         let vs_way = (2u8 << self.chip.vs_output_delay_ticks()) - 1;
         !core.hs_glitch
             && core.hs_line & hs_way == if core.hsync_on { hs_way } else { 0 }
@@ -734,25 +740,20 @@ impl<C: CrtcChip> Crtc<C> {
         self.drive_pins();
     }
 
-    /// Whether a register write came soon enough before the character clock for the chip to have
-    /// it. On a real CPC the IORQ of an OUTI falls 1 to 1.5 ticks before that clock, and the write
-    /// does not count for that character on a CRTC 0 (it does on a CRTC 1, see
-    /// [`CrtcChip::takes_edge_write_before_character`]; Shaker A4, "OUTI ON C0vs=#3c:01" on a
-    /// real CRTC 0): it needs more than that.
+    /// Whether a register write has been held long enough for the chip to have it: two ticks on a
+    /// CRTC 0 and 2, at once on a CRTC 1 ([`CrtcChip::write_setup_ticks`]).
     ///
-    /// Only against that clock: elsewhere in the character the write is there at once. An
-    /// `OUT (C),r` of R3 that ends the HSYNC on the spot ends it as soon with a CRTC 0 as with the
-    /// others (Shaker BI C, the photo of a real CRTC 0).
+    /// On the tick before the character clock it is another matter: on a real CPC the IORQ of an
+    /// OUTI falls 1 to 1.5 ticks before that clock, and the write counts for that character or not
+    /// ([`CrtcChip::takes_edge_write_before_character`]; Shaker A4, "OUTI ON C0vs=#3c:01" on a
+    /// real CRTC 0: it does not).
     ///
     /// (The character clock comes from the Gate Array, whose CCLK falls where the real one
     /// does: a tick and a half after the IORQ of an OUTI.)
     fn write_is_set_up(&self) -> bool {
-        const SETUP_TICKS: u8 = 2;
-        // (the tick before the character clock)
         const LAST_TICK: u8 = 15;
-        self.chip.takes_edge_write_before_character()
-            || self.core.phase_ticks != LAST_TICK
-            || self.core.write_held_ticks >= SETUP_TICKS
+        self.core.write_held_ticks >= self.chip.write_setup_ticks()
+            || self.core.phase_ticks == LAST_TICK && self.chip.takes_edge_write_before_character()
     }
 
     /// The ticks a write may have been held and still count as begun on this edge (an `OUTI`'s
@@ -878,7 +879,7 @@ impl<C: CrtcChip> Crtc<C> {
     /// The chip's outputs for this tick, once it has done its work.
     fn drive_pins(&mut self) {
         self.drive_display();
-        self.core.drive_hs(self.chip.hs_output_delay_ticks());
+        self.core.drive_hs(self.chip.hs_output_delay_ticks(), self.chip.hs_falls_in_mid_tick());
         self.core.drive_vs(self.chip.vs_output_delay_ticks());
         let cursor = self.cursor_shown();
         self.core.set_pin(CrtcPin::CURSOR, cursor);
@@ -2270,16 +2271,14 @@ mod test {
         }
     }
 
-    /// A register write held a tick is taken there, but on the tick before the character clock,
-    /// where a CRTC 0 needs it held two (the IORQ of an `OUTI` falls 1 to 1.5 ticks before that
-    /// clock): it has it on the clock's tick, too late for that character. A CRTC 1 and 2 have
-    /// it anywhere.
+    /// A register write is taken a tick later by a CRTC 0 and 2 than by a CRTC 1; on the tick
+    /// before the character clock (the IORQ of an `OUTI`) only the CRTC 0 waits.
     #[test]
-    fn test_a_write_is_set_up_against_the_character_clock_only() {
-        for (kind, waits) in [
-            (CrtcType::Crtc0, true),
-            (CrtcType::Crtc1A, false),
-            (CrtcType::Crtc2, false),
+    fn test_a_write_is_set_up() {
+        for (kind, late, late_before_the_clock) in [
+            (CrtcType::Crtc0, 1, 1),
+            (CrtcType::Crtc1A, 0, 0),
+            (CrtcType::Crtc2, 1, 0),
         ] {
             for first in 0..16 {
                 let mut crtc = crtc_with(kind, &[]);
@@ -2290,7 +2289,7 @@ mod test {
                     crtc.set_phase_ticks(tick % 16);
                     crtc.must_execute_tick()
                 });
-                let expected = usize::from(waits && first == 15);
+                let expected = if first == 15 { late_before_the_clock } else { late };
                 assert_eq!(taken, Some(expected), "{kind:?}, from the tick {first}");
             }
         }
