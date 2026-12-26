@@ -70,7 +70,7 @@ mod run;
 mod state;
 pub use quarter::{Fallback, Precision};
 pub use facade::{Fit, Motherboard};
-pub use run::{IoWriteNotes, RunEnd};
+pub use run::{InterruptSource, InterruptsNow, IoWriteNotes, RunEnd};
 use bemu_chips::video::mounts::*;
 mod access_maps;
 pub use access_maps::{AccessMaps, AddressMap, ACCESS_MAPS_BYTES};

@@ -358,6 +358,13 @@ pub struct Args {
     #[arg(long, help_heading = DISPLAY)]
     pub overlay: bool,
 
+    /// Draws where the interrupts fall, on the screenshots and in the window: a dashed line where one is
+    /// taken, a dotted one where one is asked for and has to wait.
+    ///
+    /// The Gate Array's are red, the CPC+'s raster interrupts blue, its sound channels' green.
+    #[arg(long, help_heading = DISPLAY)]
+    pub overlay_interrupts: bool,
+
     /// Shows the keys of the CPC being pressed in a corner of its picture, on the screenshots and the
     /// videos too (not on the screenshots of a --csl script).
     #[arg(long, help_heading = DISPLAY)]
@@ -577,6 +584,7 @@ const PREFERENCES: &[(&str, &str)] = &[
     ("vhold", "vHold"),
     ("gpu", "gpu"),
     ("overlay", "overlay"),
+    ("overlay_interrupts", "overlayInterrupts"),
     ("show_keys", "showKeys"),
     ("no_menu", "menuBar"),
     ("keyboard", "keyboard"),

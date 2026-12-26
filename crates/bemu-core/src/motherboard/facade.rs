@@ -857,6 +857,8 @@ impl Motherboard {
             pub fn watch_io_writes(&mut self, watch: bool);
             /// The I/O writes `(port, value)` since the last call (none when not watching).
             pub fn take_io_writes(&mut self) -> std::vec::IntoIter<(u16, u8)>;
+            /// See [`InterruptsNow`].
+            pub fn interrupts_now(&self) -> InterruptsNow;
             /// Follow (`true`) or not (`false`, the default) when the CRTC's VSYNC and HSYNC start, for
             /// [`Self::take_irregular_syncs`]. Watching does not change timing; starting again forgets
             /// the syncs seen before.

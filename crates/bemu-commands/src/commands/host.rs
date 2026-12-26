@@ -298,6 +298,8 @@ pub struct HostSettings {
     pub restore: RestoreMode,
     /// The CRTC / Gate Array writes drawn on the picture.
     pub overlay: bool,
+    /// The interrupts drawn on the picture.
+    pub overlay_interrupts: bool,
     /// The keys of the CPC being pressed, on its picture.
     pub keys_shown: bool,
     pub keyboard: KeyboardMapping,
@@ -498,6 +500,7 @@ impl Default for HostSettings {
             autorun: true,
             restore: RestoreMode::default(),
             overlay: false,
+            overlay_interrupts: false,
             keys_shown: false,
             keyboard: KeyboardMapping::default(),
             host_layout: None,

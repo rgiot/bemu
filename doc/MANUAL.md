@@ -882,7 +882,9 @@ reset, start, stop, delete; stop events report them and the beam.
 Advanced breakpoints drive them: `"start"`, `"stop"`, `"reset"` name the
 counters a hit acts on, and `"run":"count"` only does that (no stop, no
 event), so the NOPs between two points of a running program are measured
-without stopping it. `"after": N` ignores the first N hits, and each
+without stopping it. The Counters window (Debug > Counters) makes such a pair from two addresses or
+labels ("Time from … to …"), and shows how many times the program went from one to the other with the
+last, least, most and mean time: a NOP is a microsecond, 64 make a line. `"after": N` ignores the first N hits, and each
 breakpoint reports its `hits`.
 
 ```sh
@@ -1098,6 +1100,11 @@ nothing. To edit a line already on the screen, hold SHIFT with the cursor keys t
 cursor to it, then press COPY (left Alt) to copy its characters into the line being typed, as on a
 real CPC. That is also how a character the CPC has no key for is typed: the `~` of an M4's 8.3
 name (`COLUMN~1.DSK`, as `CAT` shows it) is copied from the screen, or written `CHR$(126)`.
+
+Video > Overlay > Show the interrupts (`--overlay-interrupts`) draws where they fall: a dashed line across
+the picture where the Z80 takes one, with a block where the beam was, and a dotted one where one is
+asked for and has to wait (the program has them disabled). The Gate Array's are red, a CPC+'s raster
+interrupts blue, those of its sound channels green.
 
 Video > Overlay > Show the keys pressed (`--show-keys`) writes the keys the CPC has down in the bottom left corner
 of its picture, by the names on its own keyboard: on the window, and on the screenshots and the videos too, those made
