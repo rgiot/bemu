@@ -1426,16 +1426,20 @@ impl ViewWindow for Symbols {
 #[derive(Default)]
 pub(super) struct Counters {
     name: String,
+    /// The two places timed.
+    from: String,
+    to: String,
 }
 
 impl ViewWindow for Counters {
     fn save(&self) -> serde_json::Value {
-        serde_json::Value::String(self.name.clone())
+        serde_json::json!([self.name, self.from, self.to])
     }
     fn load(&mut self, saved: &serde_json::Value) {
-        if let Some(text) = saved.as_str() {
-            self.name = text.to_owned();
-        }
+        // (the name alone: as an older bemu kept it)
+        let text = |saved: &serde_json::Value| saved.as_str().unwrap_or_default().to_owned();
+        self.name = text(if saved.is_string() { saved } else { &saved[0] });
+        (self.from, self.to) = (text(&saved[1]), text(&saved[2]));
     }
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let (target, bus, _) = cx.parts();
@@ -1445,7 +1449,9 @@ impl ViewWindow for Counters {
         };
         ui.horizontal(|ui| {
             // Enter in the field, or the button
-            let entered = widgets::submitted(&ui.text_edit_singleline(&mut self.name));
+            ui.label("Name");
+            let field = egui::TextEdit::singleline(&mut self.name).desired_width(120.0);
+            let entered = widgets::submitted(&ui.add(field));
             let new = ui
                 .button("New")
                 .on_hover_text(widgets::command_hover(ui.ctx(), "counter-new"))
@@ -1454,10 +1460,39 @@ impl ViewWindow for Counters {
                 bus.push_with("counter-new", Some(Arg::Text(self.name.clone())));
             }
         });
+        ui.horizontal(|ui| {
+            ui.label("Time from");
+            let place = |text| egui::TextEdit::singleline(text).hint_text("&4000 or a label").desired_width(110.0);
+            let mut entered = widgets::submitted(&ui.add(place(&mut self.from)));
+            ui.label("to");
+            entered |= widgets::submitted(&ui.add(place(&mut self.to)));
+            let hover = widgets::command_hover(ui.ctx(), "counter-between");
+            let add = ui.button("Add").on_hover_text(hover).clicked();
+            if (add || entered) && !self.from.trim().is_empty() && !self.to.trim().is_empty() {
+                let text = format!("{} {} {}", self.from.trim(), self.to.trim(), self.name.trim());
+                bus.push_with("counter-between", Some(Arg::Text(text)));
+            }
+        });
+        let counters = debugger.counters();
+        if counters.is_empty() {
+            ui.weak("none: name one, or give two places of the program to time the way from one to the other");
+            return;
+        }
         widgets::table("counters").show(ui, |ui| {
-            for (name, nops, running) in debugger.counters() {
+            for title in ["", "NOPs", "times", "last", "least", "most", "mean"] {
+                ui.weak(title);
+            }
+            ui.end_row();
+            for (name, nops, running) in counters {
                 ui.label(&name);
-                ui.monospace(format!("{nops} NOPs"));
+                ui.monospace(nops.to_string());
+                let laps = debugger.laps(&name);
+                let shown = [laps.last.to_string(), laps.least.to_string(), laps.most.to_string(), format!("{:.1}", laps.mean())];
+                ui.monospace(laps.count.to_string()).on_hover_text("How many times it was started then stopped");
+                for text in shown {
+                    ui.monospace(if laps.count == 0 { "—".to_owned() } else { text })
+                        .on_hover_text("In NOPs: a microsecond each, 64 a line");
+                }
                 if ui.button(if running { "Stop" } else { "Start" }).clicked() {
                     bus.push_with("counter-toggle", Some(Arg::Text(name.clone())));
                 }
@@ -1634,6 +1669,7 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
                 ("audio-mute-toggle", "Mute"),
                 ("discs-save-automatically-toggle", "Write discs back"),
                 ("overlay-toggle", "CRTC / GA overlay"),
+                ("overlay-interrupts-toggle", "Interrupts overlay"),
             ] {
                 ui.label("");
                 super::widgets::command_checkbox(ui, target, bus, id, label);

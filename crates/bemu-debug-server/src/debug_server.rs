@@ -387,6 +387,49 @@ impl RasterBreakpoint {
 struct NopCounter {
     t_states: u64,
     running: bool,
+    /// What it had when it was last started.
+    started_at: u64,
+    laps: Laps,
+}
+
+impl NopCounter {
+    fn new(running: bool) -> Self {
+        Self { t_states: 0, running, started_at: 0, laps: Laps::default() }
+    }
+
+    fn start(&mut self) {
+        (self.running, self.started_at) = (true, self.t_states);
+    }
+
+    /// The time since it was started is a lap.
+    fn stop(&mut self) {
+        if std::mem::take(&mut self.running) {
+            self.laps.add((self.t_states - self.started_at) / T_STATES_PER_NOP as u64);
+        }
+    }
+}
+
+/// The times a counter ran, each from a start to the stop after it, in NOPs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Laps {
+    pub count: u64,
+    pub last: u64,
+    pub least: u64,
+    pub most: u64,
+    pub total: u64,
+}
+
+impl Laps {
+    fn add(&mut self, nops: u64) {
+        self.least = if self.count == 0 { nops } else { self.least.min(nops) };
+        self.most = self.most.max(nops);
+        (self.last, self.count, self.total) = (nops, self.count + 1, self.total + nops);
+    }
+
+    /// Their mean, 0 without any.
+    pub fn mean(&self) -> f64 {
+        self.total as f64 / self.count.max(1) as f64
+    }
 }
 
 /// The server: owned by the emulation thread.
@@ -1285,15 +1328,13 @@ impl DebugServer {
         let counter = match (action, self.counters.get_mut(name)) {
             (_, Some(counter)) => counter,
             (CounterAction::Stop, None) => return,
-            (_, None) => self.counters.entry(name.to_owned()).or_insert(NopCounter {
-                t_states: 0,
-                running: false,
-            }),
+            (_, None) => self.counters.entry(name.to_owned()).or_insert(NopCounter::new(false)),
         };
         match action {
-            CounterAction::Start => counter.running = true,
-            CounterAction::Stop => counter.running = false,
-            CounterAction::Reset => counter.t_states = 0,
+            CounterAction::Start => counter.start(),
+            CounterAction::Stop => counter.stop(),
+            // (what it measured before is kept: a breakpoint resets it at each lap)
+            CounterAction::Reset => (counter.t_states, counter.started_at) = (0, 0),
         }
     }
 
@@ -1378,7 +1419,8 @@ impl DebugServer {
     /// Add the T-states of the instruction just executed to the running
     /// counters (a reset of the machine restarts its T-state counter).
     fn count_nops(&mut self, motherboard: &Motherboard) {
-        let now = motherboard.t_state_counter().value();
+        // (a microsecond begun is used: an instruction may end a few T-states before its own does)
+        let now = motherboard.t_state_counter().value().next_multiple_of(T_STATES_PER_NOP);
         let elapsed = now.checked_sub(self.counted_t_states).unwrap_or(now) as u64;
         self.counted_t_states = now;
         for counter in self.counters.values_mut().filter(|c| c.running) {
@@ -2096,6 +2138,11 @@ impl DebugServer {
         self.autostart = Some(typist);
     }
 
+    /// The times the counter `name` ran, from a start to a stop.
+    pub fn laps(&self, name: &str) -> Laps {
+        self.counters.get(name).map_or_else(Laps::default, |counter| counter.laps)
+    }
+
     /// The counters' names and NOPs, and whether each runs.
     pub fn counters(&self) -> Vec<(String, u64, bool)> {
         self.counters
@@ -2626,13 +2673,7 @@ impl DebugServer {
                         format!("counter \"{name}\" exists (reset or delete it)"),
                     ));
                 }
-                self.counters.insert(
-                    name,
-                    NopCounter {
-                        t_states: 0,
-                        running,
-                    },
-                );
+                self.counters.insert(name, NopCounter::new(running));
             }
             action => {
                 let counter = self
@@ -2640,9 +2681,9 @@ impl DebugServer {
                     .get_mut(&name)
                     .ok_or_else(|| ApiError::field("name", format!("no counter \"{name}\"")))?;
                 match action {
-                    api::CounterAction::Reset => counter.t_states = 0,
-                    api::CounterAction::Start => counter.running = true,
-                    _ => counter.running = false,
+                    api::CounterAction::Reset => *counter = NopCounter::new(counter.running),
+                    api::CounterAction::Start => counter.start(),
+                    _ => counter.stop(),
                 }
             }
         }

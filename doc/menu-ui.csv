@@ -372,6 +372,7 @@ Debug,Breakpoints,,,,,,,sep,,
 Debug,Breakpoints,Show breakpoints,,view-breakpoints,,"Open the list of all breakpoints (remove one, enable, disable)",,act,Emu+4,
 Debug,Breakpoints,Remove all,,breakpoints-clear,,Remove every breakpoint,monitor 'clear ADDR' removes one,act,,
 Debug,Counters,New counter…,,counter-new,,Create a NOP counter,Asks the name,inp,,
+Debug,Counters,Time between two places…,,counter-between,,"Time the way from an address (or symbol) to another, each time the program takes it: last, least, most, mean, without stopping it","Asks FROM TO and a name; two breakpoints that only count, listed with the others",inp,,
 Debug,Counters,Start / stop counter…,,counter-toggle,,Start or stop a counter,,inp,,
 Debug,Counters,Reset counter…,,counter-reset,,Reset a counter to 0,,inp,,
 Debug,Counters,Delete counters,,counter-delete,,"Delete a counter, or all",,inp,,
@@ -466,6 +467,7 @@ Video,Monitor,Brightness…,,video-brightness-set,,"Everything brighter or darke
 Video,Monitor,H-hold…,,video-hhold-set,,"Monitor H-hold knob, -100 to 100 (0: steady): the picture slides sideways, and tears near the ends",Slider / asks the value,inp,,hHold
 Video,Monitor,V-hold…,,video-vhold-set,,"Monitor V-hold knob, -100 to 100 (0: steady): the picture rolls below about -60 and above about 60",Slider / asks the value,inp,,vHold
 Video,Overlay,Show CRTC / Gate Array writes,,overlay-toggle,,Draw where the CPU wrote to the CRTC / GA (screen and screenshots),Checkable. Also in the Video menu? Keep it here: it is a debug aid,tog,Emu+F6,host.overlay
+Video,Overlay,Show the interrupts,,overlay-interrupts-toggle,,"Draw where the interrupts fall (screen and screenshots): a dashed line where one is taken, a dotted one where one is asked for and waits",Checkable,tog,,host.overlayInterrupts
 Video,Overlay,Show the keys pressed,,keys-shown-toggle,,"Draw the keys of the CPC being pressed in a corner of its picture (screen, screenshots and videos)",Checkable,tog,,host.showKeys
 Video,GPU acceleration,,,video-crt-gpu-toggle,,"Make the CRT picture with the GPU (checked) or on the CPU (unchecked: slower, the same picture on every machine); the status bar says which one draws it; a web page has no CPU renderer and shows the raw picture instead",Checkable; on by default; hidden if the build lacks the feature; the CPU rendering needs a build with CubeCL's CPU backend (else the GPU keeps drawing),tog,,host.gpu*
 Video,Skip frames when too slow,,,video-frame-skip-toggle,,"A machine too slow for real time makes the picture of some frames only (at most two in a row), so that the program keeps its speed","Checkable; off by default: every picture is made, however slow (what a video recording wants). The window and a web page apply it; a video, WAV or YM recording, the debugger and a CSL script always see every frame; the sound and the program are the same either way",tog,,frameSkip

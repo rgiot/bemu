@@ -351,6 +351,30 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             debugger.clear_breakpoints(mb);
             done()
         }
+        "counter-between" => {
+            let arg = arg!(command, "Time between two places: FROM TO, and a name", ArgKind::Text);
+            let text = arg.text();
+            let mut words = text.split_whitespace();
+            let (Some(from), Some(to)) = (words.next(), words.next()) else {
+                return Err(CommandError::Invalid("two addresses or symbols: FROM TO".into()));
+            };
+            let name = words.collect::<Vec<_>>().join(" ");
+            let name = if name.is_empty() { format!("{from} to {to}") } else { name };
+            let [start, stop] = [from, to].map(|place| address(&Arg::Text(place.to_owned()), target));
+            let (start, stop) = (start?, stop?);
+            let (debugger, mb) = debugger(target)?;
+            // two breakpoints that only act on the counter
+            for (addr, does) in [(start, ["reset", "start"].as_slice()), (stop, &["stop"])] {
+                let mut body = serde_json::json!({ "addr": addr, "run": "count", "name": name });
+                for action in does {
+                    body[action] = serde_json::json!(name);
+                }
+                debugger
+                    .api("POST", "/api/breakpoints", &[], &body.to_string(), mb)
+                    .map_err(CommandError::Invalid)?;
+            }
+            said(format!("{name}: timed from &{start:04X} to &{stop:04X}, in Debug > Counters"))
+        }
         "counter-new" | "counter-toggle" | "counter-reset" | "counter-delete" => {
             let arg = arg!(
                 command,
@@ -794,6 +818,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings.overlay = !settings.overlay;
             done()
         }
+        "overlay-interrupts-toggle" => {
+            let settings = settings(target)?;
+            settings.overlay_interrupts = !settings.overlay_interrupts;
+            done()
+        }
         "keys-shown-toggle" => {
             let settings = settings(target)?;
             settings.keys_shown = !settings.keys_shown;
@@ -837,6 +866,7 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         | "breakpoint-add-raster"
         | "breakpoint-add-basic"
         | "counter-new"
+        | "counter-between"
         | "symbols-load"
         | "source-map-load"
         | "history-set-size"
@@ -938,6 +968,7 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
                 && target.can(&HostRequest::OpenUrl(String::new())),
         ),
         "overlay-toggle" => toggle(settings.is_some_and(|s| s.overlay)),
+        "overlay-interrupts-toggle" => toggle(settings.is_some_and(|s| s.overlay_interrupts)),
         "keys-shown-toggle" => toggle(settings.is_some_and(|s| s.keys_shown)),
         _ => return None,
     })

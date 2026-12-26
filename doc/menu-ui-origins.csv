@@ -131,6 +131,7 @@ csl-save,new,added,
 basic-open,new,added,
 basic-save,new,added,
 counter-new,POST /api/counters,added,"ACE, RVM"
+counter-between,,new,TuxAPE
 counter-toggle,POST /api/counters,added,
 counter-reset,POST /api/counters,added,
 counter-delete,DELETE /api/counters,added,
@@ -161,6 +162,7 @@ debug-server-toggle,--debug-server,added,
 debug-server-set-port,--debug-port,added,
 debug-server-open-doc,/api/doc,added,
 overlay-toggle,--overlay; F6,added,
+overlay-interrupts-toggle,--overlay-interrupts,new,TuxAPE
 keys-shown-toggle,--show-keys,new,
 machine-reset-soft,/api/config do_soft_reset,added,all
 machine-reset-hard,/api/config do_hard_reset; web reset(),added,all

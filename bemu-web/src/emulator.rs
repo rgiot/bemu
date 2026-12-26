@@ -103,6 +103,8 @@ pub struct Emulator {
     debugger: Option<bemu::debug_server::DebugServer>,
     /// The CRTC / Gate Array writes drawn on the picture (Video > Overlay).
     overlay: Option<bemu::overlay::Overlay>,
+    /// What it shows: the writes, the interrupts.
+    overlay_shown: (bool, bool),
     /// The page's mouse, for the CPC's pointing devices.
     mouse: crate::mouse::PageMouse,
     /// The canvas's device pixels per CSS pixel.
@@ -168,6 +170,7 @@ impl Emulator {
             debugger: ui.is_none().then(bemu::commands::debugger),
             ui,
             overlay: None,
+            overlay_shown: (false, false),
             mouse: Default::default(),
             pixel_ratio: 1.0,
         })
@@ -1107,9 +1110,11 @@ impl Emulator {
                     self.config.v_hold = Some(settings.vhold);
                     self.monitor = self.config.monitor();
                 }
-                if settings.overlay != self.overlay.is_some() {
-                    self.overlay = settings.overlay.then(bemu::overlay::Overlay::default);
-                    self.motherboard.watch_io_writes(settings.overlay);
+                let overlay = (settings.overlay, settings.overlay_interrupts);
+                if overlay != self.overlay_shown {
+                    self.overlay_shown = overlay;
+                    self.overlay = bemu::overlay::Overlay::showing(overlay.0, overlay.1);
+                    self.motherboard.watch_io_writes(self.overlay.is_some());
                 }
                 Some((ui, output))
             },

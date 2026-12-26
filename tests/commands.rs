@@ -661,6 +661,23 @@ fn a_shadow_register_is_set() {
     assert_eq!(host.motherboard.cpu().reg16(Reg16::Af2).value(), 43981);
 }
 
+/// Two places given: the program is timed from one to the other, and goes on.
+#[test]
+fn the_way_between_two_places_is_timed() {
+    let mut host = Host::new();
+    host.run_with("memory-poke", Arg::Text("&8000 00 00 00 00 18 FA".into())).unwrap();
+    host.run_with("debug-set-pc", Arg::Text("&8000".into())).unwrap();
+    assert!(host.run_with("counter-between", Arg::Text("&8000".into())).is_err(), "two places");
+    host.run_with("counter-between", Arg::Text("&8000 &8004 four nops".into())).unwrap();
+    for _ in 0..200 {
+        host.motherboard.execute_next_opcode_no_video();
+        host.debugger.after_instruction(&mut host.motherboard);
+    }
+    let laps = host.debugger.laps("four nops");
+    assert!(!host.debugger.paused() && laps.count > 30);
+    assert_eq!((laps.least, laps.last), (4, 4));
+}
+
 /// A watch's "stop on change" is a write breakpoint on a value that differs: writing the value
 /// already there does not stop the machine, writing another does.
 #[test]
