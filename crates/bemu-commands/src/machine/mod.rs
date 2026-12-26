@@ -496,7 +496,7 @@ impl Machine {
             return;
         }
         self.apply(input);
-        crate::frame::run_unseen(&mut self.motherboard, FRAME_T_STATES);
+        crate::frame::run_hidden(&mut self.motherboard, &mut self.monitor);
     }
 
     /// The sound of the frames run since the last call (stereo, interleaved).

@@ -30,6 +30,7 @@ use bemu_input::keyboard::CpcKey;
 use bemu_input::keyboard::KeyboardLayout;
 use bemu_core::monitor::{AnyMonitor, Monitor};
 use bemu_core::motherboard::{Motherboard, MotherboardBuilder, RunEnd};
+use crate::frame::HiddenFrame;
 use crate::shakerland::Manifest;
 
 /// Z80 T-states per CSL time unit (4MHz clock, microsecond unit).
@@ -515,6 +516,8 @@ pub struct CslRunner {
     no_screenshots: bool,
     /// The machine runs without its picture: see [`Self::set_unseen`].
     unseen: bool,
+    /// The frame the monitor is not shown, while it lasts: see [`Self::hide_frame`].
+    hidden: Option<HiddenFrame>,
     /// The instructions left to play, and the one playing.
     script: VecDeque<(usize, CslInstruction)>,
     /// The line of the instruction executed.
@@ -607,6 +610,7 @@ impl CslRunner {
             screenshots,
             no_screenshots: false,
             unseen: false,
+            hidden: None,
             script: VecDeque::new(),
             text: "".into(),
             line: 0,
@@ -771,6 +775,20 @@ impl CslRunner {
     pub(crate) fn set_unseen(&mut self, unseen: bool) {
         self.unseen = unseen;
         self.motherboard.set_video(!unseen);
+    }
+
+    /// The next frame is not shown to the monitor (see [`crate::frame::play_unseen`]), until
+    /// [`Self::frame_hidden`].
+    pub(crate) fn hide_frame(&mut self) -> HiddenFrame {
+        let hidden = HiddenFrame::starts(&self.motherboard, &mut *self.monitor);
+        self.hidden = Some(hidden);
+        hidden
+    }
+
+    /// The frame hidden is over: the next one has its picture.
+    pub(crate) fn frame_hidden(&mut self) {
+        self.hidden = None;
+        self.set_unseen(false);
     }
 
     /// The machine being driven.
@@ -1466,6 +1484,10 @@ impl CslRunner {
     /// an SSM request, the end of the wait or of `t_states` (one at least). Then whatever the
     /// last one made happen. Returns the SSM codes it raised.
     fn step(&mut self, t_states: usize) -> Vec<u16> {
+        if let Some(hidden) = self.hidden.filter(|_| !self.unseen) {
+            hidden.last_steps(&mut self.motherboard, &mut *self.monitor);
+            return self.after_instruction();
+        }
         let end = self.quiet_until(t_states);
         // (the instructions run in the monitor's own code: no call per tick through `dyn`)
         let frame = match (end, self.unseen) {

@@ -1378,7 +1378,7 @@ pub fn run_window(
         if batched {
             for _ in 1..fast {
                 core.debugger.before_running(core.motherboard);
-                bemu::frame::run_unseen(core.motherboard, FRAME_T_STATES);
+                bemu::frame::run_hidden(core.motherboard, &mut *window.monitor);
                 core.debugger.after_running(core.motherboard);
                 core.motherboard.take_audio_samples();
             }
@@ -1409,7 +1409,7 @@ pub fn run_window(
             // the past kept for a step back has a checkpoint before each run, seen or not, and
             // sees where it ended
             core.debugger.before_running(core.motherboard);
-            bemu::frame::run_unseen(core.motherboard, FRAME_T_STATES);
+            bemu::frame::run_hidden(core.motherboard, &mut *window.monitor);
             core.debugger.after_running(core.motherboard);
         }
         if skipped {
