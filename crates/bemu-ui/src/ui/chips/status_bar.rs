@@ -341,6 +341,8 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
             bemu_ext_multiface::multiface::Multiface2 => "Multiface II",
             #[cfg(feature = "ext-multiface")]
             bemu_ext_multiface::mirage::MirageImager => "Mirage Imager",
+            #[cfg(feature = "ext-multiface")]
+            bemu_ext_multiface::hackit::Hackit => "Hackit",
             #[cfg(feature = "ext-nova")]
             bemu_ext_nova::nova::Nova => "Nova",
             #[cfg(feature = "ext-xmem")]

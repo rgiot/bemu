@@ -1,4 +1,4 @@
-# Romantic Robot's Multiface II, on the expansion port.
+# Romantic Robot's Multiface II, the Mirage Imager and Hackit, on the expansion port.
 [package]
 name = "bemu-ext-multiface"
 version.workspace = true

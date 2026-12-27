@@ -50,7 +50,7 @@
 - DMP2000 printer, which prints to PNG pages
 - Kempston mouse, AMX mouse, Gunstick (light gun)
 - M4 board, with Wi-Fi
-- Multiface II and Mirage Imager
+- Multiface II, Mirage Imager and Hackit (with your dump of its ROM)
 - MultiPlay (two more joysticks, or mice)
 - Nova, on this computer's time
 - PlayCity

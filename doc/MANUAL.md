@@ -151,7 +151,7 @@ The RAM expansions, up to the cards of 4M, and what is on the printer port (a pr
 Digiblaster) do not need it. Nor does a card on the expansion port while it only waits for the
 program to talk to it; the machine goes through every tick, at `nop` and at `auto`, while the
 card has more to do: a PlayCity whose timers count (but the one that clocks its sound chips), an
-M4 whose ROM is paged in, a Nova, a Multiface or a Mirage Imager in the memory,
+M4 whose ROM is paged in, a Hackit whose ROM is, a Nova, a Multiface or a Mirage Imager in the memory,
 a Dandanator always. The
 precision is not part of the
 machine's state: a snapshot, a saved state or the past kept for a step back made under one runs
@@ -287,7 +287,7 @@ shows what was chosen: an option is not kept, unless the menus change the same c
 the run). The session is the machine (platform, CRTC,
 Gate Array, RAM, disc interface, drives, ROM language, brand, speed), its cards and its media.
 The cards: the AMX mouse, the Gunstick, the Kempston mouse, the Digiblaster, the AmDrum, the PlayCity, the
-Play2CPC (and its cartridge), the speech synthesisers, the Multiface II and the Mirage Imager (and their ROMs), Willy's OPL3LPT and S2P (their bases, the SoundFont), the Booster
+Play2CPC (and its cartridge), the speech synthesisers, the Multiface II and the Mirage Imager (and their ROMs), Hackit (its ROM and switch), Willy's OPL3LPT and S2P (their bases, the SoundFont), the Booster
 (its UART and files), the Albireo's USB key, the M4 (its folder, ROM, slot and WiFi), the Nova's
 NVRAM file, the DMP2000 (its printout's prefix, character set and real-time printing), the
 Dandanator (its romset, writable or not), the C4CPC (its folder and switches) and the PicoGX (its
@@ -1090,6 +1090,15 @@ its program to save and restore the machine.
 red button, as the Multiface II. It comes with its ROM (`--mirage-imager FILE.rom`, or ROM… in the same menu, for
 another), and has its window and its Stop button in its menu. Stopped, a program is given back by a letter (its
 title goes), then R (Run) and RETURN.
+
+## Hackit
+
+`--hackit FILE.rom`, or Machine > Expansions > Stop buttons > Hackit > Plugged: Siren Software's Hackit (Le Hacker
+in France). bemu comes without its ROM: FILE.rom is your dump of its 16K program, which the menu asks for the
+first time. The card has a switch and a reset button and no memory of its own: with Switch on (in its menu), its
+ROM is in BASIC's place, and a reset (Machine > Reset) starts Hackit instead of BASIC, with the memory as the
+program left it (but what the firmware sets again at a reset). Switch off and a reset give BASIC back. The
+switch is off when the card is plugged, and is kept with the session.
 
 ## Play2CPC
 
