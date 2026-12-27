@@ -3,10 +3,9 @@
 //! emulators' pictures: the 40007/8 AMSpiriT Lite's (which lets a tiny black pixel through before
 //! a switch), the 40010 ACE-DL's. The two references differ by one pixel of palette timing.
 //!
-//! Slow (plays 37 s of emulated time): `cargo test --release --test rhino_raster -- --ignored`.
+//! Slow (plays 37 s of emulated time): `cargo test --release --test it rhino_raster:: -- --ignored`.
 
-#[path = "common/shots.rs"]
-mod shots;
+use crate::common::shots;
 use shots::one_row_per_line;
 use bemu::csl_runner::CslRunner;
 use image::RgbImage;

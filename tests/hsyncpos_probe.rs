@@ -71,7 +71,7 @@ fn rms(a: &[Option<f64>], b: &[Option<f64>]) -> f64 {
 }
 
 #[test]
-#[ignore = "prints the profiles: cargo test --release --test hsyncpos_probe -- --ignored --nocapture"]
+#[ignore = "prints the profiles: cargo test --release --test it hsyncpos_probe:: -- --ignored --nocapture"]
 fn print_the_profiles() {
     let (ours, real) = (profile(), real_profile());
     println!("line  bemu  real");

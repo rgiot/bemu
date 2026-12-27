@@ -4,7 +4,7 @@ Five test cartridges for the 6128+ / GX4000 ASIC, written by Roudoudou, with pho
 on a real CPC+. bemu checks them in `tests/plus_roudoudou.rs`:
 
 ```
-cargo test --release --test plus_roudoudou -- --ignored --nocapture
+cargo test --release --test it plus_roudoudou:: -- --ignored --nocapture
 ```
 
 ## The cartridges

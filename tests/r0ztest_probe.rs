@@ -46,7 +46,7 @@ fn r0_zero_with_c9_on_r9_ends_the_row_as_on_the_real_crtc_0() {
 }
 
 #[test]
-#[ignore = "prints the counts: cargo test --release --test r0ztest_probe -- --ignored --nocapture"]
+#[ignore = "prints the counts: cargo test --release --test it r0ztest_probe:: -- --ignored --nocapture"]
 fn print_the_counts() {
     for crtc in [0u8, 1, 2] {
         println!("CRTC {crtc}: {:?}", values(crtc));

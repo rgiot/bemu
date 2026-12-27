@@ -6,7 +6,7 @@
 //! depends on the CRTC variant being modelled faithfully, which is tracked
 //! by the CRTC variant tests (see tests/crtc_variants.rs).
 
-mod common;
+use crate::common;
 
 use bemu::fdc::FdcDrive;
 use bemu::keyboard::CpcKey::*;

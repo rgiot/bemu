@@ -55,7 +55,7 @@ finely:
 state, but for what only the Gate Array's pixels read, and gave the monitor the same syncs on the
 same ticks, and their sound samples are equal to the bit (`tests/precision.rs` on the firmware; `tests/precision_scripts.rs` on the games of
 `validation/games`, and on the demos of `validation/demos` with
-`cargo test --test precision_scripts -- --ignored`;
+`cargo test --test it precision_scripts:: -- --ignored`;
 `cargo run --release --example shadow -- script.csl` for a whole script, which counts the frames
 whose picture differs and saves them, and with `--explain` names the first instruction they
 differ in). A pen still takes the ink of its own tick (a raster bar is

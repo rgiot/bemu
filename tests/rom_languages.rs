@@ -1,7 +1,7 @@
 //! The ROMs of each language: a machine fitted with them starts and its keyboard types the
 //! language's own letters.
 
-mod common;
+use crate::common;
 
 use bemu::keyboard::KeyboardLayout;
 

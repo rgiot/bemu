@@ -2,7 +2,7 @@
 //! with the HSYNC. Plays the demo up to the waving screens and saves frames, to look at how the
 //! monitor follows a moving HSYNC (a jump in the picture's edge is a loss of the line lock).
 //!
-//! Slow (a minute of emulated time): `WCW_OUT=/some/dir cargo test --release --test wcw_probe --
+//! Slow (a minute of emulated time): `WCW_OUT=/some/dir cargo test --release --test it wcw_probe:: --
 //! --ignored --nocapture`; the frames are `<dir>/wcw_NN.png`.
 
 use bemu::csl_runner::CslRunner;

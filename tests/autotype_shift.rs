@@ -3,7 +3,7 @@
 //! at a time and takes the modifiers of the scan that first sees a key, so SHIFT pressed at the
 //! same instant as its key, in the middle of a scan, gave `-` for `=` and `4` for `$`.
 
-mod common;
+use crate::common;
 
 use bemu::debug_server::DebugServer;
 use bemu::motherboard::Motherboard;

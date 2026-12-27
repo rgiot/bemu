@@ -16,7 +16,7 @@
 //! the older automaton let in on its periods 2 and 6). The Shaker pictures this moves were
 //! judged on photos of a real CPC (A1 page A: all 21 rows as on the photo).
 //!
-//! To make the table again: `BEMU_WRITE_TIMES=/some/file cargo test --test memory_write_times`.
+//! To make the table again: `BEMU_WRITE_TIMES=/some/file cargo test --test it memory_write_times::`.
 
 use bemu::{
     chip::{Chip, ReadAddressChip, ReadDataChip},

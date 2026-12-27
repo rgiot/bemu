@@ -9,7 +9,7 @@
 //! (1, 4) before the Plus gave its pixels a tick sooner).
 //!
 //! The tests are slow (seconds of emulated time each): they are ignored by default, run them with
-//! `cargo test --release --test plus_roudoudou -- --ignored --nocapture`. A test passes when at
+//! `cargo test --release --test it plus_roudoudou:: -- --ignored --nocapture`. A test passes when at
 //! most `MATCHING` % of the compared pixels differ; the ones bemu does not pass yet are listed in
 //! `KNOWN_DIFFERENCES` with how far they are, and fail only if they get worse. One that gets
 //! better is reported, to tighten its entry. Each run leaves bemu's picture and a map of the

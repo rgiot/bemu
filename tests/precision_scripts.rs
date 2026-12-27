@@ -22,7 +22,7 @@
 //! minutes of a CPC, at two or three precisions: they are run on purpose,
 //!
 //! ```text
-//! cargo test --release --test precision_scripts -- --ignored
+//! cargo test --release --test it precision_scripts:: -- --ignored
 //! ```
 //!
 //! `cargo run --release --example shadow -- validation/games/gryzor/gryzor.csl --shots dir`

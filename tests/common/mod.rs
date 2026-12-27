@@ -3,6 +3,8 @@
 //! what ended up on screen.
 #![allow(dead_code)]
 
+pub mod shots;
+
 use bemu::ga::*;
 use bemu::keyboard::CpcKey;
 use bemu::monitor::*;

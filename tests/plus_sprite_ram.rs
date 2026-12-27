@@ -3,7 +3,7 @@
 //! does not depend on their phase: for each sprite, how many lines have holes, and the place and
 //! width of the holes in the sprite.
 //!
-//! `cargo test --release --test plus_sprite_ram -- --ignored --nocapture`
+//! `cargo test --release --test it plus_sprite_ram:: -- --ignored --nocapture`
 
 use bemu::csl_runner::CslRunner;
 use image::RgbImage;

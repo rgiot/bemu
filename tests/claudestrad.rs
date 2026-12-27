@@ -27,11 +27,10 @@
 //! photos, the transcribed lines and the verdicts in `report/verdicts.json`.
 //!
 //! Slow (minutes of emulated time over ~140 runs): they are ignored by default, run them with
-//! `cargo test --release --test claudestrad -- --ignored --nocapture`. Run one case with its name
+//! `cargo test --release --test it claudestrad:: -- --ignored --nocapture`. Run one case with its name
 //! as a filter, e.g. `... --ignored intpos`.
 
-#[path = "common/shots.rs"]
-mod shots;
+use crate::common::shots;
 use shots::one_row_per_line;
 use bemu::crtc::CrtcType;
 use bemu::csl_runner::{CslRunner, Progress};

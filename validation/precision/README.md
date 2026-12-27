@@ -8,7 +8,7 @@ scripts, 377,000 frames compared on 25 December 2026; the figures below on the 2
   of 2 usec ends, inside the display;
 - **BI**, "R3 JIT" (module B): the same, by an R3 written while the HSYNC lasts.
 
-Each has a script a CRTC here, which plays that test alone. `cargo test --test precision_scripts
+Each has a script a CRTC here, which plays that test alone. `cargo test --test it precision_scripts::
 shaker -- --include-ignored` compares `auto` with `ga` on all their frames.
 
 | Screen | CRTC | Pixels of a frame that differ at `nop` | Lines | Frames |

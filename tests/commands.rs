@@ -1,7 +1,7 @@
 //! The commands of the menus and the palette on a running machine: the machine changes and
 //! keeps its state (CRTC counters, RAM, CPU), the menu states follow.
 
-mod common;
+use crate::common;
 
 use bemu::commands::{
     self, state, Arg, Command, CommandBus, CommandError, CommandTarget, HostRequest, HostSettings,

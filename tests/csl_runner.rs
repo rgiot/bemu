@@ -3,7 +3,7 @@
 //! scripts. `tests/shaker_suite.rs` and `tests/play_demo.rs` are the
 //! end-to-end checks against the real, vendored Shaker/Benediction discs.
 
-mod common;
+use crate::common;
 
 use bemu::crtc::CrtcType;
 use bemu::csl_runner::CslRunner;

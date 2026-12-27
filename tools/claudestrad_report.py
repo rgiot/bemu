@@ -2,7 +2,7 @@
 """Builds the page that sets bemu's screens against the photos of real CPCs, for CLAUDESTRAD's tests.
 
     (cd ../rust.cpcdemotools && cargo build --release -p cpclib-ocr --example ocr_dump)   # cpclib's OCR
-    cargo test --release --test claudestrad -- --include-ignored     # bemu's screens: target/claudestrad/
+    cargo test --release --test it claudestrad:: -- --include-ignored     # bemu's screens: target/claudestrad/
     python3 tools/claudestrad_report.py [OUT_DIR] [--fragment]       # default: target/claudestrad_report
 
 With --fragment the page is only the title, the style and <main> (no <html>, <head> or <body>), the
@@ -247,7 +247,7 @@ if __name__ == '__main__':
     if not os.path.exists(OCR):
         sys.exit('build the OCR first: cd ../rust.cpcdemotools && cargo build --release -p cpclib-ocr --example ocr_dump')
     if not os.path.isdir(OUR):
-        sys.exit('no bemu screens in target/claudestrad: run cargo test --release --test claudestrad -- --include-ignored')
+        sys.exit('no bemu screens in target/claudestrad: run cargo test --release --test it claudestrad:: -- --include-ignored')
     data = collect()
     open(OUT + '/index.html', 'w').write(page(data))
     count = {k: sum(1 for d in data for m, s, t in d['tilev'] if state(s) == k) for k in ('ok', 'bad', 'none')}

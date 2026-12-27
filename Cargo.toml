@@ -4,6 +4,7 @@ version.workspace = true
 authors = ["Romain Giot <giot.romain@gmail.com>"]
 edition = "2021"
 license = "MIT OR Apache-2.0"
+autotests = false
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -20,6 +21,11 @@ version = "1.0.0-rc1"
 
 # The emulator's program: its terminal monitor and debug server need the debugger (a build of the
 # library alone, Android's or libretro's, goes without).
+# The integration tests are one program (tests/main.rs), not one a file: the emulator is linked once.
+[[test]]
+name = "it"
+path = "tests/main.rs"
+
 [[bin]]
 name = "bemu"
 path = "src/main.rs"
