@@ -1100,6 +1100,20 @@ ROM is in BASIC's place, and a reset (Machine > Reset) starts Hackit instead of 
 program left it (but what the firmware sets again at a reset). Switch off and a reset give BASIC back. The
 switch is off when the card is plugged, and is kept with the session.
 
+## M4: the hack menu and the reset button
+
+The M4 (`--m4 DIR`, or Machine > Expansions > Storage > M4) has two buttons in its menu.
+
+Hack button stops the program and starts the board's hack menu: the Z80's registers, the palette, the
+CRTC and the sound chip as the program left them, a snapshot saved to or loaded from the SD card, pokes,
+the memory shown. R gives the program back. Its keys are read a few times a second: hold them a moment.
+bemu comes without that menu, which has no licence: it is the file `NMIROM.BIN` at the root of the SD
+card folder, where the real board (firmware 2.0.7) looks for it too. It is assembled with rasm from
+<https://github.com/M4Duke/m4hackmenu>. Without the file, the button says so.
+
+Reset button is the board's: the board starts again at the root of its SD card and resets the CPC.
+Machine > Reset is the reset switch of the later boards: the CPC alone, the board stays in its folder.
+
 ## Play2CPC
 
 The Play2CPC (`--play2cpc`, or Machine > Expansions > Cartridges > Play2CPC > Plugged) adds to a CPC what a program made for
