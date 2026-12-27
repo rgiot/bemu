@@ -217,9 +217,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let default = format!("{:04X}-{:04X}.asm", block.start, block.end);
             let arg = arg!(command, "Save the block as a source", ArgKind::SaveFile(&["asm"], "memory.asm"));
             let symbols = target.debugger().map(|debugger| debugger.symbols());
-            // what the Access map window had the debugger follow, if it did
-            let activity = target.debugger().and_then(|debugger| debugger.activity());
-            let uses = activity.map(|activity| {
+            // what the Access map window had the debugger follow, if it did (a build without a
+            // debugger follows nothing)
+            #[cfg(feature = "debug")]
+            let uses = target.debugger().and_then(|debugger| debugger.activity()).map(|activity| {
                 move |at: u16| Use {
                     run: activity.executed(at) > 0,
                     read: activity.read(at) > 0,
@@ -227,6 +228,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     routine: activity.routines().contains_key(&at),
                 }
             });
+            #[cfg(not(feature = "debug"))]
+            let uses: Option<fn(u16) -> Use> = None;
             let uses = uses.as_ref().map(|uses| uses as &dyn Fn(u16) -> Use);
             let text = source(target.motherboard(), block, symbols, uses);
             save(target, &arg, &default, text.into_bytes())

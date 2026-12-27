@@ -417,6 +417,7 @@ Debug,Code and memory,Access map and profile,,view-profile,,"Open the access map
 Debug,Code and memory,Events,,view-events,,"Open the events: the I/O accesses and the interrupts of a frame, where the beam was; a click runs to one",,act,Emu+Shift+I,
 Debug,Code and memory,Start the profile again,,profile-reset,,"Forget the accesses, the times and the events seen until now",,act,,
 Debug,Code and memory,Symbols,,view-symbols,,Open the known symbols (snapshot chunks and symbol files),,act,Emu+8,
+Debug,Code and memory,Name the firmware's entries,,symbols-firmware-toggle,,"Show the firmware's entries by their names (CALL TXT_OUTPUT for &BB5A) in the disassembly and wherever an address is named, and take those names where an address is asked (breakpoints, run to…)","Checkable; on by default. Only while the firmware's jumpblock is in the RAM, and where the program has no symbol of its own; the names are cpclib's (basm's inner://firmware files)",tog,,host.firmwareNames
 Debug,Chips,CRTC,,view-crtc,,Open the CRTC registers and counters,,act,,
 Debug,Chips,Beam position,,view-beam,,Show the beam position and the CPU / CRTC counters,,act,,
 Debug,Chips,Gate Array,,view-ga,,"Open the Gate Array state (mode, pens, ROM / RAM banking)",A CPC only: a CPC+ or a GX4000 has the ASIC (view-asic),act,,
