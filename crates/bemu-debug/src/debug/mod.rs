@@ -6,13 +6,8 @@ use bemu_chips::z80::Z80Flags;
 use bemu_chips::z80::Z80Pin;
 use bemu_chips::z80::{HasValue, Reg16, Z80};
 
-pub use self::breakpoint::BreakPoint;
-
-mod breakpoint;
-mod interpretor;
 mod stepable;
 
-use interpretor::*;
 use stepable::StepInto;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -48,11 +43,6 @@ impl Monitor {
 
         print!("next:\t");
         Monitor::monitor_next_instruction(motherboard)
-    }
-
-    pub(crate) fn monitor_crtc(mb: &Motherboard) {
-        Monitor::monitor_crtc_counters(mb);
-        Monitor::monitor_crtc_registers(mb)
     }
 
     pub(crate) fn monitor_crtc_registers(mb: &Motherboard) {
@@ -211,193 +201,75 @@ impl Monitor {
     pub(crate) fn monitor_next_instruction(motherboard: &Motherboard) {
         println!("{}", motherboard.disassemble_next_instruction());
     }
+}
 
-    /// Wrap the motherboard around a cli interface (a terminal: not in a web page)
-    /// TODO handle special case as the one of zexdoc where prints are emulated
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn cli_monitoring(motherboard: &mut Motherboard, ctx: &mut MonitorContext) {
-        // `()` can be used when no completer is required
-        let mut rl = Editor::<()>::new();
-        if rl.load_history("history.txt").is_err() {
-            println!("No previous history.");
-        }
+/// The lines typed at a prompt of the terminal, with the history the arrows go through, kept
+/// from a run to the next in `history.txt`.
+#[cfg(not(target_arch = "wasm32"))]
+pub struct Prompt {
+    editor: Editor<()>,
+    last: Option<String>,
+}
 
-        let mut previous: Option<String> = None;
-        loop {
-            ctx.execute_displays(motherboard);
-            ctx.print_instruction(&motherboard.disassemble_next_instruction());
-            let readline = rl.readline(">> ");
-            match readline {
-                Ok(line) => {
-                    // A real TTY hands readline() a line with no trailing
-                    // newline; reading from a pipe (a script feeding
-                    // commands, or just how this was tested) can still
-                    // include it, which would otherwise make the last
-                    // "word" e.g. "next\n" instead of "next".
-                    let line = line.trim_end().to_owned();
+#[cfg(not(target_arch = "wasm32"))]
+impl Default for Prompt {
+    fn default() -> Self {
+        let mut editor = Editor::<()>::new();
+        let _ = editor.load_history("history.txt");
+        Self { editor, last: None }
+    }
+}
 
-                    let line: String = if line.is_empty() {
-                        previous.clone().unwrap_or("h".to_owned())
-                    } else {
-                        rl.add_history_entry(line.as_str());
-                        previous = Some(line.clone());
-                        line
-                    };
-
-                    let quit = match interpretor::parse_command(&line, &ctx.symbols) {
-                        Ok(cmd) => ctx.execute_command(motherboard, cmd),
-                        _ => {
-                            eprintln!("Error in the command line");
-                            false
-                        }
-                    };
-                    if quit {
-                        break;
-                    }
+#[cfg(not(target_arch = "wasm32"))]
+impl Prompt {
+    /// The line typed after `prompt`: an empty one is the line before again (`help` at first).
+    /// `None`: no more lines (Ctrl+C, Ctrl+D, the end of what is piped in).
+    pub fn line(&mut self, prompt: &str) -> Option<String> {
+        match self.editor.readline(prompt) {
+            Ok(line) => {
+                // (a line piped in may keep the end of line a terminal does not give)
+                let line = line.trim().to_owned();
+                if line.is_empty() {
+                    return Some(self.last.clone().unwrap_or_else(|| "help".to_owned()));
                 }
-                Err(ReadlineError::Interrupted) => {
-                    println!("CTRL-C");
-                    break;
-                }
-                Err(ReadlineError::Eof) => {
-                    println!("CTRL-D");
-                    break;
-                }
-                Err(err) => {
-                    println!("Error: {:?}", err);
-                    break;
-                }
+                self.editor.add_history_entry(line.as_str());
+                self.last = Some(line.clone());
+                Some(line)
+            }
+            Err(ReadlineError::Interrupted | ReadlineError::Eof) => None,
+            Err(error) => {
+                eprintln!("{error}");
+                None
             }
         }
-        rl.save_history("history.txt").unwrap();
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Prompt {
+    fn drop(&mut self) {
+        if let Err(error) = self.editor.save_history("history.txt") {
+            eprintln!("history.txt: {error}");
+        }
     }
 }
 
 /// A handler run before each instruction: true stops the emulation.
 type PreExec<'f> = Box<&'f mut dyn Fn(&mut Motherboard) -> bool>;
 
+/// A machine run an instruction at a time, a handler called before each.
 #[derive(Default)]
 pub struct MonitorContext<'f> {
-    /// The list of breakpoints to test at each instruction
-    breakpoints: Vec<BreakPoint>,
-    /// The list of informations to display
-    displays: Vec<InfoKind>,
-
     /// A dedicated code to handle BEFORE the execution of an instruction.
     /// The handler takes as input the motherboard and returns true if emulation need to be stopped
     pre_exec: Option<PreExec<'f>>,
-
-    /// Names of addresses, for the commands and the disassembly.
-    symbols: bemu_base::symbols::SymbolTable,
 }
 
 impl<'f> MonitorContext<'f> {
     pub fn new(handle: Box<&'f mut dyn Fn(&mut Motherboard) -> bool>) -> Self {
         Self {
-            breakpoints: Default::default(),
-            displays: Default::default(),
             pre_exec: Some(handle),
-            symbols: Default::default(),
         }
-    }
-
-    /// Names for addresses (a snapshot's labels, symbol files), added to those known.
-    pub fn add_symbols(&mut self, symbols: &bemu_base::symbols::SymbolTable) {
-        self.symbols.extend(symbols);
-    }
-
-    /// An instruction as the disassembly shows it: under its label, with the symbol its
-    /// address operand or jump target names.
-    pub(crate) fn format_instruction(&self, instruction: &DisassembledInstruction) -> String {
-        let mut text = String::new();
-        if let Some(label) = self.symbols.name_at(instruction.address) {
-            text.push_str(&format!("{label}:\n"));
-        }
-        text.push_str(&instruction.to_string());
-        if let Some(target) = instruction
-            .target()
-            .and_then(|target| self.symbols.describe(target))
-        {
-            text.push_str(&format!(" ; {target}"));
-        }
-        text
-    }
-
-    fn describe_breakpoint(&self, breakpoint: &BreakPoint) -> String {
-        match breakpoint {
-            BreakPoint::Address(address) => match self.symbols.describe(*address) {
-                Some(label) => format!("{} ({label})", breakpoint),
-                None => breakpoint.to_string(),
-            },
-        }
-    }
-
-    pub(crate) fn print_instruction(&self, instruction: &DisassembledInstruction) {
-        println!("{}", self.format_instruction(instruction));
-    }
-}
-
-impl<'f> MonitorContext<'f> {
-    /// Execute the command. Return true if it is expected to leave
-    pub(crate) fn execute_command(&mut self, motherboard: &mut Motherboard, command: Command) -> bool {
-        match command {
-            Command::Run(addr) => self.execute_run(motherboard, addr),
-            Command::Continue => self.execute_continue(motherboard),
-            Command::Next => self.execute_next(motherboard),
-            Command::Step => self.execute_step(motherboard),
-
-            Command::Peek(addr) => {
-                println!("{:x}={:x}", addr, motherboard.read_byte(addr));
-                false
-            }
-            Command::Disassemble(addr) => {
-                self.execute_disassemble(motherboard, addr);
-                false
-            }
-            Command::Break(b) => {
-                self.add_breakpoint(b);
-                false
-            }
-            Command::Clear(b) => {
-                self.clear_breakpoint(b);
-                false
-            }
-            Command::Help => {
-                Self::execute_help();
-                false
-            }
-            Command::Info(info) => {
-                self.execute_info(motherboard, &info);
-                false
-            }
-            Command::Display(info) => {
-                self.displays.push(info);
-                false
-            }
-            Command::Quit => true,
-        }
-    }
-
-    /// Make run the emulator until the next breakpoint. Start from the provided address
-    pub(crate) fn execute_run(&mut self, motherboard: &mut Motherboard, addr: u16) -> bool {
-        motherboard.cpu_mut().set_pc(addr);
-        self.execute_continue(motherboard)
-    }
-
-    /// Make run the emulator until the next breakpoint.
-    pub(crate) fn execute_continue(&mut self, motherboard: &mut Motherboard) -> bool {
-        loop {
-            let res = self.execute_next(motherboard);
-            if res {
-                return true;
-            }
-
-            if let Some(b) = self.has_some_breakpoint_fired(motherboard) {
-                println!("Breakpoint raised: {}", self.describe_breakpoint(b));
-                break;
-            }
-        }
-        false
     }
 
     /// Make run the emulator for a single instruction.
@@ -430,100 +302,6 @@ impl<'f> MonitorContext<'f> {
             self.execute_next(motherboard)
         }
     }
-
-    /// Check if one breakpoint is fired
-    pub(crate) fn has_some_breakpoint_fired(&self, motherboard: &mut Motherboard) -> Option<&BreakPoint> {
-        self.breakpoints.iter().find(|b| b.is_fired(motherboard))
-    }
-
-    pub(crate) fn execute_info(&self, motherboard: &Motherboard, info: &InfoKind) {
-        match info {
-            InfoKind::BreakPoint => {
-                self.breakpoints
-                    .iter()
-                    .for_each(|b| println!("{}", self.describe_breakpoint(b)));
-            }
-            InfoKind::Crtc => {
-                Monitor::monitor_crtc(motherboard);
-            }
-            InfoKind::Ga => {
-                Monitor::monitor_ga(motherboard);
-            }
-            InfoKind::Stack => {
-                Monitor::monitor_stack(motherboard, 2, 2);
-            }
-            InfoKind::Z80 => {
-                Monitor::monitor_z80(motherboard.cpu());
-                Monitor::monitor_z80_flags(motherboard.cpu());
-            }
-        }
-    }
-
-    pub(crate) fn execute_displays(&self, motherboard: &Motherboard) {
-        self.displays
-            .iter()
-            .for_each(|d| self.execute_info(motherboard, d));
-    }
-
-    pub fn add_breakpoint(&mut self, b: BreakPoint) {
-        self.breakpoints.push(b);
-    }
-
-    pub(crate) fn clear_breakpoint(&mut self, b: BreakPoint) {
-        self.breakpoints.retain(|kept| *kept != b);
-    }
-
-    pub(crate) fn execute_disassemble(&self, motherboard: &Motherboard, addr: Option<u16>) {
-        let addr = addr.unwrap_or(motherboard.cpu().pc());
-        let code = motherboard.disassemble_instructions_from(addr, 10);
-        for inst in code {
-            self.print_instruction(&inst);
-        }
-    }
-
-    pub(crate) fn execute_help() {
-        println!(
-            "
-        n | next: Execute next instruction
-        s | step: Execute next instruction and its consequences
-        c | cont | continue: Execute until next breakpoint
-        h | help: Display help
-        q | quit: Quit monitor
-        d | disass | disassemble [addr]: Disassmble at PC or addr if provided
-        "
-        );
-    }
 }
 
 pub use bemu_chips::z80::DisassembledInstruction;
-
-#[cfg(test)]
-mod test {
-    use super::*;
-
-    #[test]
-    fn the_disassembly_shows_the_labels() {
-        let mut motherboard = bemu_core::motherboard::MotherboardBuilder::default()
-            .disable_lower_rom()
-            .build();
-        // start: call sub : jr start ; sub: ret
-        motherboard.write_buffer(0x4000, &[0xcd, 0x05, 0x40, 0x18, 0xfb, 0xc9]);
-        let mut symbols = bemu_base::symbols::SymbolTable::default();
-        symbols.insert("start", 0x4000);
-        symbols.insert("sub", 0x4005);
-        let mut ctx = MonitorContext::default();
-        ctx.add_symbols(&symbols);
-        let lines: Vec<String> = motherboard
-            .disassemble_instructions_from(0x4000, 3)
-            .iter()
-            .map(|instruction| ctx.format_instruction(instruction))
-            .collect();
-        assert!(
-            lines[0].starts_with("start:\n") && lines[0].ends_with("; sub"),
-            "{}",
-            lines[0]
-        );
-        assert!(lines[1].ends_with("; start"), "{}", lines[1]);
-        assert!(lines[2].starts_with("sub:\n"), "{}", lines[2]);
-    }
-}

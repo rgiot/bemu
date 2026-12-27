@@ -63,6 +63,28 @@ impl SymbolTable {
         self.by_name.len()
     }
 
+    /// Forget `name`; whether it was known.
+    pub fn remove(&mut self, name: &str) -> bool {
+        let Some(address) = self.by_name.remove(name) else {
+            return false;
+        };
+        if self.by_address.get(&address).is_some_and(|first| first == name) {
+            self.by_address.remove(&address);
+            // another name of the address, if it has one, names it now
+            let other = self.by_name.iter().find(|(_, at)| **at == address);
+            if let Some((other, _)) = other {
+                self.by_address.insert(address, other.clone());
+            }
+        }
+        true
+    }
+
+    /// Forget every name (the firmware's are not among them).
+    pub fn clear(&mut self) {
+        self.by_name.clear();
+        self.by_address.clear();
+    }
+
     /// Name `address` (a name given twice keeps its last address).
     pub fn insert(&mut self, name: &str, address: u16) {
         if name.is_empty() {
