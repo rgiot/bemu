@@ -58,25 +58,85 @@ fn bounds(text: &str, target: &dyn CommandTarget) -> Result<Block, CommandError>
     Ok(Block { start, end })
 }
 
+/// What the program did with an address while the debugger followed it (the Access map).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Use {
+    /// An instruction started there.
+    run: bool,
+    read: bool,
+    written: bool,
+    /// A routine called starts there.
+    routine: bool,
+}
+
+/// The bytes of data a line of the source holds.
+const DATA_BYTES: usize = 8;
+
 /// `block` as a source: each instruction with its address and bytes, the symbols as labels.
-fn source(mb: &Mb, block: Block, symbols: Option<&bemu_base::symbols::SymbolTable>) -> String {
+///
+/// With `uses` (what the program did, where it ran in the block at all): an instruction only where
+/// one was run; the rest is data, `db` lines that say whether the program read or wrote them. A
+/// routine that was called has a label, `routine_XXXX` where no symbol names it. Without it every
+/// byte is read as code, one instruction after the other from the start of the block.
+fn source(
+    mb: &Mb,
+    block: Block,
+    symbols: Option<&bemu_base::symbols::SymbolTable>,
+    uses: Option<&dyn Fn(u16) -> Use>,
+) -> String {
     use std::fmt::Write;
-    let mut text = format!("; &{:04X}-&{:04X}\n\torg &{0:04X}\n", block.start, block.end);
+    let uses = uses.filter(|uses| (block.start..=block.end).any(|at| uses(at).run));
+    let label = |pc: u16| {
+        let named = symbols.and_then(|symbols| symbols.name_at(pc)).map(|name| name.to_string());
+        named.or_else(|| uses.filter(|uses| uses(pc).routine).map(|_| format!("routine_{pc:04X}")))
+    };
+    let mut text = format!("; &{:04X}-&{:04X}\n", block.start, block.end);
+    text.push_str(match uses {
+        Some(_) => "; code where the program ran, data elsewhere (as the Access map followed it)\n",
+        None => "; every byte read as code (the Access map, open while the program runs, tells code from data)\n",
+    });
+    let _ = writeln!(text, "\torg &{:04X}", block.start);
     let mut at = u32::from(block.start);
-    while at <= u32::from(block.end) {
+    let end = u32::from(block.end);
+    while at <= end {
         let pc = at as u16;
-        if let Some(name) = symbols.and_then(|symbols| symbols.name_at(pc)) {
+        if let Some(name) = label(pc) {
             let _ = writeln!(text, "{name}");
+        }
+        let db = |bytes: &[u8]| {
+            format!("db {}", bytes.iter().map(|byte| format!("&{byte:02X}")).collect::<Vec<_>>().join(","))
+        };
+        if let Some(uses) = uses.filter(|uses| !uses(pc).run) {
+            // data: until an instruction, a label, the end of the line or of the block
+            let mut bytes = vec![mb.read_byte(pc)];
+            let (mut read, mut written) = (uses(pc).read, uses(pc).written);
+            while bytes.len() < DATA_BYTES && at + (bytes.len() as u32) <= end {
+                let next = (at + bytes.len() as u32) as u16;
+                if uses(next).run || label(next).is_some() {
+                    break;
+                }
+                bytes.push(mb.read_byte(next));
+                read |= uses(next).read;
+                written |= uses(next).written;
+            }
+            let how = match (read, written) {
+                (true, true) => "read and written",
+                (true, false) => "read",
+                (false, true) => "written",
+                (false, false) => "not used",
+            };
+            let _ = writeln!(text, "\t{:<40}; {pc:04X}  {how}", db(&bytes));
+            at += bytes.len() as u32;
+            continue;
         }
         let instruction = mb.disassemble_instruction_at(pc);
         let length = instruction.memory.len().max(1) as u32;
         let hex: Vec<String> = instruction.memory.iter().map(|byte| format!("{byte:02X}")).collect();
         // an instruction cut by the end of the block: its bytes
-        let line = if at + length - 1 <= u32::from(block.end) {
+        let line = if at + length - 1 <= end {
             instruction.token.to_string().trim().to_owned()
         } else {
-            let inside = &hex[..(u32::from(block.end) - at + 1) as usize];
-            format!("db {}", inside.iter().map(|h| format!("&{h}")).collect::<Vec<_>>().join(","))
+            db(&instruction.memory[..(end - at + 1) as usize])
         };
         let _ = writeln!(text, "\t{line:<24}; {pc:04X}  {}", hex.join(" "));
         at += length;
@@ -157,7 +217,18 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let default = format!("{:04X}-{:04X}.asm", block.start, block.end);
             let arg = arg!(command, "Save the block as a source", ArgKind::SaveFile(&["asm"], "memory.asm"));
             let symbols = target.debugger().map(|debugger| debugger.symbols());
-            let text = source(target.motherboard(), block, symbols);
+            // what the Access map window had the debugger follow, if it did
+            let activity = target.debugger().and_then(|debugger| debugger.activity());
+            let uses = activity.map(|activity| {
+                move |at: u16| Use {
+                    run: activity.executed(at) > 0,
+                    read: activity.read(at) > 0,
+                    written: activity.written(at) > 0,
+                    routine: activity.routines().contains_key(&at),
+                }
+            });
+            let uses = uses.as_ref().map(|uses| uses as &dyn Fn(u16) -> Use);
+            let text = source(target.motherboard(), block, symbols, uses);
             save(target, &arg, &default, text.into_bytes())
         }
         _ => Err(elsewhere()),
@@ -214,11 +285,49 @@ mod test {
         assert!(run("memory-block-compare", "&5000").is_ok());
         assert!(run("memory-block-fill", "??").is_err());
         assert!(run("memory-block-copy", "&FFFE").is_err());
-        let text = source(&host.0, host.1.block, None);
+        let text = source(&host.0, host.1.block, None, None);
         let lines: Vec<&str> = text.lines().map(|line| line.split(';').next().unwrap().trim()).collect();
-        assert_eq!(lines[1], "org &4000");
-        assert!(lines[2].to_ascii_lowercase().starts_with("ld a"), "{text}");
+        assert_eq!(lines[2], "org &4000");
+        assert!(lines[3].to_ascii_lowercase().starts_with("ld a"), "{text}");
         // the LD A,n cut by the end of the block
         assert_eq!(*lines.last().unwrap(), "db &3E", "{text}");
+    }
+
+    /// With what the program did, the source has an instruction only where one ran: a table read as
+    /// code would hide the routine after it.
+    #[test]
+    fn a_source_tells_code_from_data_by_what_ran() {
+        let mut host = Host(Default::default(), Default::default());
+        // &4000: LD A,(&4004); RET; a table of 10 bytes (which starts as a CALL would); &400E: XOR A; RET
+        let program = [0x3a, 0x04, 0x40, 0xc9, 0xcd, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0xaf, 0xc9];
+        write(&mut host.0, 0x4000, &program);
+        let block = Block { start: 0x4000, end: 0x400f };
+        let code = |text: &str| -> Vec<String> {
+            text.lines().map(|line| line.split(';').next().unwrap().trim().to_ascii_lowercase()).collect()
+        };
+
+        // nothing known: the table is read as a CALL, and the XOR A is lost in what follows it
+        let blind = code(&source(&host.0, block, None, None));
+        assert!(blind.iter().any(|line| line.starts_with("call")), "{blind:?}");
+
+        let uses = |at: u16| Use {
+            run: matches!(at, 0x4000 | 0x4003 | 0x400e | 0x400f),
+            read: at == 0x4004,
+            written: at == 0x400d,
+            routine: at == 0x400e,
+        };
+        let text = source(&host.0, block, None, Some(&uses));
+        let lines = code(&text);
+        assert!(!lines.iter().any(|line| line.starts_with("call")), "{text}");
+        assert!(lines.contains(&"db &cd,&01,&02,&03,&04,&05,&06,&07".to_owned()), "{text}");
+        assert!(lines.contains(&"db &08,&09".to_owned()), "{text}");
+        let at = |wanted: &str| lines.iter().position(|line| line == wanted).unwrap_or_else(|| panic!("{wanted}: {text}"));
+        // the routine called has its label, its code after it
+        assert!(lines[at("routine_400e") + 1].starts_with("xor a"), "{text}");
+        assert!(text.contains("; 4004  read\n") && text.contains("; 400C  written\n"), "{text}");
+
+        // followed, but the program never ran in the block: as with nothing known
+        let elsewhere = |_: u16| Use { read: true, ..Use::default() };
+        assert_eq!(code(&source(&host.0, block, None, Some(&elsewhere))), blind);
     }
 }
