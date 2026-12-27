@@ -62,7 +62,7 @@ use bemu::disc_image::load_disc_file;
 use bemu::display::DisplayFilter;
 use bemu::fdc::FdcDrive;
 use bemu::monitor::AnyMonitor;
-use bemu::motherboard::{Motherboard, MotherboardBuilder};
+use bemu::motherboard::Motherboard;
 use bemu::keys_shown::KeysShown;
 use bemu::overlay::Overlay;
 use bemu::psg::AudioConfig;
@@ -208,75 +208,10 @@ fn main() {
             .expect("cannot install the Ctrl+C handler");
     }
 
-    let mut builder = MotherboardBuilder::default();
-    if let Some(ga_type) = args.gate_array {
-        builder.set_gate_array_type(ga_type);
-    }
-    builder
-        .set_crtc(args.crtc)
-        .set_model(args.model)
-        .enable_interruptions();
-    if let Some(kb) = args.ram_kb {
-        builder.set_extra_ram_pages(kb / 64 - 1);
-    }
-    if let Some(fitted) = args.disc_interface() {
-        builder.set_disc_interface(fitted);
-    }
-    // the cards that need no file
-    macro_rules! plug {
-        ($(($wanted:expr, $flag:literal, $feature:literal, $card:ident),)*) => {$(
-            if $wanted {
-                #[cfg(feature = $feature)]
-                builder.plug::<bemu::sound_cards::$card>();
-                #[cfg(not(feature = $feature))]
-                without_feature($flag, $feature.trim_start_matches("ext-"));
-            }
-        )*};
-    }
-    plug!(
-        (args.playcity, "--playcity", "ext-playcity", PlayCity),
-        (args.amdrum, "--amdrum", "ext-digiblaster", AmDrum),
-        (args.ssa1, "--ssa1", "ext-speech", Ssa1),
-        (args.dk_speech, "--dk-speech", "ext-speech", DkSpeech),
-        (args.techni_musique, "--techni-musique", "ext-speech", TechniMusique),
-    );
-    if args.kempston_mouse {
-        builder.plug::<bemu::mice::KempstonMouse>();
-    }
-    if args.amx_mouse {
-        builder.plug_amx_mouse();
-    }
-    if args.gunstick {
-        builder.plug_gunstick();
-    }
-    if args.digiblaster {
-        #[cfg(feature = "ext-digiblaster")]
-        builder.plug_digiblaster();
-        #[cfg(not(feature = "ext-digiblaster"))]
-        without_feature("--digiblaster", "digiblaster");
-    }
-    if let Some(path) = &args.dmp2000_rom {
-        let eprom = bemu::roms::load_rom(path).unwrap_or_else(|e| panic!("--dmp2000-rom {e}"));
-        builder.set_dmp2000_font(Box::leak(eprom.into_boxed_slice()));
-    }
-    if let Some(prefix) = &args.dmp2000 {
-        // the builder is Copy: the prefix lives as long as the program
-        builder
-            .plug_dmp2000()
-            .export_dmp2000_to(Box::leak(prefix.clone().into_boxed_str()))
-            .set_dmp2000(args.dmp2000_charset.unwrap_or(0), args.dmp2000_realtime);
-    }
-    if args.french {
-        builder.set_keyboard_layout(bemu::keyboard::KeyboardLayout::French);
-    }
-    if let Some(language) = &args.language {
-        let layout = bemu::keyboard::KeyboardLayout::from_id(language)
-            .unwrap_or_else(|| panic!("--language {language}: en, fr, es or dk"));
-        builder.set_keyboard_layout(layout);
-    }
-    if let Some(precision) = args.precision {
-        builder.set_precision(precision);
-    }
+    let builder = args.machine_spec().and_then(|spec| spec.builder()).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(2);
+    });
     let mut motherboard = builder.build();
     // the cards with files and jumpers: each built as the menus build it, from what the settings keep
     let devices = args.device_files().unwrap_or_else(|e| panic!("{e}"));
@@ -1184,10 +1119,8 @@ fn run_debug_server(
     let frame_duration = std::time::Duration::from_micros(19_968);
     let mut deadline = std::time::Instant::now();
     while !stop_requested() && !server.quit_requested() {
-        server.poll_with(motherboard, Some(&*monitor));
-        motherboard.take_notices().iter().for_each(|notice| eprintln!("{notice}"));
-        // Debug > Step back, /api/step_back: the machine run again from its checkpoint
-        bemu::frame::step_back(server, motherboard, &mut *monitor);
+        let turn = bemu::frame::turn(server, motherboard, &mut *monitor);
+        turn.notices.iter().for_each(|notice| eprintln!("{notice}"));
         if server.paused() {
             std::thread::sleep(std::time::Duration::from_millis(2));
             deadline = std::time::Instant::now();
@@ -1381,7 +1314,7 @@ mod tests {
     /// counted from the start of the run.
     #[test]
     fn a_run_is_timed_from_its_start() {
-        let mut motherboard = MotherboardBuilder::default().build();
+        let mut motherboard = bemu::motherboard::MotherboardBuilder::default().build();
         while motherboard.t_state_counter().value() < 3 * T_STATES_PER_SECOND {
             motherboard.execute_next_opcode_no_video();
         }

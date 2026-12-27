@@ -508,6 +508,10 @@ impl WebUi {
             self.gui.press(press, &target, &mut self.bus);
         }
         self.bus.run(&mut target);
+        // what the cards and the drives have to tell, as the desktop's window shows it
+        for notice in target.motherboard.take_notices() {
+            self.gui.notify(notice, true);
+        }
         // egui's points: the device's pixel ratio (given as native) times the interface zoom
         let native = self.pixels_per_point;
         let ppp = native * self.gui.context().zoom_factor();

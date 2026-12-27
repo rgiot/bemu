@@ -7,11 +7,11 @@ use super::*;
 pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     let id = command.id;
     match id {
-        "albireo-select-path" | "expansion-albireo-toggle" => {
+        id!("albireo-select-path") | id!("expansion-albireo-toggle") => {
             #[cfg(feature = "ext-albireo")]
             {
                 use bemu_ext_albireo::ch376::Albireo;
-                if id == "expansion-albireo-toggle"
+                if id == id!("expansion-albireo-toggle")
                     && target.motherboard().has_expansion::<Albireo>()
                 {
                     target.motherboard_mut().unplug_expansion::<Albireo>();
@@ -54,37 +54,37 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-albireo"))]
             Err(CommandError::Unsupported)
         }
-        "symbos-m4" | "symbos-xmass" | "symbos-xmass-mouse" | "symbos-albireo" | "symbos-albireos" | "symbos-disc" => {
+        id!("symbos-m4") | id!("symbos-xmass") | id!("symbos-xmass-mouse") | id!("symbos-albireo") | id!("symbos-albireos") | id!("symbos-disc") => {
             #[cfg(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
             {
                 let home = crate::symbos::home().ok_or_else(|| failed("no folder for SymbOS's disc"))?;
-                let set_up = crate::symbos::SetUp::of(id).ok_or(CommandError::Unsupported)?;
+                let set_up = crate::symbos::SetUp::of(id.as_str()).ok_or(CommandError::Unsupported)?;
                 choices::symbos_set_up(target, set_up, &home)
             }
             #[cfg(not(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem")))]
             Err(CommandError::Unsupported)
         }
-        "futureos-nova" | "futureos-nova-mouse" | "futureos-nova-sound" | "futureos-m4" => {
+        id!("futureos-nova") | id!("futureos-nova-mouse") | id!("futureos-nova-sound") | id!("futureos-m4") => {
             #[cfg(all(feature = "os-futureos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-nova"))]
             {
                 let home = crate::futureos::home().ok_or_else(|| failed("no folder for FutureOS"))?;
-                let set_up = crate::futureos::SetUp::of(id).ok_or(CommandError::Unsupported)?;
+                let set_up = crate::futureos::SetUp::of(id.as_str()).ok_or(CommandError::Unsupported)?;
                 choices::futureos_set_up(target, set_up, &home)
             }
             #[cfg(not(all(feature = "os-futureos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-nova")))]
             Err(CommandError::Unsupported)
         }
-        "impdos-xmass" | "impdos-albireo" | "impdos-m4" => {
+        id!("impdos-xmass") | id!("impdos-albireo") | id!("impdos-m4") => {
             #[cfg(all(feature = "os-impdos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
             {
                 let home = crate::impdos::home().ok_or_else(|| failed("no folder for impDOS"))?;
-                let set_up = crate::impdos::SetUp::of(id).ok_or(CommandError::Unsupported)?;
+                let set_up = crate::impdos::SetUp::of(id.as_str()).ok_or(CommandError::Unsupported)?;
                 choices::impdos_set_up(target, set_up, &home)
             }
             #[cfg(not(all(feature = "os-impdos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem")))]
             Err(CommandError::Unsupported)
         }
-        "albireo-mouse-toggle" => {
+        id!("albireo-mouse-toggle") => {
             #[cfg(feature = "ext-albireo")]
             {
                 use bemu_ext_albireo::ch376::Albireo;
@@ -118,7 +118,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-albireo"))]
             Err(CommandError::Unsupported)
         }
-        "albireo-eject" => {
+        id!("albireo-eject") => {
             #[cfg(feature = "ext-albireo")]
             {
                 let albireo = target
@@ -135,13 +135,13 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-albireo"))]
             Err(CommandError::Unsupported)
         }
-        "m4-hack" | "m4-reset" => {
+        id!("m4-hack") | id!("m4-reset") => {
             #[cfg(feature = "ext-m4")]
             {
                 use bemu_ext_m4::m4::M4Board;
                 let board = target.motherboard_mut().expansion_port_mut().and_then(|port| port.device_mut::<M4Board>());
                 let board = board.ok_or_else(|| failed("no M4: plug it (Machine > Expansions)"))?;
-                if id == "m4-hack" {
+                if id == id!("m4-hack") {
                     board.press_hack().map_err(failed)?;
                     return said("M4: the hack menu");
                 }
@@ -159,31 +159,31 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-m4"))]
             Err(CommandError::Unsupported)
         }
-        "m4-select-folder"
-        | "expansion-m4-toggle"
-        | "m4-select-rom"
-        | "m4-set-slot"
-        | "m4-wifi-toggle"
-        | "m4-eject" => {
+        id!("m4-select-folder")
+        | id!("expansion-m4-toggle")
+        | id!("m4-select-rom")
+        | id!("m4-set-slot")
+        | id!("m4-wifi-toggle")
+        | id!("m4-eject") => {
             #[cfg(feature = "ext-m4")]
             {
                 use bemu_ext_m4::m4::M4Board;
                 let plugged = target.motherboard().has_expansion::<M4Board>();
-                if (id == "expansion-m4-toggle" && plugged) || id == "m4-eject" {
+                if (id == id!("expansion-m4-toggle") && plugged) || id == id!("m4-eject") {
                     target.motherboard_mut().unplug_expansion::<M4Board>();
                     return said("the M4 is unplugged");
                 }
                 let mut files = devices(target)?;
                 match id {
-                    "m4-select-folder" | "expansion-m4-toggle" => {
+                    id!("m4-select-folder") | id!("expansion-m4-toggle") => {
                         let arg = arg!(command, "The M4's SD card folder", ArgKind::Folder);
                         files.m4_sd = Some(arg.path()?);
                     }
-                    "m4-select-rom" => {
+                    id!("m4-select-rom") => {
                         let arg = arg!(command, "The M4's ROM", ArgKind::OpenFile(&["rom", "bin"]));
                         files.m4_rom = Some(arg.text());
                     }
-                    "m4-set-slot" => {
+                    id!("m4-set-slot") => {
                         let arg = arg!(
                             command,
                             "The M4 ROM's slot",
@@ -208,7 +208,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     ));
                 }
                 if files.m4_sd.is_some()
-                    && (plugged || id == "m4-select-folder" || id == "expansion-m4-toggle")
+                    && (plugged || id == id!("m4-select-folder") || id == id!("expansion-m4-toggle"))
                 {
                     let mut board = cards::m4(&files);
                     // beside UniDOS, its ROM where UniDOS starts it (see rom-set-unidos)
@@ -221,7 +221,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     replug(target.motherboard_mut(), board)?;
                 }
                 let plugged_now = files.m4_sd.is_some()
-                    && (id == "m4-select-folder" || id == "expansion-m4-toggle");
+                    && (id == id!("m4-select-folder") || id == id!("expansion-m4-toggle"));
                 settings(target)?.devices = files;
                 if plugged_now {
                     return choices::said_after_plugging(target, "the M4 is plugged".to_owned());
@@ -231,22 +231,22 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-m4"))]
             Err(CommandError::Unsupported)
         }
-        "dandanator-select-romset"
-        | "dandanator-eject"
-        | "expansion-dandanator-toggle"
-        | "dandanator-writable-toggle" => {
+        id!("dandanator-select-romset")
+        | id!("dandanator-eject")
+        | id!("expansion-dandanator-toggle")
+        | id!("dandanator-writable-toggle") => {
             #[cfg(feature = "ext-dandanator")]
             {
                 use bemu_ext_dandanator::dandanator::Dandanator;
                 let plugged = target.motherboard().has_expansion::<Dandanator>();
-                if id == "dandanator-eject" || (id == "expansion-dandanator-toggle" && plugged) {
+                if id == id!("dandanator-eject") || (id == id!("expansion-dandanator-toggle") && plugged) {
                     let mb = target.motherboard_mut();
                     mb.unplug_expansion::<Dandanator>();
                     mb.restart();
                     return said("the Dandanator is unplugged");
                 }
                 let mut files = devices(target)?;
-                if id == "dandanator-writable-toggle" {
+                if id == id!("dandanator-writable-toggle") {
                     files.dandanator_writable = !files.dandanator_writable;
                 } else {
                     let arg = arg!(
@@ -271,8 +271,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-dandanator"))]
             Err(CommandError::Unsupported)
         }
-        "c4cpc-select-folder" | "expansion-c4cpc-toggle" | "c4cpc-remove" | "c4cpc-set-switches"
-        | "c4cpc-button" | "c4cpc-start" => {
+        id!("c4cpc-select-folder") | id!("expansion-c4cpc-toggle") | id!("c4cpc-remove") | id!("c4cpc-set-switches")
+        | id!("c4cpc-button") | id!("c4cpc-start") => {
             #[cfg(feature = "ext-c4cpc")]
             {
                 c4cpc(command, target)
@@ -280,8 +280,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-c4cpc"))]
             Err(CommandError::Unsupported)
         }
-        "picogx-select-folder" | "expansion-picogx-toggle" | "picogx-remove" | "picogx-menu"
-        | "picogx-start" => {
+        id!("picogx-select-folder") | id!("expansion-picogx-toggle") | id!("picogx-remove") | id!("picogx-menu")
+        | id!("picogx-start") => {
             #[cfg(feature = "ext-picogx")]
             {
                 picogx(command, target)
@@ -289,11 +289,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-picogx"))]
             Err(CommandError::Unsupported)
         }
-        "expansion-xmem-toggle" | "xmem-select-file" | "xmem-set-rom" | "xmem-boot-toggle" | "xmem-free-toggle"
-        | "xmem-hidden-toggle" | "expansion-xmass-toggle" | "xmass-select-file" => {
+        id!("expansion-xmem-toggle") | id!("xmem-select-file") | id!("xmem-set-rom") | id!("xmem-boot-toggle") | id!("xmem-free-toggle")
+        | id!("xmem-hidden-toggle") | id!("expansion-xmass-toggle") | id!("xmass-select-file") => {
             #[cfg(feature = "ext-xmem")]
             {
-                if id.contains("xmass") {
+                if id.as_str().contains("xmass") {
                     xmass(command, target)
                 } else {
                     xmem(command, target)
@@ -303,22 +303,22 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             Err(CommandError::Unsupported)
         }
         #[cfg(feature = "ext-multiface")]
-        "expansion-multiface-toggle" | "multiface-select-rom" | "multiface-stop" => {
+        id!("expansion-multiface-toggle") | id!("multiface-select-rom") | id!("multiface-stop") => {
             stop_card::<bemu_ext_multiface::multiface::Multiface2>(command, target, |files| &mut files.multiface)
         }
         #[cfg(feature = "ext-multiface")]
-        "expansion-imager-toggle" | "imager-select-rom" | "imager-stop" => {
+        id!("expansion-imager-toggle") | id!("imager-select-rom") | id!("imager-stop") => {
             stop_card::<bemu_ext_multiface::mirage::MirageImager>(command, target, |files| &mut files.mirage_imager)
         }
         #[cfg(feature = "ext-multiface")]
-        "expansion-hackit-toggle" | "hackit-select-rom" | "hackit-switch-toggle" => hackit(command, target),
+        id!("expansion-hackit-toggle") | id!("hackit-select-rom") | id!("hackit-switch-toggle") => hackit(command, target),
         #[cfg(feature = "ext-play2cpc")]
-        "expansion-play2cpc-toggle" | "play2cpc-select-cartridge" | "play2cpc-eject" => play2cpc(command, target),
-        "expansion-nova-toggle" | "nova-select-file" => {
+        id!("expansion-play2cpc-toggle") | id!("play2cpc-select-cartridge") | id!("play2cpc-eject") => play2cpc(command, target),
+        id!("expansion-nova-toggle") | id!("nova-select-file") => {
             #[cfg(feature = "ext-nova")]
             {
                 use bemu_ext_nova::nova::Nova;
-                if id == "expansion-nova-toggle" && target.motherboard().has_expansion::<Nova>() {
+                if id == id!("expansion-nova-toggle") && target.motherboard().has_expansion::<Nova>() {
                     target.motherboard_mut().unplug_expansion::<Nova>();
                     return said("the Nova is unplugged");
                 }
@@ -341,7 +341,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-nova"))]
             Err(CommandError::Unsupported)
         }
-        "expansion-dmp2000-toggle" => {
+        id!("expansion-dmp2000-toggle") => {
             let mb = target.motherboard();
             if has_dmp2000(mb) {
                 target.motherboard_mut().unplug_printer();
@@ -368,13 +368,13 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .plug_printer(Box::new(dmp2000(&files)));
             said("the DMP2000 is plugged")
         }
-        "printer-realtime-toggle" => {
+        id!("printer-realtime-toggle") => {
             let printer = dmp2000_mut(target.motherboard_mut())?;
             let realtime = !printer.realtime();
             printer.set_realtime(realtime);
             done()
         }
-        "printer-select-rom" => {
+        id!("printer-select-rom") => {
             let arg = arg!(
                 command,
                 "The printer's 16K EPROM",
@@ -389,8 +389,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             done()
         }
-        "printer-save-printout" => host(target, HostRequest::SavePrintout),
-        "expansion-digiblaster-toggle" => {
+        id!("printer-save-printout") => host(target, HostRequest::SavePrintout),
+        id!("expansion-digiblaster-toggle") => {
             #[cfg(feature = "ext-digiblaster")]
             {
                 use bemu_core::sound_cards::Digiblaster;
@@ -410,17 +410,17 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             Err(CommandError::Unsupported)
         }
         #[cfg(feature = "ext-digiblaster")]
-        "expansion-amdrum-toggle" => toggle::<bemu_core::sound_cards::AmDrum>(target),
+        id!("expansion-amdrum-toggle") => toggle::<bemu_core::sound_cards::AmDrum>(target),
         #[cfg(feature = "ext-playcity")]
-        "expansion-playcity-toggle" => toggle::<bemu_core::sound_cards::PlayCity>(target),
+        id!("expansion-playcity-toggle") => toggle::<bemu_core::sound_cards::PlayCity>(target),
         #[cfg(feature = "ext-speech")]
-        "expansion-ssa1-toggle" => toggle::<bemu_core::sound_cards::Ssa1>(target),
+        id!("expansion-ssa1-toggle") => toggle::<bemu_core::sound_cards::Ssa1>(target),
         #[cfg(feature = "ext-speech")]
-        "expansion-dk-speech-toggle" => toggle::<bemu_core::sound_cards::DkSpeech>(target),
+        id!("expansion-dk-speech-toggle") => toggle::<bemu_core::sound_cards::DkSpeech>(target),
         #[cfg(feature = "ext-speech")]
-        "expansion-techni-musique-toggle" => toggle::<bemu_core::sound_cards::TechniMusique>(target),
-        "expansion-kempston-mouse-toggle" => toggle::<bemu_core::mice::KempstonMouse>(target),
-        "joystick-amx-mouse-toggle" => {
+        id!("expansion-techni-musique-toggle") => toggle::<bemu_core::sound_cards::TechniMusique>(target),
+        id!("expansion-kempston-mouse-toggle") => toggle::<bemu_core::mice::KempstonMouse>(target),
+        id!("joystick-amx-mouse-toggle") => {
             use bemu_core::mice::AmxMouse;
             let mb = target.motherboard_mut();
             if mb.has_joystick_port::<AmxMouse>() {
@@ -430,7 +430,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             done()
         }
-        "joystick-gunstick-toggle" => {
+        id!("joystick-gunstick-toggle") => {
             use bemu_core::mice::Gunstick;
             let mb = target.motherboard_mut();
             if mb.has_joystick_port::<Gunstick>() {
@@ -440,7 +440,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             done()
         }
-        "expansion-multiplay-toggle" => {
+        id!("expansion-multiplay-toggle") => {
             use bemu_core::mice::MultiPlay;
             let mb = target.motherboard_mut();
             if mb.has_expansion::<MultiPlay>() {
@@ -450,8 +450,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             mb.plug_expansion(Box::new(MultiPlay::default()));
             said("the MultiPlay is plugged: its ports have the third and the fourth joysticks of this computer")
         }
-        "multiplay-mouse-a-toggle" | "multiplay-mouse-b-toggle" => {
-            let port = usize::from(id == "multiplay-mouse-b-toggle");
+        id!("multiplay-mouse-a-toggle") | id!("multiplay-mouse-b-toggle") => {
+            let port = usize::from(id == id!("multiplay-mouse-b-toggle"));
             let card = target.motherboard_mut().expansion_port_mut().and_then(|port| port.device_mut::<bemu_core::mice::MultiPlay>());
             let card = card.ok_or_else(|| CommandError::Unavailable("no MultiPlay".into()))?;
             let mouse = !card.mice()[port];
@@ -462,11 +462,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 "a joystick in the MultiPlay"
             })
         }
-        "willy-opl3-toggle"
-        | "willy-opl3-set-address"
-        | "willy-s2p-toggle"
-        | "willy-s2p-select-soundfont"
-        | "willy-s2p-set-address" => {
+        id!("willy-opl3-toggle")
+        | id!("willy-opl3-set-address")
+        | id!("willy-s2p-toggle")
+        | id!("willy-s2p-select-soundfont")
+        | id!("willy-s2p-set-address") => {
             #[cfg(feature = "ext-willy")]
             {
                 use bemu_ext_willy::willy::{parse_base, Opl3Lpt, S2p};
@@ -477,29 +477,29 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 let opl3 = target.motherboard().has_expansion::<Opl3Lpt>();
                 let s2p = target.motherboard().has_expansion::<S2p>();
                 match id {
-                    "willy-opl3-toggle" if opl3 => {
+                    id!("willy-opl3-toggle") if opl3 => {
                         target.motherboard_mut().unplug_expansion::<Opl3Lpt>();
                         return done();
                     }
-                    "willy-s2p-toggle" if s2p => {
+                    id!("willy-s2p-toggle") if s2p => {
                         target.motherboard_mut().unplug_expansion::<S2p>();
                         return done();
                     }
-                    "willy-opl3-set-address" | "willy-s2p-set-address" => {
+                    id!("willy-opl3-set-address") | id!("willy-s2p-set-address") => {
                         let arg = arg!(
                             command,
                             "Willy's base address",
                             ArgKind::Choice(WILLY_BASES)
                         );
                         let base = parse_base(&arg.text()).map_err(CommandError::Invalid)?;
-                        if id == "willy-opl3-set-address" {
+                        if id == id!("willy-opl3-set-address") {
                             files.opl3_base = base;
                         } else {
                             files.s2p_base = base;
                         }
                     }
-                    "willy-s2p-toggle" | "willy-s2p-select-soundfont"
-                        if id == "willy-s2p-select-soundfont" || files.s2p_soundfont.is_none() =>
+                    id!("willy-s2p-toggle") | id!("willy-s2p-select-soundfont")
+                        if id == id!("willy-s2p-select-soundfont") || files.s2p_soundfont.is_none() =>
                     {
                         let arg = arg!(command, "The S2P's SoundFont", ArgKind::OpenFile(&["sf2"]));
                         let (name, data) = arg.bytes()?;
@@ -508,10 +508,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     _ => {}
                 }
                 let mb = target.motherboard_mut();
-                if id == "willy-opl3-toggle" || (id == "willy-opl3-set-address" && opl3) {
+                if id == id!("willy-opl3-toggle") || (id == id!("willy-opl3-set-address") && opl3) {
                     replug(mb, Ok(cards::opl3(&files)))?;
                 }
-                if id.starts_with("willy-s2p") && (id != "willy-s2p-set-address" || s2p) {
+                if id.as_str().starts_with("willy-s2p") && (id != id!("willy-s2p-set-address") || s2p) {
                     if files.s2p_soundfont.is_some() {
                         replug(mb, cards::s2p(&files))?;
                     }
@@ -524,17 +524,17 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-willy"))]
             Err(CommandError::Unsupported)
         }
-        "booster-none"
-        | "booster-plus"
-        | "booster-mini"
-        | "booster-set-uart"
-        | "booster-select-eeprom"
-        | "booster-select-flash"
-        | "booster-select-adc" => {
+        id!("booster-none")
+        | id!("booster-plus")
+        | id!("booster-mini")
+        | id!("booster-set-uart")
+        | id!("booster-select-eeprom")
+        | id!("booster-select-flash")
+        | id!("booster-select-adc") => {
             #[cfg(feature = "ext-booster")]
             {
                 use bemu_ext_booster::booster::{Booster, Model};
-                if id == "booster-none" {
+                if id == id!("booster-none") {
                     target.motherboard_mut().unplug_expansion::<Booster>();
                     return done();
                 }
@@ -545,19 +545,19 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     .and_then(|port| port.device::<Booster>())
                     .map(Booster::model);
                 let model = match id {
-                    "booster-plus" => Model::BoosterPlus,
-                    "booster-mini" => Model::MiniBooster,
+                    id!("booster-plus") => Model::BoosterPlus,
+                    id!("booster-mini") => Model::MiniBooster,
                     _ => {
                         let (title, kind) = match id {
-                            "booster-set-uart" => (
+                            id!("booster-set-uart") => (
                                 "UART: loopback, listen:ADDRESS or connect:ADDRESS",
                                 ArgKind::Text,
                             ),
-                            "booster-select-eeprom" => (
+                            id!("booster-select-eeprom") => (
                                 "The EEPROM's file",
                                 ArgKind::SaveFile(&["bin"], "eeprom.bin"),
                             ),
-                            "booster-select-flash" => (
+                            id!("booster-select-flash") => (
                                 "The program memory's file",
                                 ArgKind::SaveFile(&["bin"], "flash.bin"),
                             ),
@@ -568,9 +568,9 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                         };
                         let arg = arg!(command, title, kind);
                         match id {
-                            "booster-set-uart" => files.booster_uart = Some(arg.text()),
-                            "booster-select-eeprom" => files.booster_eeprom = Some(arg.path()?),
-                            "booster-select-flash" => files.booster_flash = Some(arg.path()?),
+                            id!("booster-set-uart") => files.booster_uart = Some(arg.text()),
+                            id!("booster-select-eeprom") => files.booster_eeprom = Some(arg.path()?),
+                            id!("booster-select-flash") => files.booster_flash = Some(arg.path()?),
                             _ => files.booster_adc = Some(arg.path()?),
                         }
                         current.ok_or_else(|| {
@@ -607,7 +607,7 @@ fn stop_card<T: bemu_ext_multiface::StopCard>(
     rom_of: fn(&mut crate::commands::DeviceFiles) -> &mut Option<(String, std::sync::Arc<[u8]>)>,
 ) -> CommandResult {
     let name = T::NAME;
-    if command.id.ends_with("-stop") {
+    if command.id.as_str().ends_with("-stop") {
         let card = target.motherboard_mut().expansion_port_mut().and_then(|port| port.device_mut::<T>());
         let card = card.ok_or_else(|| failed(format!("no {name}: plug it (Machine > Expansions)")))?;
         return said(if card.stop() {
@@ -616,11 +616,11 @@ fn stop_card<T: bemu_ext_multiface::StopCard>(
             format!("{name}: already stopped (give the program back first)")
         });
     }
-    if command.id.ends_with("-toggle") && target.motherboard_mut().unplug_expansion::<T>().is_some() {
+    if command.id.as_str().ends_with("-toggle") && target.motherboard_mut().unplug_expansion::<T>().is_some() {
         return said(format!("the {name} is unplugged"));
     }
     let mut files = devices(target)?;
-    if command.id.ends_with("-select-rom") {
+    if command.id.as_str().ends_with("-select-rom") {
         let arg = arg!(command, "Its ROM (8K)", ArgKind::OpenFile(&["rom", "bin"]));
         let (file, data) = arg.bytes()?;
         *rom_of(&mut files) = Some((file, data.into()));
@@ -637,7 +637,7 @@ fn stop_card<T: bemu_ext_multiface::StopCard>(
 #[cfg(feature = "ext-multiface")]
 fn hackit(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     use bemu_ext_multiface::hackit::Hackit;
-    if command.id == "hackit-switch-toggle" {
+    if command.id == id!("hackit-switch-toggle") {
         let card = target.motherboard_mut().expansion_port_mut().and_then(|port| port.device_mut::<Hackit>());
         let card = card.ok_or_else(|| failed("no Hackit: plug it (Machine > Expansions)".to_owned()))?;
         card.switch(!card.is_on());
@@ -647,11 +647,11 @@ fn hackit(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             "Hackit's switch is off: a reset starts BASIC"
         });
     }
-    if command.id == "expansion-hackit-toggle" && target.motherboard_mut().unplug_expansion::<Hackit>().is_some() {
+    if command.id == id!("expansion-hackit-toggle") && target.motherboard_mut().unplug_expansion::<Hackit>().is_some() {
         return said("Hackit is unplugged");
     }
     let mut files = devices(target)?;
-    if command.id == "hackit-select-rom" || files.hackit.is_none() {
+    if command.id == id!("hackit-select-rom") || files.hackit.is_none() {
         let arg = arg!(command, "Hackit's ROM (16K)", ArgKind::OpenFile(&["rom", "bin"]));
         let (file, data) = arg.bytes()?;
         files.hackit = Some((file, data.into()));
@@ -672,7 +672,7 @@ fn hackit(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
 fn play2cpc(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     use bemu_core::sound_cards::Play2Cpc;
     let (card, cartridge, message) = match command.id {
-        "play2cpc-select-cartridge" => {
+        id!("play2cpc-select-cartridge") => {
             if target.motherboard().model().is_plus() {
                 return Err(CommandError::Unavailable("a CPC+ has its own cartridge port: File > Cartridge".into()));
             }
@@ -681,7 +681,7 @@ fn play2cpc(command: &Command, target: &mut dyn CommandTarget) -> CommandResult 
             let message = format!("the Play2CPC: {name}");
             (Some(Play2Cpc::from_bytes(&data, &name, None).map_err(failed)?), Some(name), message)
         }
-        "play2cpc-eject" => (Some(Play2Cpc::default()), None, "the Play2CPC has no cartridge".to_owned()),
+        id!("play2cpc-eject") => (Some(Play2Cpc::default()), None, "the Play2CPC has no cartridge".to_owned()),
         _ if target.motherboard().has_expansion::<Play2Cpc>() => (None, None, "the Play2CPC is unplugged".to_owned()),
         _ => (Some(Play2Cpc::default()), None, "the Play2CPC is plugged".to_owned()),
     };
@@ -702,7 +702,7 @@ fn play2cpc(command: &Command, target: &mut dyn CommandTarget) -> CommandResult 
 
 /// How `id` shows, if it is one of this area's.
 #[allow(unused_variables)]
-pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
+pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
     let StateCx {
         target,
         mb,
@@ -717,225 +717,225 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
     let expansion = |plugged: bool| CommandState::checked(plugged);
     Some(match id {
         #[cfg(feature = "ext-albireo")]
-        "albireo-select-path" => CommandState::enabled(has_settings),
+        id!("albireo-select-path") => CommandState::enabled(has_settings),
         #[cfg(feature = "ext-albireo")]
-        "expansion-albireo-toggle" => CommandState {
+        id!("expansion-albireo-toggle") => CommandState {
             enabled: has_settings,
             checked: mb.has_expansion::<bemu_ext_albireo::ch376::Albireo>(),
         },
         #[cfg(all(feature = "os-symbos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
-        "symbos-m4" | "symbos-xmass" | "symbos-xmass-mouse" | "symbos-albireo" | "symbos-albireos" | "symbos-disc" => {
+        id!("symbos-m4") | id!("symbos-xmass") | id!("symbos-xmass-mouse") | id!("symbos-albireo") | id!("symbos-albireos") | id!("symbos-disc") => {
             CommandState::enabled(files && has_settings)
         }
         #[cfg(all(feature = "os-futureos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-nova"))]
-        "futureos-nova" | "futureos-nova-mouse" | "futureos-nova-sound" | "futureos-m4" => {
+        id!("futureos-nova") | id!("futureos-nova-mouse") | id!("futureos-nova-sound") | id!("futureos-m4") => {
             let model = mb.model();
             CommandState::enabled(files && has_settings && (model == CpcModel::Cpc6128 || model.is_plus()))
         }
         #[cfg(all(feature = "os-impdos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
-        "impdos-xmass" | "impdos-albireo" | "impdos-m4" => CommandState::enabled(files && has_settings),
+        id!("impdos-xmass") | id!("impdos-albireo") | id!("impdos-m4") => CommandState::enabled(files && has_settings),
         #[cfg(feature = "ext-albireo")]
-        "albireo-mouse-toggle" => CommandState::checked(albireo_has_mouse(mb)),
+        id!("albireo-mouse-toggle") => CommandState::checked(albireo_has_mouse(mb)),
         #[cfg(feature = "ext-albireo")]
-        "albireo-eject" => CommandState::enabled(mb.has_expansion::<bemu_ext_albireo::ch376::Albireo>()),
+        id!("albireo-eject") => CommandState::enabled(mb.has_expansion::<bemu_ext_albireo::ch376::Albireo>()),
         #[cfg(feature = "ext-m4")]
-        "m4-select-folder" => CommandState::enabled(files && has_settings),
+        id!("m4-select-folder") => CommandState::enabled(files && has_settings),
         #[cfg(feature = "ext-m4")]
-        "m4-eject" | "m4-reset" => CommandState::enabled(mb.has_expansion::<bemu_ext_m4::m4::M4Board>()),
+        id!("m4-eject") | id!("m4-reset") => CommandState::enabled(mb.has_expansion::<bemu_ext_m4::m4::M4Board>()),
         #[cfg(feature = "ext-m4")]
-        "m4-hack" => {
+        id!("m4-hack") => {
             let board = mb.expansion_port().and_then(|port| port.device::<bemu_ext_m4::m4::M4Board>());
             CommandState::enabled(board.is_some_and(|board| board.hack() == bemu_ext_m4::m4::Hack::Off))
         }
         #[cfg(feature = "ext-m4")]
-        "expansion-m4-toggle" => CommandState {
+        id!("expansion-m4-toggle") => CommandState {
             enabled: files && has_settings,
             checked: mb.has_expansion::<bemu_ext_m4::m4::M4Board>(),
         },
         #[cfg(feature = "ext-m4")]
-        "m4-select-rom" | "m4-set-slot" => CommandState::enabled(files && has_settings),
+        id!("m4-select-rom") | id!("m4-set-slot") => CommandState::enabled(files && has_settings),
         #[cfg(feature = "ext-m4")]
-        "m4-wifi-toggle" => CommandState {
+        id!("m4-wifi-toggle") => CommandState {
             enabled: files && has_settings && cfg!(feature = "ext-m4-wifi"),
             checked: settings.is_some_and(|s| s.devices.m4_wifi),
         },
         #[cfg(feature = "ext-dandanator")]
-        "dandanator-select-romset" => needs_settings,
+        id!("dandanator-select-romset") => needs_settings,
         #[cfg(feature = "ext-dandanator")]
-        "dandanator-eject" => {
+        id!("dandanator-eject") => {
             CommandState::enabled(mb.has_expansion::<bemu_ext_dandanator::dandanator::Dandanator>())
         }
         #[cfg(feature = "ext-dandanator")]
-        "expansion-dandanator-toggle" => CommandState {
+        id!("expansion-dandanator-toggle") => CommandState {
             enabled: has_settings,
             checked: mb.has_expansion::<bemu_ext_dandanator::dandanator::Dandanator>(),
         },
         #[cfg(feature = "ext-dandanator")]
-        "dandanator-writable-toggle" => CommandState {
+        id!("dandanator-writable-toggle") => CommandState {
             enabled: has_settings
                 && files
                 && settings.is_some_and(|s| s.devices.dandanator.is_some()),
             checked: settings.is_some_and(|s| s.devices.dandanator_writable),
         },
         #[cfg(feature = "ext-c4cpc")]
-        "c4cpc-select-folder" => CommandState::enabled(files && has_settings),
+        id!("c4cpc-select-folder") => CommandState::enabled(files && has_settings),
         #[cfg(feature = "ext-c4cpc")]
-        "expansion-c4cpc-toggle" => CommandState {
+        id!("expansion-c4cpc-toggle") => CommandState {
             enabled: files && has_settings,
             checked: mb.cartridge_device::<bemu_ext_c4cpc::c4cpc::C4Cpc>().is_some(),
         },
         #[cfg(feature = "ext-c4cpc")]
-        "c4cpc-remove" | "c4cpc-set-switches" | "c4cpc-button" | "c4cpc-start" => CommandState::enabled(
+        id!("c4cpc-remove") | id!("c4cpc-set-switches") | id!("c4cpc-button") | id!("c4cpc-start") => CommandState::enabled(
             mb.cartridge_device::<bemu_ext_c4cpc::c4cpc::C4Cpc>().is_some(),
         ),
         #[cfg(feature = "ext-picogx")]
-        "picogx-select-folder" => CommandState::enabled(files && has_settings),
+        id!("picogx-select-folder") => CommandState::enabled(files && has_settings),
         #[cfg(feature = "ext-picogx")]
-        "expansion-picogx-toggle" => CommandState {
+        id!("expansion-picogx-toggle") => CommandState {
             enabled: files && has_settings,
             checked: mb.cartridge_device::<bemu_ext_picogx::picogx::PicoGx>().is_some(),
         },
         #[cfg(feature = "ext-picogx")]
-        "picogx-remove" | "picogx-menu" | "picogx-start" => CommandState::enabled(
+        id!("picogx-remove") | id!("picogx-menu") | id!("picogx-start") => CommandState::enabled(
             mb.cartridge_device::<bemu_ext_picogx::picogx::PicoGx>().is_some(),
         ),
         #[cfg(feature = "ext-xmem")]
-        "expansion-xmem-toggle" => CommandState {
+        id!("expansion-xmem-toggle") => CommandState {
             enabled: files && has_settings,
             checked: mb.has_expansion::<bemu_ext_xmem::xmem::XMem>(),
         },
         #[cfg(feature = "ext-xmem")]
-        "xmem-select-file" | "xmass-select-file" => CommandState::enabled(files && has_settings),
+        id!("xmem-select-file") | id!("xmass-select-file") => CommandState::enabled(files && has_settings),
         #[cfg(feature = "ext-xmem")]
-        "xmem-set-rom" => CommandState::enabled(mb.has_expansion::<bemu_ext_xmem::xmem::XMem>()),
+        id!("xmem-set-rom") => CommandState::enabled(mb.has_expansion::<bemu_ext_xmem::xmem::XMem>()),
         #[cfg(feature = "ext-xmem")]
-        "xmem-boot-toggle" | "xmem-free-toggle" | "xmem-hidden-toggle" => CommandState {
+        id!("xmem-boot-toggle") | id!("xmem-free-toggle") | id!("xmem-hidden-toggle") => CommandState {
             enabled: files && has_settings,
             checked: settings.is_some_and(|s| {
                 let switches = xmem_switches(mb, &s.devices);
                 match id {
-                    "xmem-boot-toggle" => switches.boot,
-                    "xmem-free-toggle" => switches.writable,
+                    id!("xmem-boot-toggle") => switches.boot,
+                    id!("xmem-free-toggle") => switches.writable,
                     _ => !switches.readable,
                 }
             }),
         },
         #[cfg(feature = "ext-xmem")]
-        "expansion-xmass-toggle" => CommandState {
+        id!("expansion-xmass-toggle") => CommandState {
             enabled: files && has_settings,
             checked: mb.has_expansion::<bemu_ext_xmem::xmass::XMass>(),
         },
         #[cfg(feature = "ext-multiface")]
-        "expansion-multiface-toggle" => expansion(mb.has_expansion::<bemu_ext_multiface::multiface::Multiface2>()),
+        id!("expansion-multiface-toggle") => expansion(mb.has_expansion::<bemu_ext_multiface::multiface::Multiface2>()),
         #[cfg(feature = "ext-multiface")]
-        "expansion-imager-toggle" => expansion(mb.has_expansion::<bemu_ext_multiface::mirage::MirageImager>()),
+        id!("expansion-imager-toggle") => expansion(mb.has_expansion::<bemu_ext_multiface::mirage::MirageImager>()),
         #[cfg(feature = "ext-multiface")]
-        "multiface-select-rom" | "imager-select-rom" | "hackit-select-rom" => needs_settings,
+        id!("multiface-select-rom") | id!("imager-select-rom") | id!("hackit-select-rom") => needs_settings,
         #[cfg(feature = "ext-multiface")]
-        "expansion-hackit-toggle" => CommandState {
+        id!("expansion-hackit-toggle") => CommandState {
             enabled: has_settings,
             checked: mb.has_expansion::<bemu_ext_multiface::hackit::Hackit>(),
         },
         #[cfg(feature = "ext-multiface")]
-        "hackit-switch-toggle" => {
+        id!("hackit-switch-toggle") => {
             let card = mb.expansion_port().and_then(|port| port.device::<bemu_ext_multiface::hackit::Hackit>());
             CommandState { enabled: card.is_some(), checked: card.is_some_and(|card| card.is_on()) }
         }
         #[cfg(feature = "ext-multiface")]
-        "multiface-stop" => {
+        id!("multiface-stop") => {
             CommandState::enabled(mb.has_expansion::<bemu_ext_multiface::multiface::Multiface2>())
         }
         #[cfg(feature = "ext-multiface")]
-        "imager-stop" => CommandState::enabled(mb.has_expansion::<bemu_ext_multiface::mirage::MirageImager>()),
+        id!("imager-stop") => CommandState::enabled(mb.has_expansion::<bemu_ext_multiface::mirage::MirageImager>()),
         #[cfg(feature = "ext-play2cpc")]
-        "expansion-play2cpc-toggle" => expansion(mb.has_expansion::<bemu_core::sound_cards::Play2Cpc>()),
+        id!("expansion-play2cpc-toggle") => expansion(mb.has_expansion::<bemu_core::sound_cards::Play2Cpc>()),
         #[cfg(feature = "ext-play2cpc")]
-        "play2cpc-select-cartridge" => CommandState::enabled(!mb.model().is_plus()),
+        id!("play2cpc-select-cartridge") => CommandState::enabled(!mb.model().is_plus()),
         #[cfg(feature = "ext-play2cpc")]
-        "play2cpc-eject" => {
+        id!("play2cpc-eject") => {
             let card = mb.expansion_port().and_then(|port| port.device::<bemu_core::sound_cards::Play2Cpc>());
             CommandState::enabled(card.is_some_and(|card| card.cartridge().is_some()))
         }
         #[cfg(feature = "ext-speech")]
-        "expansion-ssa1-toggle" => expansion(mb.has_expansion::<bemu_core::sound_cards::Ssa1>()),
+        id!("expansion-ssa1-toggle") => expansion(mb.has_expansion::<bemu_core::sound_cards::Ssa1>()),
         #[cfg(feature = "ext-speech")]
-        "expansion-dk-speech-toggle" => expansion(mb.has_expansion::<bemu_core::sound_cards::DkSpeech>()),
+        id!("expansion-dk-speech-toggle") => expansion(mb.has_expansion::<bemu_core::sound_cards::DkSpeech>()),
         #[cfg(feature = "ext-speech")]
-        "expansion-techni-musique-toggle" => expansion(mb.has_expansion::<bemu_core::sound_cards::TechniMusique>()),
+        id!("expansion-techni-musique-toggle") => expansion(mb.has_expansion::<bemu_core::sound_cards::TechniMusique>()),
         #[cfg(feature = "ext-nova")]
-        "expansion-nova-toggle" => CommandState {
+        id!("expansion-nova-toggle") => CommandState {
             enabled: true,
             checked: mb.has_expansion::<bemu_ext_nova::nova::Nova>(),
         },
         #[cfg(feature = "ext-nova")]
-        "nova-select-file" => CommandState::enabled(files),
-        "expansion-dmp2000-toggle" => CommandState::checked(has_dmp2000(mb)),
-        "printer-realtime-toggle" => match mb
+        id!("nova-select-file") => CommandState::enabled(files),
+        id!("expansion-dmp2000-toggle") => CommandState::checked(has_dmp2000(mb)),
+        id!("printer-realtime-toggle") => match mb
             .printer_port()
             .and_then(|p| p.device_as::<bemu_ext_dmp2000::dmp2000::Dmp2000>())
         {
             Some(printer) => CommandState::checked(printer.realtime()),
             None => CommandState::DISABLED,
         },
-        "printer-select-rom" => CommandState::enabled(has_dmp2000(mb)),
-        "printer-save-printout" => {
+        id!("printer-select-rom") => CommandState::enabled(has_dmp2000(mb)),
+        id!("printer-save-printout") => {
             CommandState::enabled(has_dmp2000(mb) && target.can(&HostRequest::SavePrintout))
         }
         #[cfg(feature = "ext-digiblaster")]
-        "expansion-digiblaster-toggle" => CommandState::checked(
+        id!("expansion-digiblaster-toggle") => CommandState::checked(
             mb.printer_port()
                 .is_some_and(|p| p.device_as::<bemu_core::sound_cards::Digiblaster>().is_some()),
         ),
         #[cfg(feature = "ext-digiblaster")]
-        "expansion-amdrum-toggle" => CommandState::checked(mb.has_expansion::<bemu_core::sound_cards::AmDrum>()),
+        id!("expansion-amdrum-toggle") => CommandState::checked(mb.has_expansion::<bemu_core::sound_cards::AmDrum>()),
         #[cfg(feature = "ext-playcity")]
-        "expansion-playcity-toggle" => {
+        id!("expansion-playcity-toggle") => {
             CommandState::checked(mb.has_expansion::<bemu_core::sound_cards::PlayCity>())
         }
-        "joystick-amx-mouse-toggle" => {
+        id!("joystick-amx-mouse-toggle") => {
             CommandState::checked(mb.has_joystick_port::<bemu_core::mice::AmxMouse>())
         }
-        "joystick-gunstick-toggle" => {
+        id!("joystick-gunstick-toggle") => {
             CommandState::checked(mb.has_joystick_port::<bemu_core::mice::Gunstick>())
         }
-        "expansion-multiplay-toggle" => CommandState::checked(mb.has_expansion::<bemu_core::mice::MultiPlay>()),
-        "multiplay-mouse-a-toggle" | "multiplay-mouse-b-toggle" => {
-            let port = usize::from(id == "multiplay-mouse-b-toggle");
+        id!("expansion-multiplay-toggle") => CommandState::checked(mb.has_expansion::<bemu_core::mice::MultiPlay>()),
+        id!("multiplay-mouse-a-toggle") | id!("multiplay-mouse-b-toggle") => {
+            let port = usize::from(id == id!("multiplay-mouse-b-toggle"));
             let card = mb.expansion_port().and_then(|port| port.device::<bemu_core::mice::MultiPlay>());
             CommandState { enabled: card.is_some(), checked: card.is_some_and(|card| card.mice()[port]) }
         }
-        "expansion-kempston-mouse-toggle" => {
+        id!("expansion-kempston-mouse-toggle") => {
             CommandState::checked(mb.has_expansion::<bemu_core::mice::KempstonMouse>())
         }
         #[cfg(feature = "ext-willy")]
-        "willy-opl3-toggle" => expansion(mb.has_expansion::<bemu_ext_willy::willy::Opl3Lpt>()),
+        id!("willy-opl3-toggle") => expansion(mb.has_expansion::<bemu_ext_willy::willy::Opl3Lpt>()),
         #[cfg(feature = "ext-willy")]
-        "willy-s2p-toggle" => expansion(mb.has_expansion::<bemu_ext_willy::willy::S2p>()),
+        id!("willy-s2p-toggle") => expansion(mb.has_expansion::<bemu_ext_willy::willy::S2p>()),
         #[cfg(feature = "ext-willy")]
-        "willy-opl3-set-address" | "willy-s2p-select-soundfont" | "willy-s2p-set-address" => {
+        id!("willy-opl3-set-address") | id!("willy-s2p-select-soundfont") | id!("willy-s2p-set-address") => {
             needs_settings
         }
         #[cfg(feature = "ext-booster")]
-        "booster-none" | "booster-plus" | "booster-mini" => {
+        id!("booster-none") | id!("booster-plus") | id!("booster-mini") => {
             use bemu_ext_booster::booster::{Booster, Model};
             let model = mb
                 .expansion_port()
                 .and_then(|p| p.device::<Booster>())
                 .map(Booster::model);
             CommandState {
-                enabled: id == "booster-none" || has_settings,
+                enabled: id == id!("booster-none") || has_settings,
                 checked: match id {
-                    "booster-none" => model.is_none(),
-                    "booster-plus" => model == Some(Model::BoosterPlus),
+                    id!("booster-none") => model.is_none(),
+                    id!("booster-plus") => model == Some(Model::BoosterPlus),
                     _ => model == Some(Model::MiniBooster),
                 },
             }
         }
         #[cfg(feature = "ext-booster")]
-        "booster-set-uart"
-        | "booster-select-eeprom"
-        | "booster-select-flash"
-        | "booster-select-adc" => CommandState::enabled(
+        id!("booster-set-uart")
+        | id!("booster-select-eeprom")
+        | id!("booster-select-flash")
+        | id!("booster-select-adc") => CommandState::enabled(
             has_settings && files && mb.has_expansion::<bemu_ext_booster::booster::Booster>(),
         ),
         _ => return None,
@@ -971,7 +971,7 @@ fn c4cpc(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     let absent = || CommandError::Unavailable("no C4CPC in the cartridge slot".into());
     let plugged = target.motherboard().cartridge_device::<C4Cpc>().is_some();
     match id {
-        "c4cpc-set-switches" => {
+        id!("c4cpc-set-switches") => {
             let arg = arg!(command, "The C4CPC's switches", ArgKind::Choice(C4CPC_SLOTS));
             let text = arg.text();
             let slot = u8::from_str_radix(text.trim(), 16)
@@ -983,7 +983,7 @@ fn c4cpc(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             settings(target)?.devices.c4cpc_switches = Some(slot);
             said(format!("the C4CPC's switches on slot {slot:X}: its reset button loads it"))
         }
-        "c4cpc-button" => {
+        id!("c4cpc-button") => {
             if !plugged {
                 return Err(absent());
             }
@@ -992,7 +992,7 @@ fn c4cpc(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             mb.restart();
             said(c4cpc_holds(mb))
         }
-        "c4cpc-start" => {
+        id!("c4cpc-start") => {
             if !plugged {
                 return Err(absent());
             }
@@ -1005,18 +1005,18 @@ fn c4cpc(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             mb.restart();
             said(c4cpc_holds(mb))
         }
-        "c4cpc-remove" | "expansion-c4cpc-toggle" if plugged => {
+        id!("c4cpc-remove") | id!("expansion-c4cpc-toggle") if plugged => {
             let mb = target.motherboard_mut();
             mb.insert_cartridge(None);
             mb.restart();
             said("the C4CPC is taken out")
         }
-        "c4cpc-remove" => Err(absent()),
+        id!("c4cpc-remove") => Err(absent()),
         _ => {
             // (plugged back in: the card and the switches it had)
             let mut known = devices(target)?;
             let card = match known.c4cpc.take() {
-                Some(card) if id == "expansion-c4cpc-toggle" && command.arg.is_none() => card,
+                Some(card) if id == id!("expansion-c4cpc-toggle") && command.arg.is_none() => card,
                 _ => {
                     let title = "The C4CPC's micro SD card, a folder";
                     arg!(command, title, ArgKind::Folder).path()?
@@ -1059,15 +1059,15 @@ fn picogx(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     let absent = || CommandError::Unavailable("no PicoGX in the cartridge slot".into());
     let plugged = target.motherboard().cartridge_device::<PicoGx>().is_some();
     match id {
-        "picogx-remove" | "picogx-menu" | "picogx-start" if !plugged => Err(absent()),
-        "picogx-menu" => {
+        id!("picogx-remove") | id!("picogx-menu") | id!("picogx-start") if !plugged => Err(absent()),
+        id!("picogx-menu") => {
             let mb = target.motherboard_mut();
             let fetched = mb.cartridge_device::<PicoGx>().ok_or_else(absent)?.fetch_firmware();
             mb.power_on_cartridge_device().map_err(failed)?;
             mb.restart();
             said(picogx_holds(mb, fetched))
         }
-        "picogx-start" => {
+        id!("picogx-start") => {
             let title = "A cartridge of the PicoGX's card, from its root (Games/game.cpr)";
             let file = arg!(command, title, ArgKind::Text).text();
             let mb = target.motherboard_mut();
@@ -1077,7 +1077,7 @@ fn picogx(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             mb.restart();
             said(picogx_holds(mb, Ok(None)))
         }
-        "picogx-remove" | "expansion-picogx-toggle" if plugged => {
+        id!("picogx-remove") | id!("expansion-picogx-toggle") if plugged => {
             let mb = target.motherboard_mut();
             mb.insert_cartridge(None);
             mb.restart();
@@ -1086,7 +1086,7 @@ fn picogx(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
         _ => {
             // (plugged back in: the card it had)
             let card = match devices(target)?.picogx {
-                Some(card) if id == "expansion-picogx-toggle" && command.arg.is_none() => card,
+                Some(card) if id == id!("expansion-picogx-toggle") && command.arg.is_none() => card,
                 _ => arg!(command, "The PicoGX's micro SD card, a folder", ArgKind::Folder).path()?,
             };
             let picogx = PicoGx::open(&card).map_err(failed)?;
@@ -1127,7 +1127,7 @@ fn xmem(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     let id = command.id;
     let plugged = target.motherboard().has_expansion::<XMem>();
     match id {
-        "xmem-set-rom" => {
+        id!("xmem-set-rom") => {
             if !plugged {
                 return Err(CommandError::Unavailable("no X-MEM: plug it (Machine > Expansions)".into()));
             }
@@ -1180,14 +1180,14 @@ fn xmem(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
                 None => format!("the X-MEM's place {place} is erased"),
             })
         }
-        "xmem-boot-toggle" | "xmem-free-toggle" | "xmem-hidden-toggle" => {
+        id!("xmem-boot-toggle") | id!("xmem-free-toggle") | id!("xmem-hidden-toggle") => {
             let files = devices(target)?;
             let now = xmem_switches(target.motherboard(), &files);
             let files = &mut settings(target)?.devices;
             (files.xmem_boot, files.xmem_free, files.xmem_hidden) = (now.boot, now.writable, !now.readable);
             let (switch, on, off) = match id {
-                "xmem-boot-toggle" => (&mut files.xmem_boot, "its own firmware starts", "the machine's firmware starts"),
-                "xmem-free-toggle" => (&mut files.xmem_free, "its flash can be written", "its flash is locked"),
+                id!("xmem-boot-toggle") => (&mut files.xmem_boot, "its own firmware starts", "the machine's firmware starts"),
+                id!("xmem-free-toggle") => (&mut files.xmem_free, "its flash can be written", "its flash is locked"),
                 _ => (&mut files.xmem_hidden, "its ROMs are hidden", "its ROMs are seen"),
             };
             *switch = !*switch;
@@ -1198,13 +1198,13 @@ fn xmem(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             if let Some(card) = mb.expansion_port_mut().and_then(|port| port.device_mut::<XMem>()) {
                 card.set_switches(switches);
                 // (the firmware changes under the program)
-                if id != "xmem-free-toggle" {
+                if id != id!("xmem-free-toggle") {
                     mb.restart();
                 }
             }
             said(format!("the X-MEM: {what}"))
         }
-        "expansion-xmem-toggle" if plugged => {
+        id!("expansion-xmem-toggle") if plugged => {
             let mb = target.motherboard_mut();
             mb.unplug_expansion::<XMem>();
             // its RAM goes with it
@@ -1217,7 +1217,7 @@ fn xmem(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
         _ => {
             // (plugged again: the flash it had)
             let file = match devices(target)?.xmem {
-                Some(file) if id == "expansion-xmem-toggle" && command.arg.is_none() => file,
+                Some(file) if id == id!("expansion-xmem-toggle") && command.arg.is_none() => file,
                 _ => {
                     let title = "The file that keeps the X-MEM's flash (512K)";
                     arg!(command, title, ArgKind::SaveFile(&["rom", "bin"], "xmem.rom")).path()?
@@ -1246,12 +1246,12 @@ fn xmem(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
 fn xmass(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     use bemu_ext_xmem::xmass::XMass;
     let id = command.id;
-    if id == "expansion-xmass-toggle" && target.motherboard().has_expansion::<XMass>() {
+    if id == id!("expansion-xmass-toggle") && target.motherboard().has_expansion::<XMass>() {
         target.motherboard_mut().unplug_expansion::<XMass>();
         return said("the X-MASS is unplugged");
     }
     let file = match devices(target)?.xmass {
-        Some(file) if id == "expansion-xmass-toggle" && command.arg.is_none() => file,
+        Some(file) if id == id!("expansion-xmass-toggle") && command.arg.is_none() => file,
         _ => {
             let title = "The file that is the X-MASS's disc";
             arg!(command, title, ArgKind::SaveFile(&["img", "ima", "bin"], "xmass.img")).path()?
@@ -1281,7 +1281,7 @@ pub(super) fn gotek(
 ) -> CommandResult {
     use bemu_ext_gotek::gotek::{plug, Gotek};
     if action == "gotek-window" {
-        let view = View::opened_by(command.id).ok_or(CommandError::Unsupported)?;
+        let view = View::opened_by(command.id.as_str()).ok_or(CommandError::Unsupported)?;
         return host(target, HostRequest::Open(view));
     }
     let has_key = target.motherboard().fdc().device::<Gotek>(drive).is_some();
@@ -1346,7 +1346,7 @@ pub(super) fn gotek(
             leave_drive(target, drive)?;
             said(gotek_shows(target.motherboard(), drive))
         }
-        _ => Err(CommandError::Unknown(command.id.to_owned())),
+        _ => Err(CommandError::Unknown(command.id.to_string())),
     }
 }
 

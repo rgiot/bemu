@@ -4,11 +4,11 @@
 use super::*;
 
 /// The part of the mix a command of Audio > Heard is about (see `Psg::muted`).
-fn mix_part(id: &str) -> usize {
+fn mix_part(id: Id) -> usize {
     match id {
-        "audio-channel-a-toggle" => 0,
-        "audio-channel-b-toggle" => 1,
-        "audio-channel-c-toggle" => 2,
+        id!("audio-channel-a-toggle") => 0,
+        id!("audio-channel-b-toggle") => 1,
+        id!("audio-channel-c-toggle") => 2,
         _ => 3,
     }
 }
@@ -17,17 +17,17 @@ fn mix_part(id: &str) -> usize {
 pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     let id = command.id;
     match id {
-        "audio-stereo" | "audio-mono" => {
-            settings(target)?.stereo = id == "audio-stereo";
+        id!("audio-stereo") | id!("audio-mono") => {
+            settings(target)?.stereo = id == id!("audio-stereo");
             done()
         }
-        "audio-mute-toggle" => {
+        id!("audio-mute-toggle") => {
             let settings = settings(target)?;
             settings.muted = !settings.muted;
             done()
         }
         #[cfg(feature = "drive-sounds")]
-        "audio-drive-toggle" => {
+        id!("audio-drive-toggle") => {
             let on = !settings(target)?.drive_sounds;
             if on {
                 // (downloaded now, the first time)
@@ -37,28 +37,28 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         #[cfg(feature = "keyboard-sounds")]
-        "audio-keyboard-toggle" => {
+        id!("audio-keyboard-toggle") => {
             let settings = settings(target)?;
             settings.keyboard_sounds = !settings.keyboard_sounds;
             done()
         }
-        "audio-channel-a-toggle" | "audio-channel-b-toggle" | "audio-channel-c-toggle" | "audio-extra-toggle" => {
+        id!("audio-channel-a-toggle") | id!("audio-channel-b-toggle") | id!("audio-channel-c-toggle") | id!("audio-extra-toggle") => {
             let psg = target.motherboard_mut().psg_mut();
             let mut muted = psg.muted();
             muted[mix_part(id)] ^= true;
             psg.set_muted(muted);
             done()
         }
-        "audio-volume-up" | "audio-volume-down" => {
+        id!("audio-volume-up") | id!("audio-volume-down") => {
             let settings = settings(target)?;
-            settings.volume = if id == "audio-volume-up" {
+            settings.volume = if id == id!("audio-volume-up") {
                 settings.volume.saturating_add(10).min(100)
             } else {
                 settings.volume.saturating_sub(10)
             };
             said(format!("volume {}%", settings.volume))
         }
-        "audio-volume-set" => {
+        id!("audio-volume-set") => {
             let default = target.settings().map_or(100, |s| s.volume) as i64;
             let arg = arg!(
                 command,
@@ -72,19 +72,19 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings(target)?.volume = arg.number()?.clamp(0, 100) as u8;
             done()
         }
-        "wav-start" | "ym-start" | "video-start" | "screenshot-series-start" => {
+        id!("wav-start") | id!("ym-start") | id!("video-start") | id!("screenshot-series-start") => {
             let (recording, title, kind) = match id {
-                "wav-start" => (
+                id!("wav-start") => (
                     Recording::Wav,
                     "Record the sound",
                     ArgKind::SaveFile(&["wav"], "bemu.wav"),
                 ),
-                "ym-start" => (
+                id!("ym-start") => (
                     Recording::Ym,
                     "Record the AY registers",
                     ArgKind::SaveFile(&["ym"], "bemu.ym"),
                 ),
-                "video-start" => (
+                id!("video-start") => (
                     Recording::Video,
                     "Record a video",
                     ArgKind::SaveFile(&["mp4", "mkv", "webm", "gif"], "bemu.mp4"),
@@ -102,14 +102,14 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             };
             host(target, HostRequest::StartRecording(recording, path))
         }
-        "wav-stop" => host(target, HostRequest::StopRecording(Recording::Wav)),
-        "ym-stop" => host(target, HostRequest::StopRecording(Recording::Ym)),
-        "video-stop" => host(target, HostRequest::StopRecording(Recording::Video)),
-        "screenshot-series-stop" => host(
+        id!("wav-stop") => host(target, HostRequest::StopRecording(Recording::Wav)),
+        id!("ym-stop") => host(target, HostRequest::StopRecording(Recording::Ym)),
+        id!("video-stop") => host(target, HostRequest::StopRecording(Recording::Video)),
+        id!("screenshot-series-stop") => host(
             target,
             HostRequest::StopRecording(Recording::ScreenshotSeries),
         ),
-        "screenshot-save" => {
+        id!("screenshot-save") => {
             let path = if target.has_file_system() {
                 Some(
                     arg!(
@@ -124,8 +124,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             };
             host(target, HostRequest::Screenshot(path))
         }
-        "screenshot-copy" => host(target, HostRequest::CopyScreenshot),
-        "video-curvature-set" => {
+        id!("screenshot-copy") => host(target, HostRequest::CopyScreenshot),
+        id!("video-curvature-set") => {
             let default = target.settings().map_or(1.0, |s| f64::from(s.curvature));
             let arg = arg!(
                 command,
@@ -144,7 +144,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings(target)?.curvature = curvature.clamp(0.0, 4.0);
             done()
         }
-        "video-afterglow-set" => {
+        id!("video-afterglow-set") => {
             let default = target.settings().map_or(1.0, |s| f64::from(s.afterglow));
             let arg = arg!(
                 command,
@@ -163,7 +163,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings(target)?.afterglow = afterglow.clamp(0.0, 4.0);
             done()
         }
-        "video-brightness-set" => {
+        id!("video-brightness-set") => {
             let default = target.settings().map_or(0, |s| s.brightness) as i64;
             let arg = arg!(
                 command,
@@ -177,7 +177,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings(target)?.brightness = arg.number()?.clamp(-100, 100) as i8;
             done()
         }
-        "video-hhold-set" => {
+        id!("video-hhold-set") => {
             let default = target.settings().map_or(0, |s| s.hhold) as i64;
             let arg = arg!(
                 command,
@@ -191,7 +191,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings(target)?.hhold = arg.number()?.clamp(-100, 100) as i8;
             done()
         }
-        "video-vhold-set" => {
+        id!("video-vhold-set") => {
             let default = target.settings().map_or(0, |s| s.vhold) as i64;
             let arg = arg!(
                 command,
@@ -205,32 +205,32 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings(target)?.vhold = arg.number()?.clamp(-100, 100) as i8;
             done()
         }
-        "video-crt-gpu-toggle" => {
+        id!("video-crt-gpu-toggle") => {
             let settings = settings(target)?;
             settings.crt_gpu = !settings.crt_gpu;
             done()
         }
-        "video-free-zoom-toggle" => {
+        id!("video-free-zoom-toggle") => {
             let settings = settings(target)?;
             settings.free_zoom = !settings.free_zoom;
             done()
         }
-        "video-native-zoom-toggle" => {
+        id!("video-native-zoom-toggle") => {
             let settings = settings(target)?;
             settings.native_zoom = !settings.native_zoom;
             done()
         }
-        "video-fullscreen-toggle" => {
+        id!("video-fullscreen-toggle") => {
             let settings = settings(target)?;
             settings.fullscreen = !settings.fullscreen;
             done()
         }
-        "video-frame-skip-toggle" => {
+        id!("video-frame-skip-toggle") => {
             let settings = settings(target)?;
             settings.frame_skip = !settings.frame_skip;
             done()
         }
-        "video-record-live-toggle" => {
+        id!("video-record-live-toggle") => {
             let settings = settings(target)?;
             settings.record_live = !settings.record_live;
             done()
@@ -241,7 +241,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
 
 /// How `id` shows, if it is one of this area's.
 #[allow(unused_variables)]
-pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
+pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
     let StateCx {
         target,
         settings,
@@ -253,22 +253,22 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
     let toggle = |on: bool| cx.toggle(on);
     let needs_settings = CommandState::enabled(has_settings);
     Some(match id {
-        "audio-stereo" => toggle(settings.is_some_and(|s| s.stereo)),
-        "audio-mono" => toggle(settings.is_some_and(|s| !s.stereo)),
-        "audio-mute-toggle" => toggle(settings.is_some_and(|s| s.muted)),
+        id!("audio-stereo") => toggle(settings.is_some_and(|s| s.stereo)),
+        id!("audio-mono") => toggle(settings.is_some_and(|s| !s.stereo)),
+        id!("audio-mute-toggle") => toggle(settings.is_some_and(|s| s.muted)),
         #[cfg(feature = "drive-sounds")]
-        "audio-drive-toggle" => toggle(settings.is_some_and(|s| s.drive_sounds)),
+        id!("audio-drive-toggle") => toggle(settings.is_some_and(|s| s.drive_sounds)),
         #[cfg(feature = "keyboard-sounds")]
-        "audio-keyboard-toggle" => toggle(settings.is_some_and(|s| s.keyboard_sounds)),
-        "audio-channel-a-toggle" | "audio-channel-b-toggle" | "audio-channel-c-toggle" | "audio-extra-toggle" => {
+        id!("audio-keyboard-toggle") => toggle(settings.is_some_and(|s| s.keyboard_sounds)),
+        id!("audio-channel-a-toggle") | id!("audio-channel-b-toggle") | id!("audio-channel-c-toggle") | id!("audio-extra-toggle") => {
             toggle(!target.motherboard().psg().muted()[mix_part(id)])
         }
-        "audio-volume-up" | "audio-volume-down" | "audio-volume-set" => needs_settings,
-        "wav-start" | "ym-start" | "video-start" | "screenshot-series-start" => {
+        id!("audio-volume-up") | id!("audio-volume-down") | id!("audio-volume-set") => needs_settings,
+        id!("wav-start") | id!("ym-start") | id!("video-start") | id!("screenshot-series-start") => {
             let recording = match id {
-                "wav-start" => Recording::Wav,
-                "ym-start" => Recording::Ym,
-                "video-start" => Recording::Video,
+                id!("wav-start") => Recording::Wav,
+                id!("ym-start") => Recording::Ym,
+                id!("video-start") => Recording::Video,
                 _ => Recording::ScreenshotSeries,
             };
             // running, it stops
@@ -278,36 +278,36 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
                 checked: running,
             }
         }
-        "wav-stop" => CommandState::enabled(target.is_recording(Recording::Wav)),
-        "ym-stop" => CommandState::enabled(target.is_recording(Recording::Ym)),
-        "video-stop" => CommandState::enabled(target.is_recording(Recording::Video)),
-        "screenshot-series-stop" => {
+        id!("wav-stop") => CommandState::enabled(target.is_recording(Recording::Wav)),
+        id!("ym-stop") => CommandState::enabled(target.is_recording(Recording::Ym)),
+        id!("video-stop") => CommandState::enabled(target.is_recording(Recording::Video)),
+        id!("screenshot-series-stop") => {
             CommandState::enabled(target.is_recording(Recording::ScreenshotSeries))
         }
-        "screenshot-save" => host_can(target, HostRequest::Screenshot(None)),
-        "screenshot-copy" => host_can(target, HostRequest::CopyScreenshot),
-        "video-curvature-set"
-        | "video-afterglow-set"
-        | "video-brightness-set"
-        | "video-hhold-set"
-        | "video-vhold-set" => {
+        id!("screenshot-save") => host_can(target, HostRequest::Screenshot(None)),
+        id!("screenshot-copy") => host_can(target, HostRequest::CopyScreenshot),
+        id!("video-curvature-set")
+        | id!("video-afterglow-set")
+        | id!("video-brightness-set")
+        | id!("video-hhold-set")
+        | id!("video-vhold-set") => {
             needs_settings
         }
         // a page has no CPU renderer (wasm): unchecked, it shows the raw picture
-        "video-crt-gpu-toggle" => CommandState {
+        id!("video-crt-gpu-toggle") => CommandState {
             enabled: has_settings && cfg!(feature = "crt-gpu"),
             checked: settings.is_some_and(|s| s.crt_gpu),
         },
-        "video-free-zoom-toggle" => toggle(settings.is_some_and(|s| s.free_zoom)),
-        "video-native-zoom-toggle" => toggle(settings.is_some_and(|s| s.native_zoom)),
-        "video-fullscreen-toggle" => toggle(settings.is_some_and(|s| s.fullscreen)),
+        id!("video-free-zoom-toggle") => toggle(settings.is_some_and(|s| s.free_zoom)),
+        id!("video-native-zoom-toggle") => toggle(settings.is_some_and(|s| s.native_zoom)),
+        id!("video-fullscreen-toggle") => toggle(settings.is_some_and(|s| s.fullscreen)),
         // the window skips frames (src/session.rs), and a page's engine (bemu-web/js/engine.js)
-        "video-frame-skip-toggle" => CommandState {
+        id!("video-frame-skip-toggle") => CommandState {
             enabled: has_settings,
             checked: settings.is_some_and(|s| s.frame_skip),
         },
         // read when a video recording starts (src/session.rs)
-        "video-record-live-toggle" => CommandState {
+        id!("video-record-live-toggle") => CommandState {
             enabled: has_settings,
             checked: settings.is_some_and(|s| s.record_live),
         },

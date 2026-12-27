@@ -7,21 +7,21 @@ use super::*;
 pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     let id = command.id;
     match id {
-        "demozoo-open" => host(target, HostRequest::Open(View::Demozoo)),
-        "pouet-open" => host(target, HostRequest::Open(View::Pouet)),
-        "cpc-power-open" => host(target, HostRequest::Open(View::CpcPower)),
-        "cpc-rulez-open" => host(target, HostRequest::Open(View::CpcRulez)),
+        id!("demozoo-open") => host(target, HostRequest::Open(View::Demozoo)),
+        id!("pouet-open") => host(target, HostRequest::Open(View::Pouet)),
+        id!("cpc-power-open") => host(target, HostRequest::Open(View::CpcPower)),
+        id!("cpc-rulez-open") => host(target, HostRequest::Open(View::CpcRulez)),
         _ => Err(elsewhere()),
     }
 }
 
 /// How `id` shows, if it is one of this area's.
 #[allow(unused_variables)]
-pub(super) fn state(id: &str, _cx: &StateCx) -> Option<CommandState> {
+pub(super) fn state(id: Id, _cx: &StateCx) -> Option<CommandState> {
     // the windows are there when the catalogues are compiled in (not on the web)
     let compiled = cfg!(all(feature = "databases", feature = "gui", not(target_arch = "wasm32")));
     match id {
-        "demozoo-open" | "pouet-open" | "cpc-power-open" | "cpc-rulez-open" => {
+        id!("demozoo-open") | id!("pouet-open") | id!("cpc-power-open") | id!("cpc-rulez-open") => {
             Some(CommandState::enabled(compiled))
         }
         _ => None,

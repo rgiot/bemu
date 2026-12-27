@@ -19,6 +19,9 @@
 //! over the registers and counters of the previous one, the RAM keeps its content when it grows,
 //! the cards are plugged and unplugged with the power on.
 
+// (before the modules: they write the names of the commands with `id!`)
+include!(concat!(env!("OUT_DIR"), "/commands_id.rs"));
+
 pub mod cards;
 pub mod config;
 mod execute;
@@ -492,27 +495,67 @@ pub trait CommandTarget {
     }
 }
 
+impl Id {
+    /// The name `id` writes, if a command has it.
+    pub fn parse(id: &str) -> Option<Self> {
+        static NAMES: std::sync::OnceLock<std::collections::HashMap<&'static str, Id>> = std::sync::OnceLock::new();
+        NAMES.get_or_init(|| Id::ALL.iter().map(|id| (id.as_str(), *id)).collect()).get(id).copied()
+    }
+}
+
+impl From<Id> for &'static str {
+    fn from(id: Id) -> Self {
+        id.as_str()
+    }
+}
+
+impl AsRef<str> for Id {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl PartialEq<Id> for &str {
+    fn eq(&self, other: &Id) -> bool {
+        *self == other.as_str()
+    }
+}
+
+impl std::fmt::Display for Id {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl PartialEq<&str> for Id {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<str> for Id {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
 /// A command object: what to run, with its argument.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Command {
-    pub id: &'static str,
+    pub id: Id,
     pub arg: Option<Arg>,
 }
 
 impl Command {
     /// The command named `id` (a start or stop command of the registry).
-    pub fn new(id: &str) -> Result<Self, CommandError> {
-        let spec = spec(id).ok_or_else(|| CommandError::Unknown(id.to_owned()))?;
-        // keep the static name
-        let id = if spec.id == id {
-            spec.id
-        } else {
-            spec.stop_id.unwrap()
-        };
+    pub fn new(id: impl AsRef<str>) -> Result<Self, CommandError> {
+        let id = id.as_ref();
+        // (a command of a feature this build leaves out has a name, and is not in the registry)
+        let id = spec(id).and_then(|_| Id::parse(id)).ok_or_else(|| CommandError::Unknown(id.to_owned()))?;
         Ok(Self { id, arg: None })
     }
 
-    pub fn with_arg(id: &str, arg: Arg) -> Result<Self, CommandError> {
+    pub fn with_arg(id: impl AsRef<str>, arg: Arg) -> Result<Self, CommandError> {
         Ok(Self {
             arg: Some(arg),
             ..Self::new(id)?
@@ -520,7 +563,7 @@ impl Command {
     }
 
     pub fn spec(&self) -> &'static CommandSpec {
-        spec(self.id).expect("a command of the registry")
+        spec(self.id.as_str()).expect("a command of the registry")
     }
 
     /// Run the command on `target`.
@@ -613,7 +656,7 @@ impl CommandBus {
             poke.apply(target.motherboard_mut());
         }
         while let Some(command) = self.queue.pop_front() {
-            let id = command.id;
+            let id = command.id.as_str();
             let result = command.execute(target);
             // (a window gives the program at each letter typed: nobody asked for it)
             if id != "basic-put" {
@@ -823,6 +866,20 @@ mod tests {
             orphans.is_empty(),
             "arms for commands that are not in doc/menu-ui.csv: {orphans:?}"
         );
+    }
+
+    /// Every command of the registry has its typed name, which reads back as it is written.
+    #[test]
+    fn every_command_has_its_typed_name() {
+        for spec in COMMANDS {
+            for id in std::iter::once(spec.id).chain(spec.stop_id) {
+                assert_eq!(Id::parse(id).map(Id::as_str), Some(id));
+                assert_eq!(Command::new(id).unwrap().id, id);
+            }
+        }
+        assert_eq!(id!("basic-put").as_str(), "basic-put");
+        assert_eq!(Id::parse("no-such-command"), None);
+        assert!(Command::new("no-such-command").is_err());
     }
 
     #[test]

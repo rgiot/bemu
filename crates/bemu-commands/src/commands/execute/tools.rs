@@ -7,23 +7,23 @@ use super::*;
 pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     let id = command.id;
     match id {
-        "exit" => match target.request(HostRequest::Quit) {
+        id!("exit") => match target.request(HostRequest::Quit) {
             Err(CommandError::Unsupported) => {
                 debugger(target)?.0.request_quit();
                 done()
             }
             other => other.map(|()| Outcome::Done(None)),
         },
-        "ui-zoom-in" | "ui-zoom-out" | "ui-zoom-reset" => {
+        id!("ui-zoom-in") | id!("ui-zoom-out") | id!("ui-zoom-reset") => {
             let settings = settings(target)?;
             settings.ui_zoom = match id {
-                "ui-zoom-in" => ui_zoom_step(settings.ui_zoom, 1),
-                "ui-zoom-out" => ui_zoom_step(settings.ui_zoom, -1),
+                id!("ui-zoom-in") => ui_zoom_step(settings.ui_zoom, 1),
+                id!("ui-zoom-out") => ui_zoom_step(settings.ui_zoom, -1),
                 _ => 1.0,
             };
             done()
         }
-        "shortcut-set" => {
+        id!("shortcut-set") => {
             let arg = arg!(command, "Shortcuts of a command (exit=Emu+Q)", ArgKind::Text);
             let text = arg.text();
             let wrong = || CommandError::Invalid(format!("{text}: command=chords (exit=Emu+Q)"));
@@ -36,11 +36,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             done()
         }
-        "shortcuts-reset" => {
+        id!("shortcuts-reset") => {
             settings(target)?.shortcuts = Shortcuts::default();
             done()
         }
-        "ui-zoom-set" => {
+        id!("ui-zoom-set") => {
             let default = target.settings().map_or(100, |s| (s.ui_zoom * 100.0).round() as i64);
             let (min, max) = ((UI_ZOOM_MIN * 100.0) as i64, (UI_ZOOM_MAX * 100.0) as i64);
             let arg = arg!(
@@ -51,8 +51,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings(target)?.ui_zoom = arg.number()?.clamp(min, max) as f32 / 100.0;
             done()
         }
-        "autotype-text" | "autotype-file" => {
-            let text = if id == "autotype-text" {
+        id!("autotype-text") | id!("autotype-file") => {
+            let text = if id == id!("autotype-text") {
                 // `\n` typed in a field is RETURN, as the prompt says (a CSL string has already
                 // turned its own into newlines)
                 arg!(command, "Type (\\n: RETURN, \\(WAIT n)...)", ArgKind::Text)
@@ -69,7 +69,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             target.type_text(&text)?;
             done()
         }
-        "autotype-delays" => {
+        id!("autotype-delays") => {
             let arg = arg!(
                 command,
                 "Typing: PRESS [AFTER_KEY [AFTER_TEXT]] in µs (70000 70000 400000)",
@@ -83,9 +83,9 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             done()
         }
-        "autotype-paste" => host(target, HostRequest::PasteClipboard),
+        id!("autotype-paste") => host(target, HostRequest::PasteClipboard),
         #[cfg(feature = "debug")]
-        "autotype-cancel" => {
+        id!("autotype-cancel") => {
             let Some((debugger, mb)) = target.debugger_and_motherboard() else {
                 return Err(CommandError::Unavailable("nothing is being typed".into()));
             };
@@ -93,11 +93,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             debugger.cancel_typing(mb);
             said(format!("Typing stopped, {left} keys left untyped"))
         }
-        "window-dock-all" => host(target, HostRequest::Arrange(Arrange::DockAll)),
-        "window-undock-all" => host(target, HostRequest::Arrange(Arrange::UndockAll)),
-        "view-memory-new" => host(target, HostRequest::OpenAnother(View::Memory)),
-        "view-disassembly-new" => host(target, HostRequest::OpenAnother(View::Disassembly)),
-        "ui-menu-toggle" => {
+        id!("window-dock-all") => host(target, HostRequest::Arrange(Arrange::DockAll)),
+        id!("window-undock-all") => host(target, HostRequest::Arrange(Arrange::UndockAll)),
+        id!("view-memory-new") => host(target, HostRequest::OpenAnother(View::Memory)),
+        id!("view-disassembly-new") => host(target, HostRequest::OpenAnother(View::Disassembly)),
+        id!("ui-menu-toggle") => {
             let settings = settings(target)?;
             settings.menu_visible = !settings.menu_visible;
             done()
@@ -108,7 +108,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
 
 /// How `id` shows, if it is one of this area's.
 #[allow(unused_variables)]
-pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
+pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
     let StateCx {
         target,
         settings,
@@ -120,22 +120,22 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
     let needs_settings = CommandState::enabled(has_settings);
     Some(match id {
         // a page decides itself whether it closes (its embedder); the debug server quits
-        "exit" => CommandState::enabled(target.can(&HostRequest::Quit) || !has_settings),
-        "ui-zoom-in" => CommandState::enabled(settings.is_some_and(|s| s.ui_zoom < UI_ZOOM_MAX)),
-        "ui-zoom-out" => CommandState::enabled(settings.is_some_and(|s| s.ui_zoom > UI_ZOOM_MIN)),
-        "ui-zoom-reset" => {
+        id!("exit") => CommandState::enabled(target.can(&HostRequest::Quit) || !has_settings),
+        id!("ui-zoom-in") => CommandState::enabled(settings.is_some_and(|s| s.ui_zoom < UI_ZOOM_MAX)),
+        id!("ui-zoom-out") => CommandState::enabled(settings.is_some_and(|s| s.ui_zoom > UI_ZOOM_MIN)),
+        id!("ui-zoom-reset") => {
             CommandState::enabled(settings.is_some_and(|s| (s.ui_zoom - 1.0).abs() > 1e-3))
         }
-        "ui-zoom-set" | "autotype-delays" | "shortcut-set" => needs_settings,
-        "shortcuts-reset" => CommandState::enabled(settings.is_some_and(|s| s.shortcuts != Shortcuts::default())),
-        "autotype-paste" => host_can(target, HostRequest::PasteClipboard),
+        id!("ui-zoom-set") | id!("autotype-delays") | id!("shortcut-set") => needs_settings,
+        id!("shortcuts-reset") => CommandState::enabled(settings.is_some_and(|s| s.shortcuts != Shortcuts::default())),
+        id!("autotype-paste") => host_can(target, HostRequest::PasteClipboard),
         #[cfg(feature = "debug")]
-        "autotype-cancel" => CommandState::enabled(target.debugger().is_some_and(|d| d.is_typing())),
-        "window-dock-all" => host_can(target, HostRequest::Arrange(Arrange::DockAll)),
-        "window-undock-all" => host_can(target, HostRequest::Arrange(Arrange::UndockAll)),
-        "view-memory-new" => host_can(target, HostRequest::OpenAnother(View::Memory)),
-        "view-disassembly-new" => host_can(target, HostRequest::OpenAnother(View::Disassembly)),
-        "ui-menu-toggle" => toggle(settings.is_some_and(|s| s.menu_visible)),
+        id!("autotype-cancel") => CommandState::enabled(target.debugger().is_some_and(|d| d.is_typing())),
+        id!("window-dock-all") => host_can(target, HostRequest::Arrange(Arrange::DockAll)),
+        id!("window-undock-all") => host_can(target, HostRequest::Arrange(Arrange::UndockAll)),
+        id!("view-memory-new") => host_can(target, HostRequest::OpenAnother(View::Memory)),
+        id!("view-disassembly-new") => host_can(target, HostRequest::OpenAnother(View::Disassembly)),
+        id!("ui-menu-toggle") => toggle(settings.is_some_and(|s| s.menu_visible)),
         _ => return None,
     })
 }

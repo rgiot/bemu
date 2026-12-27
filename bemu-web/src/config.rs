@@ -2,9 +2,8 @@
 
 use bemu::crtc::CrtcType;
 use bemu::display::DisplayMode;
-use bemu::ga::GateArrayType;
+use bemu::machine_spec::MachineSpec;
 use bemu::motherboard::{CpcModel, MotherboardBuilder};
-use bemu::ppi::Brand;
 use serde::Deserialize;
 
 /// `{ model, crtc, gateArray, ramKb, discInterface, driveA, driveB, playcity, digiblaster, amdrum, speech, dmp2000, dmp2000Charset, willyOpl3, mouse, language, brand, display, curvature, blackLevel }`, each optional:
@@ -109,121 +108,75 @@ impl Config {
 
     /// The machine (interrupts enabled, as the firmware expects).
     pub fn machine(&self) -> Result<MotherboardBuilder, String> {
-        let mut builder = MotherboardBuilder::default();
-        builder.enable_interruptions();
-        if let Some(model) = &self.model {
-            builder.set_model(model.parse::<CpcModel>()?);
-        }
-        if let Some(crtc) = self.crtc {
-            builder.set_crtc(crtc);
-        }
-        builder.set_precision(match &self.precision {
-            Some(precision) => precision.parse()?,
-            None => bemu::motherboard::Precision::Auto,
-        });
-        if let Some(ga) = &self.gate_array {
-            builder.set_gate_array_type(match ga.as_str() {
-                "40010" => GateArrayType::Ga40010,
-                "40007" | "40008" => GateArrayType::Ga40007_8,
-                other => return Err(format!("gateArray must be 40007, 40008 or 40010, not {other:?}"))
-            });
-        }
-        match self.ram_kb {
-            None => {},
-            Some(4160) => {
-                builder.plug_large_ram_expansion(64);
-            },
-            Some(kb) if (64..=576).contains(&kb) && kb % 64 == 0 => {
-                builder.set_extra_ram_pages(kb / 64 - 1);
-            },
-            Some(kb) => return Err(format!("ramKb must be 64, 128, ... 576 or 4160, not {kb}"))
-        }
-        if let Some(fitted) = self.disc_interface {
-            builder.set_disc_interface(fitted);
-        }
-        if let Some(brand) = &self.brand {
-            builder.set_brand(brand_of(brand)?);
-        }
-        // the cards that need no file
-        macro_rules! plug {
-            ($(($wanted:expr, $feature:literal, $card:ident),)*) => {$(
-                if $wanted {
-                    #[cfg(feature = $feature)]
-                    builder.plug::<bemu::sound_cards::$card>();
-                    #[cfg(not(feature = $feature))]
-                    return Err(concat!("this build has no ", stringify!($card)).into());
-                }
-            )*};
-        }
-        let speech = self.speech.as_deref();
-        plug!(
-            (self.playcity == Some(true), "ext-playcity", PlayCity),
-            (self.amdrum == Some(true), "ext-digiblaster", AmDrum),
-            (speech == Some("ssa1"), "ext-speech", Ssa1),
-            (speech == Some("dktronics"), "ext-speech", DkSpeech),
-            (speech == Some("technimusique"), "ext-speech", TechniMusique),
-        );
-        if let Some(other) = speech.filter(|name| !["ssa1", "dktronics", "technimusique"].contains(name)) {
-            return Err(format!("speech must be ssa1, dktronics or technimusique, not {other:?}"));
-        }
-        match self.mouse.as_deref() {
-            None | Some("none") => {},
-            Some("kempston") => {
-                builder.plug::<bemu::mice::KempstonMouse>();
-            },
-            Some("amx") => {
-                builder.plug_amx_mouse();
-            },
-            Some("gunstick") => {
-                builder.plug_gunstick();
-            },
-            Some(other) => return Err(format!("mouse must be kempston, amx or gunstick, not {other:?}"))
-        }
-        if self.digiblaster == Some(true) {
-            #[cfg(feature = "ext-digiblaster")]
-            builder.plug_digiblaster();
-            #[cfg(not(feature = "ext-digiblaster"))]
-            return Err("digiblaster: this build has no Digiblaster".into());
-        }
-        if self.dmp2000 == Some(true) {
-            builder.plug_dmp2000();
-            if let Some(country) = &self.dmp2000_charset {
-                const COUNTRIES: [&str; 9] = ["usa", "france", "germany", "uk", "denmark", "sweden", "italy", "spain", "japan"];
-                let charset = COUNTRIES
-                    .iter()
-                    .position(|name| name.eq_ignore_ascii_case(country))
-                    .ok_or_else(|| format!("dmp2000Charset must be one of {}, not {country:?}", COUNTRIES.join(", ")))?;
-                builder.set_dmp2000(charset as u8, false);
-            }
-        } else if self.dmp2000_charset.is_some() {
-            return Err("dmp2000Charset needs dmp2000: true".into());
-        }
-        match &self.willy_opl3 {
-            None | Some(WillyOpl3::Plugged(false)) => {},
-            #[cfg(feature = "ext-willy")]
-            Some(WillyOpl3::Plugged(true)) => {
-                builder.plug_willy_opl3(bemu::willy::OPL3_BASE);
-            },
-            #[cfg(feature = "ext-willy")]
-            Some(WillyOpl3::At(base)) => {
-                builder.plug_willy_opl3(bemu::willy::parse_base(base).map_err(|e| format!("willyOpl3: {e}"))?);
-            },
-            #[cfg(not(feature = "ext-willy"))]
-            Some(_) => return Err("willyOpl3: this build has no Willy".into())
-        }
-        match self.language.as_deref() {
-            None | Some("en") => {},
-            Some("fr") if self.model.as_deref().is_none_or(|model| model == "6128") => {
-                builder.set_keyboard_layout(bemu::keyboard::KeyboardLayout::French);
+        self.spec()?.builder()
+    }
+
+    /// The machine as the page describes it.
+    pub fn spec(&self) -> Result<MachineSpec, String> {
+        use bemu::machine_spec::{self, Mouse, Printer};
+        let language = match self.language.as_deref() {
+            None | Some("en") => None,
+            Some(id @ ("fr" | "es" | "dk")) if self.model.as_deref().is_none_or(|model| model == "6128") => {
+                bemu::keyboard::KeyboardLayout::from_id(id)
             },
             Some("fr") => return Err("language fr: there are French ROMs for the 6128 only".to_owned()),
-            Some(id @ ("es" | "dk")) if self.model.as_deref().is_none_or(|model| model == "6128") => {
-                builder.set_keyboard_layout(bemu::keyboard::KeyboardLayout::from_id(id).unwrap_or_default());
-            },
             Some("es" | "dk") => return Err("language es, dk: for the 6128 only here".to_owned()),
             Some(other) => return Err(format!("language must be en, fr, es or dk, not {other:?}"))
-        }
-        Ok(builder)
+        };
+        let printer = match (self.dmp2000 == Some(true), &self.dmp2000_charset) {
+            (true, country) => {
+                let charset = match country {
+                    Some(country) => machine_spec::charset(country)
+                        .map_err(|names| format!("dmp2000Charset must be one of {names}, not {country:?}"))?,
+                    None => 0
+                };
+                Some(Printer { charset, ..Printer::default() })
+            },
+            (false, Some(_)) => return Err("dmp2000Charset needs dmp2000: true".into()),
+            (false, None) => None
+        };
+        let willy_opl3 = match &self.willy_opl3 {
+            None | Some(WillyOpl3::Plugged(false)) => None,
+            #[cfg(feature = "ext-willy")]
+            Some(WillyOpl3::Plugged(true)) => Some(bemu::willy::OPL3_BASE),
+            #[cfg(feature = "ext-willy")]
+            Some(WillyOpl3::At(base)) => Some(bemu::willy::parse_base(base).map_err(|e| format!("willyOpl3: {e}"))?),
+            #[cfg(not(feature = "ext-willy"))]
+            Some(_) => return Err("willyOpl3: this build has no Willy".into())
+        };
+        Ok(MachineSpec {
+            model: self.model.as_deref().map(str::parse::<CpcModel>).transpose()?,
+            crtc: self.crtc,
+            gate_array: self
+                .gate_array
+                .as_deref()
+                .map(|name| machine_spec::gate_array(name).map_err(|names| format!("gateArray must be {names}, not {name:?}")))
+                .transpose()?,
+            precision: Some(match &self.precision {
+                Some(precision) => precision.parse()?,
+                None => bemu::motherboard::Precision::Auto
+            }),
+            ram_kb: self.ram_kb,
+            disc_interface: self.disc_interface,
+            brand: self.brand.as_deref().map(machine_spec::brand).transpose()?,
+            language,
+            playcity: self.playcity == Some(true),
+            amdrum: self.amdrum == Some(true),
+            digiblaster: self.digiblaster == Some(true),
+            speech: self
+                .speech
+                .as_deref()
+                .map(|name| name.parse().map_err(|e| format!("speech must be {e}")))
+                .transpose()?
+                .into_iter()
+                .collect(),
+            mice: Mouse::parse(self.mouse.as_deref().unwrap_or("none"))
+                .map_err(|e| format!("mouse must be {e}"))?
+                .into_iter()
+                .collect(),
+            printer,
+            willy_opl3
+        })
     }
 
     pub fn display(&self) -> Result<DisplayMode, String> {
@@ -271,23 +224,10 @@ impl Config {
     }
 }
 
-fn brand_of(name: &str) -> Result<Brand, String> {
-    Ok(match name.to_ascii_lowercase().as_str() {
-        "amstrad" => Brand::Amstrad,
-        "schneider" => Brand::Schneider,
-        "awa" => Brand::Awa,
-        "orion" => Brand::Orion,
-        "saisho" => Brand::Saisho,
-        "solavox" => Brand::Solavox,
-        "triumph" => Brand::Triumph,
-        "isp" | "lsp" => Brand::Lsp,
-        other => return Err(format!("unknown brand {other:?}"))
-    })
-}
-
 #[cfg(test)]
 mod test {
     use super::*;
+    use bemu::ga::GateArrayType;
 
     fn config(json: &str) -> Result<Config, String> {
         serde_json::from_str(json).map_err(|e| e.to_string())

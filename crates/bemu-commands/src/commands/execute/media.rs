@@ -10,7 +10,7 @@ pub(crate) const SOURCES: &[&str] = &["asm", "z80", "s", "a80", "txt", "i"];
 pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     let id = command.id;
     match id {
-        "drives-swap" => {
+        id!("drives-swap") => {
             if target.motherboard().fdc().device_names().next().is_some() {
                 return Err(CommandError::Unavailable("the discs of the Gotek stay on its key".into()));
             }
@@ -21,7 +21,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             said("discs A and B swapped")
         }
-        "discs-save-automatically-toggle" => {
+        id!("discs-save-automatically-toggle") => {
             let settings = settings(target)?;
             settings.save_discs = !settings.save_discs;
             let (on, discs) = (settings.save_discs, settings.media.discs.clone());
@@ -30,7 +30,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             mb.set_disc_file(FdcDrive::B, discs[1].clone().filter(|_| on));
             done()
         }
-        "tape-insert" => {
+        id!("tape-insert") => {
             let arg = arg!(command, "Insert a tape", ArgKind::OpenFile(bemu_media::tape::EXTENSIONS));
             let (name, bytes) = arg.bytes()?;
             let tape = bemu_media::tape::Tape::from_bytes(&bytes).map_err(failed)?;
@@ -47,18 +47,18 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             said(format!("tape: {name}"))
         }
-        "tape-eject" => {
+        id!("tape-eject") => {
             target.motherboard_mut().insert_tape(None);
             if let Some(settings) = target.settings_mut() {
                 settings.media.tape = None;
             }
             done()
         }
-        "tape-record" => {
+        id!("tape-record") => {
             target.motherboard_mut().start_tape_recording();
             said("recording the cassette port: SAVE on the CPC, then stop the recording")
         }
-        "tape-record-stop" => {
+        id!("tape-record-stop") => {
             if target.motherboard().tape_recorder().is_none() {
                 return Err(CommandError::Unavailable("not recording".into()));
             }
@@ -78,24 +78,24 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             save(target, &arg, "bemu.cdt", cdt)?;
             said(format!("{seconds:.1} s of tape recorded"))
         }
-        "tape-play" | "tape-stop" | "tape-rewind" => {
+        id!("tape-play") | id!("tape-stop") | id!("tape-rewind") => {
             let deck = target
                 .motherboard_mut()
                 .tape_deck_mut()
                 .ok_or_else(|| CommandError::Unavailable("no tape inserted".into()))?;
             match id {
-                "tape-play" => deck.set_playing(true),
-                "tape-stop" => deck.set_playing(false),
+                id!("tape-play") => deck.set_playing(true),
+                id!("tape-stop") => deck.set_playing(false),
                 _ => deck.rewind(),
             }
             done()
         }
-        "tape-block-previous" | "tape-block-next" => {
+        id!("tape-block-previous") | id!("tape-block-next") => {
             let deck = target
                 .motherboard_mut()
                 .tape_deck_mut()
                 .ok_or_else(|| CommandError::Unavailable("no tape inserted".into()))?;
-            let forward = id == "tape-block-next";
+            let forward = id == id!("tape-block-next");
             match deck.seek_block(forward) {
                 Some(block) => {
                     let count = deck.tape().blocks().len();
@@ -106,7 +106,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 None => Err(CommandError::Unavailable("the tape has no block".into())),
             }
         }
-        "tape-seek" => {
+        id!("tape-seek") => {
             let Some(deck) = target.motherboard().tape_deck() else {
                 return Err(CommandError::Unavailable("no tape inserted".into()));
             };
@@ -133,12 +133,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .seek_seconds(seconds.clamp(0.0, duration));
             done()
         }
-        "tape-speaker-toggle" => {
+        id!("tape-speaker-toggle") => {
             let mb = target.motherboard_mut();
             mb.set_tape_speaker(!mb.tape_speaker());
             done()
         }
-        "cartridge-insert" => {
+        id!("cartridge-insert") => {
             if !target.motherboard().model().is_plus() {
                 return Err(CommandError::Unavailable(
                     "a cartridge goes in a CPC+".into(),
@@ -152,7 +152,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let (name, data) = arg.bytes()?;
             insert_cartridge(target, &name, &data, false)
         }
-        "cartridge-remove" => {
+        id!("cartridge-remove") => {
             let mb = target.motherboard_mut();
             mb.insert_cartridge(None);
             mb.restart();
@@ -161,14 +161,14 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             done()
         }
-        "autorun-toggle" => {
+        id!("autorun-toggle") => {
             let settings = settings(target)?;
             settings.autorun = !settings.autorun;
             done()
         }
-        "load-file" => amsdos_file(command, target, false),
-        "run-file" => amsdos_file(command, target, true),
-        "compare-file-a" | "compare-file-b" => {
+        id!("load-file") => amsdos_file(command, target, false),
+        id!("run-file") => amsdos_file(command, target, true),
+        id!("compare-file-a") | id!("compare-file-b") => {
             let arg = arg!(
                 command,
                 "A snapshot to compare",
@@ -178,59 +178,59 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let name = std::path::Path::new(&name)
                 .file_name()
                 .map_or(name.clone(), |file| file.to_string_lossy().into_owned());
-            let side = u8::from(id == "compare-file-b");
+            let side = u8::from(id == id!("compare-file-b"));
             host(target, HostRequest::Compare { side, name, sna })
         }
-        "assembler-open" => {
+        id!("assembler-open") => {
             let arg = arg!(command, "A source to assemble", ArgKind::OpenFile(SOURCES));
             open_source(target, View::Assembler, arg)
         }
-        "build-project-open" => {
+        id!("build-project-open") => {
             let arg = arg!(command, "A bndbuild project", ArgKind::OpenFile(PROJECTS));
             open_source(target, View::Build, arg)
         }
-        "build-project-save" => {
+        id!("build-project-save") => {
             let arg = arg!(command, "Save the project", ArgKind::SaveFile(PROJECTS, "bndbuild.yml"));
-            save_from(target, View::Build, "build-project-save", &arg)
+            save_from(target, View::Build, id!("build-project-save"), &arg)
         }
-        "build-target" | "build-target-open" => {
+        id!("build-target") | id!("build-target-open") => {
             let arg = arg!(command, "The target to build (empty: the one chosen in the Build window)", ArgKind::Text);
-            let open = command.id == "build-target-open";
+            let open = command.id == id!("build-target-open");
             host(target, HostRequest::Build { target: arg.text().trim().to_owned(), open })
         }
-        "assembler-save" => {
+        id!("assembler-save") => {
             let arg = arg!(command, "Save the source", ArgKind::SaveFile(SOURCES, "source.asm"));
-            save_from(target, View::Assembler, "assembler-save", &arg)
+            save_from(target, View::Assembler, id!("assembler-save"), &arg)
         }
-        "csl-open" => {
+        id!("csl-open") => {
             let arg = arg!(command, "A CSL script to edit", ArgKind::OpenFile(&["csl"]));
             open_source(target, View::Script, arg)
         }
-        "csl-save" => {
+        id!("csl-save") => {
             let arg = arg!(command, "Save the script", ArgKind::SaveFile(&["csl"], "script.csl"));
-            save_from(target, View::Script, "csl-save", &arg)
+            save_from(target, View::Script, id!("csl-save"), &arg)
         }
-        "basic-open" => {
+        id!("basic-open") => {
             let arg = arg!(command, "A BASIC listing", ArgKind::OpenFile(open::LISTINGS));
             open::open_listing(target, arg)
         }
-        "basic-save" => {
+        id!("basic-save") => {
             let arg = arg!(command, "Save the listing", ArgKind::SaveFile(open::LISTINGS, "listing.bas"));
-            save_from(target, View::BasicEditor, "basic-save", &arg)
+            save_from(target, View::BasicEditor, id!("basic-save"), &arg)
         }
-        "assembler-language-server" => {
+        id!("assembler-language-server") => {
             let arg = arg!(command, "The cpclib-lsp program", ArgKind::OpenFile(&[]));
             host(target, HostRequest::LanguageServer(arg.path()?))
         }
-        "screen-save-picture" => {
+        id!("screen-save-picture") => {
             let arg = arg!(command, "Save the picture of the Screen memory window", ArgKind::SaveFile(&["png"], "screen.png"));
-            save_from(target, View::Screen, "screen-save-picture", &arg)
+            save_from(target, View::Screen, id!("screen-save-picture"), &arg)
         }
-        "screen-save-bytes" => {
+        id!("screen-save-bytes") => {
             let arg = arg!(command, "Save the bytes of the Screen memory window", ArgKind::SaveFile(&["bin"], "screen.bin"));
-            save_from(target, View::Screen, "screen-save-bytes", &arg)
+            save_from(target, View::Screen, id!("screen-save-bytes"), &arg)
         }
-        "file-write" => match &command.arg {
+        id!("file-write") => match &command.arg {
             Some(Arg::Bytes { name, data }) => {
                 let (name, data) = (name.clone(), data.clone());
                 target.request(HostRequest::SaveFile { name, data })?;
@@ -238,23 +238,23 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             _ => Err(CommandError::Invalid("the bytes to write are missing".into())),
         },
-        "program-put" | "program-start" => {
+        id!("program-put") | id!("program-start") => {
             let arg = arg!(command, "An AMSDOS binary to put in memory", ArgKind::OpenFile(&[]));
             let (name, bytes) = arg.bytes()?;
             let program = bemu_firmware::amsdos_file::parse(&bytes).map_err(|e| failed(format!("{name}: {e}")))?;
-            if id == "program-start" {
+            if id == id!("program-start") {
                 start_program(target, program, true)?;
             } else {
                 program.check(target.motherboard()).map_err(CommandError::Invalid)?;
                 program.load(target.motherboard_mut()).map_err(failed)?;
             }
-            said(if id == "program-start" {
+            said(if id == id!("program-start") {
                 format!("{name}: started")
             } else {
                 format!("{name}: in memory")
             })
         }
-        "snapshot-load" => {
+        id!("snapshot-load") => {
             let arg = arg!(
                 command,
                 "Load a snapshot",
@@ -288,18 +288,18 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             said(format!("snapshot {name} loaded"))
         }
-        "snapshot-save" | "snapshot-update" | "snapshot-quick-save" => {
+        id!("snapshot-save") | id!("snapshot-update") | id!("snapshot-quick-save") => {
             let version = target.settings().map_or(3, |s| s.snapshot_version);
             let lines = target.debugger().map(|debugger| &**debugger.source_lines());
             let bytes = bemu_snapshot::snapshot::save_sna_bytes_of(target.motherboard(), version, lines)
                 .map_err(failed)?;
             let arg = match id {
-                "snapshot-save" => arg!(
+                id!("snapshot-save") => arg!(
                     command,
                     "Save a snapshot",
                     ArgKind::SaveFile(SNAPSHOT_FILES, "bemu.sna")
                 ),
-                "snapshot-update" => Arg::Path(
+                id!("snapshot-update") => Arg::Path(
                     target
                         .settings()
                         .and_then(|s| s.media.snapshot.clone())
@@ -326,13 +326,13 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 }
             };
             if let (Some(settings), Arg::Path(path)) = (target.settings_mut(), &arg) {
-                if id != "snapshot-quick-save" {
+                if id != id!("snapshot-quick-save") {
                     settings.media.snapshot = Some(path.clone());
                 }
             }
             save(target, &arg, "bemu.sna", bytes)
         }
-        "snapshot-save-on-exit-toggle" => {
+        id!("snapshot-save-on-exit-toggle") => {
             if settings(target)?.save_snapshot_on_exit.take().is_some() {
                 return done();
             }
@@ -344,7 +344,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings(target)?.save_snapshot_on_exit = Some(arg.path()?);
             done()
         }
-        "config-save" => {
+        id!("config-save") => {
             let arg = arg!(
                 command,
                 "Save the configuration",
@@ -353,7 +353,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let config = crate::commands::config::save(target);
             save(target, &arg, "bemu.json", config.into_bytes())
         }
-        "config-load" => {
+        id!("config-load") => {
             let arg = arg!(
                 command,
                 "Load a configuration",
@@ -367,11 +367,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 said(format!("configuration loaded, but: {}", notes.join("; ")))
             }
         }
-        "config-reset" => {
+        id!("config-reset") => {
             crate::commands::config::load(target, "{}")?;
             said("default configuration")
         }
-        "csl-load" => {
+        id!("csl-load") => {
             let arg = arg!(command, "Play a CSL script", ArgKind::OpenFile(&["csl"]));
             let (_, bytes) = arg.bytes()?;
             let folder = match &arg {
@@ -386,8 +386,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 },
             )
         }
-        "csl-stop" => host(target, HostRequest::StopCsl),
-        "csl-log-save" => {
+        id!("csl-stop") => host(target, HostRequest::StopCsl),
+        id!("csl-log-save") => {
             let text = target
                 .csl_log()
                 .map(|log| log.text())
@@ -400,28 +400,28 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             );
             save(target, &arg, "csl-log.txt", text.into_bytes())
         }
-        "files-watch-toggle" => {
+        id!("files-watch-toggle") => {
             let settings = settings(target)?;
             settings.watch_files = !settings.watch_files;
             done()
         }
-        "cpclib-tools-automatically-toggle" => {
+        id!("cpclib-tools-automatically-toggle") => {
             let settings = settings(target)?;
             settings.download_tools = !settings.download_tools;
             done()
         }
         #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
-        "cpclib-tools-download" => {
+        id!("cpclib-tools-download") => {
             use crate::cpclib_tools::Tool;
             Tool::Lsp.download();
             Tool::Bndbuild.download();
             said("cpclib-lsp and bndbuild are being downloaded")
         }
-        "snapshot-version-2" | "snapshot-version-3" => {
-            settings(target)?.snapshot_version = if id.ends_with('2') { 2 } else { 3 };
+        id!("snapshot-version-2") | id!("snapshot-version-3") => {
+            settings(target)?.snapshot_version = if id.as_str().ends_with('2') { 2 } else { 3 };
             done()
         }
-        "tools-disc-catalog" => {
+        id!("tools-disc-catalog") => {
             let arg = arg!(
                 command,
                 "Catalogue of the disc",
@@ -436,7 +436,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .join("\n");
             host(target, HostRequest::ShowText { title: name, text })
         }
-        "tools-disc-convert" => {
+        id!("tools-disc-convert") => {
             let arg = arg!(
                 command,
                 "Convert the disc image (DSK <-> HFE)",
@@ -579,13 +579,13 @@ pub(super) fn open_source(target: &mut dyn CommandTarget, view: View, arg: Arg) 
 }
 
 /// What the command `id` saves of a window, written to the file asked.
-fn save_from(target: &mut dyn CommandTarget, view: View, id: &'static str, arg: &Arg) -> CommandResult {
-    host(target, HostRequest::SaveFrom { view, id, file: arg.text().into() })
+fn save_from(target: &mut dyn CommandTarget, view: View, id: Id, arg: &Arg) -> CommandResult {
+    host(target, HostRequest::SaveFrom { view, id: id.as_str(), file: arg.text().into() })
 }
 
 /// How `id` shows, if it is one of this area's.
 #[allow(unused_variables)]
-pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
+pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
     let StateCx {
         target,
         mb,
@@ -598,104 +598,104 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
     let toggle = |on: bool| cx.toggle(on);
     let needs_settings = CommandState::enabled(has_settings);
     Some(match id {
-        "drives-swap" => CommandState::enabled(
+        id!("drives-swap") => CommandState::enabled(
             (mb.fdc().has_disk(FdcDrive::A) || mb.fdc().has_disk(FdcDrive::B))
                 && mb.fdc().device_names().next().is_none(),
         ),
-        "discs-save-automatically-toggle" => CommandState {
+        id!("discs-save-automatically-toggle") => CommandState {
             enabled: has_settings && files,
             checked: settings.is_some_and(|s| s.save_discs),
         },
-        "tape-insert" => CommandState::enabled(true),
-        "tape-eject" | "tape-rewind" => CommandState::enabled(mb.tape_deck().is_some()),
-        "tape-block-previous" | "tape-block-next" => {
+        id!("tape-insert") => CommandState::enabled(true),
+        id!("tape-eject") | id!("tape-rewind") => CommandState::enabled(mb.tape_deck().is_some()),
+        id!("tape-block-previous") | id!("tape-block-next") => {
             CommandState::enabled(mb.tape_deck().is_some_and(|deck| !deck.tape().blocks().is_empty()))
         }
-        "tape-record" => CommandState {
+        id!("tape-record") => CommandState {
             enabled: true,
             checked: mb.tape_recorder().is_some(),
         },
-        "tape-record-stop" => CommandState::enabled(mb.tape_recorder().is_some()),
-        "tape-seek" => CommandState {
+        id!("tape-record-stop") => CommandState::enabled(mb.tape_recorder().is_some()),
+        id!("tape-seek") => CommandState {
             enabled: mb.tape_deck().is_some(),
             checked: false,
         },
-        "tape-speaker-toggle" => CommandState {
+        id!("tape-speaker-toggle") => CommandState {
             enabled: mb.model().has_tape_on_speaker(),
             checked: mb.tape_speaker(),
         },
-        "tape-play" => CommandState {
+        id!("tape-play") => CommandState {
             enabled: mb.tape_deck().is_some(),
             checked: mb.tape_deck().is_some_and(|deck| deck.playing()),
         },
-        "tape-stop" => CommandState::enabled(mb.tape_deck().is_some_and(|deck| deck.playing())),
-        "cartridge-insert" | "cartridge-remove" => CommandState::enabled(mb.model().is_plus()),
-        "autorun-toggle" => CommandState {
+        id!("tape-stop") => CommandState::enabled(mb.tape_deck().is_some_and(|deck| deck.playing())),
+        id!("cartridge-insert") | id!("cartridge-remove") => CommandState::enabled(mb.model().is_plus()),
+        id!("autorun-toggle") => CommandState {
             enabled: has_settings,
             checked: settings.is_some_and(|s| s.autorun),
         },
-        "load-file" | "run-file" => CommandState::enabled(true),
-        "snapshot-load" => CommandState::enabled(true),
-        "snapshot-save" => CommandState::enabled(true),
-        "snapshot-update" => {
+        id!("load-file") | id!("run-file") => CommandState::enabled(true),
+        id!("snapshot-load") => CommandState::enabled(true),
+        id!("snapshot-save") => CommandState::enabled(true),
+        id!("snapshot-update") => {
             CommandState::enabled(files && settings.is_some_and(|s| s.media.snapshot.is_some()))
         }
-        "snapshot-quick-save" => needs_settings,
-        "snapshot-save-on-exit-toggle" => CommandState {
+        id!("snapshot-quick-save") => needs_settings,
+        id!("snapshot-save-on-exit-toggle") => CommandState {
             enabled: has_settings && files,
             checked: settings.is_some_and(|s| s.save_snapshot_on_exit.is_some()),
         },
-        "config-load" | "config-save" | "config-reset" => CommandState::enabled(true),
-        "csl-load" => host_can(
+        id!("config-load") | id!("config-save") | id!("config-reset") => CommandState::enabled(true),
+        id!("csl-load") => host_can(
             target,
             HostRequest::RunCsl {
                 text: String::new(),
                 folder: None,
             },
         ),
-        "csl-stop" => CommandState::enabled(target.csl_running()),
-        "csl-log-save" => CommandState::enabled(
+        id!("csl-stop") => CommandState::enabled(target.csl_running()),
+        id!("csl-log-save") => CommandState::enabled(
             target
                 .csl_log()
                 .is_some_and(|log| !log.entries().is_empty()),
         ),
-        "cpclib-tools-automatically-toggle" => toggle(settings.is_some_and(|s| s.download_tools)),
-        "cpclib-tools-download" => CommandState::enabled(cfg!(all(feature = "assembler", not(target_arch = "wasm32")))),
-        "files-watch-toggle" => CommandState {
+        id!("cpclib-tools-automatically-toggle") => toggle(settings.is_some_and(|s| s.download_tools)),
+        id!("cpclib-tools-download") => CommandState::enabled(cfg!(all(feature = "assembler", not(target_arch = "wasm32")))),
+        id!("files-watch-toggle") => CommandState {
             enabled: has_settings && files,
             checked: settings.is_some_and(|s| s.watch_files),
         },
-        "snapshot-version-2" | "snapshot-version-3" => toggle(
-            settings.is_some_and(|s| s.snapshot_version == if id.ends_with('2') { 2 } else { 3 }),
+        id!("snapshot-version-2") | id!("snapshot-version-3") => toggle(
+            settings.is_some_and(|s| s.snapshot_version == if id.as_str().ends_with('2') { 2 } else { 3 }),
         ),
-        "tools-disc-catalog" => CommandState::enabled(true),
-        "tools-disc-convert" => CommandState::enabled(true),
-        "assembler-open" | "build-project-open" | "csl-open" | "basic-open" => CommandState::enabled(target.can(&HostRequest::OpenSource {
+        id!("tools-disc-catalog") => CommandState::enabled(true),
+        id!("tools-disc-convert") => CommandState::enabled(true),
+        id!("assembler-open") | id!("build-project-open") | id!("csl-open") | id!("basic-open") => CommandState::enabled(target.can(&HostRequest::OpenSource {
             view: View::Assembler,
             file: PathBuf::new(),
             text: String::new(),
             line: None,
         })),
-        "build-target" | "build-target-open" => CommandState::enabled(target.can(&HostRequest::Build {
+        id!("build-target") | id!("build-target-open") => CommandState::enabled(target.can(&HostRequest::Build {
             target: String::new(),
             open: false,
         })),
-        "assembler-language-server" => {
+        id!("assembler-language-server") => {
             CommandState::enabled(target.can(&HostRequest::LanguageServer(PathBuf::new())))
         }
-        "assembler-save" | "build-project-save" | "csl-save" | "basic-save" | "screen-save-picture" | "screen-save-bytes" => {
+        id!("assembler-save") | id!("build-project-save") | id!("csl-save") | id!("basic-save") | id!("screen-save-picture") | id!("screen-save-bytes") => {
             CommandState::enabled(target.can(&HostRequest::SaveFrom {
                 view: View::Screen,
                 id: "",
                 file: PathBuf::new(),
             }))
         }
-        "file-write" => CommandState::enabled(target.can(&HostRequest::SaveFile {
+        id!("file-write") => CommandState::enabled(target.can(&HostRequest::SaveFile {
             name: String::new(),
             data: Vec::new(),
         })),
-        "program-put" | "program-start" => CommandState::enabled(true),
-        "compare-file-a" | "compare-file-b" => CommandState::enabled(target.can(&HostRequest::Compare {
+        id!("program-put") | id!("program-start") => CommandState::enabled(true),
+        id!("compare-file-a") | id!("compare-file-b") => CommandState::enabled(target.can(&HostRequest::Compare {
             side: 0,
             name: String::new(),
             sna: Vec::new(),

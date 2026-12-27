@@ -62,7 +62,7 @@ fn choice(text: &str) -> Result<(bemu_core::input::HostKey, Option<bemu_input::k
 pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     let id = command.id;
     match id {
-        "poke-add" => {
+        id!("poke-add") => {
             let arg = arg!(command, "Poke: ADDRESS VALUE [NAME] (&4000 9 Lives)", ArgKind::Text);
             let mut poke = Poke::parse(&arg.text()).map_err(CommandError::Invalid)?;
             if crate::pokes::read(target.motherboard(), poke.bytes[0].0).is_none() {
@@ -73,21 +73,21 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings(target)?.pokes.push(poke);
             said(format!("{name}: held"))
         }
-        "poke-toggle" | "poke-remove" => {
+        id!("poke-toggle") | id!("poke-remove") => {
             let arg = arg!(command, "Number of the poke", ArgKind::Number { min: 1, max: 999, default: 1 });
             let index = poke_number(&arg, target)?;
             let held = target.settings().is_some_and(|settings| settings.pokes[index].held);
-            let remove = id == "poke-remove";
+            let remove = id == id!("poke-remove");
             change(target, index, !held && !remove, remove)?;
             done()
         }
-        "pokes-clear" => {
+        id!("pokes-clear") => {
             while let Some(last) = settings(target)?.pokes.len().checked_sub(1) {
                 change(target, last, false, true)?;
             }
             done()
         }
-        "pokes-load" => {
+        id!("pokes-load") => {
             let arg = arg!(command, "Load a .pok file", ArgKind::OpenFile(POKES));
             let (name, bytes) = arg.bytes()?;
             let text = String::from_utf8_lossy(&bytes);
@@ -96,12 +96,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings(target)?.pokes.extend(pokes);
             said(format!("{name}: {count} poke(s), to be checked in the Pokes window"))
         }
-        "pokes-save" => {
+        id!("pokes-save") => {
             let arg = arg!(command, "Save the pokes", ArgKind::SaveFile(POKES, "bemu.pok"));
             let text = to_pok(&settings(target)?.pokes);
             save(target, &arg, "bemu.pok", text.into_bytes())
         }
-        "state-keep" => {
+        id!("state-keep") => {
             let arg = arg!(command, "Name of the state", ArgKind::Text);
             let folder = states_folder()?;
             let sna = bemu_snapshot::snapshot::save_sna_bytes_version(target.motherboard(), 3).map_err(failed)?;
@@ -110,12 +110,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let _ = target.request(HostRequest::Screenshot(Some(file.with_extension("png"))));
             said(format!("{} kept", file.file_stem().unwrap_or_default().to_string_lossy()))
         }
-        "state-delete" => {
+        id!("state-delete") => {
             let arg = arg!(command, "Name of the state to delete", ArgKind::Text);
             crate::states::delete(&states_folder()?, &arg.text()).map_err(failed)?;
             said(format!("{} deleted", arg.text().trim()))
         }
-        "input-record-start" => {
+        id!("input-record-start") => {
             let arg = if target.has_file_system() {
                 arg!(command, "Record the inputs", ArgKind::SaveFile(INPUTS, "bemu.rec"))
             } else {
@@ -126,13 +126,13 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             *lock(settings(target)?) = log;
             said("Recording the keyboard and the joysticks")
         }
-        "input-record-stop" => {
+        id!("input-record-stop") => {
             let inputs = settings(target)?.inputs.clone();
             let stopped = inputs.lock().unwrap_or_else(|broken| broken.into_inner()).stop(target.motherboard());
             let (arg, file) = stopped.ok_or_else(|| CommandError::Unavailable("nothing is recorded".into()))?;
             save(target, &arg, "bemu.rec", file)
         }
-        "input-replay" => {
+        id!("input-replay") => {
             let arg = arg!(command, "Replay inputs", ArgKind::OpenFile(INPUTS));
             let (name, bytes) = arg.bytes()?;
             settings(target)?;
@@ -140,23 +140,23 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             *lock(settings(target)?) = log;
             said(format!("{name}: replayed"))
         }
-        "input-replay-stop" => {
+        id!("input-replay-stop") => {
             *lock(settings(target)?) = InputLog::Idle;
             target.motherboard_mut().keyboard_mut().release_all();
             done()
         }
-        "joystick-1-autofire-toggle" | "joystick-2-autofire-toggle" => {
-            let on = &mut settings(target)?.autofire[usize::from(id == "joystick-2-autofire-toggle")];
+        id!("joystick-1-autofire-toggle") | id!("joystick-2-autofire-toggle") => {
+            let on = &mut settings(target)?.autofire[usize::from(id == id!("joystick-2-autofire-toggle"))];
             *on = !*on;
             done()
         }
-        "joystick-autofire-set-rate" => {
+        id!("joystick-autofire-set-rate") => {
             let default = target.settings().map_or(3, |settings| settings.autofire_frames).into();
             let arg = arg!(command, "Frames down, then up", ArgKind::Number { min: 1, max: 25, default });
             settings(target)?.autofire_frames = arg.number()?.clamp(1, 25) as u8;
             done()
         }
-        "keyboard-key-choose" => {
+        id!("keyboard-key-choose") => {
             let arg = arg!(command, "HOST KEY=CPC KEY (Q=Joy0Up, Q=default)", ArgKind::Text);
             let (host, cpc) = choice(&arg.text())?;
             let chosen = &mut settings(target)?.chosen_keys;
@@ -166,7 +166,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             done()
         }
-        "keyboard-keys-reset" => {
+        id!("keyboard-keys-reset") => {
             settings(target)?.chosen_keys.clear();
             done()
         }
@@ -175,27 +175,27 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
 }
 
 /// How the command `id` shows now, if it is one of this area's.
-pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
+pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
     let StateCx { target, settings, has_settings, .. } = *cx;
     let needs_settings = CommandState::enabled(has_settings);
     let has_pokes = settings.is_some_and(|settings| !settings.pokes.is_empty());
     let files = target.has_file_system();
     let log = |is: fn(&InputLog) -> bool| settings.is_some_and(|settings| is(&lock(settings)));
     Some(match id {
-        "poke-add" | "pokes-load" => needs_settings,
-        "poke-toggle" | "poke-remove" | "pokes-clear" | "pokes-save" => CommandState::enabled(has_pokes),
-        "state-keep" | "state-delete" => CommandState::enabled(files),
-        "input-record-start" => CommandState {
+        id!("poke-add") | id!("pokes-load") => needs_settings,
+        id!("poke-toggle") | id!("poke-remove") | id!("pokes-clear") | id!("pokes-save") => CommandState::enabled(has_pokes),
+        id!("state-keep") | id!("state-delete") => CommandState::enabled(files),
+        id!("input-record-start") => CommandState {
             enabled: settings.is_some() && !log(InputLog::is_replaying),
             checked: log(InputLog::is_recording),
         },
-        "input-record-stop" => CommandState::enabled(log(InputLog::is_recording)),
-        "input-replay" => CommandState::enabled(settings.is_some() && !log(InputLog::is_recording)),
-        "input-replay-stop" => CommandState::enabled(log(InputLog::is_replaying)),
-        "joystick-1-autofire-toggle" => cx.toggle(settings.is_some_and(|settings| settings.autofire[0])),
-        "joystick-2-autofire-toggle" => cx.toggle(settings.is_some_and(|settings| settings.autofire[1])),
-        "joystick-autofire-set-rate" | "keyboard-key-choose" => needs_settings,
-        "keyboard-keys-reset" => {
+        id!("input-record-stop") => CommandState::enabled(log(InputLog::is_recording)),
+        id!("input-replay") => CommandState::enabled(settings.is_some() && !log(InputLog::is_recording)),
+        id!("input-replay-stop") => CommandState::enabled(log(InputLog::is_replaying)),
+        id!("joystick-1-autofire-toggle") => cx.toggle(settings.is_some_and(|settings| settings.autofire[0])),
+        id!("joystick-2-autofire-toggle") => cx.toggle(settings.is_some_and(|settings| settings.autofire[1])),
+        id!("joystick-autofire-set-rate") | id!("keyboard-key-choose") => needs_settings,
+        id!("keyboard-keys-reset") => {
             CommandState::enabled(settings.is_some_and(|settings| !settings.chosen_keys.is_empty()))
         }
         _ => return None,

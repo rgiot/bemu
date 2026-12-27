@@ -1319,17 +1319,14 @@ pub fn run_window(
         }
         core.motherboard.pointer(&mouse);
 
-        core.debugger
-            .poll_with(core.motherboard, Some(&*window.monitor));
+        let turn = bemu::frame::turn(&mut core.debugger, core.motherboard, &mut *window.monitor);
         bemu::commands::forget_changed_discs(&mut core);
-        for notice in core.motherboard.take_notices() {
+        for notice in turn.notices {
             window.notify(notice, true);
         }
-        // Debug > Step back: the machine run again from its checkpoint, drawn on the monitor
-        bemu::frame::step_back(&mut core.debugger, core.motherboard, &mut *window.monitor);
         // the screen as it was at the time gone to: the replay's last whole frame, not the one
         // shown when the step back was asked (it is what the paused picture has under the beam)
-        if let Some(picture) = core.debugger.take_back_picture() {
+        if let Some(picture) = turn.back_picture {
             window.last_frame = Some(picture);
         }
         if core.debugger.quit_requested() {

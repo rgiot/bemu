@@ -258,7 +258,7 @@ mod test {
     fn a_frame_seen_from_its_middle_leaves_nothing() {
         let quiet = InterruptsNow { asked: None, enabled: true, di_next: false, taken: InterruptSource::GateArray };
         let mut overlay = Overlay::showing(true, true).unwrap();
-        let mut run = |line, taken| {
+        let mut run = |line: usize, taken: bool| {
             overlay.note_interrupts(InterruptsNow { enabled: !taken, ..quiet }, (300, line), (100, 30));
             overlay.note(0x7f00, 0x10, (300, line), (100, 30));
         };

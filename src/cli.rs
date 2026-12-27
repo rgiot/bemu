@@ -722,6 +722,66 @@ impl Args {
         self.debug_server || self.debug_paused || self.debug_port.is_some() || self.debug_bind.is_some()
     }
 
+    /// The machine the command line describes (its cards without files; the others are plugged
+    /// in the machine made).
+    pub fn machine_spec(&self) -> Result<bemu::machine_spec::MachineSpec, String> {
+        use bemu::machine_spec::{MachineSpec, Mouse, Printer, Speech};
+        let language = match &self.language {
+            Some(language) => Some(
+                bemu::keyboard::KeyboardLayout::from_id(language)
+                    .ok_or_else(|| format!("--language {language}: en, fr, es or dk"))?,
+            ),
+            None => self.french.then_some(bemu::keyboard::KeyboardLayout::French),
+        };
+        let font = match &self.dmp2000_rom {
+            // (the machine keeps it as long as the program lives)
+            Some(path) => {
+                let eprom = bemu::roms::load_rom(path).map_err(|e| format!("--dmp2000-rom {e}"))?;
+                Some(&*Box::leak(eprom.into_boxed_slice()))
+            }
+            None => None,
+        };
+        let printer = self.dmp2000.as_ref().map(|prefix| Printer {
+            charset: self.dmp2000_charset.unwrap_or(0),
+            realtime: self.dmp2000_realtime,
+            export_to: Some(Box::leak(prefix.clone().into_boxed_str())),
+            font,
+        });
+        let wanted = |wanted: bool, speech| wanted.then_some(speech);
+        let mouse = |wanted: bool, mouse| wanted.then_some(mouse);
+        Ok(MachineSpec {
+            model: Some(self.model),
+            crtc: Some(self.crtc),
+            gate_array: self.gate_array,
+            precision: self.precision,
+            ram_kb: self.ram_kb,
+            disc_interface: self.disc_interface(),
+            brand: None,
+            language,
+            playcity: self.playcity,
+            amdrum: self.amdrum,
+            digiblaster: self.digiblaster,
+            speech: [
+                wanted(self.ssa1, Speech::Ssa1),
+                wanted(self.dk_speech, Speech::DkTronics),
+                wanted(self.techni_musique, Speech::TechniMusique),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            mice: [
+                mouse(self.kempston_mouse, Mouse::Kempston),
+                mouse(self.amx_mouse, Mouse::Amx),
+                mouse(self.gunstick, Mouse::Gunstick),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            printer,
+            willy_opl3: None,
+        })
+    }
+
     /// Whether the command line asks for `card` of the registry.
     pub fn wants(&self, card: &bemu::commands::cards::Card) -> bool {
         match card.flag {
@@ -933,14 +993,7 @@ fn parse_ram(value: &str) -> Result<usize, String> {
 }
 
 fn parse_charset(value: &str) -> Result<u8, String> {
-    const NAMES: [&str; 9] = [
-        "usa", "france", "germany", "uk", "denmark", "sweden", "italy", "spain", "japan",
-    ];
-    NAMES
-        .iter()
-        .position(|name| name.eq_ignore_ascii_case(value))
-        .map(|position| position as u8)
-        .ok_or_else(|| NAMES.join(", "))
+    bemu::machine_spec::charset(value)
 }
 
 /// `0`-`4`, `1A` or `1B` (`1` is a 1A).
@@ -953,11 +1006,7 @@ fn parse_crtc(value: &str) -> Result<CrtcType, String> {
 }
 
 fn parse_gate_array(value: &str) -> Result<bemu::ga::GateArrayType, String> {
-    match value {
-        "40010" => Ok(bemu::ga::GateArrayType::Ga40010),
-        "40007" | "40008" => Ok(bemu::ga::GateArrayType::Ga40007_8),
-        _ => Err("40007, 40008 or 40010".to_owned()),
-    }
+    bemu::machine_spec::gate_array(value)
 }
 
 fn parse_rom(value: &str) -> Result<(u8, String), String> {
@@ -1071,6 +1120,21 @@ mod tests {
         // a file that is not there is told with its option
         let missing = Args::try_parse_from(["bemu", "--hackit", "/nowhere/hackit.rom"]).unwrap().device_files();
         assert!(missing.is_err_and(|e| e.starts_with("--hackit: /nowhere/hackit.rom")));
+    }
+
+    /// The command line's machine is the one its description makes.
+    #[test]
+    fn the_command_line_describes_its_machine() {
+        let line = ["bemu", "--model", "464", "--ram", "128", "--ga", "40007", "--kempston-mouse", "--amx-mouse", "--french"];
+        let spec = Args::try_parse_from(line).unwrap().machine_spec().unwrap();
+        use bemu::motherboard::CpcModel;
+        assert_eq!(spec.model, Some(CpcModel::Cpc464));
+        assert_eq!(spec.ram_kb, Some(128));
+        assert_eq!(spec.mice.len(), 2);
+        assert_eq!(spec.language, Some(bemu::keyboard::KeyboardLayout::French));
+        let mb = spec.builder().unwrap().build();
+        assert_eq!((mb.model(), mb.total_ram_kb()), (CpcModel::Cpc464, 128));
+        assert!(Args::try_parse_from(["bemu", "--language", "xx"]).unwrap().machine_spec().is_err());
     }
 
     /// Each card of the registry has its option, asked or not.

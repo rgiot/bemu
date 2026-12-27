@@ -205,13 +205,13 @@ fn assembled_back(pc: u16, bytes: &[u8], written: &str) -> Option<String> {
 pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     let block = target.settings().map(|settings| settings.block).unwrap_or_default();
     match command.id {
-        "memory-block-set" => {
+        id!("memory-block-set") => {
             let arg = arg!(command, "The block: START END, or START +LENGTH", ArgKind::Text);
             let block = bounds(&arg.text(), target)?;
             settings(target)?.block = block;
             said(format!("The block is {block}"))
         }
-        "memory-block-fill" => {
+        id!("memory-block-fill") => {
             let arg = arg!(command, "The bytes that fill the block (00, or E5 00 \"text\")", ArgKind::Text);
             let pattern = Pattern::parse(&arg.text()).map_err(CommandError::Invalid)?;
             let fill = pattern.bytes().ok_or_else(|| CommandError::Invalid("? is for a search".into()))?;
@@ -219,7 +219,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             write(target.motherboard_mut(), block.start, &filled);
             said(format!("{block} filled"))
         }
-        "memory-block-copy" => {
+        id!("memory-block-copy") => {
             let arg = arg!(command, "Copy the block to the address", ArgKind::Text);
             let to = address(&arg, target)?;
             fits(to, block.len())?;
@@ -227,7 +227,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             write(target.motherboard_mut(), to, &moved);
             said(format!("{block} copied to &{to:04X}"))
         }
-        "memory-block-compare" => {
+        id!("memory-block-compare") => {
             let arg = arg!(command, "Compare the block with the bytes from the address", ArgKind::Text);
             let to = address(&arg, target)?;
             fits(to, block.len())?;
@@ -247,7 +247,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 ),
             })
         }
-        "memory-block-load" => {
+        id!("memory-block-load") => {
             let arg = arg!(command, "A file to put at the start of the block", ArgKind::OpenFile(&[]));
             let (name, file) = arg.bytes()?;
             // an AMSDOS header is not of the memory
@@ -265,13 +265,13 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings(target)?.block = block;
             said(format!("{name}: {} bytes at {block}", data.len()))
         }
-        "memory-block-save" => {
+        id!("memory-block-save") => {
             let default = format!("{:04X}-{:04X}.bin", block.start, block.end);
             let arg = arg!(command, "Save the block", ArgKind::SaveFile(BYTES, "memory.bin"));
             let data = bytes(target.motherboard(), block);
             save(target, &arg, &default, data)
         }
-        "memory-block-disassemble" => {
+        id!("memory-block-disassemble") => {
             let default = format!("{:04X}-{:04X}.asm", block.start, block.end);
             let arg = arg!(command, "Save the block as a source", ArgKind::SaveFile(&["asm"], "memory.asm"));
             let symbols = target.debugger().map(|debugger| debugger.symbols());
@@ -296,16 +296,16 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
     }
 }
 
-pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
+pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
     matches!(
         id,
-        "memory-block-set"
-            | "memory-block-fill"
-            | "memory-block-copy"
-            | "memory-block-compare"
-            | "memory-block-load"
-            | "memory-block-save"
-            | "memory-block-disassemble"
+        id!("memory-block-set")
+            | id!("memory-block-fill")
+            | id!("memory-block-copy")
+            | id!("memory-block-compare")
+            | id!("memory-block-load")
+            | id!("memory-block-save")
+            | id!("memory-block-disassemble")
     )
     .then(|| CommandState::enabled(cx.has_settings))
 }
@@ -334,18 +334,18 @@ mod test {
     #[test]
     fn a_block_is_filled_copied_compared_and_written_as_a_source() {
         let mut host = Host(Default::default(), Default::default());
-        let mut run = |id: &str, text: &str| {
+        let mut run = |id: Id, text: &str| {
             let command = Command::with_arg(id, Arg::Text(text.into())).unwrap();
             run(&command, &mut host).map(|told| (told, host.0.read_byte(0x5003), host.1.block))
         };
-        assert!(run("memory-block-set", "&5000 &4000").is_err());
-        assert!(run("memory-block-set", "&FFF0 +17").is_err());
-        assert_eq!(run("memory-block-set", "&4000 +4").unwrap().2, Block { start: 0x4000, end: 0x4003 });
-        run("memory-block-fill", "3E 12 C9").unwrap();
-        assert_eq!(run("memory-block-copy", "&5000").unwrap().1, 0x3e);
-        assert!(run("memory-block-compare", "&5000").is_ok());
-        assert!(run("memory-block-fill", "??").is_err());
-        assert!(run("memory-block-copy", "&FFFE").is_err());
+        assert!(run(id!("memory-block-set"), "&5000 &4000").is_err());
+        assert!(run(id!("memory-block-set"), "&FFF0 +17").is_err());
+        assert_eq!(run(id!("memory-block-set"), "&4000 +4").unwrap().2, Block { start: 0x4000, end: 0x4003 });
+        run(id!("memory-block-fill"), "3E 12 C9").unwrap();
+        assert_eq!(run(id!("memory-block-copy"), "&5000").unwrap().1, 0x3e);
+        assert!(run(id!("memory-block-compare"), "&5000").is_ok());
+        assert!(run(id!("memory-block-fill"), "??").is_err());
+        assert!(run(id!("memory-block-copy"), "&FFFE").is_err());
         let text = source(&host.0, host.1.block, None, None);
         let lines: Vec<&str> = text.lines().map(|line| line.split(';').next().unwrap().trim()).collect();
         assert_eq!(lines[2], "org &4000");

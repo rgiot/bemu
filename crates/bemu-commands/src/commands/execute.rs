@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use super::cards;
 
 use super::{
-    Arg, ArgKind, ArgPrompt, Command, CommandError, CommandResult, CommandState, CommandTarget,
+    Arg, ArgKind, ArgPrompt, Command, Id, CommandError, CommandResult, CommandState, CommandTarget,
     parse_chords, spec, Arrange, HostRequest, Outcome, Recording, Shortcuts, Speed, Theme, View,
 };
 use bemu_chips::crtc::CrtcType;
@@ -118,8 +118,8 @@ fn said(message: impl Into<String>) -> CommandResult {
     Ok(Outcome::Done(Some(message.into())))
 }
 
-fn ask(id: &'static str, title: &'static str, kind: ArgKind) -> CommandResult {
-    Ok(Outcome::NeedsArg(ArgPrompt { id, title, kind }))
+fn ask(id: impl Into<&'static str>, title: &'static str, kind: ArgKind) -> CommandResult {
+    Ok(Outcome::NeedsArg(ArgPrompt { id: id.into(), title, kind }))
 }
 
 fn failed(error: impl std::fmt::Display) -> CommandError {
@@ -286,7 +286,7 @@ fn insert_disc_with(
 }
 
 fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<CommandResult> {
-    let (drive, index, action) = drive_of(command.id)?;
+    let (drive, index, action) = drive_of(command.id.as_str())?;
     let letter = if index == 0 { 'A' } else { 'B' };
     Some((|| match action {
         // the disc goes in, whatever File > Autorun says (the second disc of a game, a check)
@@ -438,12 +438,12 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
             devices::leave_drive(target, drive)
         }
         action if action.starts_with("gotek") => devices::gotek(command, action, drive, target),
-        _ => Err(CommandError::Unknown(command.id.to_owned())),
+        _ => Err(CommandError::Unknown(command.id.to_string())),
     })())
 }
 
-fn disc_state(id: &str, target: &dyn CommandTarget) -> Option<CommandState> {
-    let (drive, index, action) = drive_of(id)?;
+fn disc_state(id: Id, target: &dyn CommandTarget) -> Option<CommandState> {
+    let (drive, index, action) = drive_of(id.as_str())?;
     let fdc = target.motherboard().fdc();
     let has_disc = fdc.has_disk(drive);
     let files = target.has_file_system();
@@ -488,7 +488,7 @@ fn disc_state(id: &str, target: &dyn CommandTarget) -> Option<CommandState> {
         #[cfg(feature = "ext-gotek")]
         "gotek-key" | "gotek-image" => CommandState::enabled(files && target.settings().is_some()),
         #[cfg(feature = "ext-gotek")]
-        "gotek-window" => host_can(target, HostRequest::Open(View::opened_by(id)?)),
+        "gotek-window" => host_can(target, HostRequest::Open(View::opened_by(id.as_str())?)),
         #[cfg(feature = "ext-gotek")]
         action if action.starts_with("gotek-") => {
             CommandState::enabled(fdc.device::<bemu_ext_gotek::gotek::Gotek>(drive).is_some())
@@ -537,16 +537,16 @@ fn has_dmp2000(mb: &Mb) -> bool {
 }
 
 /// The ROMs of a set, in their slots.
-fn rom_set(id: &str, mb: &Mb) -> Vec<(u8, &'static str)> {
+fn rom_set(id: Id, mb: &Mb) -> Vec<(u8, &'static str)> {
     match id {
-        "rom-set-orgams" => vec![
+        id!("rom-set-orgams") => vec![
             (10, "inner://orgams"),
             (11, "inner://orgext"),
             (12, "inner://monogams"),
             (13, "inner://bricbrac"),
             (14, "inner://orgass"),
         ],
-        "rom-set-unidos" => {
+        id!("rom-set-unidos") => {
             #[allow(unused_mut)]
             let mut set = vec![
                 (7, "inner://unidos"),
@@ -568,10 +568,10 @@ fn rom_set(id: &str, mb: &Mb) -> Vec<(u8, &'static str)> {
             let _ = mb;
             set
         }
-        "rom-set-rulezcharge" => vec![(5, "inner://rulezcharge")],
-        "rom-set-hxc" => vec![(bemu_base::roms::hxc_slot(mb.model()), bemu_base::roms::HXC_ROM)],
+        id!("rom-set-rulezcharge") => vec![(5, "inner://rulezcharge")],
+        id!("rom-set-hxc") => vec![(bemu_base::roms::hxc_slot(mb.model()), bemu_base::roms::HXC_ROM)],
         #[cfg(feature = "os-symbos")]
-        "rom-set-symbos" => crate::symbos::ROMS.to_vec(),
+        id!("rom-set-symbos") => crate::symbos::ROMS.to_vec(),
         _ => Vec::new(),
     }
 }
@@ -579,9 +579,9 @@ fn rom_set(id: &str, mb: &Mb) -> Vec<(u8, &'static str)> {
 /// Every ROM a set may have put in a slot, whatever the expansions are now (the variants of
 /// UniDOS follow the expansion that was plugged when the set was fitted): what removing the set
 /// takes out.
-fn rom_set_everything(id: &str) -> Vec<(u8, &'static str)> {
+fn rom_set_everything(id: Id) -> Vec<(u8, &'static str)> {
     let mut all = match id {
-        "rom-set-unidos" => vec![
+        id!("rom-set-unidos") => vec![
             (7, "inner://unidos"),
             (14, "inner://unitools"),
             (15, "inner://amsdos"),
@@ -589,7 +589,7 @@ fn rom_set_everything(id: &str) -> Vec<(u8, &'static str)> {
             (1, "inner://unidos-m4"),
             (27, "inner://unidos-albireo"),
         ],
-        "rom-set-hxc" => [CpcModel::Cpc464, CpcModel::Cpc6128].map(|model| (bemu_base::roms::hxc_slot(model), bemu_base::roms::HXC_ROM)).to_vec(),
+        id!("rom-set-hxc") => [CpcModel::Cpc464, CpcModel::Cpc6128].map(|model| (bemu_base::roms::hxc_slot(model), bemu_base::roms::HXC_ROM)).to_vec(),
         // the others have no variants
         _ => Vec::new(),
     };
@@ -644,7 +644,7 @@ fn rom_name(target: &dyn CommandTarget, file: &str) -> String {
 
 /// Whether the set is in: its first ROM is in its slot (UniDOS in 7, Orgams in 10, RulezCharge in
 /// 5), whichever variants of the others are there.
-fn rom_set_fitted(id: &str, mb: &Mb) -> bool {
+fn rom_set_fitted(id: Id, mb: &Mb) -> bool {
     let set = rom_set(id, mb);
     set.first().is_some_and(|(slot, name)| slot_holds(mb, *slot, name))
 }
@@ -734,7 +734,7 @@ pub(crate) mod open;
 mod play;
 
 type AreaRun = fn(&Command, &mut dyn CommandTarget) -> CommandResult;
-type AreaState = fn(&str, &StateCx) -> Option<CommandState>;
+type AreaState = fn(Id, &StateCx) -> Option<CommandState>;
 
 const AREA_RUNS: &[AreaRun] = &[
     media::run,
@@ -849,10 +849,10 @@ fn execute_one(command: Command, target: &mut dyn CommandTarget) -> CommandResul
     if let Some(result) = disc_command(&command, target) {
         return result;
     }
-    if let Some(view) = View::opened_by(id) {
+    if let Some(view) = View::opened_by(id.as_str()) {
         return host(target, HostRequest::Open(view));
     }
-    if let Some(result) = choices::run(id, target) {
+    if let Some(result) = choices::run(id.as_str(), target) {
         return result;
     }
     for run in AREA_RUNS {
@@ -861,7 +861,7 @@ fn execute_one(command: Command, target: &mut dyn CommandTarget) -> CommandResul
             result => return result,
         }
     }
-    Err(CommandError::Unknown(id.to_owned()))
+    Err(CommandError::Unknown(id.to_string()))
 }
 
 fn host_can(target: &dyn CommandTarget, request: HostRequest) -> CommandState {
@@ -869,16 +869,22 @@ fn host_can(target: &dyn CommandTarget, request: HostRequest) -> CommandState {
 }
 
 /// How the command `id` shows now in the menus.
-pub fn state(id: &str, target: &dyn CommandTarget) -> CommandState {
+pub fn state(id: impl AsRef<str>, target: &dyn CommandTarget) -> CommandState {
+    // (a name no command has: an item of nothing)
+    Id::parse(id.as_ref()).map_or(CommandState::DISABLED, |id| state_of(id, target))
+}
+
+/// How the command `id` shows now in the menus.
+pub(crate) fn state_of(id: Id, target: &dyn CommandTarget) -> CommandState {
     if let Some(state) = disc_state(id, target) {
         return state;
     }
     let cx = StateCx::of(target);
-    if let Some(view) = View::opened_by(id) {
+    if let Some(view) = View::opened_by(id.as_str()) {
         let state = host_can(target, HostRequest::Open(view));
         return CommandState::enabled(state.enabled && view.fits(cx.mb.model()));
     }
-    if let Some(state) = choices::state(id, &cx) {
+    if let Some(state) = choices::state(id.as_str(), &cx) {
         return state;
     }
     AREA_STATES
@@ -954,7 +960,7 @@ mod archive_test {
     #[test]
     fn a_channel_is_heard_or_not() {
         let mut host = Host(Mb::default(), HostSettings::default());
-        let ids = ["audio-channel-a-toggle", "audio-channel-b-toggle", "audio-channel-c-toggle", "audio-extra-toggle"];
+        let ids = [id!("audio-channel-a-toggle"), id!("audio-channel-b-toggle"), id!("audio-channel-c-toggle"), id!("audio-extra-toggle")];
         for (part, id) in ids.into_iter().enumerate() {
             assert!(state(id, &host).checked, "{id}");
             Command::new(id).unwrap().execute(&mut host).unwrap();
@@ -968,16 +974,16 @@ mod archive_test {
     fn the_flat_panel_is_a_rendering() {
         let mut host = Host(Mb::default(), HostSettings::default());
         host.1.curvature = 0.0;
-        let run = |id: &str, host: &mut Host| Command::new(id).unwrap().execute(host).unwrap();
-        run("video-rendering-raw", &mut host);
-        assert!(!state("video-rendering-lcd", &host).checked);
-        run("video-rendering-next", &mut host);
+        let run = |id: Id, host: &mut Host| Command::new(id).unwrap().execute(host).unwrap();
+        run(id!("video-rendering-raw"), &mut host);
+        assert!(!state(id!("video-rendering-lcd"), &host).checked);
+        run(id!("video-rendering-next"), &mut host);
         assert_eq!(host.1.display, DisplayMode::Lcd);
-        assert!(state("video-rendering-lcd", &host).checked);
+        assert!(state(id!("video-rendering-lcd"), &host).checked);
         assert_eq!(host.1.curvature, 0.0);
-        run("video-rendering-next", &mut host);
+        run(id!("video-rendering-next"), &mut host);
         assert_eq!(host.1.display, DisplayMode::Crt(CrtProfile::Ctm644));
-        run("video-rendering-lcd", &mut host);
+        run(id!("video-rendering-lcd"), &mut host);
         assert_eq!(host.1.display, DisplayMode::Lcd);
         assert_eq!(host.1.display.monitor().model_name(), "LCD");
         // every rendering of the menu has its command, and F9 goes through them all
@@ -1019,9 +1025,9 @@ mod archive_test {
         let path = path.display().to_string();
 
         let mut host = Host(Mb::default(), HostSettings::default());
-        let id = "drive-a-insert-from-archive";
+        let id = id!("drive-a-insert-from-archive");
         assert!(!state(id, &host).enabled, "no disc, no archive");
-        Command::with_arg("drive-a-select-disc", Arg::Text(path.clone()))
+        Command::with_arg(id!("drive-a-select-disc"), Arg::Text(path.clone()))
             .unwrap()
             .execute(&mut host)
             .unwrap();
@@ -1043,7 +1049,7 @@ mod archive_test {
         assert_eq!(media.archive_discs[0].len(), 3, "the archive still listed");
         assert!(host.0.fdc().has_disk(FdcDrive::A));
 
-        Command::new("drive-a-remove-disc")
+        Command::new(id!("drive-a-remove-disc"))
             .unwrap()
             .execute(&mut host)
             .unwrap();

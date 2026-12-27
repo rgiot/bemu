@@ -15,7 +15,7 @@ use bemu_firmware::open_media::{self, ArchiveEntry, ArchiveHold, Kind, Unknown};
 /// Run `command` if it is one of this area's ([`elsewhere`] otherwise).
 pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     match command.id {
-        "file-open" => {
+        id!("file-open") => {
             let arg = arg!(command, "Open a file", ArgKind::OpenFile(&[]));
             // a script keeps its path: its files (discs, snapshots) are searched in its folder
             if let Some(done) = open_written(target, &arg)? {
@@ -23,17 +23,17 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             if let Arg::Path(path) = &arg {
                 if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("csl")) {
-                    return execute(Command::with_arg("csl-load", arg.clone())?, target);
+                    return execute(Command::with_arg(id!("csl-load"), arg.clone())?, target);
                 }
             }
             let (name, bytes) = arg.bytes()?;
             open_file(target, &name, bytes)
         }
-        "music-open" => {
+        id!("music-open") => {
             let (name, bytes) = arg!(command, "Open a song", ArgKind::OpenFile(SONGS)).bytes()?;
             open_song(target, &name, bytes)
         }
-        "open-archive-entry" => {
+        id!("open-archive-entry") => {
             let path = arg!(command, "File of the archive", ArgKind::Text).text();
             open_archive_entry(target, &path)
         }
@@ -42,10 +42,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
 }
 
 /// How `id` shows, if it is one of this area's.
-pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
+pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
     Some(match id {
-        "file-open" | "music-open" => CommandState::enabled(true),
-        "open-archive-entry" => CommandState::enabled(
+        id!("file-open") | id!("music-open") => CommandState::enabled(true),
+        id!("open-archive-entry") => CommandState::enabled(
             cx.settings
                 .and_then(|s| s.media.archive.as_ref())
                 .is_some_and(|archive| archive.entries.len() > 1),
@@ -103,7 +103,7 @@ fn open_written(target: &mut dyn CommandTarget, arg: &Arg) -> Result<Option<Outc
         if !is_text(&data) {
             return Ok(None);
         }
-        execute(Command::with_arg("autotype-file", Arg::Bytes { name: name.clone(), data: listing(&data).to_vec() })?, target)?;
+        execute(Command::with_arg(id!("autotype-file"), Arg::Bytes { name: name.clone(), data: listing(&data).to_vec() })?, target)?;
         return said(format!("{name}: typed on the CPC keyboard")).map(Some);
     }
     let view = match () {
@@ -121,7 +121,7 @@ fn open_written(target: &mut dyn CommandTarget, arg: &Arg) -> Result<Option<Outc
     let there = !matches!(arg, Arg::Bytes { .. })
         && target.can(&HostRequest::OpenSource { view, file: PathBuf::new(), text: String::new(), line: None });
     if !there && view == View::BasicEditor {
-        execute(Command::with_arg("basic-put", Arg::Bytes { name, data: listing(&data).to_vec() })?, target)?;
+        execute(Command::with_arg(id!("basic-put"), Arg::Bytes { name, data: listing(&data).to_vec() })?, target)?;
         return said("the BASIC program is in memory").map(Some);
     }
     if !there {
@@ -264,7 +264,7 @@ fn open_one(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> Comma
             "{name}: not a disc, a cartridge, a snapshot, a tape, an AMSDOS file or a source"
         )),
     })?;
-    let with = |id: &'static str, data: Vec<u8>| {
+    let with = |id: Id, data: Vec<u8>| {
         Command::with_arg(id, Arg::Bytes { name: name.to_owned(), data })
     };
     match kind {
@@ -275,9 +275,9 @@ fn open_one(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> Comma
             &Arg::Bytes { name: name.to_owned(), data: bytes },
         ),
         Kind::Cartridge => media::insert_cartridge(target, name, &bytes, true),
-        Kind::Snapshot => execute(with("snapshot-load", bytes)?, target),
-        Kind::Tape => execute(with("tape-insert", bytes)?, target),
-        Kind::Script => execute(with("csl-load", bytes)?, target),
+        Kind::Snapshot => execute(with(id!("snapshot-load"), bytes)?, target),
+        Kind::Tape => execute(with(id!("tape-insert"), bytes)?, target),
+        Kind::Script => execute(with(id!("csl-load"), bytes)?, target),
         // by its extension, before (see `open_file`)
         Kind::Song => open_song(target, name, bytes),
         Kind::Amsdos => {
@@ -358,7 +358,7 @@ mod test {
         let mut open = |name: &str, bytes: &[u8]| {
             let file = folder.join(name);
             std::fs::write(&file, bytes).unwrap();
-            let result = execute(Command::with_arg("file-open", Arg::Path(file.clone())).unwrap(), &mut host);
+            let result = execute(Command::with_arg(id!("file-open"), Arg::Path(file.clone())).unwrap(), &mut host);
             (result.is_ok(), std::mem::take(&mut host.1).into_iter().map(|(view, at)| (view, at == file)).collect::<Vec<_>>())
         };
         assert_eq!(open("a.ASM", b" ret\n"), (true, vec![(View::Assembler, true)]));
@@ -396,7 +396,7 @@ mod test {
         let file = folder.join("a.txt");
         std::fs::write(&file, b"PRINT 1\n\x1aPRINT 2\0").unwrap();
         let mut host = Typist(Host(Default::default()), Vec::new());
-        execute(Command::with_arg("file-open", Arg::Path(file)).unwrap(), &mut host).unwrap();
+        execute(Command::with_arg(id!("file-open"), Arg::Path(file)).unwrap(), &mut host).unwrap();
         assert_eq!(host.1, ["PRINT 1\n"]);
         let _ = std::fs::remove_dir_all(&folder);
     }
