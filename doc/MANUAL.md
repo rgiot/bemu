@@ -555,7 +555,11 @@ paging shows them: `3E ?? CD`, `??` being any byte; a word after `&`, its low by
 a text between quotes, in any case or whatever its bit 7. Each place found opens in the Memory or
 Disassembly window. The same window has the block of memory of Debug > Memory block: its bounds
 (`&4000 &7FFF`, or `&4000 +&100`), then fill, copy, compare, load, save, or save as a source with
-the known symbols as labels. A block is read as the CPU reads it, ROMs included, and written in the RAM.
+the known symbols as labels. The source assembles back into the bytes of the block: a relative
+jump is written with the address it goes to, a DD or FD prefix that changes nothing as its
+byte before the instruction, and an instruction an assembler would make other bytes of (a
+second encoding, an undocumented one without a name) as its bytes, what it does in a comment. A block is read as the CPU reads it, ROMs
+included, and written in the RAM.
 
 The Access map and profile window (Debug > Code and memory) shows what the program does with the
 64K the CPU sees: the addresses run, read and written, the routines called with their time, their
