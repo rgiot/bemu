@@ -956,6 +956,7 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
     let own_rom = |rom: &Option<String>| rom.as_ref().filter(|rom| !rom.is_empty()).and_then(named);
     devices.multiface = own_rom(&args.multiface2);
     devices.mirage_imager = own_rom(&args.mirage_imager);
+    devices.hackit = own_rom(&args.hackit);
     devices.play2cpc = args.play2cpc.clone().filter(|file| !file.is_empty());
     devices.roms = args.roms.iter().cloned().collect();
     settings

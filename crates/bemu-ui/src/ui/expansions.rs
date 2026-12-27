@@ -194,6 +194,11 @@ fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
             let card = port?.device::<bemu_ext_multiface::mirage::MirageImager>()?;
             Some(vec![("Paged in", on(card.is_paged()).into()), ("Program stopped", on(card.is_stopped()).into())])
         }
+        #[cfg(feature = "ext-multiface")]
+        "Hackit" => {
+            let card = port?.device::<bemu_ext_multiface::hackit::Hackit>()?;
+            Some(vec![("Switch", on(card.is_on()).into())])
+        }
         _ => {
             let _ = (port, printer);
             None
@@ -303,9 +308,9 @@ mod test {
         let names: Vec<&str> = cards().map(|(_, name, _)| name).collect();
         for name in ["Printer", "PlayCity", "C4CPC", "PicoGX", "Multiface II", "Kempston mouse", "M4", "Booster",
             "Dandanator", "Willy", "Nova", "Albireo", "Digiblaster", "AmDrum", "X-MEM", "X-MASS", "MultiPlay",
-            "SSA-1", "DK'Tronics speech", "Techni-Musique speech", "Play2CPC", "Mirage Imager"] {
+            "SSA-1", "DK'Tronics speech", "Techni-Musique speech", "Play2CPC", "Mirage Imager", "Hackit"] {
             assert!(names.contains(&name), "{name}");
         }
-        assert!(names.len() == 22, "a card with no facts: {names:?}");
+        assert!(names.len() == 23, "a card with no facts: {names:?}");
     }
 }

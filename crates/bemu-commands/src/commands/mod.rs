@@ -164,7 +164,9 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "source-map-load" => &["json", "map"],
         "pokes-load" => execute::POKES,
         "input-replay" => execute::INPUTS,
-        "printer-select-rom" | "m4-select-rom" | "multiface-select-rom" | "imager-select-rom" => ROMS,
+        "printer-select-rom" | "m4-select-rom" | "multiface-select-rom" | "imager-select-rom" | "hackit-select-rom" => {
+            ROMS
+        }
         "willy-s2p-select-soundfont" => &["sf2"],
         "autotype-file" | "basic-load" | "basic-put" => &["txt", "bas", "asc"],
         "cartridge-insert" | "play2cpc-select-cartridge" => &["cpr", "xpr", "zip"],
