@@ -1,12 +1,19 @@
 //! The kernels on a GPU adapter against the CPU backend (a software Vulkan like lavapipe will do),
 //! and the whole path of the application's frame: [`GpuFrame`], [`CrtPass`], a render pass, a
-//! readback. Skipped where there is no adapter.
+//! readback. Skipped where there is no adapter, unless `BEMU_GPU_TESTS=required`.
 
 use super::crt::{CrtProfile, Warp, SRC_HEIGHT, SRC_WIDTH};
 use super::gpu::wait_for;
 use super::{CrtPass, GpuContext, GpuFrame};
 use super::{Backend, KernelCrt};
 use image::{Rgb, RgbImage};
+
+/// A test that cannot run says so; with `BEMU_GPU_TESTS=required` (the CI, which has a software
+/// Vulkan) it fails instead of passing for nothing.
+fn skipped(why: &str) {
+    assert!(std::env::var("BEMU_GPU_TESTS").as_deref() != Ok("required"), "BEMU_GPU_TESTS=required: {why}");
+    eprintln!("skipped: {why}");
+}
 
 fn pattern() -> RgbImage {
     RgbImage::from_fn(SRC_WIDTH as u32, SRC_HEIGHT as u32, |x, y| {
@@ -44,7 +51,7 @@ fn the_gpu_gives_the_cpu_backends_picture() {
     for (profile, curvature) in [(CrtProfile::Ctm644, 0.0), (CrtProfile::Ctm644, 1.0), (CrtProfile::Gt65, 1.0)] {
         let warp = Warp::of(profile, curvature);
         let Ok(mut gpu) = KernelCrt::new(profile.params(), warp, Backend::Gpu) else {
-            eprintln!("skipped: no GPU adapter");
+            skipped("no GPU adapter");
             return;
         };
         let mut cpu = KernelCrt::new(profile.params(), warp, Backend::Cpu).unwrap();
@@ -65,12 +72,12 @@ fn the_gpu_gives_the_cpu_backends_picture() {
 fn the_application_path_draws_the_kernels_picture() {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let Ok(adapter) = wait_for(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
-        eprintln!("skipped: no GPU adapter");
+        skipped("no GPU adapter");
         return;
     };
     let (device, queue) = wait_for(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
     let Ok(ctx) = GpuContext::new(&instance, &adapter, &device, &queue) else {
-        eprintln!("skipped: no compute shaders");
+        skipped("no compute shaders");
         return;
     };
     let params = CrtProfile::Ctm644.params();
@@ -133,7 +140,7 @@ fn the_application_path_draws_the_kernels_picture() {
 fn the_slot_lights_are_the_same_on_both_backends() {
     let profile = CrtProfile::Ctm644;
     let Ok(mut gpu) = KernelCrt::new(profile.params(), Warp::FLAT, Backend::Gpu) else {
-        eprintln!("skipped: no GPU adapter");
+        skipped("no GPU adapter");
         return;
     };
     let mut cpu = KernelCrt::new(profile.params(), Warp::FLAT, Backend::Cpu).unwrap();
@@ -169,12 +176,12 @@ fn the_picture_is_made_on_the_cpu_when_the_acceleration_is_off() {
     use super::DisplayMode;
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let Ok(adapter) = wait_for(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
-        eprintln!("skipped: no GPU adapter");
+        skipped("no GPU adapter");
         return;
     };
     let (device, queue) = wait_for(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
     let Ok(ctx) = GpuContext::new(&instance, &adapter, &device, &queue) else {
-        eprintln!("skipped: no compute shaders");
+        skipped("no compute shaders");
         return;
     };
     let profile = CrtProfile::Ctm644;
@@ -271,12 +278,12 @@ fn the_picture_fades_by_the_monitors_frames() {
     use super::DisplayMode;
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let Ok(adapter) = wait_for(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
-        eprintln!("skipped: no GPU adapter");
+        skipped("no GPU adapter");
         return;
     };
     let (device, queue) = wait_for(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
     let Ok(ctx) = GpuContext::new(&instance, &adapter, &device, &queue) else {
-        eprintln!("skipped: no compute shaders");
+        skipped("no compute shaders");
         return;
     };
     let profile = CrtProfile::Ctm644;
@@ -362,7 +369,7 @@ fn the_flat_panel_is_drawn_as_its_filter_makes_it() {
     use super::{DisplayFilter, DisplayMode, LcdFilter, RawFilter, LCD_HEIGHT, LCD_WIDTH, RAW_HEIGHT, RAW_WIDTH};
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let Ok(adapter) = wait_for(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
-        eprintln!("skipped: no GPU adapter");
+        skipped("no GPU adapter");
         return;
     };
     let (device, queue) = wait_for(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();

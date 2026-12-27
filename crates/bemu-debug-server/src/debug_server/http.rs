@@ -56,6 +56,70 @@ impl Drop for Listener {
     }
 }
 
+/// Who the server answers: this computer alone unless said otherwise.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Access {
+    /// The address listened on (`127.0.0.1`: this computer's programs only).
+    pub bind: std::net::IpAddr,
+    /// Names the server is also asked under, and sites whose pages are also answered: a host
+    /// (`cpc.local`), an origin (`https://ide.example`), or `*` for any.
+    pub allowed: Vec<String>,
+    /// What every request must then carry, as `Authorization: Bearer TOKEN` or `?token=TOKEN`.
+    pub token: Option<String>,
+}
+
+impl Default for Access {
+    fn default() -> Self {
+        Self { bind: std::net::Ipv4Addr::LOCALHOST.into(), allowed: Vec::new(), token: None }
+    }
+}
+
+impl Access {
+    fn allows(&self, name: &str) -> bool {
+        self.allowed.iter().any(|allowed| allowed == "*" || allowed.eq_ignore_ascii_case(name))
+    }
+
+    /// Whether `host` (a Host header) is a name of this server: `localhost`, an address written in
+    /// numbers, or a name allowed (a name that resolves here by a trick of its DNS is not).
+    fn host_allowed(&self, host: &str) -> bool {
+        let name = host_name(host);
+        name.eq_ignore_ascii_case("localhost") || name.parse::<std::net::IpAddr>().is_ok() || self.allows(name)
+    }
+
+    /// Whether a page of `origin` may call the API: one served by this computer, an editor's
+    /// panel, or a site allowed.
+    fn origin_allowed(&self, origin: &str) -> bool {
+        match origin.split_once("://") {
+            Some(("http" | "https", host)) => is_local(host) || self.allows(origin) || self.allows(host_name(host)),
+            Some(("vscode-webview" | "vscode-file", _)) => true,
+            _ => self.allows(origin),
+        }
+    }
+
+    /// Whether the request carries the token, when one is asked.
+    fn token_given(&self, bearer: Option<&str>, query: &str) -> bool {
+        let Some(token) = &self.token else { return true };
+        bearer.is_some_and(|given| given == token)
+            || query_pairs(query).iter().any(|(name, value)| name == "token" && value == token)
+    }
+}
+
+/// The name of a Host header, or of an origin's host: without its port.
+fn host_name(host: &str) -> &str {
+    match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => host.rsplit_once(':').map_or(host, |(name, port)| {
+            if port.bytes().all(|b| b.is_ascii_digit()) { name } else { host }
+        }),
+    }
+}
+
+/// Whether `host` is this computer: `localhost` or a loopback address.
+fn is_local(host: &str) -> bool {
+    let name = host_name(host);
+    name.eq_ignore_ascii_case("localhost") || name.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
 /// What every handler needs: the way to the emulation thread, and the events.
 #[derive(Clone)]
 struct Shared {
@@ -63,8 +127,9 @@ struct Shared {
     events: EventHub,
 }
 
-/// Serve the API on `127.0.0.1:port`, the requests going to `requests`.
+/// Serve the API on `port` for those `access` says, the requests going to `requests`.
 pub(super) fn listen(
+    access: &Access,
     port: u16,
     requests: Sender<(ApiRequest, Sender<ApiResponse>)>,
     events: EventHub,
@@ -72,13 +137,13 @@ pub(super) fn listen(
     // the server just stopped may hold the port a moment
     let mut tries = 0;
     let socket = loop {
-        match std::net::TcpListener::bind(("127.0.0.1", port)) {
+        match std::net::TcpListener::bind((access.bind, port)) {
             Ok(socket) => break socket,
             Err(_) if tries < 20 => {
                 tries += 1;
                 std::thread::sleep(Duration::from_millis(25));
             }
-            Err(e) => return Err(format!("debug server on port {port}: {e}")),
+            Err(e) => return Err(format!("debug server on {}, port {port}: {e}", access.bind)),
         }
     };
     let port = socket.local_addr().map_err(|e| e.to_string())?.port();
@@ -94,7 +159,7 @@ pub(super) fn listen(
         tokio::net::TcpListener::from_std(socket).map_err(|e| format!("debug server: {e}"))?
     };
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let app = router(Shared { requests, events });
+    let app = router(Shared { requests, events }, Arc::new(access.clone()));
     std::thread::Builder::new()
         .name("debug-server".to_owned())
         .spawn(move || {
@@ -345,7 +410,7 @@ fn generate_openapi() -> Value {
 }
 
 /// Every path served.
-fn router(shared: Shared) -> Router {
+fn router(shared: Shared, access: Arc<Access>) -> Router {
     let mut api = OpenApi::default();
     typed_routes()
         .finish_api(&mut api)
@@ -353,45 +418,33 @@ fn router(shared: Shared) -> Router {
         // the AMSpiriT answers (a JSON 405 with its Allow), not axum's
         .method_not_allowed_fallback(untyped)
         .fallback(untyped)
-        .layer(axum::middleware::from_fn(local_callers_only))
+        .layer(axum::middleware::from_fn_with_state(access, callers_allowed))
         .with_state(shared)
 }
 
-/// Whether `host` (a Host header, or the host of an Origin) is this computer: `localhost`, or an
-/// address written in numbers (a name that resolves here by a trick of its DNS is not).
-fn is_local(host: &str) -> bool {
-    let name = match host.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or(""),
-        None => host.rsplit_once(':').map_or(host, |(name, port)| {
-            if port.bytes().all(|b| b.is_ascii_digit()) { name } else { host }
-        }),
-    };
-    name.eq_ignore_ascii_case("localhost") || name.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
-}
-
-/// Whether a page of `origin` may call the API: one served by this computer, or an editor's panel.
-fn origin_allowed(origin: &str) -> bool {
-    match origin.split_once("://") {
-        Some(("http" | "https", host)) => is_local(host),
-        Some(("vscode-webview" | "vscode-file", _)) => true,
-        _ => false,
-    }
-}
-
-/// The server answers this computer's programs only: a request a web page of another site makes (its
-/// Origin), or one sent to another name than this computer's (its Host), is refused. The page allowed
-/// is named in the answer, for the browser to give it.
-async fn local_callers_only(request: Request, next: axum::middleware::Next) -> Response {
-    let (origin, host) = {
+/// The server answers those [`Access`] says: a request a web page of another site makes (its Origin),
+/// one sent to a name that is not the server's (its Host), or one without the token asked, is
+/// refused. The page allowed is named in the answer, for the browser to give it.
+async fn callers_allowed(State(access): State<Arc<Access>>, request: Request, next: axum::middleware::Next) -> Response {
+    let (origin, host, bearer) = {
         let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_owned);
-        (header("origin"), header("host"))
+        (header("origin"), header("host"), header("authorization"))
     };
-    let refused = |why: String| to_response(ApiResponse::json(403, json!({ "error": why })));
-    if let Some(host) = host.filter(|host| !is_local(host)) {
-        return refused(format!("the debug server answers this computer only, not {host}"));
+    let refused = |status: u16, why: String| to_response(ApiResponse::json(status, json!({ "error": why })));
+    if let Some(host) = host.filter(|host| !access.host_allowed(host)) {
+        return refused(403, format!("the debug server is not asked as {host} (--debug-allow)"));
     }
-    if let Some(origin) = origin.as_deref().filter(|origin| !origin_allowed(origin)) {
-        return refused(format!("the debug server does not answer the pages of {origin}"));
+    if let Some(origin) = origin.as_deref().filter(|origin| !access.origin_allowed(origin)) {
+        return refused(403, format!("the debug server does not answer the pages of {origin} (--debug-allow)"));
+    }
+    // (a browser's preflight carries no token: the request it announces does)
+    let bearer = bearer.as_deref().and_then(|value| value.strip_prefix("Bearer "));
+    if request.method() != "OPTIONS" && !access.token_given(bearer, request.uri().query().unwrap_or("")) {
+        let mut response = refused(401, "the debug server asks for its token (--debug-token)".to_owned());
+        if let Some(origin) = origin.and_then(|origin| HeaderValue::try_from(origin).ok()) {
+            response.headers_mut().insert("access-control-allow-origin", origin);
+        }
+        return response;
     }
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
@@ -697,7 +750,7 @@ async fn untyped(State(shared): State<Shared>, request: Forwarded) -> Response {
             body: Vec::new(),
             headers: vec![
                 ("access-control-allow-methods".to_owned(), "GET, POST, DELETE".to_owned()),
-                ("access-control-allow-headers".to_owned(), "content-type".to_owned()),
+                ("access-control-allow-headers".to_owned(), "content-type, authorization".to_owned()),
                 ("access-control-max-age".to_owned(), "86400".to_owned()),
             ],
         });
@@ -820,13 +873,17 @@ mod test {
     /// A server on a free port: every request is answered by `answer`, standing for the
     /// emulation thread.
     fn serve(answer: impl Fn(ApiRequest) -> ApiResponse + Send + 'static) -> (Listener, u16) {
+        serve_for(Access::default(), answer)
+    }
+
+    fn serve_for(access: Access, answer: impl Fn(ApiRequest) -> ApiResponse + Send + 'static) -> (Listener, u16) {
         let (requests, received) = mpsc::channel::<(ApiRequest, Sender<ApiResponse>)>();
         std::thread::spawn(move || {
             for (request, reply) in received {
                 let _ = reply.send(answer(request));
             }
         });
-        let listener = listen(0, requests, EventHub::default()).unwrap();
+        let listener = listen(&access, 0, requests, EventHub::default()).unwrap();
         let port = listener.port;
         (listener, port)
     }
@@ -876,7 +933,33 @@ mod test {
             assert!(!answer.to_ascii_lowercase().contains("access-control-allow-origin"), "{answer}");
         }
         assert!(is_local("localhost:6128") && is_local("[::1]:6128") && is_local("127.0.0.1"));
-        assert!(origin_allowed("vscode-webview://abc") && !origin_allowed("null"));
+        let access = Access::default();
+        assert!(access.origin_allowed("vscode-webview://abc") && !access.origin_allowed("null"));
+    }
+
+    /// A remote debugger: the names and sites allowed are answered, with the token when one is asked.
+    #[test]
+    fn a_remote_debugger_is_let_in_by_name_and_token() {
+        let access = Access {
+            allowed: vec!["cpc.local".to_owned(), "https://ide.example".to_owned()],
+            token: Some("s3cret".to_owned()),
+            ..Access::default()
+        };
+        let (_listener, port) = serve_for(access, |_| ApiResponse::json(200, json!({ "ok": true })));
+        let get = |head: &str, path: &str| ask(port, &format!("GET {path} HTTP/1.1\r\n{head}\r\nConnection: close\r\n\r\n"));
+        let status = |answer: String| answer[9..12].to_owned();
+        assert_eq!(status(get("Host: cpc.local:6128", "/api/ping")), "401", "no token");
+        assert_eq!(status(get("Host: cpc.local:6128", "/api/ping?token=s3cret")), "200");
+        assert_eq!(status(get("Host: 192.168.1.20:6128\r\nAuthorization: Bearer s3cret", "/api/ping")), "200");
+        assert_eq!(status(get("Host: cpc.local\r\nAuthorization: Bearer wrong", "/api/ping")), "401");
+        assert_eq!(status(get("Host: other.local\r\nAuthorization: Bearer s3cret", "/api/ping")), "403");
+        let page = get("Host: cpc.local\r\nOrigin: https://ide.example\r\nAuthorization: Bearer s3cret", "/api/ping");
+        assert!(page.to_ascii_lowercase().contains("access-control-allow-origin: https://ide.example"), "{page}");
+        assert_eq!(status(get("Host: cpc.local\r\nOrigin: https://evil.example\r\nAuthorization: Bearer s3cret", "/api/ping")), "403");
+        // the preflight of a page allowed, which cannot carry the token
+        let preflight = ask(port, "OPTIONS /api/z80 HTTP/1.1\r\nHost: cpc.local\r\nOrigin: https://ide.example\r\nConnection: close\r\n\r\n");
+        assert!(preflight.starts_with("HTTP/1.1 204"), "{preflight}");
+        assert!(preflight.to_ascii_lowercase().contains("authorization"), "{preflight}");
     }
 
     #[test]

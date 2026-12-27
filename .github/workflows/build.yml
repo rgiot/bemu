@@ -197,6 +197,11 @@ jobs:
       # (the examples are checked, not linked: there are some ninety)
       - name: Test
         run: cargo test --workspace --features gui --no-fail-fast --lib --bins --tests
+      # the tests give a machine the Gate Array's precision; the programs run at "auto", with its short cuts
+      - name: Test again at the precision the programs run at
+        env:
+          BEMU_PRECISION: auto
+        run: cargo test --features gui --no-fail-fast --test it
       - name: Test the documentation's examples
         run: cargo test --workspace --features gui --no-fail-fast --doc
       - name: Check the examples

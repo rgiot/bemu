@@ -441,7 +441,10 @@ impl Window {
                     let port = core.settings.debug_port;
                     match core.debugger.listen(port) {
                         Ok(()) => self.notify(
-                            format!("debug server: http://127.0.0.1:{port}/api/doc"),
+                            format!(
+                                "debug server: http://{}/api/doc",
+                                std::net::SocketAddr::new(core.debugger.access().bind, port)
+                            ),
                             false,
                         ),
                         Err(e) => self.notify(e, true),

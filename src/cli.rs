@@ -302,6 +302,21 @@ pub struct Args {
     #[arg(long, value_name = "PORT", help_heading = DEBUG)]
     debug_port: Option<u16>,
 
+    /// The address the debug server listens on, for a debugger on another computer: 0.0.0.0 for
+    /// every network of this one (--debug-server implied). Give a --debug-token with it.
+    #[arg(long, value_name = "ADDRESS", help_heading = DEBUG)]
+    debug_bind: Option<std::net::IpAddr>,
+
+    /// A name the debug server is also asked under (cpc.local), or a site whose pages it also
+    /// answers (https://ide.example); * for any. Several can be given.
+    #[arg(long, value_name = "NAME", help_heading = DEBUG)]
+    debug_allow: Vec<String>,
+
+    /// What every request to the debug server must carry, as "Authorization: Bearer TOKEN" or
+    /// "?token=TOKEN".
+    #[arg(long, value_name = "TOKEN", help_heading = DEBUG)]
+    debug_token: Option<String>,
+
     /// The debug server starts paused, for a debugger to set its breakpoints before anything
     /// runs (--debug-server implied).
     #[arg(long, help_heading = DEBUG)]
@@ -627,6 +642,7 @@ const PREFERENCES: &[(&str, &str)] = &[
     ("debug_server", "debugServer"),
     ("debug_paused", "debugServer"),
     ("debug_port", "debugServer"),
+    ("debug_bind", "debugServer"),
     ("debug_port", "debugPort"),
 ];
 
@@ -710,7 +726,17 @@ impl Args {
     }
 
     pub fn debug_server(&self) -> bool {
-        self.debug_server || self.debug_paused || self.debug_port.is_some()
+        self.debug_server || self.debug_paused || self.debug_port.is_some() || self.debug_bind.is_some()
+    }
+
+    /// Who the debug server answers.
+    pub fn debug_access(&self) -> bemu::debug_server::Access {
+        let local = bemu::debug_server::Access::default();
+        bemu::debug_server::Access {
+            bind: self.debug_bind.unwrap_or(local.bind),
+            allowed: self.debug_allow.clone(),
+            token: self.debug_token.clone(),
+        }
     }
 
     /// The discs named for the drives that are a Gotek, left out: it shows those of its key.
