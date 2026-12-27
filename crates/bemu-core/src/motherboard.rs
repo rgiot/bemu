@@ -2782,6 +2782,17 @@ pub fn disassemble_bytes(address: u16, bytes: &[u8]) -> DisassembledInstruction 
     disassemble_from(address, || bytes.next().unwrap_or(0))
 }
 
+/// A DD or FD before another prefix (`bytes`: both): the processor forgets it and goes on
+/// from the second, which is the start of the next instruction. Four T-states of nothing.
+fn lone_prefix(address: u16, mut bytes: SmallVec<[u8; 4]>) -> DisassembledInstruction {
+    bytes.truncate(1);
+    DisassembledInstruction {
+        token: bemu_chips::z80::decoder::with_operands(OpcodePrefix::None, 0x00, [0, 0]),
+        memory: bytes,
+        address,
+    }
+}
+
 /// The instruction at `address`, whose bytes `read` gives one after the other.
 pub fn disassemble_from(address: u16, mut read: impl FnMut() -> u8) -> DisassembledInstruction {
     {
@@ -2813,6 +2824,8 @@ pub fn disassemble_from(address: u16, mut read: impl FnMut() -> u8) -> Disassemb
                 OpcodePrefix::Dd => {
                     if ir == 0xcb {
                         current_prefix = OpcodePrefix::DdCb
+                    } else if matches!(ir, 0xdd | 0xed | 0xfd) {
+                        return lone_prefix(address, instruction_bytes);
                     } else {
                         break;
                     }
@@ -2821,6 +2834,8 @@ pub fn disassemble_from(address: u16, mut read: impl FnMut() -> u8) -> Disassemb
                 OpcodePrefix::Fd => {
                     if ir == 0xcb {
                         current_prefix = OpcodePrefix::FdCb
+                    } else if matches!(ir, 0xdd | 0xed | 0xfd) {
+                        return lone_prefix(address, instruction_bytes);
                     } else {
                         break;
                     }
@@ -4769,6 +4784,27 @@ mod model_test {
     use super::*;
     // (the board itself: these tests look at its parts)
     type Motherboard = super::Board<bemu_chips::video::Discrete40010<bemu_chips::crtc::Crtc0>>;
+
+    /// A DD or FD before another prefix is an instruction of one byte: the next one starts at
+    /// the second prefix, which is the one the processor goes by.
+    #[test]
+    fn a_prefix_before_a_prefix_is_disassembled_alone() {
+        let read = |bytes: &[u8]| {
+            let instruction = disassemble_bytes(0x4000, bytes);
+            (instruction.memory.to_vec(), instruction.token.to_string().trim().to_owned())
+        };
+        // DD FD 21 34 12: LD IY,&1234 after a lone DD
+        assert_eq!(read(&[0xdd, 0xfd, 0x21, 0x34, 0x12]), (vec![0xdd], "NOP".to_owned()));
+        let (bytes, text) = read(&[0xfd, 0x21, 0x34, 0x12]);
+        assert_eq!(bytes, [0xfd, 0x21, 0x34, 0x12]);
+        assert!(text.starts_with("LD IY"), "{text}");
+        for second in [0xdd, 0xed, 0xfd] {
+            assert_eq!(read(&[0xfd, second, 0xb0]).0, [0xfd]);
+        }
+        // DD CB and a plain opcode after DD are not that
+        assert_eq!(read(&[0xdd, 0xcb, 0x05, 0x46]).0.len(), 4);
+        assert_eq!(read(&[0xdd, 0x00]).0, [0xdd, 0x00]);
+    }
 
     /// Without the picture ([`Motherboard::set_video`]) the machine runs exactly as with it:
     /// the same CPU state and memory after 2 s from the boot, only no pixels made.
