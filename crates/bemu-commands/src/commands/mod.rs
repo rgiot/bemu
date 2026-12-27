@@ -32,7 +32,7 @@ pub use execute::symbos_set_up;
 pub use execute::futureos_set_up;
 #[cfg(all(feature = "os-impdos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
 pub use execute::impdos_set_up;
-pub use execute::{forget_changed_discs, state, MACHINE_RAM_SIZES};
+pub use execute::{forget_changed_discs, state};
 pub use host::{
     Arrange, DeviceFiles, FrameTime, FrameTimes, HostRequest, HostSettings, MediaPaths, Recording, RestoreMode, Speed, Theme, TypingDelays, View,
     DEFAULT_DEBUG_PORT, RECENT_DISCS,
@@ -316,8 +316,6 @@ pub enum CommandError {
     Unknown(String),
     /// This host cannot do it (the debug server has no window, a page no folders...).
     Unsupported,
-    /// The emulator cannot do it yet.
-    NotImplemented,
     /// Not now (no disc to remove, not paused...).
     Unavailable(String),
     /// The argument is wrong.
@@ -331,7 +329,6 @@ impl std::fmt::Display for CommandError {
         match self {
             CommandError::Unknown(id) => write!(f, "{id}: no such command"),
             CommandError::Unsupported => write!(f, "not available here"),
-            CommandError::NotImplemented => write!(f, "not implemented yet"),
             CommandError::Unavailable(why)
             | CommandError::Invalid(why)
             | CommandError::Failed(why) => f.write_str(why),
