@@ -5,6 +5,8 @@
 //! [`bemu::input::HostInput`], so changing the windowing library only
 //! means writing another implementation of this trait.
 
+#[cfg(feature = "gpu-window")]
+mod display_rate;
 mod minifb_frontend;
 #[cfg(feature = "gpu-window")]
 mod winit_gpu;
@@ -157,6 +159,13 @@ pub trait Frontend {
     /// not a 50 Hz display's vertical sync).
     fn set_speed_factor(&mut self, on: bool) {
         let _ = on;
+    }
+
+    /// Whether the screen's vertical sync times the frames shown: the window waits for it at each
+    /// frame, so that the sound device's clock is not waited for as well, and the sound follows
+    /// the screen's.
+    fn paced_by_refresh(&self) -> bool {
+        false
     }
 
     /// Hardware acceleration of the CRT (Video > GPU acceleration): off, a frontend that draws

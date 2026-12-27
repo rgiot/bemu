@@ -10,22 +10,29 @@
 //! winit 0.30 wants to own the event loop; `pump_app_events` lets the
 //! emulator keep its own loop, polling the events once per frame.
 //!
-//! The fullscreen command, or Ctrl+Cmd+F (macOS's own), toggles fullscreen. On
-//! Windows and X11, when the monitor offers a video mode at a multiple of 50 Hz (the CPC's
-//! rate: 50, 100, 150 or 200 Hz), that mode is taken (exclusive fullscreen), at the monitor's
-//! own size and the lowest rate first: the presents then follow the screen's vertical sync
-//! (FIFO), each CPC frame shown on 1, 2, 3 or 4 refreshes, and the frontend stops pacing on
-//! its own clock. Otherwise, and always on macOS (whose exclusive mode captures the display:
-//! nothing shown) and Wayland (which has none), the window goes borderless fullscreen at the
-//! desktop's rate, paced the same way when it is a multiple of 50 Hz, by the clock when it
-//! is not; the toggle again goes back to the
-//! window, as does the window's own control (macOS's green button).
+//! The CPC shows 50 frames a second. When the screen the window is on runs at a multiple of
+//! that (50, 100, 150 or 200 Hz), in a window as in fullscreen, the presents follow the screen's
+//! vertical sync (FIFO), each CPC frame shown on 1, 2, 3 or 4 refreshes, and the frontend stops
+//! pacing on its own clock: every frame is shown once, for the same time, and the sound follows
+//! the screen's clock (`bemu::audio_mix::ScreenSound`). At any other rate the
+//! clock paces the frames, 20 ms apart (`bemu::audio_mix::FrameGrid`): a screen with a variable
+//! refresh rate follows them at 50 Hz, another one shows some of them twice.
+//!
+//! The fullscreen command, or Ctrl+Cmd+F (macOS's own), toggles fullscreen, and looks for
+//! such a rate. On Windows and X11, when the monitor offers a video mode at a multiple of
+//! 50 Hz, that mode is taken (exclusive fullscreen), at the monitor's own size and the lowest
+//! rate first. macOS (whose exclusive mode captures the display: nothing shown) goes borderless
+//! fullscreen and puts the screen at such a rate for as long as the fullscreen lasts, the
+//! picture's size unchanged (see `display_rate`). Wayland, which lets no program choose the
+//! mode, and a screen without such a mode stay at the desktop's rate. The toggle again goes
+//! back to the window, as does the window's own control (macOS's green button).
 //!
 //! Keyboard: the keys held are the *logical* ones (what the layout says the
 //! key is), as the minifb frontend reports them, with the characters typed:
 //! see `bemu::input` for how the two are combined. Right Alt is the shortcuts'
 //! (`bemu::commands::Modifier`): neither it nor the keys pressed with it are the CPC's.
 
+use super::display_rate::{outruns_50_hz, refreshes_per_frame};
 use super::Frontend;
 use bemu::commands::{ChordKey, KeyPressed, Modifier, Press, Shortcuts, Taken};
 use bemu::display::{
@@ -906,10 +913,24 @@ struct App {
     fullscreen: bool,
     /// The modifiers held, for Ctrl+Cmd+F.
     modifiers: ModifiersState,
-    /// In fullscreen at a multiple of 50 Hz (the CPC's rate): how many refreshes show a CPC
+    /// On a screen at a multiple of 50 Hz (the CPC's rate): how many refreshes show a CPC
     /// frame (1 at 50 Hz, 2 at 100 Hz...), the vertical sync pacing the emulation. `None`: the
     /// clock paces it.
     refreshes_per_frame: Option<u32>,
+    /// The fullscreen chose the screen's mode, which gives `refreshes_per_frame`: the desktop's
+    /// rate is not asked.
+    mode_paced: bool,
+    /// The desktop's rate last read, and whether in fullscreen: said when it changes.
+    rate_said: Option<(Option<u32>, bool)>,
+    /// The desktop's rate (a multiple of 50 Hz) that the frames shown did not wait for: the
+    /// clock paces them until the rate changes.
+    rate_outrun: Option<u32>,
+    /// Puts the screen at a multiple of 50 Hz for the fullscreen; dropped, its own rate is back.
+    #[cfg(target_os = "macos")]
+    rate_switcher: Option<super::display_rate::RateSwitcher>,
+    /// The fullscreen asked it for such a rate.
+    #[cfg(target_os = "macos")]
+    rate_asked: bool,
     ui: Option<UiLayer>,
     /// Fullscreen asked by a command: done on the next events.
     wanted_fullscreen: Option<bool>,
@@ -918,13 +939,6 @@ struct App {
     wanted_views: Vec<bemu::ui::NativeView>,
     /// The views whose window the user closed.
     closed_views: Vec<bemu::ui::ViewId>,
-}
-
-/// How many refreshes at `millihertz` show a CPC frame, if it is a multiple of 50 Hz (within
-/// 0.1 Hz per frame shown, a "50 Hz" mode's 49.92 or 50.08): 1 at 50 Hz, 2 at 100 Hz... up to 4
-/// (200 Hz). Further off, the sound (paced by its device) would run dry or pile up.
-fn refreshes_per_frame(millihertz: u32) -> Option<u32> {
-    (1..=4u32).find(|k| (50_000 * k).abs_diff(millihertz) <= 100 * k)
 }
 
 /// A video mode of `window`'s monitor at a multiple of 50 Hz, and how many of its refreshes
@@ -961,6 +975,7 @@ impl App {
         }
         self.fullscreen = true;
         self.refreshes_per_frame = None;
+        self.mode_paced = false;
         let exclusive = if exclusive_fullscreen_works(event_loop) {
             paced_mode(&window)
         } else {
@@ -971,6 +986,7 @@ impl App {
             // a mode the system turned down: borderless
             if matches!(window.fullscreen(), Some(Fullscreen::Exclusive(_))) {
                 self.refreshes_per_frame = Some(k);
+                self.mode_paced = true;
                 eprintln!(
                     "fullscreen {}x{} at {:.3} Hz: a CPC frame every {k} refresh(es)",
                     mode.size().width,
@@ -979,32 +995,118 @@ impl App {
                 );
             }
         }
-        if self.refreshes_per_frame.is_none() {
+        if !self.mode_paced {
             window.set_fullscreen(Some(Fullscreen::Borderless(None)));
             self.entered_borderless();
         }
         window.set_cursor_visible(false);
     }
 
-    /// In borderless fullscreen (asked for, or by the system): the desktop's own rate, if a
-    /// multiple of 50 Hz, paces the emulation, else the clock.
+    /// In borderless fullscreen (asked for, or by the system): the desktop's own rate paces the
+    /// emulation if it is a multiple of 50 Hz, the clock if not. macOS is asked for the screen
+    /// at such a rate, which paces once it is there (see [`Self::settle_display_rate`]).
     fn entered_borderless(&mut self) {
-        let Some(window) = &self.window else {
+        let Some(window) = self.window.clone() else {
             return;
         };
         self.fullscreen = true;
+        #[cfg(target_os = "macos")]
+        if !self.rate_asked {
+            use winit::platform::macos::MonitorHandleExtMacOS;
+            if let Some(monitor) = window.current_monitor() {
+                self.rate_asked = true;
+                self.rate_switcher
+                    .get_or_insert_with(Default::default)
+                    .fifty(monitor.native_id());
+            }
+        }
+        self.follow_desktop_rate();
+        window.set_cursor_visible(false);
+    }
+
+    /// macOS: the screen is at the multiple of 50 Hz asked for the fullscreen, or stays as it is.
+    #[cfg(target_os = "macos")]
+    fn settle_display_rate(&mut self) {
+        let answer = self
+            .rate_switcher
+            .as_mut()
+            .and_then(|switcher| switcher.answer());
+        let Some(answer) = answer else {
+            return;
+        };
+        // (the fullscreen left meanwhile: the rate was asked back, after this answer was made)
+        let (Some((hertz, k)), true) = (answer, self.fullscreen && self.rate_asked) else {
+            return;
+        };
+        eprintln!(
+            "fullscreen: the screen at {hertz:.3} Hz while it lasts: a CPC frame every {k} refresh(es)"
+        );
+        self.refreshes_per_frame = Some(k);
+        self.mode_paced = true;
+    }
+
+    /// Outside a video mode the fullscreen chose: the rate of the screen the window is on paces
+    /// the emulation when it is a multiple of 50 Hz, in a window as in borderless fullscreen,
+    /// the clock when it is not. Asked again now and then: the window goes to another screen,
+    /// the system's settings change the rate.
+    fn follow_desktop_rate(&mut self) {
+        if self.mode_paced {
+            return;
+        }
+        // (macOS is changing the screen's rate: read once it is done)
+        #[cfg(target_os = "macos")]
+        if self.rate_switcher.as_ref().is_some_and(|switcher| switcher.busy()) {
+            return;
+        }
+        let Some(window) = &self.window else {
+            return;
+        };
         let desktop = window
             .current_monitor()
             .and_then(|monitor| monitor.refresh_rate_millihertz());
-        self.refreshes_per_frame = desktop.and_then(refreshes_per_frame);
+        if desktop != self.rate_outrun {
+            self.rate_outrun = None;
+        }
+        self.refreshes_per_frame = desktop
+            .filter(|_| self.rate_outrun.is_none())
+            .and_then(refreshes_per_frame);
+        let said = Some((desktop, self.fullscreen));
+        if std::mem::replace(&mut self.rate_said, said) == said {
+            return;
+        }
+        let place = if self.fullscreen {
+            "fullscreen: borderless"
+        } else {
+            "window:"
+        };
         match (desktop, self.refreshes_per_frame) {
             (Some(rate), Some(k)) => eprintln!(
-                "fullscreen: borderless at the desktop's {:.3} Hz: a CPC frame every {k} refresh(es)",
+                "{place} at the desktop's {:.3} Hz: a CPC frame every {k} refresh(es)",
                 f64::from(rate) / 1000.0
             ),
-            _ => eprintln!("fullscreen: borderless at the desktop's rate (not a multiple of 50 Hz: the clock paces the emulation)")
+            (Some(rate), None) => eprintln!(
+                "{place} at the desktop's {:.3} Hz, not a multiple of 50 Hz: the clock paces the frames",
+                f64::from(rate) / 1000.0
+            ),
+            (None, _) => {
+                eprintln!("{place} at a rate the system does not tell: the clock paces the frames")
+            }
         }
-        window.set_cursor_visible(false);
+    }
+
+    /// The frames came faster than 50 a second: whatever rate the system tells for the desktop,
+    /// the presents do not wait for its refreshes (a compositor that follows another screen).
+    /// The clock paces them, until that rate changes.
+    fn distrust_desktop_rate(&mut self) {
+        let Some((Some(rate), _)) = self.rate_said.filter(|_| !self.mode_paced) else {
+            return;
+        };
+        self.rate_outrun = Some(rate);
+        self.refreshes_per_frame = None;
+        eprintln!(
+            "window: the frames do not wait for the refreshes of the desktop's {:.3} Hz: the clock paces them",
+            f64::from(rate) / 1000.0
+        );
     }
 
     /// Capture the pointer: held in the window (locked where the system can, else confined) and
@@ -1047,6 +1149,14 @@ impl App {
     fn left_fullscreen(&mut self) {
         self.fullscreen = false;
         self.refreshes_per_frame = None;
+        self.mode_paced = false;
+        #[cfg(target_os = "macos")]
+        if std::mem::take(&mut self.rate_asked) {
+            if let Some(switcher) = &mut self.rate_switcher {
+                switcher.back();
+            }
+        }
+        self.follow_desktop_rate();
         if let Some(window) = &self.window {
             window.set_cursor_visible(true);
         }
@@ -1198,6 +1308,8 @@ impl App {
 impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.sync_views(event_loop);
+        #[cfg(target_os = "macos")]
+        self.settle_display_rate();
         if let Some(on) = self.wanted_fullscreen.take() {
             let now = self.fullscreen
                 || self
@@ -1246,6 +1358,7 @@ impl ApplicationHandler for App {
                     Err(e) => self.error = Some(e),
                 }
                 self.window = Some(window);
+                self.follow_desktop_rate();
             }
             Err(e) => self.error = Some(format!("failed to open a window: {e}")),
         }
@@ -1559,6 +1672,11 @@ pub struct WinitGpuFrontend {
     deadline: Instant,
     /// Not at the real speed: the clock paces, not the vertical sync.
     speed_factor: bool,
+    /// The frames shown, to ask the screen's rate again every second.
+    presents: u32,
+    /// The frames shown in a row that the vertical sync timed, and when the first was: they
+    /// are not to come faster than 50 a second.
+    timed: (u32, Instant),
 }
 
 impl Drop for WinitGpuFrontend {
@@ -1620,6 +1738,13 @@ impl WinitGpuFrontend {
                 fullscreen: false,
                 modifiers: ModifiersState::empty(),
                 refreshes_per_frame: None,
+                mode_paced: false,
+                rate_said: None,
+                rate_outrun: None,
+                #[cfg(target_os = "macos")]
+                rate_switcher: None,
+                #[cfg(target_os = "macos")]
+                rate_asked: false,
                 wanted_fullscreen: None,
                 views: HashMap::new(),
                 wanted_views: Vec::new(),
@@ -1637,6 +1762,8 @@ impl WinitGpuFrontend {
             frame_time: None,
             deadline: Instant::now(),
             speed_factor: false,
+            presents: 0,
+            timed: (0, Instant::now()),
         };
         // the window and the GPU come up on the first events
         for _ in 0..100 {
@@ -1662,8 +1789,8 @@ impl WinitGpuFrontend {
         }
     }
 
-    /// Wait for the end of the frame when the rate is capped (not in a 50 Hz
-    /// fullscreen mode: the vertical sync, FIFO, does it).
+    /// Wait for the end of the frame when the rate is capped (not on a screen at a multiple
+    /// of 50 Hz: the vertical sync, FIFO, does it).
     fn pace(&mut self) {
         // the vertical sync paces the real speed only: 25 % or 200 % go by the clock
         if self.app.refreshes_per_frame.is_some() && !self.speed_factor {
@@ -1713,6 +1840,10 @@ impl Frontend for WinitGpuFrontend {
 
     fn set_speed_factor(&mut self, on: bool) {
         self.speed_factor = on;
+    }
+
+    fn paced_by_refresh(&self) -> bool {
+        self.app.refreshes_per_frame.is_some() && !self.speed_factor
     }
 
     fn set_target_fps(&mut self, fps: usize) {
@@ -1853,6 +1984,22 @@ impl Frontend for WinitGpuFrontend {
     }
 
     fn present_frame(&mut self, frame: &RgbImage, mode: DisplayMode) -> Result<(), String> {
+        self.presents = self.presents.wrapping_add(1);
+        if self.presents.is_multiple_of(50) {
+            self.app.follow_desktop_rate();
+        }
+        if !self.paced_by_refresh() {
+            self.timed.0 = 0;
+        } else if self.timed.0 == 0 {
+            self.timed = (1, Instant::now());
+        } else if self.timed.0 < 50 {
+            self.timed.0 += 1;
+        } else {
+            if outruns_50_hz(self.timed.1.elapsed() / 50) {
+                self.app.distrust_desktop_rate();
+            }
+            self.timed.0 = 0;
+        }
         let picture_size = self.app.picture_size;
         let hardware = self.app.hardware;
         let size = self.app.window.as_ref().map(|w| w.inner_size());
@@ -2085,7 +2232,7 @@ fn stick(joysticks: &mut Joysticks, slot: usize) -> &mut bemu::joystick::Joystic
 
 #[cfg(test)]
 mod test {
-    use super::{refreshes_per_frame, MouseButton, MouseTrack, PendingTextures};
+    use super::{MouseButton, MouseTrack, PendingTextures};
 
     fn image_delta(pos: Option<[usize; 2]>) -> egui::epaint::ImageDelta {
         let image = egui::ColorImage::new([2, 2], vec![egui::Color32::WHITE; 4]);
@@ -2230,35 +2377,6 @@ mod test {
         // a size neither: the user's
         fitting.resized(egui::vec2(600.0, 300.0));
         assert!(!fitting.enabled);
-    }
-
-    #[test]
-    fn multiples_of_50_hz_show_each_frame_on_their_refreshes() {
-        assert_eq!(refreshes_per_frame(50_000), Some(1));
-        assert_eq!(refreshes_per_frame(49_920), Some(1), "a monitor's 49.92 Hz");
-        assert_eq!(refreshes_per_frame(100_000), Some(2));
-        assert_eq!(
-            refreshes_per_frame(99_850),
-            Some(2),
-            "0.1 Hz per frame shown"
-        );
-        assert_eq!(
-            refreshes_per_frame(99_300),
-            None,
-            "too far: the clock paces it"
-        );
-        assert_eq!(refreshes_per_frame(49_500), None);
-        assert_eq!(refreshes_per_frame(150_000), Some(3));
-        assert_eq!(refreshes_per_frame(200_000), Some(4));
-        assert_eq!(refreshes_per_frame(60_000), None);
-        assert_eq!(refreshes_per_frame(59_940), None);
-        assert_eq!(refreshes_per_frame(120_000), None);
-        assert_eq!(refreshes_per_frame(144_000), None);
-        assert_eq!(
-            refreshes_per_frame(250_000),
-            None,
-            "more than 4 refreshes a frame"
-        );
     }
 
     /// A picture of 768x544 window pixels at (100, 50).
