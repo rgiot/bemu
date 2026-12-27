@@ -263,7 +263,11 @@ it in the main window instead, beside the CPC's picture: a tab, to drag onto the
 for a row or a column, or onto its tabs to join them; the lines between them are dragged to size
 them. Its tab closes it or gives it its own window again (Undock); Window > Dock all windows and
 Undock all windows do it for all. A window that was docked when it closed opens docked, at its
-place, by whatever opens it. In fullscreen the picture is alone.
+place, by whatever opens it. In fullscreen a window of the system would be behind the main one:
+the windows open are docked for that time, one opened then is docked too, and each has its own
+window again when the fullscreen is left (one undocked by hand meanwhile keeps its own; the emulator left in fullscreen remembers them as windows of their own too). With
+no window open the picture has the whole screen, the bars over it while the pointer is used;
+with docked windows the bars stay.
 
 The windows come back at the next session as they were left: open, docked or where they were
 (and as large, when sized by hand), each with its own settings (a Memory window's address and

@@ -154,8 +154,11 @@ pub struct Gui {
     file_requests: Vec<FileRequest>,
     /// The windows docked around the picture.
     dock: dock::Dock,
-    /// The picture has the whole screen.
+    /// The main window has the whole screen.
     fullscreen: bool,
+    /// The windows docked because the main one has the whole screen (a window of the system
+    /// would be behind it): they have their own again when it has not.
+    fullscreen_docked: BTreeSet<ViewKey>,
     /// The last click was on the picture, not in a window docked beside it or over it: the
     /// keys are the CPC's.
     keys_on_picture: bool,
@@ -328,6 +331,7 @@ impl Gui {
             file_requests: Vec::new(),
             dock: dock::Dock::default(),
             fullscreen: false,
+            fullscreen_docked: BTreeSet::new(),
             keys_on_picture: true,
             picture: None,
             pointer_seen: 0.0,
@@ -371,7 +375,9 @@ impl Gui {
                 settings,
             })
             .collect();
-        workspace::Workspace { windows, dock: self.dock.save(), ..Default::default() }
+        // (the windows docked for the time of a fullscreen are windows of the system)
+        let dock = self.dock.save_without(|key| self.fullscreen_docked.contains(&key));
+        workspace::Workspace { windows, dock, ..Default::default() }
     }
 
     /// Back to a workspace: its windows opened again where they were, as they were.
@@ -516,8 +522,51 @@ impl Gui {
         self.open(ViewKey::copy(view, copy));
     }
 
-    /// The window of `key` open (docked, if it was when it closed), and in front.
+    /// Whether the window of `key` is one of the system when it is not docked.
+    fn of_the_system(&self, key: ViewKey) -> bool {
+        self.native_views && key.view().info().debugger
+    }
+
+    /// Whether the picture has the whole screen, bars over it: fullscreen and nothing docked.
+    fn picture_alone(&self) -> bool {
+        self.fullscreen && !self.docked_open()
+    }
+
+    /// Whether a docked window is open.
+    fn docked_open(&self) -> bool {
+        self.views.iter().any(|key| self.dock.has(*key))
+    }
+
+    /// The main window takes the whole screen, or leaves it: the windows of the system, which
+    /// would be behind it, are docked meanwhile.
+    fn follow_fullscreen(&mut self, fullscreen: bool) {
+        if fullscreen == self.fullscreen {
+            return;
+        }
+        self.fullscreen = fullscreen;
+        if fullscreen {
+            for key in self.views.clone() {
+                if self.of_the_system(key) && !self.dock.has(key) {
+                    self.dock(key);
+                    self.fullscreen_docked.insert(key);
+                }
+            }
+        } else {
+            for key in std::mem::take(&mut self.fullscreen_docked) {
+                if self.dock.has(key) {
+                    self.undock(key);
+                }
+            }
+        }
+    }
+
+    /// The window of `key` open (docked, if it was when it closed, or while the main window has
+    /// the whole screen), and in front.
     fn open(&mut self, key: ViewKey) {
+        if self.fullscreen && self.of_the_system(key) && !self.dock.has(key) {
+            self.dock(key);
+            self.fullscreen_docked.insert(key);
+        }
         let opened = self.views.insert(key);
         if self.dock.has(key) {
             self.dock.activate(key);
@@ -684,6 +733,7 @@ impl Gui {
                     }
                     // those closed too: they open in their own windows from now on
                     Arrange::UndockAll => {
+                        self.fullscreen_docked.clear();
                         for key in self.dock.keys().collect::<Vec<_>>() {
                             self.undock(key);
                         }
@@ -907,7 +957,8 @@ impl Gui {
         if used {
             self.pointer_seen = now;
         }
-        if !target.settings().is_some_and(|s| s.fullscreen) {
+        // (windows docked beside the picture: someone is working there)
+        if !target.settings().is_some_and(|s| s.fullscreen) || self.docked_open() {
             return true;
         }
         let busy = egui::Popup::is_any_open(ctx)
@@ -1050,6 +1101,7 @@ impl Gui {
         }
         let screen = ui.max_rect();
         let fullscreen = target.settings().is_some_and(|s| s.fullscreen);
+        self.follow_fullscreen(fullscreen);
         let visible =
             target.settings().is_none_or(|s| s.menu_visible) && self.bars_shown(ctx, target);
         if visible {
@@ -1074,12 +1126,11 @@ impl Gui {
         if visible {
             egui::Panel::bottom("status").show(ui, |ui| chips::status_bar(ui, target, bus));
         }
-        // the picture and the windows docked around it; in fullscreen the picture alone, under
-        // the bars
-        self.fullscreen = fullscreen;
+        // the picture and the windows docked around it; in fullscreen with none of them, the
+        // picture alone, under the bars
         let mut asked = dock::Asked::default();
         let rect = ui.available_rect_before_wrap();
-        self.picture = if fullscreen {
+        self.picture = if self.picture_alone() {
             Some(screen)
         } else {
             let views = &self.views;
@@ -1090,6 +1141,7 @@ impl Gui {
             self.close(key);
         }
         for key in asked.undock {
+            self.fullscreen_docked.remove(&key);
             self.undock(key);
         }
         self.note_keys(ctx, rect);
@@ -1210,7 +1262,7 @@ impl Gui {
             .views
             .iter()
             .any(|key| self.dock.has(*key) || !(native && key.view().info().debugger));
-        if self.fullscreen || !others {
+        if self.picture_alone() || !others {
             self.keys_on_picture = true;
         } else if self.picture.is_none() {
             self.keys_on_picture = false;
@@ -1232,7 +1284,7 @@ impl Gui {
             }
         }
         ctx.data_mut(|data| data.insert_temp(egui::Id::unique(KEYS_ON_PICTURE), self.keys_on_picture));
-        if let (true, true, Some(picture)) = (others && !self.fullscreen, self.keys_on_picture, self.picture) {
+        if let (true, true, Some(picture)) = (others && !self.picture_alone(), self.keys_on_picture, self.picture) {
             let stroke = egui::Stroke::new(1.0, ctx.global_style().visuals.selection.bg_fill);
             ctx.layer_painter(egui::LayerId::background()).rect_stroke(
                 picture,
@@ -1671,11 +1723,18 @@ mod tests {
         assert_eq!(again.picture_rect(), Some(beside));
         assert_eq!(again.views, BTreeSet::from([crtc]));
 
-        // fullscreen: the picture alone
+        // fullscreen: the docked windows stay beside the picture
         target.2.fullscreen = true;
         frame(&mut again, &target, &mut bus, 0.1);
+        assert_eq!(again.picture_rect(), Some(beside));
+        // with none of them, the picture alone
+        again.close(crtc);
+        frame(&mut again, &target, &mut bus, 0.12);
         assert_eq!(again.picture_rect().unwrap().size(), egui::vec2(1068.0, 756.0));
+        again.open(crtc);
         target.2.fullscreen = false;
+        frame(&mut again, &target, &mut bus, 0.14);
+        assert_eq!(again.picture_rect(), Some(beside), "docked before: docked after");
 
         again.handle(&HostRequest::Arrange(Arrange::UndockAll));
         frame(&mut again, &target, &mut bus, 0.2);
@@ -1713,6 +1772,55 @@ mod tests {
         target.2.fullscreen = true;
         frame(&mut gui, &target, &mut bus, 0.04);
         assert_eq!(gui.surround(), [0; 3], "fullscreen: black");
+    }
+
+    /// In fullscreen a window of the system would be behind the main one: those open are docked
+    /// for that time, one opened then is docked too, and all have their own window again after.
+    /// One undocked by hand meanwhile keeps its own.
+    #[test]
+    fn the_windows_are_docked_while_in_fullscreen() {
+        let mut target = Target(
+            Motherboard::default(),
+            bemu_commands::commands::debugger(),
+            HostSettings::default(),
+        );
+        let mut bus = CommandBus::default();
+        let mut gui = Gui::new();
+        gui.set_native_views(true);
+        let (z80, crtc, psg) = (ViewKey::of(View::Z80), ViewKey::of(View::Crtc), ViewKey::of(View::Psg));
+        gui.handle(&HostRequest::Open(View::Z80));
+        frame(&mut gui, &target, &mut bus, 0.0);
+        let whole = gui.picture_rect().unwrap();
+        assert_eq!(gui.native_views().len(), 1);
+
+        target.2.fullscreen = true;
+        frame(&mut gui, &target, &mut bus, 0.02);
+        assert!(gui.native_views().is_empty(), "docked: no window behind the main one");
+        assert!(gui.dock.has(z80));
+        let beside = gui.picture_rect().unwrap();
+        assert!(beside.width() < whole.width(), "{beside:?}");
+        // one opened in fullscreen
+        gui.handle(&HostRequest::Open(View::Crtc));
+        gui.handle(&HostRequest::Open(View::Psg));
+        frame(&mut gui, &target, &mut bus, 0.04);
+        assert!(gui.native_views().is_empty());
+        assert!(gui.dock.has(crtc) && gui.dock.has(psg));
+        // a workspace kept now (the emulator left in fullscreen) has them as windows of the system
+        assert_eq!(gui.workspace().dock, serde_json::Value::Null);
+        // one given its own window by hand keeps it
+        gui.fullscreen_docked.remove(&psg);
+        gui.undock(psg);
+        assert_eq!(gui.native_views().len(), 1);
+
+        target.2.fullscreen = false;
+        frame(&mut gui, &target, &mut bus, 0.06);
+        assert_eq!(gui.native_views().len(), 3, "their own windows again");
+        assert!(!gui.dock.has(z80) && !gui.dock.has(crtc));
+        assert_eq!(gui.picture_rect(), Some(whole));
+        // and one opened after is a window of the system, as before
+        gui.close(crtc);
+        gui.handle(&HostRequest::Open(View::Crtc));
+        assert_eq!(gui.native_views().len(), 3);
     }
 
     /// The keys are the CPC's until a click in a docked window, and again after one on the

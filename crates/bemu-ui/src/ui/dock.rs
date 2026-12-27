@@ -93,6 +93,15 @@ impl Dock {
         serde_json::to_value(&self.tree).unwrap_or_default()
     }
 
+    /// [`Self::save`], without the windows `left_out` (those docked for a time only).
+    pub fn save_without(&self, left_out: impl Fn(ViewKey) -> bool) -> serde_json::Value {
+        let mut kept = Dock { tree: self.tree.clone() };
+        for key in self.keys().filter(|key| left_out(*key)) {
+            kept.remove(key);
+        }
+        kept.save()
+    }
+
     /// The arrangement of a workspace. One that cannot be read, or without the picture, is
     /// not taken.
     pub fn load(saved: &serde_json::Value) -> Self {
