@@ -574,15 +574,26 @@ impl Machine {
         self.keep_drive();
         let old = self.medium.take();
         let old_others = std::mem::take(&mut self.others);
-        self.in_drive = None;
-        if let Err(e) = self.power_on_with(false) {
-            self.medium = old;
-            self.others = old_others;
-            return Err(e);
+        let was_in_drive = self.in_drive.take();
+        let image = self
+            .power_on_with(false)
+            .and_then(|_| song.image(&self.motherboard).map_err(|e| format!("{name}: {e}")));
+        match image {
+            Ok(image) => {
+                image.start(&mut self.motherboard);
+                Ok(None)
+            }
+            // a song that cannot be played: what was in the machine is in it again
+            Err(e) => {
+                self.medium = old;
+                self.others = old_others;
+                let _ = self.power_on();
+                if let Some(index) = was_in_drive {
+                    let _ = self.change_disc(index);
+                }
+                Err(e)
+            }
         }
-        let image = song.image(&self.motherboard).map_err(|e| format!("{name}: {e}"))?;
-        image.start(&mut self.motherboard);
-        Ok(None)
     }
 
     /// The machine built again, the medium inserted and its autorun typed; what is typed.
@@ -1219,6 +1230,16 @@ mod tests {
         }
         let mut machine = Machine::new(Config::default(), sd()).unwrap();
         assert!(machine.load("broken.ym", b"YM9!".to_vec()).is_err());
+
+        // a song that cannot be played leaves the discs of a game where they were
+        let archive = zip(&[("Game (disc 1).dsk", &game_disc()), ("Game (disc 2).dsk", &data_disc())]);
+        machine.load("game.zip", archive).unwrap();
+        machine.change_disc(1).unwrap();
+        let before = names(&machine);
+        let error = machine.load("empty.ym", b"YM3!".to_vec()).unwrap_err();
+        assert!(error.contains("empty.ym"), "{error}");
+        assert_eq!(names(&machine), before);
+        assert!(machine.motherboard.fdc().image(FdcDrive::A).is_some());
     }
 
     #[test]
