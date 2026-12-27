@@ -110,6 +110,7 @@ view-disassembly,monitor d,added,
 view-disassembly-new,,added,
 view-history,/api/history,added,
 view-symbols,/api/symbols,added,
+symbols-firmware-toggle,new,new,cpcxray
 view-memmap,/api/memmap,added,
 view-memory,monitor peek; /api/ram,added,
 view-memory-new,,added,

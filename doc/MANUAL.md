@@ -347,6 +347,13 @@ The Code menu opens the windows a source is written in: Assembler, Build, BASIC 
 command that cannot run now (no disc to flip, no script to stop) is greyed out, its tooltip says
 why.
 
+The firmware's entries have their names: the disassembly shows `CALL TXT_OUTPUT` for `CALL &BB5A`, and a
+name is taken wherever an address is asked (a breakpoint on `KM_WAIT_CHAR`). They are the names basm knows
+(cpclib's `inner://firmware` files), for the machine emulated: the mathematics entries are known for the 464
+(those it alone has) and the 6128. A program's own symbols come first, and the names are left out once a
+program has put its code in the jumpblock's place. Debug > Code and memory > Name the firmware's entries
+turns them off.
+
 Debug > History > Keep the past (or the Keep the past switch of the debugger's windows) keeps a
 checkpoint of the machine at every frame and every step. It is off until turned on, by hand or
 by a configuration saved with it on (the `keepPast` key); while it is on, the status bar shows

@@ -631,6 +631,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             .to_owned())
         }
+        "symbols-firmware-toggle" => {
+            let (debugger, mb) = target.debugger_and_motherboard().ok_or(CommandError::Unsupported)?;
+            let on = !debugger.names_firmware();
+            debugger.name_firmware(on, mb);
+            said(if on { "the firmware's entries are named" } else { "the firmware's entries are not named" })
+        }
         "history-record-toggle" => {
             let debugger = target.debugger_mut().ok_or(CommandError::Unsupported)?;
             debugger.set_recording_history(!debugger.records_history());
@@ -951,6 +957,10 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         "history-record-toggle" => CommandState {
             enabled: debugger.is_some(),
             checked: debugger.is_some_and(|d| d.records_history()),
+        },
+        "symbols-firmware-toggle" => CommandState {
+            enabled: debugger.is_some(),
+            checked: debugger.is_some_and(|d| d.names_firmware()),
         },
         "basic-break" => CommandState::enabled(
             debugger.is_some_and(|d| !d.paused()) && bemu_basic::basic_program::running(mb),

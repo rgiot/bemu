@@ -913,7 +913,7 @@ fn a_block_saved_as_a_source_has_code_where_the_program_ran() {
     let file = std::env::temp_dir().join(format!("bemu-source-{}.asm", std::process::id()));
     let mut host = Host::new();
     host.run_with("memory-block-set", Arg::Text("&B900 &BAFF".into())).unwrap();
-    let mut save = |host: &mut Host| {
+    let save = |host: &mut Host| {
         host.run_with("memory-block-disassemble", Arg::Path(file.clone())).unwrap();
         std::fs::read_to_string(&file).unwrap()
     };
@@ -935,6 +935,33 @@ fn a_block_saved_as_a_source_has_code_where_the_program_ran() {
     let data = text.lines().filter(|line| line.contains("\tdb ")).count();
     assert!(ran >= 8 && data >= 3, "{ran} instructions, {data} lines of data:\n{text}");
     assert!(text.contains("not used"), "{text}");
+}
+
+/// Debug > Code and memory > Name the firmware's entries: on at first, the entries of the
+/// firmware have their names (cpclib's) wherever an address is named or asked, while the
+/// jumpblock is in the RAM; the program's own symbols come first.
+#[test]
+fn the_firmware_entries_are_named() {
+    let mut host = Host::new();
+    let name = |host: &Host, at: u16| host.debugger.symbols().name_at(at).map(str::to_owned);
+    assert!(state("symbols-firmware-toggle", &host).checked);
+    host.debugger.frame_completed(&host.motherboard);
+    assert_eq!(name(&host, 0xbb5a).as_deref(), Some("TXT_OUTPUT"));
+    assert_eq!(host.debugger.symbols().len(), 0, "not among the program's symbols");
+    // a name where an address is asked
+    host.run_with("breakpoint-add", Arg::Text("km_wait_char".into())).unwrap();
+    assert!(host.debugger.has_exec_breakpoint(0xbb06, &host.motherboard));
+
+    host.run("symbols-firmware-toggle").unwrap();
+    assert!(!state("symbols-firmware-toggle", &host).checked);
+    assert_eq!(name(&host, 0xbb5a), None);
+    host.run("symbols-firmware-toggle").unwrap();
+    assert_eq!(name(&host, 0xbb5a).as_deref(), Some("TXT_OUTPUT"));
+
+    // a program that took the jumpblock's place: its code is not the firmware's
+    host.run_with("memory-poke", Arg::Text("&BB00 0".into())).unwrap();
+    host.debugger.frame_completed(&host.motherboard);
+    assert_eq!(name(&host, 0xbb5a), None);
 }
 
 /// File > Open music file: the song made into a program by cpclib-bndbuild (its tools downloaded

@@ -3,6 +3,42 @@
 //! or from a symbol file an assembler wrote.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+use crate::model::CpcModel;
+
+mod firmware {
+    include!(concat!(env!("OUT_DIR"), "/firmware_names.rs"));
+}
+
+/// How far after a firmware entry an address is still named after it: an entry of the jumpblock
+/// is three bytes.
+const FIRMWARE_RANGE: u16 = 3;
+
+/// The names of the firmware's entries of `model` (the jumpblock in RAM, the kernel's entries,
+/// the indirections), as cpclib-asm names them (`TXT_OUTPUT`): none for a GX4000, which has no
+/// firmware. The mathematics entries are only known for the 464 (those it alone has) and the
+/// 6128.
+pub fn firmware_names(model: CpcModel) -> Option<&'static SymbolTable> {
+    fn table(groups: &[&[(&str, u16)]]) -> SymbolTable {
+        let mut table = SymbolTable::default();
+        for (name, address) in groups.iter().flat_map(|group| group.iter()) {
+            table.insert(name, *address);
+        }
+        table
+    }
+    static CPC464: LazyLock<SymbolTable> = LazyLock::new(|| table(&[firmware::EVERY, firmware::ONLY_464]));
+    static CPC664: LazyLock<SymbolTable> = LazyLock::new(|| table(&[firmware::EVERY, firmware::NOT_464]));
+    static CPC6128: LazyLock<SymbolTable> =
+        LazyLock::new(|| table(&[firmware::EVERY, firmware::NOT_464, firmware::ONLY_6128]));
+    match model {
+        CpcModel::Cpc464 => Some(&CPC464),
+        CpcModel::Cpc664 => Some(&CPC664),
+        // (a 464 Plus has the firmware of the 6128 Plus)
+        CpcModel::Cpc6128 | CpcModel::Cpc464Plus | CpcModel::Cpc6128Plus => Some(&CPC6128),
+        CpcModel::Gx4000 => None,
+    }
+}
 
 /// How far after a label an address is still named after it (`label+offset`).
 const NEAREST_RANGE: u16 = 0x100;
@@ -13,6 +49,9 @@ pub struct SymbolTable {
     by_name: BTreeMap<String, u16>,
     /// The first name given to each address.
     by_address: BTreeMap<u16, String>,
+    /// The firmware's names ([`firmware_names`]), for what has no name here: they name
+    /// addresses and are found by name, but are not among the symbols listed.
+    firmware: Option<&'static SymbolTable>,
 }
 
 impl SymbolTable {
@@ -39,6 +78,16 @@ impl SymbolTable {
             .or_insert_with(|| name.to_owned());
     }
 
+    /// The firmware's names to fall back on (see [`firmware_names`]), or none.
+    pub fn set_firmware(&mut self, firmware: Option<&'static SymbolTable>) {
+        self.firmware = firmware;
+    }
+
+    /// The firmware's names fallen back on.
+    pub fn firmware(&self) -> Option<&'static SymbolTable> {
+        self.firmware
+    }
+
     pub fn extend(&mut self, other: &SymbolTable) {
         for (name, &address) in &other.by_name {
             self.insert(name, address);
@@ -58,27 +107,37 @@ impl SymbolTable {
 
     /// The address of `name` (exact, then ignoring case).
     pub fn address_of(&self, name: &str) -> Option<u16> {
-        self.by_name.get(name).copied().or_else(|| {
+        let own = self.by_name.get(name).copied().or_else(|| {
             self.by_name
                 .iter()
                 .find(|(n, _)| n.eq_ignore_ascii_case(name))
                 .map(|(_, &address)| address)
-        })
+        });
+        own.or_else(|| self.firmware?.address_of(name))
     }
 
     /// The name of exactly `address`.
     pub fn name_at(&self, address: u16) -> Option<&str> {
-        self.by_address.get(&address).map(String::as_str)
+        let own = self.by_address.get(&address).map(String::as_str);
+        own.or_else(|| self.firmware?.name_at(address))
     }
 
     /// `address` as `label` or `label+offset` (decimal), after the nearest label before it.
     pub fn describe(&self, address: u16) -> Option<String> {
-        let (&at, name) = self.by_address.range(..=address).next_back()?;
-        match address - at {
-            0 => Some(name.clone()),
-            offset if offset < NEAREST_RANGE => Some(format!("{name}+{offset}")),
-            _ => None,
+        let nearest = |table: &SymbolTable, range: u16| {
+            let (&at, name) = table.by_address.range(..=address).next_back()?;
+            match address - at {
+                0 => Some(name.clone()),
+                offset if offset < range => Some(format!("{name}+{offset}")),
+                _ => None,
+            }
+        };
+        // a firmware entry itself is the firmware's, whatever label is a little before it
+        let firmware = self.firmware.filter(|_| !self.by_address.contains_key(&address));
+        if let Some(name) = firmware.and_then(|firmware| firmware.name_at(address)) {
+            return Some(name.to_owned());
         }
+        nearest(self, NEAREST_RANGE).or_else(|| nearest(self.firmware?, FIRMWARE_RANGE))
     }
 
     /// An address written by a person: a number (decimal, or hex as `0x`, `#`, `&`, `$` or an
@@ -222,6 +281,41 @@ pub fn parse_number(text: &str) -> Option<u16> {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// The firmware's names are fallen back on: a program's own symbols come first, and the
+    /// symbols listed are the program's alone.
+    #[test]
+    fn the_firmware_names_are_fallen_back_on() {
+        let names = firmware_names(CpcModel::Cpc6128).unwrap();
+        assert_eq!(names.name_at(0xbb5a), Some("TXT_OUTPUT"));
+        assert_eq!(names.address_of("KM_WAIT_CHAR"), Some(0xbb06));
+        assert!(names.len() > 250, "{}", names.len());
+        // an entry the 464 has not, and the mathematics of each
+        assert_eq!(names.address_of("KM_FLUSH"), Some(0xbd3d));
+        assert_eq!(firmware_names(CpcModel::Cpc464).unwrap().address_of("KM_FLUSH"), None);
+        assert_eq!(firmware_names(CpcModel::Cpc464).unwrap().name_at(0xbdac), Some("INTEGER_ADDITION"));
+        assert_ne!(names.name_at(0xbdac), Some("INTEGER_ADDITION"));
+        assert_eq!(firmware_names(CpcModel::Cpc664).unwrap().name_at(0xbdac), None);
+        assert!(firmware_names(CpcModel::Gx4000).is_none());
+
+        let mut table = SymbolTable::default();
+        table.insert("start", 0xbb00);
+        table.insert("print", 0xbb5d);
+        assert_eq!(table.name_at(0xbb5a), None);
+        table.set_firmware(Some(names));
+        assert_eq!(table.name_at(0xbb5a), Some("TXT_OUTPUT"));
+        assert_eq!(table.describe(0xbb5a).as_deref(), Some("TXT_OUTPUT"), "not start+90");
+        assert_eq!(table.describe(0xbb5b).as_deref(), Some("start+91"), "the program's label first");
+        assert_eq!(table.resolve("txt_output+1"), Some(0xbb5b));
+        // the program's own name of an entry
+        assert_eq!(table.describe(0xbb5d).as_deref(), Some("print"));
+        assert_eq!((table.len(), table.iter().count()), (2, 2), "the program's symbols");
+        // with no label of the program near: the entry's three bytes
+        let mut bare = SymbolTable::default();
+        bare.set_firmware(Some(names));
+        assert_eq!(bare.describe(0xbb5c).as_deref(), Some("TXT_OUTPUT+2"));
+        assert_eq!(bare.describe(0xbe80), None);
+    }
 
     #[test]
     fn names_and_offsets() {

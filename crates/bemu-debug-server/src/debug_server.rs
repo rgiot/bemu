@@ -532,6 +532,8 @@ pub struct DebugServer {
     pending_basic: Option<PendingBasic>,
     /// Names of addresses, for the breakpoints and the history.
     symbols: bemu_base::symbols::SymbolTable,
+    /// See [`Self::name_firmware`].
+    names_firmware: bool,
     /// The source lines of the program in memory.
     source_lines: std::sync::Arc<bemu_base::source_lines::SourceLines>,
     /// Run until the CPU reaches this address (step over, run to), then pause.
@@ -770,6 +772,7 @@ impl DebugServer {
             basic_target: None,
             pending_basic: None,
             symbols: Default::default(),
+            names_firmware: true,
             source_lines: Default::default(),
             run_to: None,
             run_to_beam: None,
@@ -1455,9 +1458,35 @@ impl DebugServer {
         })
     }
 
+    /// Whether the firmware's entries are named (`TXT_OUTPUT` for &BB5A) where the program has no
+    /// symbol of its own: see [`Self::name_firmware`].
+    pub fn names_firmware(&self) -> bool {
+        self.names_firmware
+    }
+
+    /// Name the firmware's entries, or not. They are named while the firmware's jumpblock is in
+    /// the RAM (a restart of the firmware at &BB00): a program that took the machine over has its
+    /// own code there.
+    pub fn name_firmware(&mut self, on: bool, motherboard: &Motherboard) {
+        self.names_firmware = on;
+        self.sync_firmware_names(motherboard);
+    }
+
+    /// The firmware's names of the machine as it is now.
+    fn sync_firmware_names(&mut self, motherboard: &Motherboard) {
+        /// RST 1, what each entry of the jumpblock starts with.
+        const RST_1: u8 = 0xcf;
+        let names = bemu_base::symbols::firmware_names(motherboard.model())
+            .filter(|_| self.names_firmware && motherboard.read_bank_byte(2, 0x3b00) == Some(RST_1));
+        if self.symbols.firmware().map(std::ptr::from_ref) != names.map(std::ptr::from_ref) {
+            self.symbols.set_firmware(names);
+        }
+    }
+
     /// To call once per completed video frame.
     pub fn frame_completed(&mut self, motherboard: &Motherboard) {
         self.frames += 1;
+        self.sync_firmware_names(motherboard);
         if let Some(activity) = self.activity.as_mut().filter(|_| self.follows_activity) {
             activity.frame_completed();
         }
