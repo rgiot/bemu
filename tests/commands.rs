@@ -937,6 +937,92 @@ fn a_block_saved_as_a_source_has_code_where_the_program_ran() {
     assert!(text.contains("not used"), "{text}");
 }
 
+/// A block saved as a source assembles back (basm) into the bytes of the block: the ROMs and the
+/// system RAM of a 6128, read as code from end to end, then with code told from data.
+#[cfg(feature = "assembler")]
+#[test]
+fn a_block_saved_as_a_source_assembles_back() {
+    use bemu_commands::assembler::{assemble, Source};
+    let file = std::env::temp_dir().join(format!("bemu-back-{}.asm", std::process::id()));
+    let mut host = Host::new();
+    let check = |host: &mut Host, start: u16, end: u16, wanted: &str| {
+        host.run_with("memory-block-set", Arg::Text(format!("&{start:04X} &{end:04X}"))).unwrap();
+        host.run_with("memory-block-disassemble", Arg::Path(file.clone())).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let _ = std::fs::remove_file(&file);
+        assert!(text.contains(wanted), "{start:04X}: {}", &text[..200]);
+        let made = assemble(&Source { text, flavour: "basm".into(), ..Default::default() });
+        let program = made.program.unwrap_or_else(|error| panic!("{start:04X}: {error}\n{:#?}", made.said));
+        let memory: Vec<u8> = (start..=end).map(|at| host.motherboard.read_byte(at)).collect();
+        assert_eq!(program.address, start);
+        let first = program.bytes.iter().zip(&memory).position(|(a, b)| a != b);
+        assert!(program.bytes == memory, "{start:04X}: {} bytes for {}, the first other at {first:?}", program.bytes.len(), memory.len());
+    };
+    for (start, end) in [(0x0000, 0x3fff), (0xa600, 0xbfff), (0xc000, 0xffff)] {
+        check(&mut host, start, end, "every byte read as code");
+    }
+    for _ in 0..200_000 {
+        host.debugger.watch_activity(&mut host.motherboard);
+        host.motherboard.execute_next_opcode_no_video();
+        host.debugger.after_instruction(&mut host.motherboard);
+    }
+    check(&mut host, 0xb900, 0xbaff, "code where the program ran");
+}
+
+/// Debug > History > Save the history…: nothing to save until instructions are kept, then a
+/// file whose kind follows its extension, an instruction a line, the oldest first.
+#[test]
+fn the_history_is_saved_to_a_file() {
+    let base = std::env::temp_dir().join(format!("bemu-history-{}", std::process::id()));
+    let mut host = Host::new();
+    host.debugger.frame_completed(&host.motherboard);
+    if state("history-record-toggle", &host).checked {
+        host.run("history-record-toggle").unwrap();
+    }
+    assert!(!state("history-save", &host).enabled);
+    assert!(host.run_with("history-save", Arg::Path(base.with_extension("txt"))).is_err());
+
+    host.run("history-record-toggle").unwrap();
+    host.run_with("history-set-size", Arg::Text("500".into())).unwrap();
+    for _ in 0..2_000 {
+        host.motherboard.execute_next_opcode_no_video();
+        host.debugger.after_instruction(&mut host.motherboard);
+    }
+    assert!(state("history-save", &host).enabled);
+    let save = |host: &mut Host, extension: &str| {
+        let file = base.with_extension(extension);
+        host.run_with("history-save", Arg::Path(file.clone())).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let _ = std::fs::remove_file(&file);
+        text
+    };
+
+    let kept = host.debugger.history_entries().count();
+    assert!(kept > 100 && kept <= 500, "{kept}");
+    let text = save(&mut host, "txt");
+    let lines: Vec<&str> = text.lines().filter(|line| line.starts_with(' ')).collect();
+    assert_eq!(lines.len(), kept, "{text}");
+    // the first at 0 NOP, the last where the processor was
+    assert!(lines[0].trim_start().starts_with("0  "), "{text}");
+    let last = host.debugger.history_entries().last().unwrap().pc;
+    assert!(lines[kept - 1].contains(&format!("  {last:04X}  ")), "{text}");
+
+    let csv = save(&mut host, "csv");
+    assert_eq!(csv.lines().count(), kept + 1, "{csv}");
+    assert!(csv.starts_with("t_states,nop,address,"), "{csv}");
+
+    let json = save(&mut host, "jsonl");
+    let mut at = 0;
+    for line in json.lines() {
+        let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+        let nop = entry["nop"].as_u64().unwrap();
+        assert!(nop >= at && entry["nops"].as_u64().unwrap() >= 1, "{line}");
+        assert!(!entry["instruction"].as_str().unwrap().is_empty(), "{line}");
+        at = nop;
+    }
+    assert_eq!(json.lines().count(), kept);
+}
+
 /// Debug > Code and memory > Name the firmware's entries: on at first, the entries of the
 /// firmware have their names (cpclib's) wherever an address is named or asked, while the
 /// jumpblock is in the RAM; the program's own symbols come first.
