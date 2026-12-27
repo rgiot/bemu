@@ -388,7 +388,8 @@ pub extern "system" fn Java_org_bemu_droid_Native_changeDisc(mut env: JNIEnv, _t
         return jstring(&mut env, "error:no emulator");
     };
     let (reply, answer) = channel();
-    handle.send(Command::ChangeDisc(index.max(0) as usize, reply));
+    // (a negative index is no disc, not the first one)
+    handle.send(Command::ChangeDisc(usize::try_from(index).unwrap_or(usize::MAX), reply));
     jstring(&mut env, &disc_answer(answer.recv()))
 }
 
