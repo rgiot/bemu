@@ -24,7 +24,6 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       cpclib: ${{ steps.cpclib.outputs.commit }}
-      rust: ${{ steps.rust.outputs.version }}
     env:
       TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
     steps:
@@ -33,12 +32,6 @@ jobs:
           persist-credentials: false
       - name: One version everywhere, and the tag's
         run: python3 tools/version.py --check ${TAG:+"$TAG"}
-      - name: The Rust of rust-toolchain.toml
-        id: rust
-        run: |
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: cpclib's commit
         id: cpclib
         run: |
@@ -115,9 +108,7 @@ jobs:
           path: rust.cpcdemotools
           submodules: recursive
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ needs.source.outputs.rust }}
+      - uses: dtolnay/rust-toolchain@stable
       # the dependencies built by the last runs kept (crates.io's: bemu's and cpclib's own crates
       # are built again)
       - uses: Swatinem/rust-cache@v2
@@ -184,9 +175,7 @@ jobs:
           path: rust.cpcdemotools
           submodules: recursive
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ needs.source.outputs.rust }}
+      - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: bemu
@@ -245,9 +234,7 @@ jobs:
           path: rust.cpcdemotools
           submodules: recursive
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ needs.source.outputs.rust }}
+      - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: bemu/crates/bemu-libretro
@@ -304,9 +291,8 @@ jobs:
           path: rust.cpcdemotools
           submodules: recursive
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: ${{ needs.source.outputs.rust }}
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
@@ -420,9 +406,7 @@ jobs:
           path: rust.cpcdemotools
           submodules: recursive
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ needs.source.outputs.rust }}
+      - uses: dtolnay/rust-toolchain@stable
       - name: Check the inventory
         run: python3 tools/licenses.py --check
 
@@ -467,9 +451,8 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018'
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: ${{ needs.source.outputs.rust }}
           targets: aarch64-linux-android,x86_64-linux-android
       # the generic build's target directory and the Oryon one's
       - uses: Swatinem/rust-cache@v2
