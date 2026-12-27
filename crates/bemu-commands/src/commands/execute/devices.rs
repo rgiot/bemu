@@ -1014,21 +1014,16 @@ fn c4cpc(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
         "c4cpc-remove" => Err(absent()),
         _ => {
             // (plugged back in: the card and the switches it had)
-            let known = devices(target)?;
-            let card = match known.c4cpc {
+            let mut known = devices(target)?;
+            let card = match known.c4cpc.take() {
                 Some(card) if id == "expansion-c4cpc-toggle" && command.arg.is_none() => card,
                 _ => {
                     let title = "The C4CPC's micro SD card, a folder";
                     arg!(command, title, ArgKind::Folder).path()?
                 }
             };
-            let mut c4cpc = C4Cpc::open(&card).map_err(failed)?;
-            if let Some(slot) = known.c4cpc_switches {
-                // (another card may have nothing there: then the slot found on it)
-                if c4cpc.slots()[usize::from(slot & 0x0f)].is_some() {
-                    c4cpc.set_switches(slot);
-                }
-            }
+            known.c4cpc = Some(card.clone());
+            let c4cpc = cards::c4cpc(&known).map_err(failed)?;
             let mb = target.motherboard_mut();
             if !mb.model().is_plus() {
                 mb.change_model(CpcModel::Cpc6128Plus);
@@ -1128,7 +1123,7 @@ fn xmem_switches(mb: &Motherboard, files: &crate::commands::DeviceFiles) -> bemu
 #[cfg(feature = "ext-xmem")]
 fn xmem(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     use bemu_ext_xmem::xmem::{Switches, XMem, BASIC, FIRMWARE, PLACES};
-    const RAM_KB: usize = 576;
+    const RAM_KB: usize = cards::XMEM_RAM_KB;
     let id = command.id;
     let plugged = target.motherboard().has_expansion::<XMem>();
     match id {

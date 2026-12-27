@@ -2,8 +2,9 @@
 //! ([`DeviceFiles`]): the menus, the command line and a session started again all plug the card
 //! these functions give.
 
-#[allow(unused_imports)]
 use super::DeviceFiles;
+use bemu_core::motherboard::Motherboard;
+use serde_json::{json, Value};
 
 /// The M4 board: its SD card's folder, its ROM (the bundled one without), its slot, its WiFi.
 #[cfg(feature = "ext-m4")]
@@ -152,4 +153,454 @@ pub fn booster(
         booster = booster.with_adc(bemu_ext_booster::booster::AdcSource::open(file)?);
     }
     Ok(booster)
+}
+
+/// The C4CPC with its micro SD card, a folder: at the slot of its switches when the card has a
+/// cartridge there.
+#[cfg(feature = "ext-c4cpc")]
+pub fn c4cpc(files: &DeviceFiles) -> Result<bemu_ext_c4cpc::c4cpc::C4Cpc, String> {
+    let card = files.c4cpc.as_ref().ok_or_else(|| "no folder chosen".to_owned())?;
+    let mut c4cpc = bemu_ext_c4cpc::c4cpc::C4Cpc::open(card)?;
+    // (another card may have nothing there: then the slot found on it)
+    if let Some(slot) = files.c4cpc_switches.filter(|slot| c4cpc.slots()[usize::from(slot & 0x0f)].is_some()) {
+        c4cpc.set_switches(slot);
+    }
+    Ok(c4cpc)
+}
+
+/// The PicoGX with its micro SD card, a folder.
+#[cfg(feature = "ext-picogx")]
+pub fn picogx(files: &DeviceFiles) -> Result<bemu_ext_picogx::picogx::PicoGx, String> {
+    let card = files.picogx.as_ref().ok_or_else(|| "no folder chosen".to_owned())?;
+    bemu_ext_picogx::picogx::PicoGx::open(card)
+}
+
+/// Plugs a card in the machine with what `files` say of it, and tells what was plugged.
+pub type Plug = fn(&mut Motherboard, &DeviceFiles) -> Result<String, String>;
+
+/// A card of the registry: all that is said of it once, for the command line, the menus and a
+/// configuration.
+pub struct Card {
+    /// Its name in the messages.
+    pub name: &'static str,
+    /// Its option of the command line.
+    pub flag: &'static str,
+    /// The feature of the build it comes with (without its `ext-`).
+    pub feature: &'static str,
+    /// The command that is checked while the card is plugged.
+    pub toggle: &'static str,
+    /// The command that takes the card out.
+    pub unplug: &'static str,
+    /// Plugs it from the files of the host; none in a build without its feature.
+    pub plug: Option<Plug>,
+    /// What a configuration keeps of it, when the card comes with a file: the others are
+    /// switches of the configuration's groups.
+    pub kept: Option<Kept>,
+}
+
+/// What a configuration keeps of a card, and how the card comes back from it.
+pub struct Kept {
+    /// The card's key in the configuration's devices.
+    pub key: &'static str,
+    /// The key of the file when the card is kept as an object; without, the file is the value.
+    pub inner: Option<&'static str>,
+    /// The card's file.
+    pub file: fn(&DeviceFiles) -> Option<String>,
+    /// What an object keeps beside the file (`checked` tells a switch's command).
+    pub more: fn(&DeviceFiles, &dyn Fn(&str) -> bool) -> Vec<(&'static str, Value)>,
+    /// The command that plugs the card with its file.
+    pub select: &'static str,
+    /// The file is one the card reads: without it, the card stays out. (The others are made.)
+    pub must_exist: bool,
+}
+
+impl Kept {
+    /// The card as a configuration keeps it, when it has its file.
+    pub fn saved(&self, files: &DeviceFiles, checked: &dyn Fn(&str) -> bool) -> Option<Value> {
+        let file = (self.file)(files)?;
+        Some(match self.inner {
+            None => json!(file),
+            Some(inner) => {
+                let mut card = serde_json::Map::new();
+                card.insert(inner.to_owned(), json!(file));
+                card.extend((self.more)(files, checked).into_iter().map(|(key, value)| (key.to_owned(), value)));
+                Value::Object(card)
+            }
+        })
+    }
+
+    /// The card's file in the `devices` of a configuration.
+    pub fn named<'a>(&self, devices: &'a Value) -> Option<&'a str> {
+        match self.inner {
+            None => devices[self.key].as_str().filter(|file| !file.is_empty()),
+            Some(inner) => devices[self.key][inner].as_str(),
+        }
+    }
+}
+
+/// `$plug` in a build with `$feature`.
+macro_rules! built {
+    ($feature:literal, $plug:expr) => {{
+        #[cfg(feature = $feature)]
+        const PLUG: Option<Plug> = Some($plug);
+        #[cfg(not(feature = $feature))]
+        const PLUG: Option<Plug> = None;
+        PLUG
+    }};
+}
+
+fn path(file: &Option<std::path::PathBuf>) -> Option<String> {
+    file.as_ref().map(|file| file.display().to_string())
+}
+
+fn no_more(_: &DeviceFiles, _: &dyn Fn(&str) -> bool) -> Vec<(&'static str, Value)> {
+    Vec::new()
+}
+
+/// The card `T` in the machine, in the place of the one that was there.
+#[allow(dead_code)]
+fn fit<T: bemu_chips::expansion_port::ExpansionDevice>(mb: &mut Motherboard, card: T) {
+    mb.unplug_expansion::<T>();
+    mb.plug_expansion(Box::new(card));
+}
+
+/// The cards with files or jumpers, in the order a configuration plugs them (the C4CPC makes
+/// the machine a CPC+ before the X-MEM fits its RAM).
+pub const CARDS: &[Card] = &[
+    Card {
+        name: "M4 board",
+        flag: "--m4",
+        feature: "m4",
+        toggle: "expansion-m4-toggle",
+        unplug: "m4-eject",
+        plug: built!("ext-m4", |mb, files| {
+            fit(mb, m4(files)?);
+            Ok(format!("{}: the M4 board's SD card", path(&files.m4_sd).unwrap_or_default()))
+        }),
+        kept: Some(Kept {
+            key: "m4",
+            inner: Some("folder"),
+            file: |files| path(&files.m4_sd),
+            more: |files, _| {
+                vec![("rom", json!(files.m4_rom)), ("slot", json!(files.m4_slot)), ("wifi", json!(files.m4_wifi))]
+            },
+            select: "m4-select-folder",
+            must_exist: true,
+        }),
+    },
+    Card {
+        name: "Albireo",
+        flag: "--albireo",
+        feature: "albireo",
+        toggle: "expansion-albireo-toggle",
+        unplug: "expansion-albireo-toggle",
+        plug: built!("ext-albireo", |mb, files| {
+            #[cfg(feature = "ext-m4")]
+            if mb.has_expansion::<bemu_ext_m4::m4::M4Board>() {
+                return Err("the M4 decodes &FExx too: plug one of them".to_owned());
+            }
+            fit(mb, albireo(files, false)?);
+            Ok(match path(&files.albireo) {
+                Some(key) => format!("{key}: the Albireo's USB key"),
+                None => "the Albireo is plugged, no USB key in it".to_owned(),
+            })
+        }),
+        kept: Some(Kept {
+            key: "albireo",
+            inner: None,
+            file: |files| path(&files.albireo),
+            more: no_more,
+            select: "albireo-select-path",
+            must_exist: true,
+        }),
+    },
+    Card {
+        name: "Nova",
+        flag: "--nova",
+        feature: "nova",
+        toggle: "expansion-nova-toggle",
+        unplug: "expansion-nova-toggle",
+        plug: built!("ext-nova", |mb, files| {
+            fit(mb, nova(files)?);
+            Ok(format!("{}: the Nova's NVRAM", path(&files.nova).unwrap_or_default()))
+        }),
+        kept: Some(Kept {
+            key: "nova",
+            inner: None,
+            file: |files| path(&files.nova),
+            more: no_more,
+            select: "nova-select-file",
+            must_exist: false,
+        }),
+    },
+    Card {
+        name: "Dandanator",
+        flag: "--dandanator",
+        feature: "dandanator",
+        toggle: "expansion-dandanator-toggle",
+        unplug: "dandanator-eject",
+        plug: built!("ext-dandanator", |mb, files| {
+            fit(mb, dandanator(files, true)?);
+            let romset = files.dandanator.as_ref().map_or("", |(name, _)| name);
+            Ok(format!("the Dandanator: {romset}{}", if files.dandanator_writable { " (writable)" } else { "" }))
+        }),
+        kept: Some(Kept {
+            key: "dandanator",
+            inner: Some("romset"),
+            file: |files| files.dandanator.as_ref().map(|(name, _)| name.clone()),
+            more: |files, _| vec![("writable", json!(files.dandanator_writable))],
+            select: "dandanator-select-romset",
+            must_exist: true,
+        }),
+    },
+    Card {
+        name: "Hackit",
+        flag: "--hackit",
+        feature: "multiface",
+        toggle: "expansion-hackit-toggle",
+        unplug: "expansion-hackit-toggle",
+        plug: built!("ext-multiface", |mb, files| {
+            fit(mb, hackit(files)?);
+            Ok("Hackit is plugged, its switch off (Machine > Expansions has it)".to_owned())
+        }),
+        kept: Some(Kept {
+            key: "hackit",
+            inner: Some("rom"),
+            file: |files| files.hackit.as_ref().map(|(name, _)| name.clone()),
+            more: |_, checked| vec![("on", json!(checked("hackit-switch-toggle")))],
+            select: "hackit-select-rom",
+            must_exist: true,
+        }),
+    },
+    Card {
+        name: "C4CPC",
+        flag: "--c4cpc",
+        feature: "c4cpc",
+        toggle: "expansion-c4cpc-toggle",
+        unplug: "c4cpc-remove",
+        plug: built!("ext-c4cpc", |mb, files| {
+            let card = c4cpc(files)?;
+            let said = format!("the C4CPC: {}, slot {:X}", path(&files.c4cpc).unwrap_or_default(), card.switches());
+            mb.plug_cartridge_device(Box::new(card))?;
+            mb.restart();
+            Ok(said)
+        }),
+        kept: Some(Kept {
+            key: "c4cpc",
+            inner: Some("folder"),
+            file: |files| path(&files.c4cpc),
+            more: |files, _| vec![("switches", json!(files.c4cpc_switches))],
+            select: "c4cpc-select-folder",
+            must_exist: true,
+        }),
+    },
+    Card {
+        name: "PicoGX",
+        flag: "--picogx",
+        feature: "picogx",
+        toggle: "expansion-picogx-toggle",
+        unplug: "picogx-remove",
+        plug: built!("ext-picogx", |mb, files| {
+            let card = picogx(files)?;
+            let mut said = format!("the PicoGX: {}", path(&files.picogx).unwrap_or_default());
+            match card.fetch_firmware() {
+                Ok(Some(file)) => said += &format!("\nthe PicoGX's firmware {file} downloaded to its card"),
+                Ok(None) => {}
+                Err(e) => said += &format!("\nthe PicoGX has no menu, its firmware was not downloaded: {e}"),
+            }
+            mb.plug_cartridge_device(Box::new(card))?;
+            mb.restart();
+            Ok(said)
+        }),
+        kept: Some(Kept {
+            key: "picogx",
+            inner: None,
+            file: |files| path(&files.picogx),
+            more: no_more,
+            select: "picogx-select-folder",
+            must_exist: true,
+        }),
+    },
+    Card {
+        name: "X-MEM",
+        flag: "--xmem",
+        feature: "xmem",
+        toggle: "expansion-xmem-toggle",
+        unplug: "expansion-xmem-toggle",
+        plug: built!("ext-xmem", |mb, files| {
+            fit(mb, xmem(files)?);
+            if mb.total_ram_kb() < XMEM_RAM_KB {
+                mb.set_total_ram_kb(Some(XMEM_RAM_KB))?;
+            }
+            mb.restart();
+            Ok(format!("{}: the X-MEM's flash", path(&files.xmem).unwrap_or_default()))
+        }),
+        kept: Some(Kept {
+            key: "xmem",
+            inner: Some("flash"),
+            file: |files| path(&files.xmem),
+            more: |_, checked| {
+                vec![
+                    ("boot", json!(checked("xmem-boot-toggle"))),
+                    ("free", json!(checked("xmem-free-toggle"))),
+                    ("hidden", json!(checked("xmem-hidden-toggle"))),
+                ]
+            },
+            select: "xmem-select-file",
+            must_exist: false,
+        }),
+    },
+    Card {
+        name: "X-MASS",
+        flag: "--xmass",
+        feature: "xmem",
+        toggle: "expansion-xmass-toggle",
+        unplug: "expansion-xmass-toggle",
+        plug: built!("ext-xmem", |mb, files| {
+            let card = xmass(files)?;
+            let said =
+                format!("{}: the X-MASS's disc, {} MB", path(&files.xmass).unwrap_or_default(), card.sectors() / 2048);
+            fit(mb, card);
+            Ok(said)
+        }),
+        kept: Some(Kept {
+            key: "xmass",
+            inner: None,
+            file: |files| path(&files.xmass),
+            more: no_more,
+            select: "xmass-select-file",
+            must_exist: false,
+        }),
+    },
+    Card {
+        name: "Multiface II",
+        flag: "--multiface2",
+        feature: "multiface",
+        toggle: "expansion-multiface-toggle",
+        unplug: "expansion-multiface-toggle",
+        plug: built!("ext-multiface", |mb, files| {
+            fit(mb, stop_card::<bemu_ext_multiface::multiface::Multiface2>(&files.multiface)?);
+            Ok("the Multiface II is plugged (Machine > Expansions has its stop button)".to_owned())
+        }),
+        kept: None,
+    },
+    Card {
+        name: "Mirage Imager",
+        flag: "--mirage-imager",
+        feature: "multiface",
+        toggle: "expansion-imager-toggle",
+        unplug: "expansion-imager-toggle",
+        plug: built!("ext-multiface", |mb, files| {
+            fit(mb, stop_card::<bemu_ext_multiface::mirage::MirageImager>(&files.mirage_imager)?);
+            Ok("the Mirage Imager is plugged (Machine > Expansions has its stop button)".to_owned())
+        }),
+        kept: None,
+    },
+    Card {
+        name: "Play2CPC",
+        flag: "--play2cpc",
+        feature: "play2cpc",
+        toggle: "expansion-play2cpc-toggle",
+        unplug: "expansion-play2cpc-toggle",
+        plug: built!("ext-play2cpc", |mb, files| {
+            fit(mb, play2cpc(files)?);
+            let cartridge = if files.play2cpc.is_some() { ", its cartridge in it" } else { "" };
+            Ok(format!("the Play2CPC is plugged{cartridge}"))
+        }),
+        kept: None,
+    },
+    Card {
+        name: "CPC Booster+",
+        flag: "--booster",
+        feature: "booster",
+        toggle: "booster-plus",
+        unplug: "booster-none",
+        plug: built!("ext-booster", |mb, files| {
+            fit(mb, booster(files, bemu_ext_booster::booster::Model::BoosterPlus)?);
+            Ok("the CPC Booster+ is plugged".to_owned())
+        }),
+        kept: None,
+    },
+    Card {
+        name: "MiniBooster",
+        flag: "--miniboster",
+        feature: "booster",
+        toggle: "booster-mini",
+        unplug: "booster-none",
+        plug: built!("ext-booster", |mb, files| {
+            fit(mb, booster(files, bemu_ext_booster::booster::Model::MiniBooster)?);
+            Ok("the MiniBooster is plugged".to_owned())
+        }),
+        kept: None,
+    },
+    Card {
+        name: "Willy's OPL3LPT",
+        flag: "--willy-opl3",
+        feature: "willy",
+        toggle: "willy-opl3-toggle",
+        unplug: "willy-opl3-toggle",
+        plug: built!("ext-willy", |mb, files| {
+            fit(mb, opl3(files));
+            Ok(format!("Willy with an OPL3LPT at &{:04X}", files.opl3_base))
+        }),
+        kept: None,
+    },
+    Card {
+        name: "Willy's S2P",
+        flag: "--willy-s2p",
+        feature: "willy",
+        toggle: "willy-s2p-toggle",
+        unplug: "willy-s2p-toggle",
+        plug: built!("ext-willy", |mb, files| {
+            fit(mb, s2p(files)?);
+            let soundfont = files.s2p_soundfont.as_ref().map_or("", |(name, _)| name);
+            Ok(format!("Willy with an S2P at &{:04X} ({soundfont})", files.s2p_base))
+        }),
+        kept: None,
+    },
+];
+
+/// The RAM a machine has with the X-MEM: its 512K beside the 64K.
+pub const XMEM_RAM_KB: usize = 576;
+
+/// The card of the command line's `flag`.
+pub fn of_flag(flag: &str) -> Option<&'static Card> {
+    CARDS.iter().find(|card| card.flag == flag)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A card's commands are commands, a key is one card's, an option too.
+    #[test]
+    fn the_registry_names_what_exists() {
+        let command = |id: &str| super::super::COMMANDS.iter().any(|spec| spec.id == id);
+        for (at, card) in CARDS.iter().enumerate() {
+            assert!(command(card.toggle), "{}: {}", card.name, card.toggle);
+            assert!(command(card.unplug), "{}: {}", card.name, card.unplug);
+            assert!(CARDS[..at].iter().all(|other| other.flag != card.flag), "{}", card.flag);
+            if let Some(kept) = &card.kept {
+                assert!(command(kept.select), "{}: {}", card.name, kept.select);
+                assert!(CARDS[..at].iter().all(|other| other.kept.as_ref().is_none_or(|k| k.key != kept.key)));
+            }
+        }
+    }
+
+    /// A card kept as an object has its file under its key, the others are their file.
+    #[test]
+    fn a_card_is_kept_with_its_file() {
+        let mut files = DeviceFiles::default();
+        let kept = |flag: &str| of_flag(flag).unwrap().kept.as_ref().unwrap();
+        assert_eq!(kept("--nova").saved(&files, &|_| false), None);
+        files.nova = Some("n.nvram".into());
+        files.xmem = Some("x.rom".into());
+        assert_eq!(kept("--nova").saved(&files, &|_| false), Some(json!("n.nvram")));
+        let xmem = kept("--xmem").saved(&files, &|id| id == "xmem-boot-toggle").unwrap();
+        assert_eq!(xmem, json!({ "flash": "x.rom", "boot": true, "free": false, "hidden": false }));
+        let devices = json!({ "nova": "n.nvram", "xmem": xmem });
+        assert_eq!(kept("--nova").named(&devices), Some("n.nvram"));
+        assert_eq!(kept("--xmem").named(&devices), Some("x.rom"));
+        assert_eq!(kept("--xmass").named(&devices), None);
+    }
 }
