@@ -1,6 +1,8 @@
 //! What each command does ([`execute`]) and how it shows now ([`state`]).
 
 use std::path::PathBuf;
+#[allow(unused_imports)]
+use super::cards;
 
 use super::{
     Arg, ArgKind, ArgPrompt, Command, CommandError, CommandResult, CommandState, CommandTarget,
@@ -509,58 +511,6 @@ fn replug<T: bemu_chips::expansion_port::ExpansionDevice>(
 
 fn devices(target: &mut dyn CommandTarget) -> Result<super::DeviceFiles, CommandError> {
     Ok(settings(target)?.devices.clone())
-}
-
-#[cfg(feature = "ext-m4")]
-fn m4_board(files: &super::DeviceFiles) -> Result<bemu_ext_m4::m4::M4Board, String> {
-    let sd = files
-        .m4_sd
-        .clone()
-        .ok_or_else(|| "no SD card folder chosen".to_owned())?;
-    let board = match &files.m4_rom {
-        Some(rom) => bemu_ext_m4::m4::M4Board::new(&bemu_base::roms::load_rom(rom)?, sd),
-        None => bemu_ext_m4::m4::M4Board::with_bundled_rom(sd),
-    }?
-    .in_slot(files.m4_slot);
-    #[cfg(all(feature = "ext-m4-wifi", not(target_arch = "wasm32")))]
-    let board = board.with_wifi(files.m4_wifi);
-    Ok(board)
-}
-
-#[cfg(feature = "ext-booster")]
-fn booster(
-    files: &super::DeviceFiles,
-    model: bemu_ext_booster::booster::Model,
-) -> Result<bemu_ext_booster::booster::Booster, String> {
-    let mut booster = bemu_ext_booster::booster::Booster::new(model);
-    if let Some(uart) = &files.booster_uart {
-        booster = booster.with_link(match uart.split_once(':') {
-            None if uart == "loopback" => Box::<bemu_ext_booster::booster::Loopback>::default(),
-            #[cfg(not(target_arch = "wasm32"))]
-            Some(("listen", address)) => {
-                Box::new(bemu_ext_booster::booster::TcpLink::listen(address).map_err(|e| e.to_string())?)
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Some(("connect", address)) => {
-                Box::new(bemu_ext_booster::booster::TcpLink::connect(address).map_err(|e| e.to_string())?)
-            }
-            _ => {
-                return Err(format!(
-                    "{uart}: loopback, listen:ADDRESS or connect:ADDRESS"
-                ))
-            }
-        });
-    }
-    if let Some(file) = &files.booster_eeprom {
-        booster = booster.with_eeprom_file(file.clone())?;
-    }
-    if let Some(file) = &files.booster_flash {
-        booster = booster.with_flash_file(file.clone())?;
-    }
-    if let Some(file) = &files.booster_adc {
-        booster = booster.with_adc(bemu_ext_booster::booster::AdcSource::open(file)?);
-    }
-    Ok(booster)
 }
 
 fn dmp2000(files: &super::DeviceFiles) -> bemu_ext_dmp2000::dmp2000::Dmp2000 {

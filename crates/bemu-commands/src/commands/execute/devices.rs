@@ -42,12 +42,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 let path = arg.path()?;
                 // (the mouse stays in its port)
                 let mouse = albireo_has_mouse(target.motherboard());
-                let board = Albireo::open(&path).map(|mut board| {
-                    board.plug_mouse(mouse);
-                    board
-                });
-                replug(target.motherboard_mut(), board)?;
-                settings(target)?.devices.albireo = Some(path.clone());
+                let mut files = devices(target)?;
+                files.albireo = Some(path.clone());
+                replug(target.motherboard_mut(), cards::albireo(&files, mouse))?;
+                settings(target)?.devices = files;
                 choices::said_after_plugging(
                     target,
                     format!("{}: the Albireo's USB key", path.display()),
@@ -212,7 +210,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 if files.m4_sd.is_some()
                     && (plugged || id == "m4-select-folder" || id == "expansion-m4-toggle")
                 {
-                    let mut board = m4_board(&files);
+                    let mut board = cards::m4(&files);
                     // beside UniDOS, its ROM where UniDOS starts it (see rom-set-unidos)
                     let unidos = slot_holds(target.motherboard(), 7, "inner://unidos");
                     if let Ok(m4) = &mut board {
@@ -259,17 +257,14 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     let (name, data) = arg.bytes()?;
                     files.dandanator = Some((name, data.into()));
                 }
-                let Some((name, data)) = files.dandanator.clone() else {
+                if files.dandanator.is_none() {
                     settings(target)?.devices = files;
                     return done();
-                };
-                let card = if files.dandanator_writable && target.has_file_system() {
-                    Dandanator::open(PathBuf::from(&name), true)
-                } else {
-                    Ok(Dandanator::new(&data))
-                };
+                }
+                let card = cards::dandanator(&files, target.has_file_system());
                 replug(target.motherboard_mut(), card)?;
                 target.motherboard_mut().restart();
+                let name = files.dandanator.as_ref().map_or(String::new(), |(name, _)| name.clone());
                 settings(target)?.devices = files;
                 said(format!("the Dandanator: {name}"))
             }
@@ -514,11 +509,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 }
                 let mb = target.motherboard_mut();
                 if id == "willy-opl3-toggle" || (id == "willy-opl3-set-address" && opl3) {
-                    replug(mb, Ok(Opl3Lpt::new(files.opl3_base)))?;
+                    replug(mb, Ok(cards::opl3(&files)))?;
                 }
                 if id.starts_with("willy-s2p") && (id != "willy-s2p-set-address" || s2p) {
-                    if let Some((_, soundfont)) = &files.s2p_soundfont {
-                        replug(mb, S2p::new(files.s2p_base, soundfont))?;
+                    if files.s2p_soundfont.is_some() {
+                        replug(mb, cards::s2p(&files))?;
                     }
                 }
                 if let Some(settings) = target.settings_mut() {
@@ -583,7 +578,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                         })?
                     }
                 };
-                replug(target.motherboard_mut(), booster(&files, model))?;
+                replug(target.motherboard_mut(), cards::booster(&files, model))?;
                 settings(target)?.devices = files;
                 done()
             }
@@ -631,10 +626,7 @@ fn stop_card<T: bemu_ext_multiface::StopCard>(
         *rom_of(&mut files) = Some((file, data.into()));
     }
     // the ROM chosen, else the one bemu comes with
-    let card = match rom_of(&mut files) {
-        Some((_, rom)) => T::new(rom),
-        None => Ok(T::with_bundled_rom()),
-    };
+    let card = cards::stop_card::<T>(rom_of(&mut files));
     replug(target.motherboard_mut(), card)?;
     settings(target)?.devices = files;
     said(format!("the {name} is plugged"))
@@ -666,7 +658,7 @@ fn hackit(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     }
     // (the switch of a card already there stays where it is)
     let on = target.motherboard().expansion_port().and_then(|port| port.device::<Hackit>()).is_some_and(Hackit::is_on);
-    let card = Hackit::new(&files.hackit.as_ref().expect("just set").1).map(|mut card| {
+    let card = cards::hackit(&files).map(|mut card| {
         card.switch(on);
         card
     });
@@ -1236,15 +1228,14 @@ fn xmem(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
                     arg!(command, title, ArgKind::SaveFile(&["rom", "bin"], "xmem.rom")).path()?
                 }
             };
-            let files = devices(target)?;
-            let switches =
-                Switches { boot: files.xmem_boot, writable: files.xmem_free, readable: !files.xmem_hidden };
+            let mut files = devices(target)?;
+            files.xmem = Some(file.clone());
             let mb = target.motherboard_mut();
             // (the one there keeps its flash before the new one reads it)
             if let Some(card) = mb.expansion_port_mut().and_then(|port| port.device_mut::<XMem>()) {
                 card.save().map_err(failed)?;
             }
-            replug(mb, XMem::new(Some(file.clone()), switches))?;
+            replug(mb, cards::xmem(&files))?;
             if mb.total_ram_kb() < RAM_KB {
                 mb.set_total_ram_kb(Some(RAM_KB)).map_err(failed)?;
             }
@@ -1271,8 +1262,10 @@ fn xmass(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             arg!(command, title, ArgKind::SaveFile(&["img", "ima", "bin"], "xmass.img")).path()?
         }
     };
-    replug(target.motherboard_mut(), XMass::open(&file))?;
-    settings(target)?.devices.xmass = Some(file);
+    let mut files = devices(target)?;
+    files.xmass = Some(file);
+    replug(target.motherboard_mut(), cards::xmass(&files))?;
+    settings(target)?.devices = files;
     said("the X-MASS is plugged")
 }
 

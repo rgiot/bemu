@@ -282,20 +282,13 @@ fn main() {
     if args.m4.is_some() {
         without_feature("--m4", "m4");
     }
+    // the cards with files and jumpers: each built as the menus build it, from what the settings keep
+    #[allow(unused_variables)]
+    let devices = args.device_files().unwrap_or_else(|e| panic!("{e}"));
     #[cfg(feature = "ext-m4")]
     if let Some(sd) = &args.m4 {
-        let board = match &args.m4_rom {
-            Some(path) => {
-                let rom = bemu::roms::load_rom(path).unwrap_or_else(|e| panic!("--m4-rom {e}"));
-                bemu::m4::M4Board::new(&rom, sd)
-            }
-            None => bemu::m4::M4Board::with_bundled_rom(sd),
-        };
-        let board =
-            board.map(|board| board.in_slot(args.m4_slot.unwrap_or(bemu::m4::M4_ROM_SLOT)));
-        #[cfg(feature = "ext-m4-wifi")]
-        let board = board.map(|board| board.with_wifi(!args.m4_no_wifi));
-        motherboard.plug_expansion(Box::new(board.unwrap_or_else(|e| panic!("--m4: {e}"))));
+        let board = bemu::commands::cards::m4(&devices).unwrap_or_else(|e| panic!("--m4: {e}"));
+        motherboard.plug_expansion(Box::new(board));
         eprintln!("{sd}: the M4 board's SD card");
     }
     #[cfg(not(feature = "ext-albireo"))]
@@ -307,14 +300,11 @@ fn main() {
         if args.m4.is_some() {
             panic!("--albireo and --m4: both decode &FExx, plug one");
         }
-        let mut board = match &args.albireo {
-            Some(image) => {
-                eprintln!("{image}: the Albireo's USB key");
-                bemu::ch376::Albireo::open(std::path::Path::new(image)).unwrap_or_else(|e| panic!("--albireo: {e}"))
-            }
-            None => bemu::ch376::Albireo::new(None),
-        };
-        board.plug_mouse(args.albireo_mouse);
+        if let Some(image) = &args.albireo {
+            eprintln!("{image}: the Albireo's USB key");
+        }
+        let board = bemu::commands::cards::albireo(&devices, args.albireo_mouse)
+            .unwrap_or_else(|e| panic!("--albireo: {e}"));
         motherboard.plug_expansion(Box::new(board));
     }
     #[cfg(not(feature = "ext-multiface"))]
@@ -324,22 +314,30 @@ fn main() {
     #[cfg(feature = "ext-multiface")]
     {
         use bemu::multiface::StopCard;
-        /// The card of `flag`: with the ROM of the file, or the one bemu comes with (no name).
-        fn plug<T: StopCard>(motherboard: &mut bemu::motherboard::Motherboard, flag: &str, rom: &Option<String>) {
-            let Some(file) = rom else { return };
-            let card = if file.is_empty() {
-                Ok(T::with_bundled_rom())
-            } else {
-                std::fs::read(file).map_err(|e| e.to_string()).and_then(|rom| T::new(&rom))
-            };
-            motherboard.plug_expansion(Box::new(card.unwrap_or_else(|e| panic!("{flag}: {file}: {e}"))));
+        /// The card of `flag`, when it is given: with the ROM of its file, or the one bemu comes with.
+        fn plug<T: StopCard>(
+            motherboard: &mut bemu::motherboard::Motherboard,
+            flag: &str,
+            wanted: bool,
+            rom: &Option<(String, std::sync::Arc<[u8]>)>,
+        ) {
+            if !wanted {
+                return;
+            }
+            let card = bemu::commands::cards::stop_card::<T>(rom).unwrap_or_else(|e| panic!("{flag}: {e}"));
+            motherboard.plug_expansion(Box::new(card));
             eprintln!("the {} is plugged (Machine > Expansions has its stop button)", T::NAME);
         }
-        plug::<bemu::multiface::Multiface2>(&mut motherboard, "--multiface2", &args.multiface2);
-        plug::<bemu::mirage::MirageImager>(&mut motherboard, "--mirage-imager", &args.mirage_imager);
-        if let Some(file) = &args.hackit {
-            let card = std::fs::read(file).map_err(|e| e.to_string()).and_then(|rom| bemu::hackit::Hackit::new(&rom));
-            motherboard.plug_expansion(Box::new(card.unwrap_or_else(|e| panic!("--hackit: {file}: {e}"))));
+        plug::<bemu::multiface::Multiface2>(&mut motherboard, "--multiface2", args.multiface2.is_some(), &devices.multiface);
+        plug::<bemu::mirage::MirageImager>(
+            &mut motherboard,
+            "--mirage-imager",
+            args.mirage_imager.is_some(),
+            &devices.mirage_imager,
+        );
+        if args.hackit.is_some() {
+            let card = bemu::commands::cards::hackit(&devices).unwrap_or_else(|e| panic!("--hackit: {e}"));
+            motherboard.plug_expansion(Box::new(card));
             eprintln!("Hackit is plugged, its switch off (Machine > Expansions has it)");
         }
     }
@@ -349,11 +347,7 @@ fn main() {
     }
     #[cfg(feature = "ext-play2cpc")]
     if let Some(cartridge) = &args.play2cpc {
-        use bemu::sound_cards::Play2Cpc;
-        let card = match cartridge.as_str() {
-            "" => Play2Cpc::default(),
-            file => Play2Cpc::open(file).unwrap_or_else(|e| panic!("--play2cpc: {e}")),
-        };
+        let card = bemu::commands::cards::play2cpc(&devices).unwrap_or_else(|e| panic!("--play2cpc: {e}"));
         motherboard.plug_expansion(Box::new(card));
         eprintln!("the Play2CPC is plugged{}", if cartridge.is_empty() { "" } else { ", its cartridge in it" });
     }
@@ -363,8 +357,7 @@ fn main() {
     }
     #[cfg(feature = "ext-nova")]
     if let Some(file) = &args.nova {
-        let nova =
-            bemu::nova::Nova::new(Some(file.into())).unwrap_or_else(|e| panic!("--nova: {e}"));
+        let nova = bemu::commands::cards::nova(&devices).unwrap_or_else(|e| panic!("--nova: {e}"));
         motherboard.plug_expansion(Box::new(nova));
         eprintln!("{file}: the Nova's NVRAM");
     }
@@ -374,10 +367,7 @@ fn main() {
     }
     #[cfg(feature = "ext-xmem")]
     if let Some(file) = &args.xmem {
-        let switch = |name: &str| args.xmem_switches.iter().any(|switch| switch == name);
-        let switches =
-            bemu::xmem::Switches { boot: switch("boot"), writable: switch("free"), readable: !switch("hidden") };
-        let xmem = bemu::xmem::XMem::new(Some(file.into()), switches).unwrap_or_else(|e| panic!("--xmem: {e}"));
+        let xmem = bemu::commands::cards::xmem(&devices).unwrap_or_else(|e| panic!("--xmem: {e}"));
         motherboard.plug_expansion(Box::new(xmem));
         if motherboard.total_ram_kb() < 576 {
             motherboard.set_total_ram_kb(Some(576)).unwrap_or_else(|e| panic!("--xmem: {e}"));
@@ -387,7 +377,7 @@ fn main() {
     }
     #[cfg(feature = "ext-xmem")]
     if let Some(file) = &args.xmass {
-        let xmass = bemu::xmass::XMass::open(std::path::Path::new(file)).unwrap_or_else(|e| panic!("--xmass: {e}"));
+        let xmass = bemu::commands::cards::xmass(&devices).unwrap_or_else(|e| panic!("--xmass: {e}"));
         eprintln!("{file}: the X-MASS's disc, {} MB", xmass.sectors() / 2048);
         motherboard.plug_expansion(Box::new(xmass));
     }
@@ -402,39 +392,7 @@ fn main() {
         } else {
             bemu::booster::Model::BoosterPlus
         };
-        let mut booster = bemu::booster::Booster::new(model);
-        if let Some(uart) = &args.booster_uart {
-            booster = booster.with_link(match uart.split_once(':') {
-                None if uart == "loopback" => Box::<bemu::booster::Loopback>::default(),
-                Some(("listen", address)) => Box::new(
-                    bemu::booster::TcpLink::listen(address)
-                        .unwrap_or_else(|e| panic!("--booster-uart {uart}: {e}")),
-                ),
-                Some(("connect", address)) => Box::new(
-                    bemu::booster::TcpLink::connect(address)
-                        .unwrap_or_else(|e| panic!("--booster-uart {uart}: {e}")),
-                ),
-                _ => panic!(
-                    "--booster-uart: loopback, listen:ADDRESS or connect:ADDRESS, not {uart:?}"
-                ),
-            });
-        }
-        if let Some(file) = &args.booster_eeprom {
-            booster = booster
-                .with_eeprom_file(file.into())
-                .unwrap_or_else(|e| panic!("--booster-eeprom: {e}"));
-        }
-        if let Some(file) = &args.booster_flash {
-            booster = booster
-                .with_flash_file(file.into())
-                .unwrap_or_else(|e| panic!("--booster-flash: {e}"));
-        }
-        if let Some(file) = &args.booster_adc {
-            booster = booster.with_adc(
-                bemu::booster::AdcSource::open(std::path::Path::new(file))
-                    .unwrap_or_else(|e| panic!("--booster-adc: {e}")),
-            );
-        }
+        let booster = bemu::commands::cards::booster(&devices, model).unwrap_or_else(|e| panic!("--booster: {e}"));
         motherboard.plug_expansion(Box::new(booster));
         eprintln!("the CPC Booster ({model:?}) is plugged");
     }
@@ -480,8 +438,7 @@ fn main() {
     }
     #[cfg(feature = "ext-dandanator")]
     if let Some(romset) = &args.dandanator {
-        let card = bemu::dandanator::Dandanator::open(romset, args.dandanator_writable)
-            .unwrap_or_else(|e| panic!("--dandanator {e}"));
+        let card = bemu::commands::cards::dandanator(&devices, true).unwrap_or_else(|e| panic!("--dandanator {e}"));
         motherboard.plug_expansion(Box::new(card));
         eprintln!(
             "the Dandanator: {romset}{}",
@@ -498,22 +455,15 @@ fn main() {
     }
     #[cfg(feature = "ext-willy")]
     {
-        use bemu::willy::{parse_base, Opl3Lpt, S2p, S2P_BASE};
-        if let Some(base) = args.willy_opl3() {
-            let base = parse_base(&base).unwrap_or_else(|e| panic!("--willy-opl3-at {e}"));
-            motherboard.plug_expansion(Box::new(Opl3Lpt::new(base)));
-            eprintln!("Willy with an OPL3LPT at &{base:04X}");
+        let (opl3_base, s2p_base) = devices.willy_bases().expect("built with Willy");
+        if args.willy_opl3().is_some() {
+            motherboard.plug_expansion(Box::new(bemu::commands::cards::opl3(&devices)));
+            eprintln!("Willy with an OPL3LPT at &{opl3_base:04X}");
         }
         if let Some(soundfont) = &args.willy_s2p {
-            let base = args
-                .willy_s2p_at
-                .as_deref()
-                .map_or(Ok(S2P_BASE), parse_base)
-                .unwrap_or_else(|e| panic!("--willy-s2p-at {e}"));
-            let card = S2p::open(base, std::path::Path::new(soundfont))
-                .unwrap_or_else(|e| panic!("--willy-s2p {e}"));
+            let card = bemu::commands::cards::s2p(&devices).unwrap_or_else(|e| panic!("--willy-s2p {e}"));
             motherboard.plug_expansion(Box::new(card));
-            eprintln!("Willy with an S2P at &{base:04X} ({soundfont})");
+            eprintln!("Willy with an S2P at &{s2p_base:04X} ({soundfont})");
         }
     }
     // the cartridge's REMU, BRKC... chunks: its labels and breakpoints, as a snapshot's
