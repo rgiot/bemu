@@ -892,9 +892,8 @@ impl Emulator {
         }
         self.apply_keyboard();
         // the past kept for a step back has a checkpoint before each run, seen or not
-        api_debugger(&mut self.ui, &mut self.debugger).before_running(&mut self.motherboard);
-        bemu::frame::run_hidden(&mut self.motherboard, &mut self.monitor);
-        api_debugger(&mut self.ui, &mut self.debugger).after_running(&self.motherboard);
+        let debugger = api_debugger(&mut self.ui, &mut self.debugger);
+        bemu::frame::run_hidden_with(debugger, &mut self.motherboard, &mut self.monitor);
         self.frames += 1;
         Ok(())
     }
@@ -1292,18 +1291,10 @@ impl Emulator {
         // a beam position asked (Add raster breakpoint): a click on the picture gives it, not
         // the CPC's mouse or gun
         if let Some(ui) = self.ui.as_mut() {
-            if ui.gui.wants_beam_position() {
-                let at = pointer.at.and_then(|at| {
-                    bemu::frame::beam_of_pointer(at, self.display, self.curvature, &self.monitor)
-                });
-                ui.gui.beam_hovered(at);
-                if let (Some(at), true) = (at, pointer.buttons[0]) {
-                    ui.gui.beam_picked(at);
-                }
-            }
-            if ui.gui.takes_pointer_buttons(pointer.buttons.contains(&true)) {
-                pointer.buttons = [false; 3];
-            }
+            let (display, curvature, monitor) = (self.display, self.curvature, &self.monitor);
+            pointer = ui.gui.pointer_of_the_machine(pointer, |at| {
+                bemu::frame::beam_of_pointer(at, display, curvature, monitor)
+            });
         }
         self.motherboard.pointer(&pointer);
         // the debugger types (Auto-type, the palette): the host keyboard would release its key

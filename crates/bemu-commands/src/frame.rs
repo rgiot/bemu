@@ -228,6 +228,15 @@ fn run_frame_once(
     frame
 }
 
+/// [`run_hidden`] with the debugger told: the past kept for a step back has a checkpoint before
+/// each run, seen or not, and sees where it ended.
+#[cfg(feature = "debug")]
+pub fn run_hidden_with(debugger: &mut DebugServer, motherboard: &mut Motherboard, monitor: &mut dyn AnyMonitor) {
+    debugger.before_running(motherboard);
+    run_hidden(motherboard, monitor);
+    debugger.after_running(motherboard);
+}
+
 /// What a turn of the host's loop found (see [`turn`]).
 #[cfg(feature = "debug")]
 pub struct Turn {
