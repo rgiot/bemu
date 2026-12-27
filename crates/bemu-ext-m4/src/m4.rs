@@ -13,6 +13,24 @@
 //! What the board does on its own (WiFi, HTTP, the ROM manager, disc images mounted from its
 //! web page) is not emulated: those commands answer "not supported". (The WiFi is the host's
 //! network where there is one: not in a web page.)
+//!
+//! **The hack menu** (firmware v2.0.5 and later; Duke's notes, <http://www.spinpoint.org/cpc/m4info.txt>,
+//! and the menu's source, <https://github.com/M4Duke/m4hackmenu>, `nmirom.s`). The board has a
+//! second ROM, the NMI ROM, which the firmware reads from `NMIROM.BIN` at the root of the SD
+//! card (v2.0.7; the menu inside the firmware otherwise, which bemu does not come with: it has
+//! no licence). The hack button (two wires to solder on the board, or its web page's button),
+//! or the command `C_NMI`, pulls /NMI and puts that ROM at &0000-&3FFF:
+//! - until the Z80 next writes the Gate Array's mode and ROM register, whatever is read there is
+//!   the NMI ROM's (ROMDIS and RAMDIS: the program stopped may have had the lower ROM off);
+//! - from that write, it is the lower ROM, in place of the CPC's, where the Gate Array enables it;
+//! - `C_NMIOFF` gives the CPC's lower ROM back at the next write of that register, which is how
+//!   the menu leaves (from &FFF0, in the M4's ROM and in RAM).
+//!
+//! The board watches what the Z80 writes to the Gate Array, the CRTC, the PPI, the PSG and the
+//! ROM select, none of which a program can read back, and gives them to the menu in a snapshot
+//! header at &0100 of the NMI ROM (the fields of a .SNA, from &2E): the menu shows them, saves
+//! them and writes them back to the chips when it leaves. The menu writes the rest of that
+//! header itself (`C_ROMWRITE` to ROM 255).
 
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -64,7 +82,13 @@ const C_SDREAD: u16 = 0x4314;
 const C_SDWRITE: u16 = 0x4315;
 const C_FSTAT: u16 = 0x4316;
 const C_SNAFLAT: u16 = 0x4317;
+const C_NMIOFF: u16 = 0x4319;
+const C_RAMDISOFF: u16 = 0x431a;
 const C_WRITE2: u16 = 0x431b;
+/// `C_COPYFILE` with the destination first.
+const C_COPYFILE2: u16 = 0x431c;
+const C_NMI: u16 = 0x431d;
+const C_ROMLOW: u16 = 0x433d;
 const C_NETSTAT: u16 = 0x4323;
 const C_TIME: u16 = 0x4324;
 const C_DIRSETARGS: u16 = 0x4325;
@@ -75,7 +99,7 @@ const C_ROMWRITE: u16 = 0x43fd;
 const C_CONFIG: u16 = 0x43fe;
 /// The commands that change no file (the others may: the card's sectors are made again after
 /// them).
-const LEAVES_FILES: [u16; 17] = [
+const LEAVES_FILES: [u16; 21] = [
     C_SDREAD,
     C_READ,
     C_READ2,
@@ -93,7 +117,133 @@ const LEAVES_FILES: [u16; 17] = [
     C_NETSTAT,
     C_DIRSETARGS,
     C_CONFIG,
+    C_NMIOFF,
+    C_RAMDISOFF,
+    C_NMI,
+    C_ROMLOW,
 ];
+
+/// The NMI ROM's file, at the root of the SD card.
+pub const NMI_ROM_FILE: &str = "NMIROM.BIN";
+/// The snapshot header in the NMI ROM (&0100), and where the hardware's state goes in it: from
+/// the Gate Array's pen selected (&2E of a .SNA) to the PSG's registers.
+const NMI_HEADER: usize = 0x100;
+/// How long the hack button pulls /NMI, in the port's ticks (the Multiface's).
+const NMI_TICKS: u8 = 16;
+
+/// Where the NMI ROM is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Hack {
+    /// Nowhere: the CPC's lower ROM and RAM.
+    #[default]
+    Off,
+    /// The NMI was sent: whatever is read at &0000-&3FFF, until the mode and ROM register is
+    /// written.
+    Forced,
+    /// The lower ROM.
+    Lower,
+    /// The lower ROM, until the mode and ROM register is written (`C_NMIOFF`).
+    Leaving,
+}
+
+/// What the Z80 last wrote to the chips it cannot read back, as the board watches the bus: the
+/// fields of a .SNA header from &2E to &6A, in its order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Watched {
+    pen: u8,
+    /// The 16 pens' colours, then the border's.
+    inks: [u8; 17],
+    mode_and_roms: u8,
+    ram: u8,
+    crtc_selected: u8,
+    crtc: [u8; 18],
+    rom: u8,
+    ppi: [u8; 4],
+    psg_selected: u8,
+    psg: [u8; 16],
+}
+
+impl Watched {
+    /// An OUT of the Z80, decoded as the CPC's chips do.
+    fn io_write(&mut self, address: u16, value: u8) {
+        if address & 0x8000 == 0 && value >> 6 == 3 {
+            self.ram = value & 0x3f;
+        }
+        if address & 0xc000 == 0x4000 {
+            match value >> 6 {
+                0 => self.pen = value & 0x1f,
+                1 => {
+                    let pen = if self.pen & 0x10 != 0 {
+                        16
+                    } else {
+                        usize::from(self.pen & 0x0f)
+                    };
+                    self.inks[pen] = value & 0x1f;
+                }
+                2 => self.mode_and_roms = value & 0x0f,
+                _ => {}
+            }
+        }
+        if address & 0x4000 == 0 {
+            match (address >> 8) & 3 {
+                0 => self.crtc_selected = value & 0x1f,
+                1 => {
+                    if let Some(register) = self.crtc.get_mut(usize::from(self.crtc_selected)) {
+                        *register = value;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if address & 0x2000 == 0 {
+            self.rom = value;
+        }
+        if address & 0x0800 == 0 {
+            let port = usize::from((address >> 8) & 3);
+            if port == 3 && value & 0x80 == 0 {
+                // a bit of port C set or cleared
+                let bit = 1 << ((value >> 1) & 7);
+                self.ppi[2] = if value & 1 != 0 {
+                    self.ppi[2] | bit
+                } else {
+                    self.ppi[2] & !bit
+                };
+            } else {
+                self.ppi[port] = value;
+                if port == 3 {
+                    // a new mode clears the output latches
+                    self.ppi[0] = 0;
+                    self.ppi[2] = 0;
+                }
+            }
+            if port >= 2 {
+                // BDIR and BC1, on port C: the PSG takes port A as a register number, or as its value
+                match self.ppi[2] >> 6 {
+                    3 => self.psg_selected = self.ppi[0],
+                    2 => {
+                        if let Some(register) = self.psg.get_mut(usize::from(self.psg_selected)) {
+                            *register = self.ppi[0];
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// The .SNA header's bytes from &2E.
+    fn header(&self) -> Vec<u8> {
+        let mut bytes = vec![self.pen];
+        bytes.extend_from_slice(&self.inks);
+        bytes.extend_from_slice(&[self.mode_and_roms, self.ram, self.crtc_selected]);
+        bytes.extend_from_slice(&self.crtc);
+        bytes.push(self.rom);
+        bytes.extend_from_slice(&self.ppi);
+        bytes.push(self.psg_selected);
+        bytes.extend_from_slice(&self.psg);
+        bytes
+    }
+}
 
 /// FatFs's open modes and results, which the ROM uses.
 const FA_WRITE: u8 = 0x02;
@@ -591,6 +741,16 @@ struct DirEntry {
 pub struct M4Board {
     /// The ROM, written by the board (responses, configuration).
     rom: Box<[u8; 0x4000]>,
+    /// The ROM as it was given: the board's reset button brings it back.
+    pristine: Box<[u8; 0x4000]>,
+    /// The NMI ROM (the hack menu), once read from the SD card.
+    nmi_rom: Option<Box<[u8; 0x4000]>>,
+    /// Where the NMI ROM is.
+    hack: Hack,
+    /// The ticks /NMI is still pulled.
+    nmi: u8,
+    /// What the Z80 wrote to the chips.
+    watched: Watched,
     /// The upper ROM the CPU selected (&DFxx).
     selected_rom: u8,
     /// The slot of its ROM.
@@ -675,7 +835,12 @@ impl M4Board {
             net
         };
         Ok(Self {
+            pristine: image.clone(),
             rom: image,
+            nmi_rom: None,
+            hack: Hack::Off,
+            nmi: 0,
+            watched: Watched::default(),
             selected_rom: 0,
             slot: M4_ROM_SLOT,
             command: Vec::new(),
@@ -756,6 +921,80 @@ impl M4Board {
         &self.rom
     }
 
+    /// Where the NMI ROM is: anywhere but [`Hack::Off`] while the hack menu runs.
+    pub fn hack(&self) -> Hack {
+        self.hack
+    }
+
+    /// Whether the SD card has an NMI ROM at its root (or one is already read).
+    pub fn has_nmi_rom(&self) -> bool {
+        self.nmi_rom.is_some() || self.nmi_rom_path().is_some()
+    }
+
+    /// The NMI ROM's file, whatever the case of its name.
+    fn nmi_rom_path(&self) -> Option<PathBuf> {
+        let names = self.card.names(&self.root);
+        let name = names
+            .iter()
+            .find(|name| name.to_string_lossy().eq_ignore_ascii_case(NMI_ROM_FILE))?;
+        Some(self.root.join(name))
+    }
+
+    /// The NMI ROM, read from the SD card the first time.
+    fn nmi_rom(&mut self) -> Result<&mut [u8; 0x4000], String> {
+        if self.nmi_rom.is_none() {
+            let missing = || {
+                format!(
+                    "no {NMI_ROM_FILE} at the root of the M4's SD card: the hack menu is that file \
+                     (https://github.com/M4Duke/m4hackmenu, assembled with rasm)"
+                )
+            };
+            let path = self.nmi_rom_path().ok_or_else(missing)?;
+            let data = self
+                .card
+                .read(&path)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            if data.len() > 0x4000 {
+                return Err(format!(
+                    "{}: {} bytes, an NMI ROM is 16K at most",
+                    path.display(),
+                    data.len()
+                ));
+            }
+            let mut rom = Box::new([0xffu8; 0x4000]);
+            rom[..data.len()].copy_from_slice(&data);
+            self.nmi_rom = Some(rom);
+        }
+        Ok(self.nmi_rom.as_mut().expect("just read"))
+    }
+
+    /// The hack button (and `C_NMI`): the NMI ROM takes &0000-&3FFF, with what the board watched of
+    /// the chips in its header, and the Z80 gets an NMI. Not while the menu already runs.
+    pub fn press_hack(&mut self) -> Result<(), String> {
+        if self.hack != Hack::Off {
+            return Err("the M4's hack menu already runs".to_owned());
+        }
+        let (slot, header) = (self.slot, self.watched.header());
+        let rom = self.nmi_rom()?;
+        // the menu selects the M4's ROM by the number in its first byte (6 in its source: taken
+        // here to be the board's to set, as the slot is a setting of the board)
+        rom[0] = slot;
+        rom[NMI_HEADER + 0x2e..NMI_HEADER + 0x2e + header.len()].copy_from_slice(&header);
+        self.hack = Hack::Forced;
+        self.nmi = NMI_TICKS;
+        Ok(())
+    }
+
+    /// The board's reset button: the board starts again (its ROM as given, the SD card's root,
+    /// the NMI ROM read again when next needed). The CPC is reset with it: the caller's to do.
+    pub fn press_reset(&mut self) {
+        self.rom = self.pristine.clone();
+        self.nmi_rom = None;
+        self.cwd.clear();
+        self.pattern.clear();
+        bemu_chips::expansion_port::ExpansionDevice::reset(self);
+    }
+
     /// The current directory, as the ROM shows it ("/", "/games").
     pub fn path(&self) -> String {
         format!("/{}", self.cwd.join("/"))
@@ -788,7 +1027,10 @@ impl M4Board {
                 return;
             }
         }
-        if matches!(command, C_ERASEFILE | C_RENAME | C_COPYFILE | C_MAKEDIR) {
+        if matches!(
+            command,
+            C_ERASEFILE | C_RENAME | C_COPYFILE | C_COPYFILE2 | C_MAKEDIR
+        ) {
             self.host_writes += 1;
         }
         let payload = match command {
@@ -850,6 +1092,35 @@ impl M4Board {
                     self.card.copy(&from, &to).map_err(|e| e.to_string())
                 }))
             }
+            C_COPYFILE2 => {
+                let (to, from) = two_strings(params);
+                self.status(self.host_path(&from).and_then(|from| {
+                    let to = self.host_path(&to)?;
+                    self.card.copy(&from, &to).map_err(|e| e.to_string())
+                }))
+            }
+            // the board lets RAMDIS go at the first write of the mode and ROM register already
+            C_RAMDISOFF => Vec::new(),
+            C_NMIOFF => {
+                if self.hack != Hack::Off {
+                    self.hack = Hack::Leaving;
+                }
+                Vec::new()
+            }
+            C_NMI => match self.press_hack() {
+                Ok(()) => Vec::new(),
+                Err(error) => nul_terminated(&error),
+            },
+            C_ROMLOW => {
+                // 0: the CPC's lower ROM; 2: the NMI ROM (1, a lower ROM of the board's ROM
+                // manager: not emulated)
+                match byte(params, 0) {
+                    0 => self.hack = Hack::Off,
+                    2 if self.nmi_rom().is_ok() => self.hack = Hack::Lower,
+                    _ => {}
+                }
+                Vec::new()
+            }
             C_MAKEDIR => self.status(
                 self.host_path(&string(params))
                     .and_then(|path| self.card.create_dir(&path).map_err(|e| e.to_string())),
@@ -869,12 +1140,16 @@ impl M4Board {
                 Vec::new()
             }
             C_ROMWRITE => {
-                // destination, size, bank (&FF: the NMI ROM, not emulated), the data
+                // destination, size, ROM (0: the M4's, &FF: the NMI ROM), the data
                 let destination = usize::from(word(params, 0)) & 0x3fff;
                 let size = usize::from(word(params, 2));
+                let data = params.get(5..).unwrap_or(&[]);
+                let data = &data[..size.min(data.len())];
                 if byte(params, 4) != 0xff {
-                    let data = params.get(5..).unwrap_or(&[]);
-                    self.write_rom(destination, &data[..size.min(data.len())]);
+                    self.write_rom(destination, data);
+                } else if let Some(rom) = &mut self.nmi_rom {
+                    let end = (destination + data.len()).min(0x4000);
+                    rom[destination..end].copy_from_slice(&data[..end - destination]);
                 }
                 Vec::new()
             }
@@ -1157,7 +1432,8 @@ impl M4Board {
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                if writing && !file_name.contains('.') {
+                // (not in "real mode", FatFs as it is: the hack menu's snapshots keep their names)
+                if writing && mode & FD_DYNAMIC == 0 && !file_name.contains('.') {
                     self.unnamed.insert(fd, path);
                 }
                 vec![fd, 0]
@@ -1425,6 +1701,10 @@ struct M4State {
     pattern: String,
     started_seconds: i64,
     clock_ticks: u64,
+    nmi_rom: Option<Vec<u8>>,
+    hack: Hack,
+    nmi: u8,
+    watched: Watched,
 }
 
 impl bemu_chips::expansion_port::DeviceState for M4Board {
@@ -1442,6 +1722,10 @@ impl bemu_chips::expansion_port::DeviceState for M4Board {
             pattern: self.pattern.clone(),
             started_seconds: self.started_seconds,
             clock_ticks: self.clock_ticks,
+            nmi_rom: self.nmi_rom.as_ref().map(|rom| rom.to_vec()),
+            hack: self.hack,
+            nmi: self.nmi,
+            watched: self.watched.clone(),
         })
     }
 
@@ -1455,6 +1739,16 @@ impl bemu_chips::expansion_port::DeviceState for M4Board {
         self.pattern = saved.pattern;
         self.started_seconds = saved.started_seconds;
         self.clock_ticks = saved.clock_ticks;
+        self.nmi_rom = match saved.nmi_rom {
+            Some(rom) => Some(
+                rom.try_into()
+                    .map_err(|_| "the M4's NMI ROM is not 16K".to_owned())?,
+            ),
+            None => None,
+        };
+        self.hack = saved.hack;
+        self.nmi = saved.nmi;
+        self.watched = saved.watched;
         // (host_writes stays: the files are not taken back)
         Ok(())
     }
@@ -1488,7 +1782,7 @@ impl ExpansionDevice for M4Board {
     ///
     /// SHORTCUT: only at the precision of a NOP, never on the ticks.
     fn shortcut_rests(&self, _permit: Shortcuts, upper_rom: bool) -> bool {
-        !upper_rom || self.selected_rom != self.slot
+        self.hack == Hack::Off && self.nmi == 0 && (!upper_rom || self.selected_rom != self.slot)
     }
 
     /// Its clock.
@@ -1504,6 +1798,15 @@ impl ExpansionDevice for M4Board {
             if address & 0x2000 == 0 {
                 // the upper ROM select, which the board decodes too
                 self.selected_rom = value;
+            }
+            self.watched.io_write(address, value);
+            if address & 0xc000 == 0x4000 && value >> 6 == 2 {
+                // the mode and ROM register: the NMI ROM becomes the lower ROM, or leaves
+                self.hack = match self.hack {
+                    Hack::Forced => Hack::Lower,
+                    Hack::Leaving => Hack::Off,
+                    other => other,
+                };
             }
             // &FE00 and &FC00 (A7 low: &FE80 and above are other cards', the Albireo's, the Nova's)
             match address & 0xff80 {
@@ -1523,10 +1826,26 @@ impl ExpansionDevice for M4Board {
         {
             port.replace_memory(self.rom[usize::from(address & 0x3fff)]);
         }
+        // the NMI ROM, in place of the CPC's lower ROM (of whatever is there, after the NMI)
+        if self.hack != Hack::Off
+            && (self.hack == Hack::Forced || !port.get_pin(ExpansionPin::Neg_ROMEN))
+        {
+            if let (Some(rom), Some(address)) =
+                (&self.nmi_rom, port.memory_read().filter(|a| *a < 0x4000))
+            {
+                port.replace_memory(rom[usize::from(address)]);
+            }
+        }
+        if self.nmi > 0 {
+            self.nmi -= 1;
+            port.assert(ExpansionPin::Neg_NMI);
+        }
     }
 
     fn reset(&mut self) {
         self.selected_rom = 0;
+        self.hack = Hack::Off;
+        self.nmi = 0;
         self.command.clear();
         for fd in self.files.keys().copied().collect::<Vec<_>>() {
             self.close(fd);
@@ -2143,7 +2462,7 @@ mod test {
         // C_ROMWRITE to &FFF0 (the raw senders' length byte is 0)
         board.execute(&[0, 0xfd, 0x43, 0xf0, 0xff, 2, 0, 2, 0x37, 0xc9]);
         assert_eq!(&board.rom()[0x3ff0..0x3ff2], &[0x37, 0xc9]);
-        // to the NMI ROM: not emulated, nothing written
+        // to the NMI ROM: not to the M4's
         board.execute(&[0, 0xfd, 0x43, 0x01, 0x00, 1, 0, 0xff, 0x55]);
         assert_ne!(board.rom()[1], 0x55);
         assert_eq!(
@@ -2151,6 +2470,114 @@ mod test {
             *b"Not",
             "UPGRADE: not emulated"
         );
+    }
+
+    /// The board as the port ticks it: an OUT of the Z80.
+    fn out(board: &mut M4Board, address: u16, value: u8) {
+        board.watched.io_write(address, value);
+    }
+
+    #[test]
+    fn the_chips_writes_are_watched_for_the_hack_menu() {
+        let (mut board, _) = board("watched");
+        out(&mut board, 0x7f00, 0x03); // pen 3
+        out(&mut board, 0x7f00, 0x4b); // bright white
+        out(&mut board, 0x7f00, 0x10); // the border
+        out(&mut board, 0x7f00, 0x54); // black
+        out(&mut board, 0x7f00, 0x8d); // mode 1, the upper ROM off
+        out(&mut board, 0x7f00, 0xc4); // RAM configuration 4
+        out(&mut board, 0xbc00, 0x07);
+        out(&mut board, 0xbd00, 0x1e);
+        out(&mut board, 0xdf00, 0x07);
+        out(&mut board, 0xf782, 0x82); // the PPI as the firmware sets it
+                                       // the PSG's register 7 gets &38: its number, then its value, each latched by port C
+        out(&mut board, 0xf400, 0x07);
+        out(&mut board, 0xf600, 0xc0);
+        out(&mut board, 0xf600, 0x00);
+        out(&mut board, 0xf400, 0x38);
+        out(&mut board, 0xf600, 0x80);
+        out(&mut board, 0xf600, 0x00);
+        let header = board.watched.header();
+        // the offsets of a .SNA header, from &2E
+        let at = |offset: usize| header[offset - 0x2e];
+        assert_eq!(at(0x2e), 0x10, "the pen selected");
+        assert_eq!(at(0x2f + 3), 0x0b, "pen 3");
+        assert_eq!(at(0x2f + 16), 0x14, "the border");
+        assert_eq!(at(0x40), 0x0d, "the mode and the ROMs");
+        assert_eq!(at(0x41), 0x04, "the RAM");
+        assert_eq!(at(0x42), 0x07, "the CRTC's register selected");
+        assert_eq!(at(0x43 + 7), 0x1e, "R7");
+        assert_eq!(at(0x55), 0x07, "the upper ROM");
+        assert_eq!(at(0x59), 0x82, "the PPI's control");
+        assert_eq!(at(0x5a), 0x07, "the PSG's register selected");
+        assert_eq!(at(0x5b + 7), 0x38, "the PSG's register 7");
+        assert_eq!(header.len(), 0x6b - 0x2e);
+    }
+
+    #[test]
+    fn the_hack_button_needs_the_nmi_rom_of_the_card() {
+        let (mut board, sd) = board("hack");
+        assert!(!board.has_nmi_rom());
+        let error = board.press_hack().unwrap_err();
+        assert!(error.contains(NMI_ROM_FILE), "{error}");
+        assert_eq!(board.hack(), Hack::Off);
+        // (whatever the case of its name; shorter than 16K: the rest is &FF)
+        std::fs::write(sd.join("nmirom.bin"), [0xc9; 0x200]).unwrap();
+        assert!(board.has_nmi_rom());
+        out(&mut board, 0x7f00, 0x8d);
+        board.press_hack().unwrap();
+        assert_eq!(board.hack(), Hack::Forced);
+        assert_eq!(board.nmi, NMI_TICKS);
+        let rom = board.nmi_rom.as_ref().unwrap();
+        assert_eq!(rom[0], M4_ROM_SLOT, "the M4 ROM's slot, for the menu");
+        assert_eq!(rom[NMI_HEADER + 0x40], 0x0d, "the hardware's state");
+        assert_eq!((rom[0x66], rom[0x3fff]), (0xc9, 0xff));
+        assert!(board.press_hack().is_err(), "the menu already runs");
+
+        // the menu writes its header itself (C_ROMWRITE to ROM 255)
+        board.execute(&[0, 0xfd, 0x43, 0x11, 0x01, 2, 0, 0xff, 0x12, 0x34]);
+        let rom = board.nmi_rom.as_ref().unwrap();
+        assert_eq!(&rom[0x111..0x113], &[0x12, 0x34]);
+
+        // C_NMIOFF: the CPC's lower ROM is back at the next write of the mode and ROM register,
+        // which the port's tick sees (the_hack_menu_takes_the_lower_rom, in tests/)
+        run(&mut board, C_NMIOFF, &[]);
+        assert_eq!(board.hack(), Hack::Leaving);
+
+        // the state keeps the NMI ROM and where it is
+        use bemu_chips::expansion_port::DeviceState;
+        let state = board.save_state();
+        let (mut other, _) = super::test::board("hack2");
+        other.restore_state(&state).unwrap();
+        assert_eq!(other.hack(), Hack::Leaving);
+        assert_eq!(other.nmi_rom.as_ref().unwrap()[0x111], 0x12);
+
+        // the board's reset button: the menu is left, the NMI ROM read again when needed
+        board.press_reset();
+        assert_eq!(board.hack(), Hack::Off);
+        assert!(board.nmi_rom.is_none());
+    }
+
+    #[test]
+    fn the_hack_menu_commands() {
+        let (mut board, sd) = board("hackcmd");
+        std::fs::write(sd.join("NMIROM.BIN"), [0u8; 0x4000]).unwrap();
+        // C_NMI is the button
+        assert!(run(&mut board, C_NMI, &[]).is_empty());
+        assert_eq!(board.hack(), Hack::Forced);
+        // C_ROMLOW: 0 the CPC's lower ROM, 2 the NMI ROM
+        run(&mut board, C_ROMLOW, &[0]);
+        assert_eq!(board.hack(), Hack::Off);
+        run(&mut board, C_ROMLOW, &[2]);
+        assert_eq!(board.hack(), Hack::Lower);
+        // C_COPYFILE2: the destination first
+        std::fs::write(sd.join("A.BIN"), b"abc").unwrap();
+        assert_eq!(run(&mut board, C_COPYFILE2, b"/B.BIN\0/A.BIN\0")[0], 0);
+        assert_eq!(std::fs::read(sd.join("B.BIN")).unwrap(), b"abc");
+        // a file written in "real mode" keeps its name without extension (the menu's snapshots)
+        let fd = run(&mut board, C_OPEN, &named("/SNAP", 0x80 | FA_WRITE | 0x08))[0];
+        run(&mut board, C_CLOSE, &[fd]);
+        assert!(sd.join("SNAP").is_file());
     }
 
     #[test]

@@ -452,6 +452,10 @@ pub struct Args {
     /// m4/config.txt's tz; nothing is joined, |NETSET only writes m4/config.txt). RulezCharge
     /// downloads from cpcrulez.fr: --m4 DIR --rom 5=inner://rulezcharge, then |RZ
     /// (examples/rulezcharge.sh).
+    ///
+    /// Its hack button (Machine > Expansions > M4 > Hack button) starts the hack menu: the file
+    /// NMIROM.BIN at the root of DIR (bemu comes without it: https://github.com/M4Duke/m4hackmenu,
+    /// assembled with rasm).
     #[arg(long, value_name = "DIR", help_heading = EXPANSIONS)]
     pub m4: Option<String>,
 

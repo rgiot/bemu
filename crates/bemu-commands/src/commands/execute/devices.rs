@@ -137,6 +137,30 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "ext-albireo"))]
             Err(CommandError::Unsupported)
         }
+        "m4-hack" | "m4-reset" => {
+            #[cfg(feature = "ext-m4")]
+            {
+                use bemu_ext_m4::m4::M4Board;
+                let board = target.motherboard_mut().expansion_port_mut().and_then(|port| port.device_mut::<M4Board>());
+                let board = board.ok_or_else(|| failed("no M4: plug it (Machine > Expansions)"))?;
+                if id == "m4-hack" {
+                    board.press_hack().map_err(failed)?;
+                    return said("M4: the hack menu");
+                }
+                // the board starts again, and resets the CPC
+                board.press_reset();
+                if let Some((debugger, mb)) = target.debugger_and_motherboard() {
+                    debugger.cancel_typing(mb);
+                }
+                target.motherboard_mut().restart();
+                if let Some(debugger) = target.debugger_mut() {
+                    debugger.reset_done(false);
+                }
+                said("M4: reset")
+            }
+            #[cfg(not(feature = "ext-m4"))]
+            Err(CommandError::Unsupported)
+        }
         "m4-select-folder"
         | "expansion-m4-toggle"
         | "m4-select-rom"
@@ -725,7 +749,12 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
         #[cfg(feature = "ext-m4")]
         "m4-select-folder" => CommandState::enabled(files && has_settings),
         #[cfg(feature = "ext-m4")]
-        "m4-eject" => CommandState::enabled(mb.has_expansion::<bemu_ext_m4::m4::M4Board>()),
+        "m4-eject" | "m4-reset" => CommandState::enabled(mb.has_expansion::<bemu_ext_m4::m4::M4Board>()),
+        #[cfg(feature = "ext-m4")]
+        "m4-hack" => {
+            let board = mb.expansion_port().and_then(|port| port.device::<bemu_ext_m4::m4::M4Board>());
+            CommandState::enabled(board.is_some_and(|board| board.hack() == bemu_ext_m4::m4::Hack::Off))
+        }
         #[cfg(feature = "ext-m4")]
         "expansion-m4-toggle" => CommandState {
             enabled: files && has_settings,

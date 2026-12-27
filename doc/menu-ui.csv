@@ -273,6 +273,8 @@ Machine,Expansions,Storage > M4,WiFi,m4-wifi-toggle,,The M4's WiFi on / off (the
 Machine,Expansions,Storage > M4,,,,,,sep,,
 Machine,Expansions,Storage > M4,ROM…,m4-select-rom,,Another ROM than the bundled v2.0.8,,inp,,
 Machine,Expansions,Storage > M4,ROM slot…,m4-set-slot,,The slot of the M4's ROM (6 by default),,inp,,
+Machine,Expansions,Storage > M4,Hack button,m4-hack,,"The hack button: stops the program, the M4's hack menu takes over (an NMI): snapshots, pokes, memory",Enable only when plugged and the menu does not run; the menu is NMIROM.BIN at the root of the SD card,act,,
+Machine,Expansions,Storage > M4,Reset button,m4-reset,,"The board's reset button: the board starts again (the SD card's root) and resets the CPC",Enable only when plugged,act,,
 Machine,Expansions,Storage > X-MASS,Plugged,expansion-xmass-toggle,,"Plug / unplug the X-MASS: an IDE disc of 512 MB at &FD06-&FD0F, as the SYMBiFACE II's (the file it had, or else one to choose)",Checkable,tog,,
 Machine,Expansions,Storage > X-MASS,Disc file…,xmass-select-file,,"Choose the file that is the X-MASS's disc: a raw image, which grows as it is written",,inp,,
 Machine,Expansions,Memory and ROMs > X-MEM,Plugged,expansion-xmem-toggle,,"Plug / unplug the X-MEM: 512K of RAM, 32 ROMs in 512K of flash memory (the file it had, or else one to choose)",Checkable; the CPC restarts,tog,,

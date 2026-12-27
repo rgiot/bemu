@@ -825,6 +825,85 @@ fn unidos_moves_the_m4_rom_out_of_the_discs_way() {
     assert_eq!(slot(&host), Some(M4_ROM_SLOT));
 }
 
+/// The M4's hack button: the Z80 takes an NMI into the NMI ROM of the card (here a few
+/// instructions, not Duke's menu), which has &0000-&3FFF until it leaves the way Duke's does
+/// (`C_NMIOFF`, then a write of the Gate Array's mode and ROM register from RAM); the program
+/// stopped goes on. The board's reset button brings the card's root back and resets the CPC.
+#[cfg(feature = "ext-m4")]
+#[test]
+fn the_m4_has_its_hack_and_reset_buttons() {
+    use bemu::m4::{Hack, M4Board, MemoryCard};
+    let mut rom = vec![0u8; 0x100];
+    let code: [(usize, &[u8]); 3] = [
+        // &0066: PUSH AF,BC,DE,HL; LD A,&5A; LD (&BF00),A; LD BC,&7F89; OUT (C),C (the lower ROM on)
+        (0x66, &[0xf5, 0xc5, 0xd5, 0xe5, 0x3e, 0x5a, 0x32, 0x00, 0xbf, 0x01, 0x89, 0x7f, 0xed, 0x49]),
+        // the way out copied to &BF10; C_NMIOFF sent; BC = &7F00 + the register the board watched
+        (0x74, &[
+            0x21, 0xa0, 0x00, 0x11, 0x10, 0xbf, 0x01, 0x06, 0x00, 0xed, 0xb0, // LDIR
+            0x01, 0x00, 0xfe, 0xed, 0x49, 0x3e, 0x19, 0xed, 0x79, 0x3e, 0x43, 0xed, 0x79, // &FE00: 0, &19, &43
+            0x06, 0xfc, 0xed, 0x49, // &FC00: run it
+            0x3a, 0x40, 0x01, 0xf6, 0x80, 0x4f, 0x06, 0x7f, // LD A,(&0140); OR &80; LD C,A; LD B,&7F
+            0xe1, 0xd1, 0xc3, 0x10, 0xbf, // POP HL; POP DE; JP &BF10
+        ]),
+        // the way out: OUT (C),C; POP BC; POP AF; RETN
+        (0xa0, &[0xed, 0x49, 0xc1, 0xf1, 0xed, 0x45]),
+    ];
+    for (at, bytes) in code {
+        rom[at..at + bytes.len()].copy_from_slice(bytes);
+    }
+    let card = MemoryCard::new();
+    card.make_dir("games").unwrap();
+    let board = |host: &Host| host.motherboard.expansion_port().unwrap().device::<M4Board>().unwrap().hack();
+
+    let mut host = Host::new();
+    assert!(host.run("m4-hack").is_err(), "no M4");
+    assert!(!state("m4-hack", &host).enabled && !state("m4-reset", &host).enabled);
+    host.motherboard.plug_expansion(Box::new(M4Board::with_bundled_rom_in_memory(card.clone()).unwrap()));
+    host.run("machine-reset-soft").unwrap();
+    host.frames(150);
+    assert!(state("m4-hack", &host).enabled);
+    // no NMI ROM on the card: the button says which file is missing
+    let error = format!("{:?}", host.run("m4-hack").unwrap_err());
+    assert!(error.contains("NMIROM.BIN"), "{error}");
+
+    card.write_file("NMIROM.BIN", rom).unwrap();
+    host.run("m4-hack").unwrap();
+    assert_eq!(board(&host), Hack::Forced);
+    assert!(!state("m4-hack", &host).enabled, "the menu runs");
+    let mut seen = vec![Hack::Forced];
+    for _ in 0..20_000 {
+        host.motherboard.execute_next_opcode_no_video();
+        if seen.last() != Some(&board(&host)) {
+            seen.push(board(&host));
+        }
+    }
+    assert_eq!(seen, [Hack::Forced, Hack::Lower, Hack::Leaving, Hack::Off]);
+    assert_eq!(host.motherboard.read_byte(0xbf00), 0x5a, "the NMI ROM ran");
+    // BASIC goes on: it takes what is typed
+    host.run_with("autotype-text", Arg::Text(r"POKE &BF01,&A5\n".into())).unwrap();
+    for _ in 0..40_000_000 {
+        if !host.debugger.is_typing() {
+            break;
+        }
+        host.motherboard.execute_next_opcode_no_video();
+        host.debugger.after_instruction(&mut host.motherboard);
+    }
+    host.frames(10);
+    assert_eq!(host.motherboard.read_byte(0xbf01), 0xa5, "the program stopped goes on");
+
+    // the reset button: the card's root again, the CPC reset
+    fn m4(host: &mut Host) -> &mut M4Board {
+        host.motherboard.expansion_port_mut().unwrap().device_mut::<M4Board>().unwrap()
+    }
+    m4(&mut host).execute(&[0, 0x08, 0x43, b'g', b'a', b'm', b'e', b's', 0]);
+    assert_eq!(m4(&mut host).path(), "/games");
+    host.run("m4-hack").unwrap();
+    host.run("m4-reset").unwrap();
+    assert_eq!(m4(&mut host).path(), "/");
+    assert_eq!(board(&host), Hack::Off);
+    assert!(host.motherboard.pc() < 0x100, "the CPC is reset");
+}
+
 /// File > Open music file: the song made into a program by cpclib-bndbuild (its tools downloaded
 /// the first time: hence ignored, `cargo test -- --ignored` runs it), put in memory and started:
 /// the AY plays, its registers change frame after frame.
