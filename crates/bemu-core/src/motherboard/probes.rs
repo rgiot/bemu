@@ -86,63 +86,129 @@ pub enum BusAccessKind {
     IoWrite,
 }
 
+/// What the host watches and counts on a board, apart from the machine: the PC's trace, the
+/// accesses recorded for a debugger, the triggers on the PC, the host's changes. None of it is
+/// saved with the machine's state; it moves with the board when its chips are changed.
+pub(super) struct Probes {
+    /// The trace of the PC's jumps (BEMU_TRACE_PC=<from us>, BEMU_TRACE_PC_TO, BEMU_TRACE_PC_MIN):
+    /// from and to which microsecond, the smallest jump told, and the PC last told.
+    pub(super) trace_pc_from: Option<u64>,
+    pub(super) trace_pc_to: u64,
+    pub(super) trace_pc_min: i32,
+    pub(super) last_traced_pc: u16,
+    /// The CPU's bus accesses, recorded for debuggers (watchpoints) while
+    /// `Some` - see [`Motherboard::watch_bus`].
+    pub(super) bus_log: Option<Vec<BusAccess>>,
+    /// The addresses the CPU used since [`Motherboard::take_access_maps`], while `Some` (see
+    /// [`Motherboard::keep_access_maps`]): the T-state they start at, and the maps.
+    pub(super) access_maps: Option<(usize, AccessMaps)>,
+    /// The I/O writes `(port, value)` since they were last taken, when watched.
+    pub(super) io_writes: Option<Vec<(u16, u8)>>,
+    /// The CRTC's syncs, when watched (see [`Motherboard::watch_syncs`]).
+    pub(super) sync_watch: Option<SyncWatch>,
+    /// An address watched (see [`Motherboard::watch_pc`]), and whether an instruction there ran.
+    pub(super) pc_watch: Option<(u16, bool)>,
+    /// What to do when the PC reaches an address (see [`Motherboard::on_pc`]).
+    pub(super) pc_trigger: Option<(u16, PcTrigger)>,
+    /// This machine, among those the host made (a script's, a snapshot's), and how many times the
+    /// host changed what it is (another model, a ROM, a disc, a card...): a past kept for a step
+    /// back is of one machine as it was ([`Motherboard::host_identity`]).
+    pub(super) host_id: u64,
+    pub(super) host_changes: u64,
+    /// How many times the host changed the machine while it ran (a trigger on the PC): a
+    /// replay cannot do it again, a checkpoint follows ([`Motherboard::host_edits`]).
+    pub(super) host_edits: u64,
+    /// The machine runs again what it ran (a step back): what it writes to the host (the tape
+    /// recorded, the sound export's frames) is written already.
+    pub(super) replaying: bool,
+}
+
+impl Default for Probes {
+    fn default() -> Self {
+        Self {
+            trace_pc_from: std::env::var("BEMU_TRACE_PC")
+                .ok()
+                .and_then(|v| v.parse().ok()),
+            trace_pc_to: std::env::var("BEMU_TRACE_PC_TO")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(u64::MAX),
+            trace_pc_min: std::env::var("BEMU_TRACE_PC_MIN")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(4),
+            last_traced_pc: 0,
+            bus_log: None,
+            access_maps: None,
+            io_writes: None,
+            sync_watch: None,
+            pc_watch: None,
+            pc_trigger: None,
+            host_id: new_id(),
+            host_changes: 0,
+            host_edits: 0,
+            replaying: false,
+        }
+    }
+}
+
 impl<V: VideoChips> Board<V> {
     /// The trigger of [`Motherboard::on_pc`], when the instruction just executed ended on its
     /// address (the machine not replaying): taken, and counted as an edit of the host.
     pub(crate) fn due_pc_trigger(&mut self) -> Option<PcTrigger> {
-        if self.replaying
-            || !self.pc_trigger.as_ref().is_some_and(|(address, _)| *address == self.cpu.pc())
+        if self.probes.replaying
+            || !self.probes.pc_trigger.as_ref().is_some_and(|(address, _)| *address == self.cpu.pc())
         {
             return None;
         }
-        self.host_edits += 1;
-        self.pc_trigger.take().map(|(_, action)| action)
+        self.probes.host_edits += 1;
+        self.probes.pc_trigger.take().map(|(_, action)| action)
     }
 
     /// Watch `address`: [`Self::pc_watch_hit`] tells whether an instruction there was reached since
     /// (`None`: no watch). One comparison per instruction while a watch is set: the typist waits so
     /// for the firmware to read the keyboard (see `Typist::when_waiting_for_a_key` in bemu-basic).
     pub fn watch_pc(&mut self, address: Option<u16>) {
-        self.pc_watch = address.map(|address| (address, false));
+        self.probes.pc_watch = address.map(|address| (address, false));
     }
 
     /// Run `action` at the instruction boundary where the PC reaches `address`, once: the code
     /// of the firmware that waits for a key is in the mainline there, not in an interrupt, so
     /// a program can be started or a program put in memory. Replaces the previous trigger.
     pub fn on_pc(&mut self, address: u16, action: PcTrigger) {
-        self.pc_trigger = Some((address, action));
+        self.probes.pc_trigger = Some((address, action));
     }
 
     /// The host changed what the machine is (a model, a ROM, a disc, a card, a reset).
     pub fn host_changed(&mut self) {
-        self.host_changes += 1;
+        self.probes.host_changes += 1;
     }
 
     /// Which machine this is, and how many times the host changed it: a past kept of another
     /// identity is of another machine (see `bemu-rewind`).
     pub fn host_identity(&self) -> (u64, u64) {
-        (self.host_id, self.host_changes + self.fdc.config_changes())
+        (self.probes.host_id, self.probes.host_changes + self.fdc.config_changes())
     }
 
     /// The host changed the machine's memory while it ran (a BASIC program put in): a
     /// checkpoint follows (see `bemu-rewind`).
     pub fn host_edited(&mut self) {
-        self.host_edits += 1;
+        self.probes.host_edits += 1;
     }
 
     /// How many times the host changed the machine while it ran (a trigger on the PC).
     pub fn host_edits(&self) -> u64 {
-        self.host_edits
+        self.probes.host_edits
     }
 
     /// Whether a trigger waits for the PC (see [`Self::on_pc`]).
     pub fn has_pc_trigger(&self) -> bool {
-        self.pc_trigger.is_some()
+        self.probes.pc_trigger.is_some()
     }
 
     /// The machine runs again what it ran (`true`): its writes to the host are left out.
     pub fn set_replaying(&mut self, replaying: bool) {
-        self.replaying = replaying;
+        self.probes.replaying = replaying;
         if let Some(port) = &mut self.expansion_port {
             for device in port.devices_mut() {
                 device.set_replaying(replaying);
@@ -155,31 +221,31 @@ impl<V: VideoChips> Board<V> {
 
     /// Run the trigger of [`Self::on_pc`] now (it did not fire: its address was never reached).
     pub(crate) fn take_pc_trigger(&mut self) -> Option<PcTrigger> {
-        let (_, action) = self.pc_trigger.take()?;
-        self.host_edits += 1;
+        let (_, action) = self.probes.pc_trigger.take()?;
+        self.probes.host_edits += 1;
         Some(action)
     }
 
     /// Whether the watched address was reached (see [`Self::watch_pc`]).
     pub fn pc_watch_hit(&self) -> bool {
-        self.pc_watch.is_some_and(|(_, hit)| hit)
+        self.probes.pc_watch.is_some_and(|(_, hit)| hit)
     }
 
     /// Record (`true`) or not (`false`, the default) the CPU's bus accesses
     /// for [`Self::take_bus_accesses`]. Watching does not change timing.
     pub fn watch_bus(&mut self, watch: bool) {
-        self.bus_log = watch.then(Vec::new);
+        self.probes.bus_log = watch.then(Vec::new);
     }
 
     /// Record (`true`) or not (the default) the I/O writes alone, for [`Self::take_io_writes`]
     /// (a timing overlay): cheaper than [`Self::watch_bus`].
     pub fn watch_io_writes(&mut self, watch: bool) {
-        self.io_writes = watch.then(Vec::new);
+        self.probes.io_writes = watch.then(Vec::new);
     }
 
     /// The I/O writes `(port, value)` since the last call (none when not watching).
     pub fn take_io_writes(&mut self) -> std::vec::IntoIter<(u16, u8)> {
-        self.io_writes
+        self.probes.io_writes
             .as_mut()
             .map(std::mem::take)
             .unwrap_or_default()
@@ -190,7 +256,7 @@ impl<V: VideoChips> Board<V> {
     /// [`Self::take_irregular_syncs`]. Watching does not change timing; starting again forgets
     /// the syncs seen before.
     pub fn watch_syncs(&mut self, watch: bool) {
-        self.sync_watch = watch.then(|| SyncWatch {
+        self.probes.sync_watch = watch.then(|| SyncWatch {
             vsync: self.video.crtc().get_pin(CrtcPin::VS),
             hsync: self.video.crtc().hsync(),
             ..SyncWatch::default()
@@ -199,14 +265,14 @@ impl<V: VideoChips> Board<V> {
 
     /// Whether the syncs are followed ([`Self::watch_syncs`]).
     pub fn watches_syncs(&self) -> bool {
-        self.sync_watch.is_some()
+        self.probes.sync_watch.is_some()
     }
 
     /// The syncs that started an unusual time after the previous one of their kind, since the
     /// last call: a VSYNC not 312 lines (19968 NOPs) after the previous VSYNC, an HSYNC not 64
     /// NOPs after the previous HSYNC. Empty when not watching.
     pub fn take_irregular_syncs(&mut self) -> Vec<IrregularSync> {
-        self.sync_watch
+        self.probes.sync_watch
             .as_mut()
             .map(|watch| std::mem::take(&mut watch.irregular))
             .unwrap_or_default()
@@ -214,7 +280,7 @@ impl<V: VideoChips> Board<V> {
 
     /// The accesses recorded since the last call (empty when not watching).
     pub fn take_bus_accesses(&mut self) -> Vec<BusAccess> {
-        self.bus_log
+        self.probes.bus_log
             .as_mut()
             .map(std::mem::take)
             .unwrap_or_default()
@@ -223,21 +289,21 @@ impl<V: VideoChips> Board<V> {
     /// Keep (`true`) or not (the default) the maps of the addresses the CPU uses, for
     /// [`Self::take_access_maps`]; they start empty, from now. Keeping them does not change timing.
     pub fn keep_access_maps(&mut self, keep: bool) {
-        if keep != self.access_maps.is_some() {
+        if keep != self.probes.access_maps.is_some() {
             let now = self.t_state_counter().value();
-            self.access_maps = keep.then(|| (now, AccessMaps::default()));
+            self.probes.access_maps = keep.then(|| (now, AccessMaps::default()));
         }
     }
 
     pub fn keeps_access_maps(&self) -> bool {
-        self.access_maps.is_some()
+        self.probes.access_maps.is_some()
     }
 
     /// The maps of the addresses used since the T-state returned with them (none when not
     /// kept): they start again empty, from now.
     pub fn take_access_maps(&mut self) -> Option<(usize, AccessMaps)> {
         let now = self.t_state_counter().value();
-        let (since, maps) = self.access_maps.as_mut()?;
+        let (since, maps) = self.probes.access_maps.as_mut()?;
         let taken = (*since, maps.clone());
         maps.clear();
         *since = now;
@@ -247,7 +313,7 @@ impl<V: VideoChips> Board<V> {
     /// The maps start again empty, from now (the machine was put elsewhere in time).
     pub fn restart_access_maps(&mut self) {
         let now = self.t_state_counter().value();
-        if let Some((since, maps)) = &mut self.access_maps {
+        if let Some((since, maps)) = &mut self.probes.access_maps {
             maps.clear();
             *since = now;
         }
@@ -255,10 +321,10 @@ impl<V: VideoChips> Board<V> {
 
     #[inline]
     pub(super) fn log_bus(&mut self, kind: BusAccessKind, address: u16, value: u8) {
-        if let Some((_, maps)) = &mut self.access_maps {
+        if let Some((_, maps)) = &mut self.probes.access_maps {
             maps.access(kind, address);
         }
-        if let Some(log) = &mut self.bus_log {
+        if let Some(log) = &mut self.probes.bus_log {
             log.push(BusAccess {
                 kind,
                 address,
@@ -270,10 +336,10 @@ impl<V: VideoChips> Board<V> {
 
     /// A memory write, with the byte it replaced.
     pub(super) fn log_bus_write(&mut self, address: u16, value: u8, previous: u8) {
-        if let Some((_, maps)) = &mut self.access_maps {
+        if let Some((_, maps)) = &mut self.probes.access_maps {
             maps.written.set(address);
         }
-        if let Some(log) = &mut self.bus_log {
+        if let Some(log) = &mut self.probes.bus_log {
             log.push(BusAccess {
                 kind: BusAccessKind::MemoryWrite,
                 address,

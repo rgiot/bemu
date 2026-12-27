@@ -183,9 +183,9 @@ impl<V: VideoChips> Board<V> {
     /// The trigger on the PC is due (see `Board::due_pc_trigger`, which takes it).
     #[inline]
     fn pc_trigger_due(&self) -> bool {
-        !self.replaying
+        !self.probes.replaying
             && self
-                .pc_trigger
+                .probes.pc_trigger
                 .as_ref()
                 .is_some_and(|(address, _)| *address == self.cpu.pc())
     }

@@ -78,7 +78,7 @@ mod state;
 pub use builder::MotherboardBuilder;
 pub use disasm::{disassemble_bytes, disassemble_from};
 pub use probes::{BusAccess, BusAccessKind, IrregularSync, SyncKind};
-use probes::SyncWatch;
+use probes::Probes;
 pub use quarter::{Fallback, Precision};
 pub use facade::{Fit, Motherboard};
 pub use run::{InterruptSource, InterruptsNow, IoWriteNotes, RunEnd};
@@ -135,14 +135,9 @@ pub struct Board<V: VideoChips> {
     io_write_serviced: bool,
     /// Microseconds since the start and the PC jump trace (BEMU_TRACE_PC=<from us>)
     us: u64,
+    /// What the host watches and counts on the board: no part of the machine's state.
     #[serde(skip)]
-    trace_pc_from: Option<u64>,
-    #[serde(skip)]
-    trace_pc_to: u64,
-    #[serde(skip)]
-    trace_pc_min: i32,
-    #[serde(skip)]
-    last_traced_pc: u16,
+    probes: Probes,
     /// What a read of a port nothing decodes returns.
     floating_bus: u8,
     /// The memory write on the CPU's pins (/MREQ and /WR low) that already reached memory: a
@@ -163,14 +158,6 @@ pub struct Board<V: VideoChips> {
     psg: Psg,
     keyboard: KeyboardMatrix,
 
-    /// The CPU's bus accesses, recorded for debuggers (watchpoints) while
-    /// `Some` - see [`Motherboard::watch_bus`].
-    #[serde(skip)]
-    bus_log: Option<Vec<BusAccess>>,
-    /// The addresses the CPU used since [`Motherboard::take_access_maps`], while `Some` (see
-    /// [`Motherboard::keep_access_maps`]): the T-state they start at, and the maps.
-    #[serde(skip)]
-    access_maps: Option<(usize, AccessMaps)>,
     /// The files the discs of drives A and B are saved to when the FDC wrote to them (see
     /// [`Motherboard::set_disc_file`]), and those saved since [`Motherboard::take_saved_disc_files`].
     #[serde(skip)]
@@ -180,12 +167,6 @@ pub struct Board<V: VideoChips> {
     /// See [`Motherboard::take_changed_discs`].
     #[serde(skip)]
     changed_discs: [bool; 2],
-    /// The I/O writes `(port, value)` since they were last taken, when watched.
-    #[serde(skip)]
-    io_writes: Option<Vec<(u16, u8)>>,
-    /// The CRTC's syncs, when watched (see [`Motherboard::watch_syncs`]).
-    #[serde(skip)]
-    sync_watch: Option<SyncWatch>,
 
     model: CpcModel,
     /// The CRTC of the CPC before it became a CPC+ ([`Self::change_model`]).
@@ -205,27 +186,6 @@ pub struct Board<V: VideoChips> {
     t_state_counter: Counter,
     // Counter of nops
     nops_counter: Counter,
-    /// An address watched (see [`Motherboard::watch_pc`]), and whether an instruction there ran.
-    #[serde(skip)]
-    pc_watch: Option<(u16, bool)>,
-    /// What to do when the PC reaches an address (see [`Motherboard::on_pc`]).
-    #[serde(skip)]
-    pc_trigger: Option<(u16, PcTrigger)>,
-    /// This machine, among those the host made (a script's, a snapshot's), and how many times the
-    /// host changed what it is (another model, a ROM, a disc, a card...): a past kept for a step
-    /// back is of one machine as it was ([`Motherboard::host_identity`]).
-    #[serde(skip, default = "new_id")]
-    host_id: u64,
-    #[serde(skip)]
-    host_changes: u64,
-    /// How many times the host changed the machine while it ran (a trigger on the PC): a
-    /// replay cannot do it again, a checkpoint follows ([`Motherboard::host_edits`]).
-    #[serde(skip)]
-    host_edits: u64,
-    /// The machine runs again what it ran (a step back): what it writes to the host (the tape
-    /// recorded, the sound export's frames) is written already.
-    #[serde(skip)]
-    replaying: bool,
     /// How finely the board is stepped (see [`Precision`]): the host's choice, not a part of
     /// the machine's state.
     #[serde(skip)]
@@ -296,18 +256,7 @@ impl<V: VideoChips> Default for Board<V> {
             cartridge_device: None,
             io_write_serviced: false,
             us: 0,
-            trace_pc_from: std::env::var("BEMU_TRACE_PC")
-                .ok()
-                .and_then(|v| v.parse().ok()),
-            trace_pc_to: std::env::var("BEMU_TRACE_PC_TO")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(u64::MAX),
-            trace_pc_min: std::env::var("BEMU_TRACE_PC_MIN")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(4),
-            last_traced_pc: 0,
+            probes: Probes::default(),
             floating_bus: 0xff,
             memory_written: None,
             memory_read_served: false,
@@ -315,13 +264,9 @@ impl<V: VideoChips> Default for Board<V> {
             video_read: 0xff,
             psg: Default::default(),
             keyboard: Default::default(),
-            bus_log: None,
-            access_maps: None,
             disc_files: [None, None],
             saved_disc_files: Vec::new(),
             changed_discs: [false; 2],
-            io_writes: None,
-            sync_watch: None,
             model: CpcModel::default(),
             crtc_before_plus: CrtcType::Crtc0,
             ga_type: GateArrayType::default(),
@@ -331,12 +276,6 @@ impl<V: VideoChips> Default for Board<V> {
 
             t_state_counter: Default::default(),
             nops_counter: Default::default(),
-            pc_watch: None,
-            pc_trigger: None,
-            host_id: new_id(),
-            host_changes: 0,
-            host_edits: 0,
-            replaying: false,
             precision: Precision::from_env(),
             fallback: Fallback::None,
             short_cuts_ran: false,
@@ -521,7 +460,7 @@ impl<V: VideoChips> Board<V> {
     pub fn take_cassette_and_watches_from<W: VideoChips>(&mut self, other: &mut Board<W>) {
         self.take_tape_deck_from(other);
         self.tape_recorder = other.tape_recorder.take();
-        self.watch_io_writes(other.io_writes.is_some());
+        self.watch_io_writes(other.probes.io_writes.is_some());
     }
 
     /// The CPC's side of the expansion port's pins this tick, and the cards' answer.
@@ -624,8 +563,8 @@ impl<V: VideoChips> Board<V> {
     pub fn restart(&mut self) {
         self.host_changed();
         // what was waiting for the old run's firmware is not for this one
-        self.pc_trigger = None;
-        self.pc_watch = None;
+        self.probes.pc_trigger = None;
+        self.probes.pc_watch = None;
         // both ROMs paged in and BASIC selected, as a reset line leaves the machine: the firmware
         // starts at &0000 from the lower ROM, whatever the program that ran had paged out
         let mut roms = self.memory_config().0;
@@ -665,7 +604,7 @@ impl<V: VideoChips> Board<V> {
     #[inline(always)]
     fn write_memory_now<S: Stepping>(&mut self, stepping: S, addr: u16, byte: u8, taken: bool) {
         // what the write replaces, for the debugger (only when it watches the bus)
-        let previous = if self.bus_log.is_some() {
+        let previous = if self.probes.bus_log.is_some() {
             match self.physical_address_for_write(addr) {
                 PhysicalAddress::Ram { bank, offset } => {
                     self.read_bank_byte(bank, offset).unwrap_or(byte)
@@ -874,7 +813,7 @@ impl<V: VideoChips> Board<V> {
         }
 
         // (the bus log takes an input or an acknowledge once, the byte the Z80 latched)
-        let input = (self.bus_log.is_some() && self.cpu_reads_io())
+        let input = (self.probes.bus_log.is_some() && self.cpu_reads_io())
             .then(|| (self.cpu.get_address_from_pins(), self.cpu.get_data_from_pins()));
         // The Z80's clock is the Gate Array's. (The stepper: it falls before the third tick of
         // a quarter and rises before the first, and at no other; the pin is not looked at.)
@@ -1186,15 +1125,15 @@ impl<V: VideoChips> Board<V> {
         } else if cards {
             self.psg.set_extra_sound(extra, 0.5);
         }
-        if let Some(recorder) = self.tape_recorder.as_mut().filter(|_| !self.replaying) {
+        if let Some(recorder) = self.tape_recorder.as_mut().filter(|_| !self.probes.replaying) {
             // the cassette write line is port C's bit 5
             recorder.advance_us(self.ppi.get_pin(PpiPin::C4), self.ppi.get_pin(PpiPin::C5));
         }
         self.us += 1;
-        if let Some(from) = self.trace_pc_from {
-            if self.us >= from && self.us < self.trace_pc_to {
+        if let Some(from) = self.probes.trace_pc_from {
+            if self.us >= from && self.us < self.probes.trace_pc_to {
                 let pc = self.cpu.pc();
-                if (i32::from(pc) - i32::from(self.last_traced_pc)).abs() > self.trace_pc_min {
+                if (i32::from(pc) - i32::from(self.probes.last_traced_pc)).abs() > self.probes.trace_pc_min {
                     eprintln!(
                         "PC {} {:04X} sp={:04X}",
                         self.us,
@@ -1202,7 +1141,7 @@ impl<V: VideoChips> Board<V> {
                         self.cpu.reg16(Reg16::Sp).value()
                     );
                 }
-                self.last_traced_pc = pc;
+                self.probes.last_traced_pc = pc;
             }
         }
     }
@@ -1251,7 +1190,7 @@ impl<V: VideoChips> Board<V> {
                 let addr = self.cpu.get_address_from_pins();
                 let byte = self.cpu.get_data_from_pins();
                 self.log_bus(BusAccessKind::IoWrite, addr, byte);
-                if let Some(writes) = &mut self.io_writes {
+                if let Some(writes) = &mut self.probes.io_writes {
                     writes.push((addr, byte));
                 }
             }
@@ -1574,7 +1513,7 @@ impl<V: VideoChips> Board<V> {
     /// What the debugger notes of an instruction about to run.
     #[inline(always)]
     fn instruction_starts(&mut self) {
-        if let Some((_, maps)) = &mut self.access_maps {
+        if let Some((_, maps)) = &mut self.probes.access_maps {
             maps.executed.set(self.cpu.pc());
         }
     }
@@ -1583,10 +1522,10 @@ impl<V: VideoChips> Board<V> {
     #[inline(always)]
     fn instruction_ended(&mut self) {
         // A replay runs again what the triggers did: the edits are in the checkpoints.
-        if self.replaying {
+        if self.probes.replaying {
             return;
         }
-        if let Some((address, hit)) = &mut self.pc_watch {
+        if let Some((address, hit)) = &mut self.probes.pc_watch {
             *hit |= self.cpu.pc() == *address;
         }
         // (a trigger on the PC is fired by the `Motherboard`: it takes the whole machine, see
@@ -1813,14 +1752,14 @@ impl<V: VideoChips> Board<V> {
         // 0) and the gate array (VSYNC/HSYNC/DISPEN).
         if crtc_changed {
             let vsync = self.video.crtc().get_pin(CrtcPin::VS);
-            if let Some(watch) = &mut self.sync_watch {
+            if let Some(watch) = &mut self.probes.sync_watch {
                 watch.update(
                     vsync,
                     self.video.crtc().get_pin(CrtcPin::HS),
                     self.t_state_counter.value(),
                 );
             }
-            if vsync && !self.ppi.get_pin(PpiPin::B0) && self.psg.logs_frames() && !self.replaying {
+            if vsync && !self.ppi.get_pin(PpiPin::B0) && self.psg.logs_frames() && !self.probes.replaying {
                 // a frame begins: the sound export's tick
                 self.psg.log_frame();
                 for (_, chip) in self.expansion_sound_chips() {
