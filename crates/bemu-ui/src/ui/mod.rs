@@ -375,7 +375,9 @@ impl Gui {
                 settings,
             })
             .collect();
-        workspace::Workspace { windows, dock: self.dock.save(), ..Default::default() }
+        // (the windows docked for the time of a fullscreen are windows of the system)
+        let dock = self.dock.save_without(|key| self.fullscreen_docked.contains(&key));
+        workspace::Workspace { windows, dock, ..Default::default() }
     }
 
     /// Back to a workspace: its windows opened again where they were, as they were.
@@ -1803,6 +1805,8 @@ mod tests {
         frame(&mut gui, &target, &mut bus, 0.04);
         assert!(gui.native_views().is_empty());
         assert!(gui.dock.has(crtc) && gui.dock.has(psg));
+        // a workspace kept now (the emulator left in fullscreen) has them as windows of the system
+        assert_eq!(gui.workspace().dock, serde_json::Value::Null);
         // one given its own window by hand keeps it
         gui.fullscreen_docked.remove(&psg);
         gui.undock(psg);
