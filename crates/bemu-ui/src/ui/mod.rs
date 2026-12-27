@@ -932,6 +932,28 @@ impl Gui {
         self.wants_beam_position() || self.pick_held
     }
 
+    /// The host's pointer as the machine gets it, the same on every host: while a beam position
+    /// is asked, the one under the pointer (`beam_at`: of a point of the picture) is told and a
+    /// click on the picture answers; the
+    /// buttons the debugger takes are not the CPC's mouse's or gun's.
+    pub fn pointer_of_the_machine(
+        &mut self,
+        mut pointer: bemu_input::joystick_port::Pointer,
+        beam_at: impl FnOnce((f32, f32)) -> Option<(usize, usize)>,
+    ) -> bemu_input::joystick_port::Pointer {
+        if self.wants_beam_position() {
+            let at = pointer.at.and_then(beam_at);
+            self.beam_hovered(at);
+            if let (Some(at), true) = (at, pointer.buttons[0]) {
+                self.beam_picked(at);
+            }
+        }
+        if self.takes_pointer_buttons(pointer.buttons.contains(&true)) {
+            pointer.buttons = [false; 3];
+        }
+        pointer
+    }
+
     /// The colour around the CPC's picture, where the host draws it: the light theme's own, as
     /// the bars and the windows; black with the dark one, and in fullscreen.
     pub fn surround(&self) -> [u8; 3] {
@@ -1462,6 +1484,34 @@ mod tests {
             ..Default::default()
         };
         gui.run(raw, target, bus).textures_delta.clear();
+    }
+
+    /// The pointer the hosts give the machine: its buttons are the CPC's, but while a beam
+    /// position is asked, when the click on the picture answers, until the button is let go.
+    #[test]
+    fn the_pointer_is_the_machines_but_for_a_beam_asked() {
+        use bemu_input::joystick_port::Pointer;
+        let mut target = Target(
+            Motherboard::default(),
+            bemu_commands::commands::debugger(),
+            HostSettings::default(),
+        );
+        let mut bus = CommandBus::default();
+        let mut gui = Gui::new();
+        let click = Pointer { buttons: [true, false, false], at: Some((0.5, 0.5)), ..Pointer::default() };
+        let given = gui.pointer_of_the_machine(click, |_| Some((120, 33)));
+        assert!(given.buttons[0], "nothing asked: the CPC's click");
+        bus.push_id("breakpoint-add-raster");
+        bus.run(&mut target);
+        frame(&mut gui, &target, &mut bus, 0.0);
+        let given = gui.pointer_of_the_machine(click, |_| Some((120, 33)));
+        assert!(!given.buttons[0], "the click answers");
+        assert_eq!(given.at, click.at);
+        frame(&mut gui, &target, &mut bus, 0.02);
+        assert!(!gui.wants_beam_position(), "answered");
+        assert!(!gui.pointer_of_the_machine(click, |_| None).buttons[0], "still held");
+        gui.pointer_of_the_machine(Pointer::default(), |_| None);
+        assert!(gui.pointer_of_the_machine(click, |_| None).buttons[0], "a new click is the CPC's");
     }
 
     /// Add raster breakpoint, from the menu or the palette, asks a beam position: the picture

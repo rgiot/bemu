@@ -1299,23 +1299,10 @@ pub fn run_window(
         // the CPC's mouse or gun
         #[cfg(feature = "gui")]
         if let Some(gui) = window.gui.as_mut() {
-            if gui.wants_beam_position() {
-                let at = mouse.at.and_then(|at| {
-                    bemu::frame::beam_of_pointer(
-                        at,
-                        core.settings.display,
-                        core.settings.curvature,
-                        &*window.monitor,
-                    )
-                });
-                gui.beam_hovered(at);
-                if let (Some(at), true) = (at, mouse.buttons[0]) {
-                    gui.beam_picked(at);
-                }
-            }
-            if gui.takes_pointer_buttons(mouse.buttons.contains(&true)) {
-                mouse.buttons = [false; 3];
-            }
+            let (display, curvature) = (core.settings.display, core.settings.curvature);
+            mouse = gui.pointer_of_the_machine(mouse, |at| {
+                bemu::frame::beam_of_pointer(at, display, curvature, &*window.monitor)
+            });
         }
         core.motherboard.pointer(&mouse);
 
@@ -1394,9 +1381,7 @@ pub fn run_window(
         }
         if batched {
             for _ in 1..fast {
-                core.debugger.before_running(core.motherboard);
-                bemu::frame::run_hidden(core.motherboard, &mut *window.monitor);
-                core.debugger.after_running(core.motherboard);
+                bemu::frame::run_hidden_with(&mut core.debugger, core.motherboard, &mut *window.monitor);
                 core.motherboard.take_audio_samples();
             }
         }
@@ -1423,11 +1408,7 @@ pub fn run_window(
         let skipped = skip_picture(skipped, hidden_run);
         hidden_run = if skipped { hidden_run + 1 } else { 0 };
         if skipped || unseen {
-            // the past kept for a step back has a checkpoint before each run, seen or not, and
-            // sees where it ended
-            core.debugger.before_running(core.motherboard);
-            bemu::frame::run_hidden(core.motherboard, &mut *window.monitor);
-            core.debugger.after_running(core.motherboard);
+            bemu::frame::run_hidden_with(&mut core.debugger, core.motherboard, &mut *window.monitor);
         }
         if skipped {
             auto_precision.frame(emulation_starts.elapsed().as_secs_f64() * 1e3, behind);
