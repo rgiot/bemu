@@ -33,6 +33,24 @@ mod stand_in {
         }
     }
 
+    /// What the debugger counted of the memory's use, were there one.
+    pub enum Activity {}
+
+    impl Activity {
+        pub fn executed(&self, _: u16) -> u32 {
+            match *self {}
+        }
+        pub fn read(&self, _: u16) -> u32 {
+            match *self {}
+        }
+        pub fn written(&self, _: u16) -> u32 {
+            match *self {}
+        }
+        pub fn routines(&self) -> &std::collections::BTreeMap<u16, ()> {
+            match *self {}
+        }
+    }
+
     #[allow(clippy::needless_pass_by_ref_mut)]
     impl DebugServer {
         pub fn paused(&self) -> bool {
@@ -102,6 +120,9 @@ mod stand_in {
             match *self {}
         }
         pub fn reset_activity(&mut self) {
+            match *self {}
+        }
+        pub fn activity(&self) -> Option<&Activity> {
             match *self {}
         }
         pub fn watch_basic_assignments(&mut self, _: &mut Motherboard) {
