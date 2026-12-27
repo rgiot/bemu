@@ -89,6 +89,66 @@ const MONITOR_PLL_SLIP_LATE: i64 = 64;
 
 const MONITOR_HPULSE_MIN: usize = 4;
 const MONITOR_HPULSE_MAX: usize = 128;
+
+/// FITTED on the photos of a real CTM 644, Shaker D8 ("no HSYNC during n lines": R2 = 255 for 8, 16,
+/// 24, 32, 48 or 64 lines, on a CRTC 0, 1 and 2, 18 photos): with no sync pulse at all the picture
+/// slides to the left, each line starting later than the one before by a rate (1/256 tick a line)
+/// that goes towards this one from the [`MONITOR_SILENT_FIRST`]th line without a pulse, by
+/// [`MONITOR_SILENT_LAG`] sixteenths of the way a line, and that falls as the square of the lines
+/// gone to nothing at [`MONITOR_SILENT_LINES`]: 4 ticks after 16 lines, 8 after 32, 12 after 64
+/// (its rows of 8 lines within 0.5 tick of the photos', the noise of their measure). When the pulses are back the
+/// rate goes back to nothing as it came, and the phase detector brings the picture back (see
+/// `follow_sync`: the photos' first row with a sync is where it puts it).
+///
+/// Past 64 lines nothing was photographed: the picture stays where it is then. And only lines
+/// with no pulse of any length count: a pulse the line oscillator does not listen to pulls the
+/// picture in its own way (see `discriminate`), measured on other photos.
+///
+/// A picture with its pulses on a few lines of each frame only slides the same (S&KOH's part 1,
+/// 285 lines of 322 without any: its top bends, as it does on a real monitor).
+///
+/// (Each monitor has its own: the 6128 Plus's of the same photos slides by 25 ticks in 64 lines
+/// and does not slow down, the cost-down CPC's by 3.5.)
+const MONITOR_SILENT_RATE: i32 = 82;
+const MONITOR_SILENT_FIRST: i32 = 2;
+const MONITOR_SILENT_LAG: i32 = 9;
+const MONITOR_SILENT_LINES: i32 = 64;
+
+/// The line oscillator left without sync pulses, see [`MONITOR_SILENT_RATE`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SilentDrift {
+    /// Lines in a row that ended with no sync pulse seen in them.
+    lines: i32,
+    /// How much later each line starts than the one before, 1/256 tick, and what is left of it
+    /// below a tick.
+    rate: i32,
+    part: i32,
+}
+
+impl SilentDrift {
+    /// A line has ended, `silent`: with no sync pulse in it. The ticks the next one starts late.
+    #[inline(always)]
+    fn line_ended(&mut self, silent: bool) -> usize {
+        if !silent && self.rate == 0 {
+            // (a line of a steady picture)
+            *self = Self::default();
+            return 0;
+        }
+        self.lines = if silent { (self.lines + 1).min(MONITOR_SILENT_LINES) } else { 0 };
+        let target = if self.lines >= MONITOR_SILENT_FIRST {
+            let whole = MONITOR_SILENT_LINES * MONITOR_SILENT_LINES;
+            MONITOR_SILENT_RATE * (whole - self.lines * self.lines) / whole
+        } else {
+            0
+        };
+        // (rounded down: a rate on its way to nothing gets there)
+        self.rate += ((target - self.rate) * MONITOR_SILENT_LAG).div_euclid(16);
+        self.part += self.rate;
+        let late = self.part >> 8;
+        self.part &= 0xff;
+        late as usize
+    }
+}
 /// A second sync inside a line pulls the picture (the monitor's AFC
 /// discriminator), measured on Shaker D3/AT/AY against AmSpiriT: the pull is
 /// the pulse width less 9 ticks times 5/12 when it comes after the line sync
@@ -622,6 +682,9 @@ pub struct MonitorOf<M: MonitorModel, F: FullFrame = Cropped> {
     sync_adj: i64,
     /// Ticks the beam still waits before the next line starts (a sync that came early)
     hold: usize,
+    /// A sync pulse ended, or is running, in the line being drawn.
+    pulse_in_line: bool,
+    silent: SilentDrift,
     /// Ticks since the beginning of time, to date the sync pulses.
     now: u64,
     /// The other sync pulses (start, width) seen since the last line sync.
@@ -770,6 +833,8 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             pll_error_before: 0,
             sync_adj: 0,
             hold: 0,
+            pulse_in_line: false,
+            silent: SilentDrift::default(),
             now: 0,
             pulses: Vec::new(),
             last_sync_start: None,
@@ -1236,6 +1301,8 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             return;
         }
         let hsync_pulse = self.hsync_run;
+        // (a pulse that is running, or that ends on this tick)
+        self.pulse_in_line |= hsync_pulse >= MONITOR_HPULSE_MIN;
         if sync {
             if self.hsync_run == 0 {
                 self.hsync_listened =
@@ -1344,6 +1411,16 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
                 follow = (self.pll_error, self.x != 0 || self.hold != 0);
             } else {
                 self.ran_free = true;
+            }
+            // (a flat panel has no line oscillator of a tube's kind)
+            let silent = !std::mem::take(&mut self.pulse_in_line);
+            if !M::FLAT_PANEL {
+                let late = self.silent.line_ended(silent);
+                if late != 0 {
+                    let waited = late.saturating_sub(self.x);
+                    self.x = self.x.saturating_sub(late);
+                    self.hold += waited;
+                }
             }
             // the frame deflection is a ramp in time: a line is drawn where the beam is when it starts,
             // however many line flybacks the sync pulses of the VSYNC made
@@ -2056,7 +2133,9 @@ mod test {
                     shift,
                     next_shift,
                     frame_t0,
-                    last_levels
+                    last_levels,
+                    pulse_in_line,
+                    silent
                 );
                 assert_eq!(fast.texture, reference.texture, "texture at tick {t}");
                 assert_eq!(fast.frame, reference.frame, "frame at tick {t}");
@@ -2172,6 +2251,100 @@ mod test {
                 pair[1].line
             );
         }
+    }
+
+    /// Shaker D8 on a real CTM 644: with no HSYNC for 8 to 64 lines the picture slides to the left,
+    /// and comes back when the syncs do. The rows of 8 lines of its photos (ticks to the left, the
+    /// mean of a CRTC 0, 1 and 2's; the first row is the first without a sync at its end, the last
+    /// two have their syncs again), see [`MONITOR_SILENT_RATE`].
+    #[test]
+    fn lines_without_a_sync_pulse_slide_as_on_the_photos_of_shaker_d8() {
+        let photos: [(usize, &[f64]); 6] = [
+            (8, &[0.6, 1.5, 0.1]),
+            (16, &[0.5, 2.4, 2.8, -0.1]),
+            (24, &[0.4, 2.5, 4.9, 3.9, -0.1]),
+            (32, &[0.3, 2.5, 5.0, 7.1, 4.9, -0.2]),
+            (48, &[0.4, 2.4, 4.9, 6.9, 8.9, 10.5, 5.2, -0.4]),
+            (64, &[0.2, 2.5, 4.8, 6.9, 8.8, 10.4, 11.6, 12.2, 5.2, -0.6]),
+        ];
+        for (silent, rows) in photos {
+            let mut mon = Monitor::default();
+            frame(&mut mon, 312, 64);
+            frame(&mut mon, 100, 64);
+            mon.log_beam();
+            // (8 lines with their syncs first: the line logged first shows the second of them)
+            for l in 0..8 * (rows.len() + 1) {
+                for t in 0..RASTER_LINE_LENGTH {
+                    let hsync = !(8..8 + silent).contains(&l) && (736..800).contains(&t);
+                    mon.receive((100., 0., 0.).into(), Sync { vsync: false, hsync });
+                }
+            }
+            let log = mon.take_beam_log();
+            let late = |line: usize| (log[line + 7].start - log[0].start) as f64 - 1024. * (line + 7) as f64;
+            for (row, &photo) in rows.iter().enumerate() {
+                let mean = (0..8).map(|line| late(8 * row + line)).sum::<f64>() / 8.;
+                // (the photos' own noise is half a tick; in the row after the return the phase
+                // detector's last tick is slow to go, on the photos it is gone)
+                let near = match row.cmp(&(silent / 8)) {
+                    std::cmp::Ordering::Less => 0.5,
+                    std::cmp::Ordering::Equal => 0.9,
+                    std::cmp::Ordering::Greater => 1.7,
+                };
+                assert!((mean - photo).abs() <= near, "{silent} lines, row {row}: {mean} for {photo}");
+            }
+        }
+    }
+
+    /// A steady picture has no line without a sync pulse: the C-VSYNC, which is one long pulse cut
+    /// by the HSYNCs, slides nothing.
+    #[test]
+    fn a_steady_picture_does_not_slide() {
+        let mut mon = Monitor::default();
+        frame(&mut mon, 312, 64);
+        mon.log_beam();
+        for _ in 0..3 {
+            frame(&mut mon, 312, 64);
+        }
+        let log = mon.take_beam_log();
+        assert!(log.len() > 900);
+        // (the lines of the vertical retrace apart: the beam is brought back there)
+        let steady = log.windows(2).filter(|pair| pair[0].line >= 20 && pair[1].line == pair[0].line + 1);
+        assert!(steady.clone().count() > 800);
+        for pair in steady {
+            assert_eq!(pair[1].start - pair[0].start, 1024, "line {}", pair[1].line);
+        }
+        assert_eq!((mon.silent.lines, mon.silent.rate), (0, 0));
+    }
+
+    /// A picture with its syncs on a few lines of each frame only (S&KOH's part 1) slides as any
+    /// other from its last sync on, and is brought back by the next frame's: its top bends, the
+    /// same on every frame, and the rest stands 12 ticks to the left.
+    #[test]
+    fn a_picture_with_a_few_syncs_a_frame_bends_at_its_top() {
+        let mut mon = Monitor::default();
+        let mut frame = |mon: &mut Monitor| {
+            for l in 0..312 {
+                for t in 0..RASTER_LINE_LENGTH {
+                    let hsync = (16..=40).contains(&l) && (736..800).contains(&t);
+                    mon.receive((100., 0., 0.).into(), Sync { vsync: l < 16, hsync });
+                }
+            }
+        };
+        for _ in 0..4 {
+            frame(&mut mon);
+        }
+        mon.log_beam();
+        let mut frames = vec![];
+        for _ in 0..3 {
+            frame(&mut mon);
+            let log = mon.take_beam_log();
+            let late = |line: usize| log.iter().find(|l| l.line == line).map(|l| l.start % 1024);
+            frames.push([late(45), late(70), late(120), late(200), late(300)]);
+        }
+        assert!(frames.windows(2).all(|pair| pair[0] == pair[1]), "{frames:?}");
+        let [top, bend, below, middle, bottom] = frames[0].map(|late| late.unwrap() as i64);
+        assert!(top < bend && bend < below, "{frames:?}");
+        assert_eq!((below, middle, bottom), (top + 12, top + 12, top + 12), "{frames:?}");
     }
 
     /// S&KOH's part 1: syncs on a few lines of each frame only, one of them a tick early, the others
