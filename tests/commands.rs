@@ -904,6 +904,39 @@ fn the_m4_has_its_hack_and_reset_buttons() {
     assert!(host.motherboard.pc() < 0x100, "the CPC is reset");
 }
 
+/// Debug > Memory block > Save as source, once the Access map has followed the program: the
+/// firmware's routines in RAM at &B900 (where each interrupt goes through) are code where the
+/// machine ran at BASIC's prompt and data where it did not; without the Access map every byte is
+/// read as code.
+#[test]
+fn a_block_saved_as_a_source_has_code_where_the_program_ran() {
+    let file = std::env::temp_dir().join(format!("bemu-source-{}.asm", std::process::id()));
+    let mut host = Host::new();
+    host.run_with("memory-block-set", Arg::Text("&B900 &BAFF".into())).unwrap();
+    let mut save = |host: &mut Host| {
+        host.run_with("memory-block-disassemble", Arg::Path(file.clone())).unwrap();
+        std::fs::read_to_string(&file).unwrap()
+    };
+    let blind = save(&mut host);
+    assert!(blind.contains("every byte read as code"), "{blind}");
+    // (one db at most: an instruction cut by the end of the block)
+    assert!(blind.matches("\tdb ").count() <= 1, "{blind}");
+
+    for _ in 0..200_000 {
+        host.debugger.watch_activity(&mut host.motherboard);
+        host.motherboard.execute_next_opcode_no_video();
+        host.debugger.after_instruction(&mut host.motherboard);
+    }
+    let text = save(&mut host);
+    let _ = std::fs::remove_file(&file);
+    assert!(text.contains("code where the program ran"), "{text}");
+    // the interrupts ran there, not everywhere
+    let ran = text.lines().filter(|line| line.contains("; B") && !line.contains("\tdb ")).count();
+    let data = text.lines().filter(|line| line.contains("\tdb ")).count();
+    assert!(ran >= 8 && data >= 3, "{ran} instructions, {data} lines of data:\n{text}");
+    assert!(text.contains("not used"), "{text}");
+}
+
 /// File > Open music file: the song made into a program by cpclib-bndbuild (its tools downloaded
 /// the first time: hence ignored, `cargo test -- --ignored` runs it), put in memory and started:
 /// the AY plays, its registers change frame after frame.

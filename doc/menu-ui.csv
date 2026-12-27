@@ -435,7 +435,7 @@ Debug,Memory block,Compare…,,memory-block-compare,,"Compare the block with the
 Debug,Memory block,,,,,,,sep,,
 Debug,Memory block,Load…,,memory-block-load,,"Put a file at the start of the block, which takes its length","An AMSDOS header is left out",inp,,
 Debug,Memory block,Save…,,memory-block-save,,"Write the block to a file, as the CPU reads it","",inp,,
-Debug,Memory block,Save as source…,,memory-block-disassemble,,"Write the block disassembled to a file, the known symbols as labels","",inp,,
+Debug,Memory block,Save as source…,,memory-block-disassemble,,"Write the block disassembled to a file, the known symbols as labels","Where the Access map followed the program in the block: instructions only where it ran, the rest as data (read, written or not used), a label on each routine called",inp,,
 Debug,Change,Poke memory…,,memory-poke,,Write bytes at an address (or bank),,inp,,
 Debug,Change,Set register…,,z80-set-register,,Change a Z80 register,,inp,,
 Debug,Change,Set ink…,,ga-set-ink,,"Give a pen (0-15, B the border) an ink (0-26), as the Gate Array window does",Kept until the program writes the pen again,inp,,
