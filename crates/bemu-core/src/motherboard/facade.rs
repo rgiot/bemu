@@ -749,6 +749,10 @@ impl Motherboard {
             pub fn pointer(&mut self, pointer: &Pointer);
             /// Whether a card of type `T` is on the expansion port.
             pub fn has_expansion<T: ExpansionDevice>(&self) -> bool;
+            /// Take every card off the expansion port.
+            pub fn unplug_expansions(&mut self) -> Vec<Box<dyn ExpansionDevice>>;
+            /// Plug `cards`, but those of a kind already plugged.
+            pub fn plug_expansions_missing(&mut self, cards: Vec<Box<dyn ExpansionDevice>>);
             /// Unplug whatever is on the printer port.
             pub fn unplug_printer(&mut self) -> Option<Box<dyn PrinterDevice>>;
             /// Put `cartridge` in the slot of a CPC+ (`None`: its system cartridge). Restart it

@@ -578,6 +578,18 @@ impl ExpansionPort {
         self.int_late
     }
 
+    /// Take every card off the port, in the chain's order.
+    pub fn unplug_all(&mut self) -> Vec<Box<dyn ExpansionDevice>> {
+        let devices = std::mem::take(&mut self.devices);
+        self.load_interrupt_wire();
+        devices
+    }
+
+    /// Whether a card of the kind of `card` is plugged.
+    pub fn has_one_like(&self, card: &dyn ExpansionDevice) -> bool {
+        self.devices.iter().any(|device| device.as_any().type_id() == card.as_any().type_id())
+    }
+
     /// Take the first card of type `T` off the port (the cards after it move up the chain).
     pub fn unplug<T: ExpansionDevice>(&mut self) -> Option<Box<dyn ExpansionDevice>> {
         let index = self

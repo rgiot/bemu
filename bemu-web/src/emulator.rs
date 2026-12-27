@@ -31,14 +31,6 @@ const MAX_FRAME_T_STATES: usize = 2 * FRAME_T_STATES;
 type Callback = Rc<RefCell<Option<Function>>>;
 
 /// The configured machine, its drives 3.5" ones: they read both sides of any disc image.
-/// The card `T` of `old`'s expansion port, if there is one, onto `new`'s.
-#[cfg(any(feature = "ext-dandanator", feature = "ext-nova", feature = "ext-albireo", feature = "ext-m4"))]
-fn carry_card<T: bemu::expansion_port::ExpansionDevice>(old: &mut Motherboard, new: &mut Motherboard) {
-    if let Some(card) = old.unplug_expansion::<T>() {
-        new.plug_expansion(card);
-    }
-}
-
 fn build_machine(config: &Config) -> Result<Motherboard, JsError> {
     let kinds = config.drive_kinds().map_err(|e| JsError::new(&e))?;
     let mut motherboard = config.machine().map_err(|e| JsError::new(&e))?.build();
@@ -1198,15 +1190,8 @@ impl Emulator {
             motherboard.fdc_mut().insert_image(fdc_drive(unit), disc.clone());
         }
         // the cards on the expansion port stay plugged, with what they hold (the Nova's NVRAM, the
-        // Albireo's key, the Dandanator's flash)
-        #[cfg(feature = "ext-dandanator")]
-        carry_card::<bemu::dandanator::Dandanator>(&mut self.motherboard, &mut motherboard);
-        #[cfg(feature = "ext-nova")]
-        carry_card::<bemu::nova::Nova>(&mut self.motherboard, &mut motherboard);
-        #[cfg(feature = "ext-albireo")]
-        carry_card::<bemu::ch376::Albireo>(&mut self.motherboard, &mut motherboard);
-        #[cfg(feature = "ext-m4")]
-        carry_card::<bemu::m4::M4Board>(&mut self.motherboard, &mut motherboard);
+        // Albireo's key, the Dandanator's flash), but those the new machine comes with
+        motherboard.plug_expansions_missing(self.motherboard.unplug_expansions());
         // the cartridge and the upper ROMs stay in (a CPC has no cartridge port: the cartridge waits)
         if motherboard.model().is_plus() {
             if let Some(cartridge) = &self.cartridge {

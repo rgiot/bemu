@@ -290,3 +290,19 @@ fn only_a_card_that_is_heard_takes_half_of_the_mix() {
     motherboard.unplug_expansion::<PlayCity>();
     assert_eq!(motherboard.psg().share_of_the_mix(), 1.0, "the silent card is left");
 }
+
+/// Another machine takes the cards of the one before, but those of a kind it comes with.
+#[cfg(feature = "ext-multiface")]
+#[test]
+fn the_cards_are_carried_onto_another_machine() {
+    use bemu::sound_cards::PlayCity;
+    let mut old = Motherboard::default();
+    old.plug_expansion(Box::new(bemu::hackit::Hackit::new(&[0; 0x4000]).unwrap()));
+    old.plug_expansion(Box::new(PlayCity::default()));
+    let mut new = Motherboard::default();
+    new.plug_expansion(Box::new(PlayCity::default()));
+    new.plug_expansions_missing(old.unplug_expansions());
+    assert_eq!(new.expansion_port().unwrap().names(), ["PlayCity", "Hackit"]);
+    assert!(old.expansion_port().is_none());
+    assert_eq!(old.psg().share_of_the_mix(), 1.0);
+}
