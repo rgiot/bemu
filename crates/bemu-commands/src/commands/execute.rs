@@ -16,9 +16,6 @@ use bemu_input::keyboard::KeyboardLayout;
 use bemu_core::motherboard::{CpcModel, Motherboard};
 use bemu_chips::ppi::Brand;
 
-/// The RAM sizes of Machine > Memory expansion.
-pub const MACHINE_RAM_SIZES: [usize; 9] = [64, 128, 192, 256, 320, 384, 448, 512, 576];
-
 const DISC_FILES: &[&str] = &["dsk", "hfe", "zip", "7z", "rar", "gz"];
 const SNAPSHOT_FILES: &[&str] = &["sna"];
 /// What a recording is saved as.

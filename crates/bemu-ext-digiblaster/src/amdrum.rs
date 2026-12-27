@@ -28,6 +28,10 @@ impl AmDrum {
 bemu_chips::device_state!(AmDrum, b"AMDR");
 
 impl ExpansionDevice for AmDrum {
+    fn name(&self) -> &'static str {
+        "AmDrum"
+    }
+
     bemu_chips::device_state_hooks!();
 
     /// It only takes what is written to its port.

@@ -3266,6 +3266,24 @@ impl<V: VideoChips> Board<V> {
     }
 
     /// Whether a card of type `T` is on the expansion port.
+    /// Take every card off the expansion port.
+    pub fn unplug_expansions(&mut self) -> Vec<Box<dyn ExpansionDevice>> {
+        self.host_changed();
+        let cards = self.expansion_port.take().map_or_else(Vec::new, |mut port| port.unplug_all());
+        self.update_sound_mix();
+        cards
+    }
+
+    /// Plug `cards`, but those of a kind already plugged (another machine's cards carried onto this
+    /// one, which may come with its own).
+    pub fn plug_expansions_missing(&mut self, cards: Vec<Box<dyn ExpansionDevice>>) {
+        for card in cards {
+            if !self.expansion_port.as_deref().is_some_and(|port| port.has_one_like(card.as_ref())) {
+                self.plug_expansion(card);
+            }
+        }
+    }
+
     pub fn has_expansion<T: ExpansionDevice>(&self) -> bool {
         self.expansion_port
             .as_deref()

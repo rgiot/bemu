@@ -195,6 +195,10 @@ impl XMem {
 }
 
 impl ExpansionDevice for XMem {
+    fn name(&self) -> &'static str {
+        "X-MEM"
+    }
+
     bemu_chips::device_state_hooks!();
 
     /// With no ROM of its own where the Z80 may read or write one, it only looks for the output

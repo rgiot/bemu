@@ -67,6 +67,10 @@ impl KempstonMouse {
 }
 
 impl ExpansionDevice for KempstonMouse {
+    fn name(&self) -> &'static str {
+        "Kempston mouse"
+    }
+
     bemu_chips::device_state_hooks!();
 
     /// It only answers its ports.

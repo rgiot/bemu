@@ -309,57 +309,8 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
             );
             dot(ui);
         }
-        let mut cards: Vec<&str> = Vec::new();
-        macro_rules! expansions {
-            ($($(#[$built:meta])* $card:ty => $name:literal,)*) => {$(
-                $(#[$built])*
-                if mb.has_expansion::<$card>() {
-                    cards.push($name);
-                }
-            )*};
-        }
-        expansions!(
-            #[cfg(feature = "ext-playcity")]
-            bemu_core::sound_cards::PlayCity => "PlayCity",
-            #[cfg(feature = "ext-play2cpc")]
-            bemu_core::sound_cards::Play2Cpc => "Play2CPC",
-            bemu_core::mice::KempstonMouse => "Kempston mouse",
-            bemu_core::mice::MultiPlay => "MultiPlay",
-            #[cfg(feature = "ext-digiblaster")]
-            bemu_core::sound_cards::AmDrum => "AmDrum",
-            #[cfg(feature = "ext-speech")]
-            bemu_core::sound_cards::Ssa1 => "SSA-1",
-            #[cfg(feature = "ext-speech")]
-            bemu_core::sound_cards::DkSpeech => "DK'Tronics speech",
-            #[cfg(feature = "ext-speech")]
-            bemu_core::sound_cards::TechniMusique => "Techni-Musique speech",
-            #[cfg(feature = "ext-m4")]
-            bemu_ext_m4::m4::M4Board => "M4",
-            #[cfg(feature = "ext-albireo")]
-            bemu_ext_albireo::ch376::Albireo => "Albireo",
-            #[cfg(feature = "ext-multiface")]
-            bemu_ext_multiface::multiface::Multiface2 => "Multiface II",
-            #[cfg(feature = "ext-multiface")]
-            bemu_ext_multiface::mirage::MirageImager => "Mirage Imager",
-            #[cfg(feature = "ext-multiface")]
-            bemu_ext_multiface::hackit::Hackit => "Hackit",
-            #[cfg(feature = "ext-nova")]
-            bemu_ext_nova::nova::Nova => "Nova",
-            #[cfg(feature = "ext-xmem")]
-            bemu_ext_xmem::xmem::XMem => "X-MEM",
-            #[cfg(feature = "ext-xmem")]
-            bemu_ext_xmem::xmass::XMass => "X-MASS",
-            #[cfg(feature = "ext-dandanator")]
-            bemu_ext_dandanator::dandanator::Dandanator => "Dandanator",
-            #[cfg(feature = "ext-booster")]
-            bemu_ext_booster::booster::Booster => "Booster",
-            #[cfg(feature = "ext-willy")]
-            bemu_ext_willy::willy::Opl3Lpt => "Willy",
-            #[cfg(feature = "ext-willy")]
-            bemu_ext_willy::willy::S2p => "Willy",
-        );
-        // (Willy's two cards are one name)
-        cards.dedup();
+        // (each card says its name: Willy's two are one)
+        let mut cards: Vec<&str> = mb.expansion_port().map(|port| port.names()).unwrap_or_default();
         if let Some(device) = mb.joystick_port() {
             cards.push(device.name());
         }

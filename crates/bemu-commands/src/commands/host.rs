@@ -603,9 +603,24 @@ impl HostSettings {
     }
 }
 
-/// A window of the user interface.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum View {
+/// The views, once: the enum and [`View::ALL`] are made of the same list, in the order of the
+/// Window menu.
+macro_rules! views {
+    ($($(#[$doc:meta])* $view:ident,)*) => {
+        /// A window of the user interface.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum View {
+            $($(#[$doc])* $view,)*
+        }
+
+        impl View {
+            /// Every view, in the order of the Window menu.
+            pub const ALL: [View; [$(View::$view),*].len()] = [$(View::$view),*];
+        }
+    };
+}
+
+views! {
     Z80,
     Stack,
     Crtc,
@@ -646,11 +661,11 @@ pub enum View {
     C4Cpc,
     /// The PicoGX: its card, its menu.
     PicoGx,
-    /// The X-MEM: its switches, its ROMs.
-    XMem,
     /// The Gotek a drive is: its digits, its buttons, its key.
     GotekA,
     GotekB,
+    /// The X-MEM: its switches, its ROMs.
+    XMem,
     Demozoo,
     Pouet,
     CpcPower,
@@ -731,70 +746,6 @@ impl ViewInfo {
 }
 
 impl View {
-    /// Every view, in the order of the Window menu.
-    pub const ALL: [View; 60] = [
-        View::Z80,
-        View::Stack,
-        View::Crtc,
-        View::GateArray,
-        View::Psg,
-        View::PlayCity,
-        View::Fdc,
-        View::MemoryMap,
-        View::Memory,
-        View::Disassembly,
-        View::Basic,
-        View::BasicVariables,
-        View::Disc,
-        View::History,
-        View::Symbols,
-        View::Beam,
-        View::Breakpoints,
-        View::Counters,
-        View::Ppi,
-        View::Tape,
-        View::Printer,
-        View::CslLog,
-        View::Watch,
-        View::Asic,
-        View::Screen,
-        View::Palette,
-        View::Preferences,
-        View::Shortcuts,
-        View::About,
-        View::Licences,
-        View::Joystick,
-        View::Keyboard,
-        View::Multiface,
-        View::MirageImager,
-        View::C4Cpc,
-        View::PicoGx,
-        View::GotekA,
-        View::GotekB,
-        View::XMem,
-        View::Demozoo,
-        View::Pouet,
-        View::CpcPower,
-        View::CpcRulez,
-        View::Compare,
-        View::Assembler,
-        View::Find,
-        View::Build,
-        View::Profile,
-        View::Events,
-        View::Pokes,
-        View::Machine,
-        View::States,
-        View::Log,
-        View::Media,
-        View::Keys,
-        View::Sound,
-        View::Expansions,
-        View::Performance,
-        View::Script,
-        View::BasicEditor,
-    ];
-
     pub const fn info(self) -> ViewInfo {
         use ViewInfo as I;
         match self {

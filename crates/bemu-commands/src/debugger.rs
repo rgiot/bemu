@@ -47,6 +47,12 @@ mod stand_in {
         pub fn before_running(&mut self, _: &mut Motherboard) {
             match *self {}
         }
+        pub fn cancel_typing(&mut self, _: &mut Motherboard) {
+            match *self {}
+        }
+        pub fn reset_done(&mut self, _: bool) {
+            match *self {}
+        }
         pub fn after_running(&mut self, _: &Motherboard) {
             match *self {}
         }

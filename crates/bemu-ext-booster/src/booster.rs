@@ -921,6 +921,10 @@ impl bemu_chips::expansion_port::DeviceState for Booster {
 }
 
 impl ExpansionDevice for Booster {
+    fn name(&self) -> &'static str {
+        "Booster"
+    }
+
     bemu_chips::device_state_hooks!();
 
     /// It only answers its registers, and dates what they do.

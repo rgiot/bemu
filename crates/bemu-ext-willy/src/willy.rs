@@ -173,6 +173,10 @@ impl bemu_chips::expansion_port::DeviceState for Opl3Lpt {
 }
 
 impl ExpansionDevice for Opl3Lpt {
+    fn name(&self) -> &'static str {
+        "Willy"
+    }
+
     bemu_chips::device_state_hooks!();
 
     /// It only takes the outputs to its registers: its chip runs by itself.
@@ -437,6 +441,10 @@ impl bemu_chips::expansion_port::DeviceState for S2p {
 }
 
 impl ExpansionDevice for S2p {
+    fn name(&self) -> &'static str {
+        "Willy"
+    }
+
     bemu_chips::device_state_hooks!();
 
     /// It only answers its registers: its synthesizer runs by itself.

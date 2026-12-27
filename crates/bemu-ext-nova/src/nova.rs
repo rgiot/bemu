@@ -250,6 +250,10 @@ impl bemu_chips::expansion_port::DeviceState for Nova {
 }
 
 impl ExpansionDevice for Nova {
+    fn name(&self) -> &'static str {
+        "Nova"
+    }
+
     bemu_chips::device_state_hooks!();
 
     /// With none of its pages in the memory, it only looks for the output that maps one.

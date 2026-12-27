@@ -291,6 +291,11 @@ pub trait ExpansionDevice: Any {
         false
     }
 
+    /// The card's name, as the interface shows it (none: a card that is not shown).
+    fn name(&self) -> &'static str {
+        ""
+    }
+
     /// Whether the card makes sound (the AY then gives it half of the mix).
     fn has_sound(&self) -> bool {
         false
@@ -555,6 +560,13 @@ impl ExpansionPort {
         };
     }
 
+    /// The names of the cards plugged ([`ExpansionDevice::name`]), in the chain's order, each once.
+    pub fn names(&self) -> Vec<&'static str> {
+        let mut names: Vec<&str> = self.devices.iter().map(|device| device.name()).filter(|name| !name.is_empty()).collect();
+        names.dedup();
+        names
+    }
+
     /// Whether a card makes sound ([`ExpansionDevice::has_sound`]).
     #[inline]
     pub fn has_sound(&self) -> bool {
@@ -564,6 +576,18 @@ impl ExpansionPort {
     /// The Gate Array pulls INT and the loaded wire has not brought it to the Z80 yet.
     pub fn interrupt_is_late(&self) -> bool {
         self.int_late
+    }
+
+    /// Take every card off the port, in the chain's order.
+    pub fn unplug_all(&mut self) -> Vec<Box<dyn ExpansionDevice>> {
+        let devices = std::mem::take(&mut self.devices);
+        self.load_interrupt_wire();
+        devices
+    }
+
+    /// Whether a card of the kind of `card` is plugged.
+    pub fn has_one_like(&self, card: &dyn ExpansionDevice) -> bool {
+        self.devices.iter().any(|device| device.as_any().type_id() == card.as_any().type_id())
     }
 
     /// Take the first card of type `T` off the port (the cards after it move up the chain).

@@ -489,6 +489,10 @@ impl bemu_chips::expansion_port::DeviceState for PlayCity {
 }
 
 impl ExpansionDevice for PlayCity {
+    fn name(&self) -> &'static str {
+        "PlayCity"
+    }
+
     bemu_chips::device_state_hooks!();
 
     fn tick(&mut self, port: &mut ExpansionPort) {

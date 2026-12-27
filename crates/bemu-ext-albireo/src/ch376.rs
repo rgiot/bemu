@@ -1035,6 +1035,10 @@ impl Albireo {
 }
 
 impl ExpansionDevice for Albireo {
+    fn name(&self) -> &'static str {
+        "Albireo"
+    }
+
     bemu_chips::device_state_hooks!();
 
     /// It only answers its ports.

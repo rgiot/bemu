@@ -115,6 +115,10 @@ impl MirageImager {
 bemu_chips::device_state!(MirageImager, b"MIRA", keeping rom);
 
 impl ExpansionDevice for MirageImager {
+    fn name(&self) -> &'static str {
+        "Mirage Imager"
+    }
+
     bemu_chips::device_state_hooks!();
 
     /// With no program stopped, it only looks at the outputs of the Z80.

@@ -284,6 +284,7 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
 
 /// The [`View`] in its key's low 6 bits: its place in [`View::ALL`] (64 views at most).
 const VIEW_BITS: u16 = 6;
+const _: () = assert!(View::ALL.len() <= 1 << VIEW_BITS, "more views than a key's bits hold");
 
 /// The windows of one view at most.
 pub(crate) const COPIES: u8 = 8;
