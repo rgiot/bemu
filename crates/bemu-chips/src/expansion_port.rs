@@ -291,6 +291,11 @@ pub trait ExpansionDevice: Any {
         false
     }
 
+    /// The card's name, as the interface shows it (none: a card that is not shown).
+    fn name(&self) -> &'static str {
+        ""
+    }
+
     /// Whether the card makes sound (the AY then gives it half of the mix).
     fn has_sound(&self) -> bool {
         false
@@ -553,6 +558,13 @@ impl ExpansionPort {
         } else {
             0
         };
+    }
+
+    /// The names of the cards plugged ([`ExpansionDevice::name`]), in the chain's order, each once.
+    pub fn names(&self) -> Vec<&'static str> {
+        let mut names: Vec<&str> = self.devices.iter().map(|device| device.name()).filter(|name| !name.is_empty()).collect();
+        names.dedup();
+        names
     }
 
     /// Whether a card makes sound ([`ExpansionDevice::has_sound`]).

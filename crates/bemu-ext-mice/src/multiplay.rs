@@ -88,6 +88,10 @@ impl MultiPlay {
 bemu_chips::device_state!(MultiPlay, b"MPLA");
 
 impl ExpansionDevice for MultiPlay {
+    fn name(&self) -> &'static str {
+        "MultiPlay"
+    }
+
     bemu_chips::device_state_hooks!();
 
     /// It only answers its ports.

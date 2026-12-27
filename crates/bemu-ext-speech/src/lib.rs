@@ -65,11 +65,15 @@ impl Samples {
 
 /// The parts of [`ExpansionDevice`] the three cards share: they only look at the ports, and count the time.
 macro_rules! speech_card {
-    ($card:ident, $code:expr) => {
+    ($card:ident, $code:expr, $name:literal) => {
         bemu_chips::device_state!($card, $code);
 
         impl ExpansionDevice for $card {
             bemu_chips::device_state_hooks!();
+
+            fn name(&self) -> &'static str {
+                $name
+            }
 
             /// No memory cycle does anything to it, and it pulls no line.
             ///
@@ -154,7 +158,7 @@ impl Ssa1 {
     }
 }
 
-speech_card!(Ssa1, b"SSA1");
+speech_card!(Ssa1, b"SSA1", "SSA-1");
 
 /// dk'tronics' speech synthesiser, at &FBFE: a write is an allophone (6 bits); bit 7 of a read is 0 when the
 /// chip takes another. The CPC's 4 MHz clock the chip: it speaks higher and faster than the SSA-1.
@@ -190,7 +194,7 @@ impl DkSpeech {
     }
 }
 
-speech_card!(DkSpeech, b"DKSP");
+speech_card!(DkSpeech, b"DKSP", "DK'Tronics speech");
 
 /// Techni-Musique's speech synthesiser: the MEA 8000's data at &FBFE, its command and its status at &FBFF.
 /// The card looks at A7 to A0 only.
@@ -227,7 +231,7 @@ impl TechniMusique {
     }
 }
 
-speech_card!(TechniMusique, b"TMPI");
+speech_card!(TechniMusique, b"TMPI", "Techni-Musique speech");
 
 #[cfg(test)]
 mod tests {

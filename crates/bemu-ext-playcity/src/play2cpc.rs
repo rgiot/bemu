@@ -331,6 +331,10 @@ impl DeviceState for Play2Cpc {
 }
 
 impl ExpansionDevice for Play2Cpc {
+    fn name(&self) -> &'static str {
+        "Play2CPC"
+    }
+
     bemu_chips::device_state_hooks!();
 
     /// With none of its ROMs there and no NMI to give, it only looks at the ports and counts the time.

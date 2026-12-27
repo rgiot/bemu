@@ -176,6 +176,10 @@ impl Multiface2 {
 bemu_chips::device_state!(Multiface2, b"MF2 ", keeping rom);
 
 impl ExpansionDevice for Multiface2 {
+    fn name(&self) -> &'static str {
+        "Multiface II"
+    }
+
     bemu_chips::device_state_hooks!();
 
     /// Paged out, with its /NMI let go, it only looks at the outputs of the Z80.

@@ -286,6 +286,7 @@ fn only_a_card_that_is_heard_takes_half_of_the_mix() {
     assert_eq!(motherboard.psg().share_of_the_mix(), 1.0, "a silent card");
     motherboard.plug_expansion(Box::new(PlayCity::default()));
     assert_eq!(motherboard.psg().share_of_the_mix(), 0.5);
+    assert_eq!(motherboard.expansion_port().unwrap().names(), ["Hackit", "PlayCity"]);
     motherboard.unplug_expansion::<PlayCity>();
     assert_eq!(motherboard.psg().share_of_the_mix(), 1.0, "the silent card is left");
 }

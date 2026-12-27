@@ -58,6 +58,10 @@ impl Hackit {
 bemu_chips::device_state!(Hackit, b"HKIT", keeping rom);
 
 impl ExpansionDevice for Hackit {
+    fn name(&self) -> &'static str {
+        "Hackit"
+    }
+
     bemu_chips::device_state_hooks!();
 
     /// It only looks for the outputs of the Z80, but for its ROM where that is the one read.

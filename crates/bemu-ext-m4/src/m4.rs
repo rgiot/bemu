@@ -1770,6 +1770,10 @@ impl bemu_chips::expansion_port::DeviceState for M4Board {
 }
 
 impl ExpansionDevice for M4Board {
+    fn name(&self) -> &'static str {
+        "M4"
+    }
+
     bemu_chips::device_state_hooks!();
 
     /// The board draws enough current to delay the interrupt (CLAUDESTRAD's measures on a CRTC 0

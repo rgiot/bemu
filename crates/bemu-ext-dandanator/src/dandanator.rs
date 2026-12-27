@@ -263,6 +263,10 @@ impl bemu_chips::expansion_port::DeviceState for Dandanator {
 }
 
 impl ExpansionDevice for Dandanator {
+    fn name(&self) -> &'static str {
+        "Dandanator"
+    }
+
     bemu_chips::device_state_hooks!();
 
     fn tick(&mut self, port: &mut ExpansionPort) {

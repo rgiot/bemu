@@ -421,6 +421,10 @@ impl DeviceState for XMass {
 }
 
 impl ExpansionDevice for XMass {
+    fn name(&self) -> &'static str {
+        "X-MASS"
+    }
+
     bemu_chips::device_state_hooks!();
 
     /// It only answers its ports (the byte of an IN let go).
