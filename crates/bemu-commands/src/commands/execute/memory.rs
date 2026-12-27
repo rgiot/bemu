@@ -132,16 +132,74 @@ fn source(
         let instruction = mb.disassemble_instruction_at(pc);
         let length = instruction.memory.len().max(1) as u32;
         let hex: Vec<String> = instruction.memory.iter().map(|byte| format!("{byte:02X}")).collect();
-        // an instruction cut by the end of the block: its bytes
-        let line = if at + length - 1 <= end {
-            instruction.token.to_string().trim().to_owned()
-        } else {
+        let written = instruction.token.to_string().trim().to_owned();
+        let line = if at + length - 1 > end {
+            // an instruction cut by the end of the block: its bytes
             db(&instruction.memory[..(end - at + 1) as usize])
+        } else {
+            match assembled_back(pc, &instruction.memory, &written) {
+                Some(line) => line,
+                // one an assembler would make other bytes of: its bytes, what it does after them
+                None => match unprefixed(pc, &instruction.memory) {
+                    // a prefix that changes nothing: its byte, then the instruction it is before
+                    Some(after) => {
+                        let prefix = format!("{:<24}; {pc:04X}  a prefix that changes nothing", db(&instruction.memory[..1]));
+                        let _ = writeln!(text, "\t{prefix}");
+                        after
+                    }
+                    None => format!("{:<24}; {written}", db(&instruction.memory)),
+                },
+            }
         };
         let _ = writeln!(text, "\t{line:<24}; {pc:04X}  {}", hex.join(" "));
         at += length;
     }
     text
+}
+
+/// The instruction at `pc`, made of `bytes` and `written` so by the disassembler, as an assembler
+/// makes the same bytes of it; `None` when it would not (the test of the round trip says which,
+/// with basm): a prefix that changes nothing, a second encoding of an instruction, an
+/// undocumented one that has no name.
+/// The instruction after the first byte of `bytes` at `pc`, a DD or FD prefix that changes
+/// nothing of it, as an assembler makes its bytes; `None` when the bytes are not that.
+fn unprefixed(pc: u16, bytes: &[u8]) -> Option<String> {
+    let [0xdd | 0xfd, after @ ..] = bytes else { return None };
+    let pc = pc.wrapping_add(1);
+    let instruction = bemu_core::motherboard::disassemble_bytes(pc, after);
+    if after.is_empty() || instruction.memory[..] != *after {
+        return None;
+    }
+    assembled_back(pc, after, instruction.token.to_string().trim())
+}
+
+fn assembled_back(pc: u16, bytes: &[u8], written: &str) -> Option<String> {
+    match bytes {
+        // a relative jump: its displacement is written, an assembler wants where it goes
+        [0x10 | 0x18 | 0x20 | 0x28 | 0x30 | 0x38, displacement] => {
+            let target = pc.wrapping_add(2).wrapping_add(*displacement as i8 as u16);
+            let (jump, _) = written.rsplit_once(' ')?;
+            Some(format!("{jump} &{target:04X}"))
+        }
+        // IN (C) with the flags only: written with a 0 that no assembler takes
+        [0xed, 0x70] => Some("IN F, (C)".to_owned()),
+        [0xed, opcode, ..] => {
+            let named = match opcode {
+                0x40..=0x7f => !matches!(
+                    opcode,
+                    0x4c | 0x4e | 0x54 | 0x55 | 0x5c | 0x5d | 0x63..=0x66 | 0x6b..=0x6e | 0x74..=0x77 | 0x7c..=0x7f
+                ),
+                0xa0..=0xbf => opcode & 7 < 4,
+                _ => false,
+            };
+            named.then(|| written.to_owned())
+        }
+        // BIT n,(IX+d) has eight encodings: an assembler makes the one that ends in 6 or E
+        [0xdd | 0xfd, 0xcb, _, opcode] if (0x40..=0x7f).contains(opcode) && opcode & 7 != 6 => None,
+        // a prefix that changes nothing is not written by an assembler
+        [0xdd | 0xfd, ..] if !written.contains("IX") && !written.contains("IY") => None,
+        _ => Some(written.to_owned()),
+    }
 }
 
 pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
@@ -294,6 +352,84 @@ mod test {
         assert!(lines[3].to_ascii_lowercase().starts_with("ld a"), "{text}");
         // the LD A,n cut by the end of the block
         assert_eq!(*lines.last().unwrap(), "db &3E", "{text}");
+    }
+
+    /// The source written assembles back into the bytes it was made from: every opcode of every
+    /// prefix, with operands after it.
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    #[test]
+    fn a_source_assembles_back_into_its_bytes() {
+        let mut host = Host(Default::default(), Default::default());
+        let mut bytes = Vec::new();
+        let prefixes: [&[u8]; 7] = [
+            &[],
+            &[0xcb],
+            &[0xed],
+            &[0xdd],
+            &[0xfd],
+            &[0xdd, 0xcb, 0x12],
+            &[0xfd, 0xcb, 0x85],
+        ];
+        for prefix in prefixes {
+            for opcode in 0..=255u8 {
+                bytes.extend_from_slice(prefix);
+                bytes.extend_from_slice(&[opcode, 0x12, 0x34]);
+            }
+        }
+        let start = 0x4000u16;
+        write(&mut host.0, start, &bytes);
+        let block = Block {
+            start,
+            end: start + bytes.len() as u16 - 1,
+        };
+        let text = source(&host.0, block, None, None);
+        // instructions wherever an assembler has a name for the bytes: bytes for the second
+        // encodings only, and for the lone prefixes
+        let code: Vec<&str> = text.lines().map(|line| line.split(';').next().unwrap().trim()).collect();
+        assert!(code.windows(2).any(|lines| lines == ["db &DD", "NOP"]), "{text}");
+        assert!(code.windows(2).any(|lines| lines == ["db &FD", "LD BC, 0x3412"]), "{text}");
+        assert!(code.contains(&"IN F, (C)") && code.contains(&"LD IXH, IXL"), "{text}");
+        // (the eight encodings of BIT n,(IX+d) apart, and a prefix before another)
+        let prefixed = |line: &&&str| line.starts_with("db &DD,") || line.starts_with("db &FD,");
+        let known = |line: &&str| ["&CB,", "&DD", "&ED", "&FD"].iter().any(|next| line[7..].starts_with(next));
+        let unknown: Vec<_> = code.iter().filter(prefixed).filter(|line| !known(line)).collect();
+        assert!(unknown.is_empty(), "{unknown:?}");
+        let made = crate::assembler::assemble(&crate::assembler::Source {
+            text: text.clone(),
+            flavour: "basm".into(),
+            ..Default::default()
+        });
+        let program = made
+            .program
+            .unwrap_or_else(|error| panic!("{error}\n{:#?}", made.said));
+        assert_eq!(program.address, start);
+        // each line that does not come back as it was
+        let mut wrong = Vec::new();
+        for line in text.lines() {
+            let Some((_, note)) = line.split_once("; ") else {
+                continue;
+            };
+            let Some((at, _)) = note.split_once("  ") else {
+                continue;
+            };
+            let Ok(at) = u16::from_str_radix(at, 16) else {
+                continue;
+            };
+            let length = note.split_whitespace().count() - 1;
+            let from = usize::from(at - start);
+            if program.bytes.get(from..from + length) != Some(&bytes[from..from + length]) {
+                wrong.push(format!(
+                    "{line}  -> {:02X?}",
+                    program.bytes.get(from..from + length)
+                ));
+            }
+        }
+        assert!(
+            wrong.is_empty() && program.bytes == bytes,
+            "{} lines:\n{}",
+            wrong.len(),
+            wrong.join("\n")
+        );
     }
 
     /// With what the program did, the source has an instruction only where one ran: a table read as
