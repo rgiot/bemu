@@ -205,7 +205,7 @@ impl<V: VideoChips> Board<V> {
     pub fn ticks_forced_by(&self) -> Option<&'static str> {
         if self.joystick_port.is_some() {
             Some("device")
-        } else if self.sync_watch.is_some() {
+        } else if self.probes.sync_watch.is_some() {
             Some("watch")
         } else {
             None
@@ -300,7 +300,7 @@ impl<V: VideoChips> Board<V> {
             && flow.calm
             && flow.steady
             && self.expansion_port.is_none()
-            && self.trace_pc_from.is_none();
+            && self.probes.trace_pc_from.is_none();
         if flow.z80_alone {
             flow.period = self.video.ga_period();
             flow.int_n = self.video.ga_int_n(permit);
@@ -373,7 +373,7 @@ impl<V: VideoChips> Board<V> {
             self.shortcut_quarters_alone(permit, flow, internal, characters);
             return true;
         }
-        if flow.characters == 0 || self.bus_log.is_some() {
+        if flow.characters == 0 || self.probes.bus_log.is_some() {
             return false;
         }
         let Some(cycle) = self.cpu.shortcut_cycle_to_come(permit, int_n) else {
@@ -598,7 +598,7 @@ impl<V: VideoChips> Board<V> {
         let clocked = self.shortcut_lazy.clocks || self.video.ga_cclk(permit) == self.psg.get_pin(PsgPin::CLOCK);
         !V::IS_PLUS
             && self.expansion_port.as_ref().is_none_or(|port| port.shortcut_only_takes_outputs(permit))
-            && self.bus_log.is_none()
+            && self.probes.bus_log.is_none()
             && clocked
             && self.cpu.shortcut_no_acknowledge(permit)
     }
