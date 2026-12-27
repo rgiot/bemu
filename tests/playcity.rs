@@ -274,3 +274,18 @@ fn the_play2cpc_gives_an_ay_a_ram_and_an_interrupt() {
     let interrupts = motherboard.read_byte(0x2002);
     assert!(interrupts > 0, "the CURSOR gives an NMI");
 }
+
+/// The AY is as loud with a card that makes no sound as alone: half of the mix is for a card heard.
+#[cfg(feature = "ext-multiface")]
+#[test]
+fn only_a_card_that_is_heard_takes_half_of_the_mix() {
+    use bemu::sound_cards::PlayCity;
+    let mut motherboard = Motherboard::default();
+    assert_eq!(motherboard.psg().share_of_the_mix(), 1.0);
+    motherboard.plug_expansion(Box::new(bemu::hackit::Hackit::new(&[0; 0x4000]).unwrap()));
+    assert_eq!(motherboard.psg().share_of_the_mix(), 1.0, "a silent card");
+    motherboard.plug_expansion(Box::new(PlayCity::default()));
+    assert_eq!(motherboard.psg().share_of_the_mix(), 0.5);
+    motherboard.unplug_expansion::<PlayCity>();
+    assert_eq!(motherboard.psg().share_of_the_mix(), 1.0, "the silent card is left");
+}

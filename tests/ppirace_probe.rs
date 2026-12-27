@@ -59,7 +59,7 @@ fn the_races_happen_as_on_the_real_machine() {
 }
 
 #[test]
-#[ignore = "prints the result: cargo test --release --test ppirace_probe -- --ignored --nocapture"]
+#[ignore = "prints the result: cargo test --release --test it ppirace_probe:: -- --ignored --nocapture"]
 fn print_the_result() {
     let r = run();
     println!(

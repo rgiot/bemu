@@ -8,7 +8,7 @@
 //! returning from them at once. The binaries aren't changed.
 //!
 //! The tests are slow (minutes of emulated time each): they are ignored by default, run them
-//! with `cargo test --release --test acid -- --ignored`. Each one lists the tests bemu still
+//! with `cargo test --release --test it acid:: -- --ignored`. Each one lists the tests bemu still
 //! fails; any other failure fails it, and a listed one that passes is reported (to be removed
 //! from its list).
 

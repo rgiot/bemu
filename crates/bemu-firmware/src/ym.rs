@@ -53,7 +53,10 @@ impl YmSong {
         let (frames, loop_frame, clock, title, author) = match id {
             b"YM2!" | b"YM3!" => (interleaved(&data[4..], 14, (data.len() - 4) / 14), 0, 2_000_000, "", ""),
             b"YM3b" => {
-                let count = data.len().saturating_sub(8) / 14;
+                if data.len() < 8 {
+                    return Err("too short for a YM3b".into());
+                }
+                let count = (data.len() - 8) / 14;
                 let end = data.len() - 4;
                 let looped = u32::from_le_bytes(data[end..].try_into().map_err(|_| "too short")?);
                 (interleaved(&data[4..end], 14, count), looped as usize, 2_000_000, "", "")
@@ -478,6 +481,14 @@ impl Asm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file cut short is refused, not read past its end.
+    #[test]
+    fn a_ym3b_too_short_is_refused() {
+        for length in 4..8 {
+            assert!(YmSong::parse(&b"YM3b\0\0\0"[..length]).is_err(), "{length} bytes");
+        }
+    }
 
     /// The frames of a test song: R0/R1 the frame's number (so that it is told by the AY), the
     /// rest changing at their own paces.

@@ -693,6 +693,7 @@ fn main() {
                 Some(server) => Ok(server),
                 None => {
                     let mut debugger = bemu::commands::debugger();
+                    debugger.set_access(args.debug_access());
                     prime_debugger(&mut debugger, &breakpoints, &mut motherboard);
                     Err(debugger)
                 }
@@ -1363,11 +1364,16 @@ fn start_debug_server(
         }
     }
     let mut server = bemu::commands::debugger();
+    let access = args.debug_access();
+    if !access.bind.is_loopback() && access.token.is_none() {
+        eprintln!("debug server: anyone who reaches {} can drive this machine (--debug-token asks for a token)", access.bind);
+    }
+    server.set_access(access);
     match server.listen(args.debug_port()).map(|()| server) {
         Ok(mut server) => {
             eprintln!(
-                "debug server: http://127.0.0.1:{}/api/doc",
-                args.debug_port()
+                "debug server: http://{}/api/doc",
+                std::net::SocketAddr::new(server.access().bind, args.debug_port())
             );
             prime_debugger(&mut server, breakpoints, motherboard);
             if args.debug_paused {

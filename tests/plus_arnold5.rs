@@ -6,7 +6,7 @@
 //! The menu misses presses that come too close (its own debounce), so the harness moves its bar
 //! one press at a time and reads where it is from the picture.
 //!
-//! Slow (seconds of emulated time): `cargo test --release --test plus_arnold5 -- --ignored`.
+//! Slow (seconds of emulated time): `cargo test --release --test it plus_arnold5:: -- --ignored`.
 
 use bemu::csl_runner::CslRunner;
 use image::{Rgb, RgbImage};

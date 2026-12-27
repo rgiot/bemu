@@ -394,6 +394,14 @@ fn line_number(vcc: u8, vlc: u8) -> u16 {
     (u16::from(vcc & 0x3f) << 3) | u16::from(vlc & 7)
 }
 
+/// Whether a snapshot's "CPC+" chunk is one [`Asic::restore_snapshot_chunk`] takes.
+pub fn check_snapshot_chunk(chunk: &[u8]) -> Result<(), String> {
+    if chunk.len() < SNAPSHOT_CHUNK_LEN {
+        return Err(format!("a CPC+ chunk of {} bytes, not {SNAPSHOT_CHUNK_LEN}", chunk.len()));
+    }
+    Ok(())
+}
+
 impl Asic {
     /// The reset line: the lock closes, the registers with a power-on reset are cleared (Arnold
     /// V appendix I), the DMA channels stop.
@@ -1095,12 +1103,7 @@ impl Asic {
         video: &mut AsicVideo,
         chunk: &[u8],
     ) -> Result<(), String> {
-        if chunk.len() < SNAPSHOT_CHUNK_LEN {
-            return Err(format!(
-                "a CPC+ chunk of {} bytes, not {SNAPSHOT_CHUNK_LEN}",
-                chunk.len()
-            ));
-        }
+        check_snapshot_chunk(chunk)?;
         for (sprite, data) in video.sprite_data.iter_mut().enumerate() {
             for (pair, pixels) in data.chunks_mut(2).enumerate() {
                 let byte = chunk[sprite * 128 + pair];

@@ -8,10 +8,9 @@
 //! line: the sky's gradient at the left edge, a pen inside Sonic or the ring counter), so a shot
 //! may differ by a few dozen pixels.
 //!
-//! Slow (plays 40 s of emulated time): `cargo test --release --test sonic_amspirit -- --ignored`.
+//! Slow (plays 40 s of emulated time): `cargo test --release --test it sonic_amspirit:: -- --ignored`.
 
-#[path = "common/shots.rs"]
-mod shots;
+use crate::common::shots;
 use shots::one_row_per_line;
 use bemu::csl_runner::CslRunner;
 use image::RgbImage;

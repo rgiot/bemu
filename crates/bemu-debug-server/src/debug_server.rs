@@ -40,6 +40,8 @@
 mod api_doc;
 #[cfg(not(target_arch = "wasm32"))]
 mod http;
+#[cfg(not(target_arch = "wasm32"))]
+pub use http::Access;
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -554,6 +556,8 @@ pub struct DebugServer {
     /// The HTTP server, when the API is served.
     #[cfg(not(target_arch = "wasm32"))]
     listener: Option<http::Listener>,
+    #[cfg(not(target_arch = "wasm32"))]
+    access: Access,
 }
 
 /// AMSpiriT's default depth of `GET /api/history`.
@@ -673,12 +677,23 @@ impl DebugServer {
         Self::with_requests(mpsc::channel().1)
     }
 
-    /// Serve the API on `127.0.0.1:port`, in place of the requests served so far.
+    /// Who the server answers, from the next [`Self::listen`]: this computer alone by default.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_access(&mut self, access: Access) {
+        self.access = access;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn access(&self) -> &Access {
+        &self.access
+    }
+
+    /// Serve the API on `port` for those [`Self::access`] says, in place of the requests served so far.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn listen(&mut self, port: u16) -> Result<(), String> {
         self.stop_listening();
         let (sender, requests) = mpsc::channel();
-        self.listener = Some(http::listen(port, sender, self.events.clone())?);
+        self.listener = Some(http::listen(&self.access, port, sender, self.events.clone())?);
         self.requests = requests;
         Ok(())
     }
@@ -768,6 +783,8 @@ impl DebugServer {
             stop_note: None,
             #[cfg(not(target_arch = "wasm32"))]
             listener: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            access: Access::default(),
         }
     }
 

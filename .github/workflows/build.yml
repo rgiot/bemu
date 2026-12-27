@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# A pull request's newer push stops the run of the one before; a commit of master or a tag keeps its own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # What every job below builds: one commit of cpclib for the whole run. A v* tag takes the one of
   # cpclib.commit, so that it can be built again; the other runs take cpclib's last one.
@@ -19,6 +24,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       cpclib: ${{ steps.cpclib.outputs.commit }}
+      rust: ${{ steps.rust.outputs.version }}
     env:
       TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
     steps:
@@ -27,6 +33,12 @@ jobs:
           persist-credentials: false
       - name: One version everywhere, and the tag's
         run: python3 tools/version.py --check ${TAG:+"$TAG"}
+      - name: The Rust of rust-toolchain.toml
+        id: rust
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: cpclib's commit
         id: cpclib
         run: |
@@ -103,7 +115,9 @@ jobs:
           path: rust.cpcdemotools
           submodules: recursive
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ needs.source.outputs.rust }}
       # the dependencies built by the last runs kept (crates.io's: bemu's and cpclib's own crates
       # are built again)
       - uses: Swatinem/rust-cache@v2
@@ -152,7 +166,7 @@ jobs:
       run:
         working-directory: bemu
     env:
-      # some hundred test programs are linked: 23 GB with their symbols, more with debug info
+      # the test programs are large with their symbols, more with debug info
       CARGO_PROFILE_TEST_DEBUG: 0
       CARGO_PROFILE_TEST_STRIP: symbols
       CARGO_PROFILE_DEV_DEBUG: 0
@@ -170,7 +184,9 @@ jobs:
           path: rust.cpcdemotools
           submodules: recursive
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ needs.source.outputs.rust }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: bemu
@@ -178,8 +194,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libasound2-dev libudev-dev libx11-dev libxkbcommon-dev libwayland-dev
+      # (the examples are checked, not linked: there are some ninety)
       - name: Test
-        run: cargo test --workspace --features gui --no-fail-fast
+        run: cargo test --workspace --features gui --no-fail-fast --lib --bins --tests
+      # the tests give a machine the Gate Array's precision; the programs run at "auto", with its short cuts
+      - name: Test again at the precision the programs run at
+        env:
+          BEMU_PRECISION: auto
+        run: cargo test --features gui --no-fail-fast --test it
+      - name: Test the documentation's examples
+        run: cargo test --workspace --features gui --no-fail-fast --doc
+      - name: Check the examples
+        run: cargo check --workspace --features gui --examples
       - name: Disk left
         if: always()
         run: df -h . && du -sh target
@@ -219,7 +245,9 @@ jobs:
           path: rust.cpcdemotools
           submodules: recursive
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ needs.source.outputs.rust }}
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: bemu/crates/bemu-libretro
@@ -276,8 +304,9 @@ jobs:
           path: rust.cpcdemotools
           submodules: recursive
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ needs.source.outputs.rust }}
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
@@ -391,7 +420,9 @@ jobs:
           path: rust.cpcdemotools
           submodules: recursive
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ needs.source.outputs.rust }}
       - name: Check the inventory
         run: python3 tools/licenses.py --check
 
@@ -436,8 +467,9 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018'
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ needs.source.outputs.rust }}
           targets: aarch64-linux-android,x86_64-linux-android
       # the generic build's target directory and the Oryon one's
       - uses: Swatinem/rust-cache@v2

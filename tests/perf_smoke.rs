@@ -8,7 +8,7 @@
 //! instruction's own semantic work (the thing being optimized, not the
 //! thing incidental to it).
 //!
-//! `cargo test --release --test perf_smoke -- --ignored --nocapture`
+//! `cargo test --release --test it perf_smoke:: -- --ignored --nocapture`
 //! (ignored since it's a benchmark, not a correctness check - nothing here
 //! asserts on timing, only prints it, so it's never flaky in CI).
 

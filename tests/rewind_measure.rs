@@ -1,6 +1,6 @@
 //! Measures for reverse debugging: how fast the machine runs headless (the replay), how many
 //! 16K banks a frame writes, and how small they get XOR'd against the previous frame then
-//! zstd-compressed. `cargo test --release --test rewind_measure -- --ignored --nocapture`
+//! zstd-compressed. `cargo test --release --test it rewind_measure:: -- --ignored --nocapture`
 use bemu::csl_runner::CslRunner;
 
 const FRAME_T: usize = 312 * 64 * 4;

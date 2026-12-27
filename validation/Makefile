@@ -47,7 +47,10 @@ CL_SOURCES = $(shell find $(ROOT)/crates $(ROOT)/src $(ROOT)/roms $(ROOT)/tests/
 # stop the pipeline, a build that fails does
 cl_play = mkdir -p $(CL_SHOTS); \
 	echo "playing the CLAUDESTRAD discs (all of them: about 10 minutes), log in $(CL_LOG)"; \
-	cd $(ROOT) && cargo test --release --all-features --test claudestrad -- --include-ignored $(1) > $(CL_LOG) 2>&1; \
+	cd $(ROOT) && : > $(CL_LOG) && \
+	names=$$(cargo test --release --all-features --test it claudestrad:: -- --list --include-ignored 2>> $(CL_LOG) \
+		| sed -n 's/: test$$//p' | grep -F -- '$(1)') && \
+	cargo test --release --all-features --test it -- --include-ignored --exact $$names >> $(CL_LOG) 2>&1; \
 	grep -q '^test result' $(CL_LOG) || { tail -30 $(CL_LOG); exit 1; }; \
 	grep -E '^test .* FAILED|^test result' $(CL_LOG)
 

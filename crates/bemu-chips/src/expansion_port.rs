@@ -291,6 +291,11 @@ pub trait ExpansionDevice: Any {
         false
     }
 
+    /// Whether the card makes sound (the AY then gives it half of the mix).
+    fn has_sound(&self) -> bool {
+        false
+    }
+
     /// The card's sound, left and right, 0 when silent; read once a microsecond.
     fn sound(&self) -> [f32; 2] {
         [0.0; 2]
@@ -346,6 +351,9 @@ pub struct ExpansionPort {
     /// See [`ExpansionPort::interrupt_delay_ticks`]: the cards plugged say it, not a state.
     #[serde(skip)]
     int_delay: u8,
+    /// See [`ExpansionPort::has_sound`]: the cards plugged say it, not a state.
+    #[serde(skip)]
+    sounds: bool,
     /// The cards keep their own state ([`DeviceState`]), not the port.
     #[serde(skip)]
     devices: Vec<Box<dyn ExpansionDevice>>,
@@ -360,6 +368,7 @@ impl Default for ExpansionPort {
             int_pulled_ticks: 0,
             int_late: false,
             int_delay: 0,
+            sounds: false,
             devices: Vec::new(),
         }
     }
@@ -435,6 +444,7 @@ impl ExpansionPort {
     pub fn restore(&mut self, mut saved: ExpansionPort) {
         saved.devices = std::mem::take(&mut self.devices);
         saved.int_delay = self.int_delay;
+        saved.sounds = self.sounds;
         *self = saved;
     }
 
@@ -454,10 +464,11 @@ impl ExpansionPort {
         self.int_delay
     }
 
-    /// The cards plugged changed: their load on the INT wire.
+    /// The cards plugged changed: their load on the INT wire, whether one makes sound.
     fn load_interrupt_wire(&mut self) {
         let loaded = self.devices.iter().any(|d| d.delays_interrupt());
         self.int_delay = if loaded { LOADED_INTERRUPT_DELAY_TICKS } else { 0 };
+        self.sounds = self.devices.iter().any(|d| d.has_sound());
     }
 
     /// Whether every card rests ([`ExpansionDevice::shortcut_rests`]), with every line a card
@@ -542,6 +553,12 @@ impl ExpansionPort {
         } else {
             0
         };
+    }
+
+    /// Whether a card makes sound ([`ExpansionDevice::has_sound`]).
+    #[inline]
+    pub fn has_sound(&self) -> bool {
+        self.sounds
     }
 
     /// The Gate Array pulls INT and the loaded wire has not brought it to the Z80 yet.

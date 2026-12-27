@@ -423,6 +423,19 @@ pub struct DeviceFiles {
 
 impl DeviceFiles {
     /// Willy's jumpers: the OPL3LPT's base and the S2P's (`None`: a build without Willy).
+    /// Willy as the command line plugged it: the OPL3LPT's base, the S2P's base and SoundFont (its
+    /// file's name and bytes).
+    #[cfg(feature = "ext-willy")]
+    pub fn set_willy(&mut self, opl3_base: Option<u16>, s2p: Option<(u16, String, Arc<[u8]>)>) {
+        if let Some(base) = opl3_base {
+            self.opl3_base = base;
+        }
+        if let Some((base, name, soundfont)) = s2p {
+            self.s2p_base = base;
+            self.s2p_soundfont = Some((name, soundfont));
+        }
+    }
+
     pub(crate) fn willy_bases(&self) -> Option<(u16, u16)> {
         #[cfg(feature = "ext-willy")]
         return Some((self.opl3_base, self.s2p_base));

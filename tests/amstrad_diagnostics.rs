@@ -11,7 +11,7 @@
 //! byte-for-byte pixel match is a meaningful, low-maintenance check: if it
 //! ever legitimately needs to change (a real rendering fix), regenerate the
 //! fixture and eyeball the new picture rather than adjust pixel assertions:
-//! `BEMU_UPDATE_GOLDENS=1 cargo test --release --test amstrad_diagnostics --
+//! `BEMU_UPDATE_GOLDENS=1 cargo test --release --test it amstrad_diagnostics:: --
 //! --include-ignored --test-threads=1` rewrites them with what the emulator
 //! shows (one thread: two tests share `keyboard_test_blank.png`).
 //!
@@ -27,8 +27,7 @@
 //! discarded - plug an expansion in a separate `run_text` call *after* the
 //! one that resets, never before.
 
-#[path = "common/shots.rs"]
-mod shots;
+use crate::common::shots;
 use shots::one_row_per_line;
 use bemu::csl_runner::CslRunner;
 use image::RgbImage;

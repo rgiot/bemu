@@ -66,6 +66,9 @@ fn block_label(data: &[u8]) -> String {
     format!("data {} bytes", data.len())
 }
 
+/// The most a tape is made of: some hours of data, far more than a cassette holds.
+const MAX_SEGMENTS: usize = 32 << 20;
+
 /// Builds the signal: each pulse inverts the level.
 #[derive(Default)]
 struct Signal {
@@ -211,6 +214,10 @@ impl Tape {
         let mut notes = Vec::new();
         let mut loop_start: Option<(usize, u16)> = None;
         while reader.at < bytes.len() {
+            // (a loop around a tone is a few bytes for hours of tape)
+            if signal.segments.len() > MAX_SEGMENTS {
+                return Err("the tape is too long (a loop of its blocks?)".to_owned());
+            }
             let id = reader.u8()?;
             match id {
                 0x10 => {
@@ -755,6 +762,15 @@ impl TapeDeck {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// A few bytes that say hours of tape: refused, not unrolled into memory.
+    #[test]
+    fn a_loop_without_end_is_refused() {
+        // 65535 times a tone of 65535 pulses
+        let blocks = [0x24, 0xff, 0xff, 0x12, 0x01, 0x00, 0xff, 0xff, 0x25];
+        let bytes = [&b"ZXTape!\x1a\x01\x14"[..], &blocks].concat();
+        assert!(Tape::from_cdt(&bytes).is_err_and(|e| e.contains("too long")));
+    }
 
     /// The motor started and up to speed: the tape has not moved yet.
     fn spin_up(deck: &mut TapeDeck) {

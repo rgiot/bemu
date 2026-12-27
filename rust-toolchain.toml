@@ -1,0 +1,4 @@
+# The Rust every build uses, here and in the CI (which reads this file): raise it on purpose.
+[toolchain]
+channel = "1.101.0"
+components = ["rustfmt", "clippy"]

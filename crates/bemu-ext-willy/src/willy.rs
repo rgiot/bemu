@@ -204,6 +204,10 @@ impl ExpansionDevice for Opl3Lpt {
         self.sample = [0.0; 2];
     }
 
+    fn has_sound(&self) -> bool {
+        true
+    }
+
     fn sound(&self) -> [f32; 2] {
         self.sample
     }
@@ -473,6 +477,10 @@ impl ExpansionDevice for S2p {
         self.synth.reset();
         self.parser = MidiParser::default();
         self.answers.clear();
+    }
+
+    fn has_sound(&self) -> bool {
+        true
     }
 
     fn sound(&self) -> [f32; 2] {

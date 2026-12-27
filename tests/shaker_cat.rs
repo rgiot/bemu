@@ -7,7 +7,7 @@
 //! rather than hand-crafted raw commands, and the first to drive the
 //! keyboard matrix through the firmware's own interrupt-driven scan.
 
-mod common;
+use crate::common;
 
 use bemu::fdc::FdcDrive;
 use bemu::keyboard::CpcKey;

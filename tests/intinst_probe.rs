@@ -113,7 +113,7 @@ PUSH HL      1A 1A 19 19 19 19 18 18
 RLD          15 15 14 14 14 14 14 13";
 
 #[test]
-#[ignore = "slow in a debug build (40 s): cargo test --release --test intinst_probe -- --include-ignored"]
+#[ignore = "slow in a debug build (40 s): cargo test --release --test it intinst_probe:: -- --include-ignored"]
 fn the_tables_are_the_ones_kept() {
     for (crtc, kept) in [
         (CrtcType::Crtc0, CRTC_0_AND_2),
@@ -129,7 +129,7 @@ fn the_tables_are_the_ones_kept() {
 }
 
 #[test]
-#[ignore = "prints the tables: cargo test --test intinst_probe -- --ignored --nocapture"]
+#[ignore = "prints the tables: cargo test --test it intinst_probe:: -- --ignored --nocapture"]
 fn print_the_tables() {
     for crtc in [
         CrtcType::Crtc0,

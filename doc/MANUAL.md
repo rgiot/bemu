@@ -55,7 +55,7 @@ finely:
 state, but for what only the Gate Array's pixels read, and gave the monitor the same syncs on the
 same ticks, and their sound samples are equal to the bit (`tests/precision.rs` on the firmware; `tests/precision_scripts.rs` on the games of
 `validation/games`, and on the demos of `validation/demos` with
-`cargo test --test precision_scripts -- --ignored`;
+`cargo test --test it precision_scripts:: -- --ignored`;
 `cargo run --release --example shadow -- script.csl` for a whole script, which counts the frames
 whose picture differs and saves them, and with `--explain` names the first instruction they
 differ in). A pen still takes the ink of its own tick (a raster bar is
@@ -846,6 +846,24 @@ extensions to the AMSpiriT API are flagged there, and `ping` answers
 an endpoint's query parameters, body fields, answer and an example,
 `/api/doc?format=openapi` the whole API as OpenAPI 3 (for Swagger UI or client
 generators), and `/api/doc?format=html` a page to read in a browser.
+
+The server answers this computer only: it listens on `127.0.0.1`, and a request made by a web
+page of another site, or sent to a name that is not `localhost` or an address in numbers, gets
+a 403. Pages served from this computer and editor panels are answered. For a debugger on
+another computer:
+
+- `--debug-bind ADDRESS` listens on another address (`0.0.0.0`: every network of the computer).
+- `--debug-allow NAME`, as many times as needed, adds a name the server is asked under
+  (`cpc.local`) or a site whose pages it answers (`https://ide.example`); `*` is any.
+- `--debug-token TOKEN` asks every request for the token, as `Authorization: Bearer TOKEN` or
+  `?token=TOKEN`. Give one whenever the server is reached from elsewhere: the API reads and
+  writes the machine's memory. The link is not encrypted; over a network that is not yours, go
+  through an SSH tunnel (`ssh -L 6128:127.0.0.1:6128 host`) and keep the default address.
+
+```sh
+bemu --debug-server --debug-bind 0.0.0.0 --debug-token s3cret
+curl -H 'Authorization: Bearer s3cret' http://192.168.1.20:6128/api/ping
+```
 
 Beyond the first endpoints (`ping`, `state`, `z80`, `ram` on every 16K bank,
 `exec`, `step`, `config`, `keytype`), it streams Server-Sent Events

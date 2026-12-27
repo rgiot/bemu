@@ -4,7 +4,7 @@
 //! (see `examples/run_shaker_suite.rs`, meant to be started and left
 //! running); these just check the plumbing before that runs unattended.
 
-mod common;
+use crate::common;
 
 use bemu::csl_runner::CslRunner;
 use common::screen_lines;

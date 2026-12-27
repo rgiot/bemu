@@ -488,10 +488,17 @@ impl Booster {
     /// Keep the EEPROM in `file` (read now if it exists, written when the board is dropped).
     pub fn with_eeprom_file(mut self, file: PathBuf) -> Result<Self, String> {
         match std::fs::read(&file) {
-            Ok(data) => {
-                let length = data.len().min(EEPROM_SIZE);
-                self.eeprom[..length].copy_from_slice(&data[..length]);
+            // (another file is not one: it would be written over)
+            Ok(data) if !data.is_empty() && data.len() != EEPROM_SIZE => {
+                return Err(format!(
+                    "{}: {} bytes, the Booster's EEPROM is a file of {}, or a new one",
+                    file.display(),
+                    data.len(),
+                    EEPROM_SIZE
+                ));
             }
+            Ok(data) if data.is_empty() => {}
+            Ok(data) => self.eeprom.copy_from_slice(&data),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("{}: {e}", file.display())),
         }
@@ -502,10 +509,17 @@ impl Booster {
     /// Keep the program memory in `file`: a dump of the real one (16K), else what updates wrote.
     pub fn with_flash_file(mut self, file: PathBuf) -> Result<Self, String> {
         match std::fs::read(&file) {
-            Ok(data) => {
-                let length = data.len().min(FLASH_SIZE);
-                self.flash[..length].copy_from_slice(&data[..length]);
+            // (another file is not one: it would be written over)
+            Ok(data) if !data.is_empty() && data.len() != FLASH_SIZE => {
+                return Err(format!(
+                    "{}: {} bytes, the Booster's program memory is a file of {}, or a new one",
+                    file.display(),
+                    data.len(),
+                    FLASH_SIZE
+                ));
             }
+            Ok(data) if data.is_empty() => {}
+            Ok(data) => self.flash.copy_from_slice(&data),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("{}: {e}", file.display())),
         }
@@ -943,6 +957,10 @@ impl ExpansionDevice for Booster {
         }
     }
 
+    fn has_sound(&self) -> bool {
+        true
+    }
+
     fn sound(&self) -> [f32; 2] {
         // the PWM through its low-pass filter: a level, 128 being the middle
         self.pwm
@@ -961,6 +979,21 @@ impl ExpansionDevice for Booster {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// Another file given as the EEPROM or the program memory is refused, and left as it was.
+    #[test]
+    fn a_file_that_is_not_the_boards_is_not_written_over() {
+        let path = std::env::temp_dir().join(format!("bemu_booster_{}.bin", std::process::id()));
+        std::fs::write(&path, vec![0x55; 2000]).unwrap();
+        assert!(Booster::new(Model::BoosterPlus).with_eeprom_file(path.clone()).is_err());
+        assert!(Booster::new(Model::BoosterPlus).with_flash_file(path.clone()).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), vec![0x55; 2000]);
+        std::fs::write(&path, vec![0x55; EEPROM_SIZE]).unwrap();
+        let board = Booster::new(Model::BoosterPlus).with_eeprom_file(path.clone()).unwrap();
+        assert_eq!(board.eeprom(), &[0x55; EEPROM_SIZE]);
+        drop(board);
+        std::fs::remove_file(&path).unwrap();
+    }
 
     fn board() -> Booster {
         Booster::new(Model::BoosterPlus)

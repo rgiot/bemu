@@ -9,10 +9,9 @@
 //! AMSpiriT's monitor follows such a short change of the line sync's width is not modelled (a few
 //! lines around each gap differ by up to 4 pixels): a bound is checked instead.
 //!
-//! Slow (plays 4 x 36 s): `cargo test --release --test onescreen_colonies -- --ignored`.
+//! Slow (plays 4 x 36 s): `cargo test --release --test it onescreen_colonies:: -- --ignored`.
 
-#[path = "common/shots.rs"]
-mod shots;
+use crate::common::shots;
 use shots::one_row_per_line;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};

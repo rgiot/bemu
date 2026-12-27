@@ -1,7 +1,7 @@
 //! SymbOS and the mice of the expansion port, each found and followed by its own drivers.
 #![cfg(feature = "os-symbos")]
 
-mod common;
+use crate::common;
 
 use bemu::keyboard::CpcKey::{self, *};
 use bemu::mice::MultiPlay;

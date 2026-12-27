@@ -75,7 +75,7 @@ fn the_loops_count_as_on_the_real_machine() {
 }
 
 #[test]
-#[ignore = "prints the counts: cargo test --release --test intlat_probe -- --ignored --nocapture"]
+#[ignore = "prints the counts: cargo test --release --test it intlat_probe:: -- --ignored --nocapture"]
 fn print_the_counts() {
     let c = counts();
     for (name, v) in NAMES.iter().zip(c) {

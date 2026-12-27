@@ -25,7 +25,7 @@ Compared with AMSpiriT Lite 1.16.0 (the Linux AppImage of amspirit.fr, run headl
   makes the bemu script from AMSpiriT's `--debug-script` log.
 - `amspirit_1.16.0/`: AMSpiriT's shots of 14 of the 80 frames.
 
-      cargo test --release --test sonic_amspirit -- --ignored     # bemu against them
+      cargo test --release --test it sonic_amspirit:: -- --ignored     # bemu against them
       ../../tools/amspirit_compare.py OUR_SHOTS amspirit_1.16.0 --mark /tmp/marked
 
 ## Results (last run)

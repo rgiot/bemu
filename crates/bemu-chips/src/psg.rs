@@ -645,6 +645,11 @@ impl Psg {
         self.gain = gain;
     }
 
+    /// The AY's share of the mix (1: alone).
+    pub fn share_of_the_mix(&self) -> f32 {
+        self.gain
+    }
+
     /// Keep (`true`) or not the registers once per frame, for [`Self::take_logged_frames`].
     pub fn log_frames(&mut self, log: bool) {
         self.frame_log = log.then(FrameLog::default);
