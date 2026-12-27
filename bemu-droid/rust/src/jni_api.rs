@@ -351,6 +351,71 @@ pub extern "system" fn Java_org_bemu_droid_Native_load(
     jstring(&mut env, &answer)
 }
 
+/// What a call that changes the disc of drive A answers: `"ok:"` and what it names, or
+/// `"error:"` and why.
+fn disc_answer<T: std::fmt::Display>(answer: Result<Result<T, String>, std::sync::mpsc::RecvError>) -> String {
+    match answer {
+        Ok(Ok(name)) => format!("ok:{name}"),
+        Ok(Err(e)) => format!("error:{e}"),
+        Err(_) => "error:the emulator stopped".to_owned(),
+    }
+}
+
+/// `insert(handle, name, bytes): String` — a disc put in drive A while the machine runs on:
+/// `"ok:"` and the name of the disc now in the drive, or `"error:"` and why.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_insert(
+    mut env: JNIEnv,
+    _this: JObject,
+    handle: jlong,
+    name: JString,
+    bytes: JByteArray,
+) -> jni::sys::jstring {
+    let Some(handle) = (unsafe { self::handle(handle) }) else {
+        return jstring(&mut env, "error:no emulator");
+    };
+    let name = string(&mut env, &name);
+    let bytes = env.convert_byte_array(&bytes).unwrap_or_default();
+    let (reply, answer) = channel();
+    handle.send(Command::Insert(name, bytes, reply));
+    jstring(&mut env, &disc_answer(answer.recv()))
+}
+
+/// `changeDisc(handle, index): String` — the `index`th disc at hand put in drive A: as `insert`.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_changeDisc(mut env: JNIEnv, _this: JObject, handle: jlong, index: jint) -> jni::sys::jstring {
+    let Some(handle) = (unsafe { self::handle(handle) }) else {
+        return jstring(&mut env, "error:no emulator");
+    };
+    let (reply, answer) = channel();
+    handle.send(Command::ChangeDisc(index.max(0) as usize, reply));
+    jstring(&mut env, &disc_answer(answer.recv()))
+}
+
+/// `turnDisc(handle): String` — the disc of drive A turned over: `"ok:"` and the side now up
+/// (`A` or `B`), or `"error:"` and why.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_turnDisc(mut env: JNIEnv, _this: JObject, handle: jlong) -> jni::sys::jstring {
+    let Some(handle) = (unsafe { self::handle(handle) }) else {
+        return jstring(&mut env, "error:no emulator");
+    };
+    let (reply, answer) = channel();
+    handle.send(Command::TurnDisc(reply));
+    jstring(&mut env, &disc_answer(answer.recv()))
+}
+
+/// `discs(handle): String` — the discs at hand for drive A: `{"discs": [{"name", "in_drive"}],
+/// "side": null | "A" | "B"}` (the side up of a disc that can be turned over).
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_discs(mut env: JNIEnv, _this: JObject, handle: jlong) -> jni::sys::jstring {
+    let answer = unsafe { self::handle(handle) }.and_then(|handle| {
+        let (reply, answer) = channel();
+        handle.send(Command::Discs(reply));
+        answer.recv().ok()
+    });
+    jstring(&mut env, answer.as_deref().unwrap_or("{}"))
+}
+
 /// `reset(handle)`: switched off and on, its medium started again.
 #[no_mangle]
 pub extern "system" fn Java_org_bemu_droid_Native_reset(_env: JNIEnv, _this: JObject, handle: jlong) {

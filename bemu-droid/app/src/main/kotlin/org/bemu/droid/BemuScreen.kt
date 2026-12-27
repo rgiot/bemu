@@ -48,6 +48,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 interface Controls {
     val handle: Long
     fun open()
+    /** The discs at hand for drive A: the next disc of a game, without restarting the CPC. */
+    fun discs()
     fun reset()
     fun rotate()
     fun settings()
@@ -219,6 +221,7 @@ private fun Toolbar(
 ) {
     val buttons = @Composable {
         ToolButton("Open", onClick = controls::open)
+        ToolButton("Discs", onClick = controls::discs)
         ToolButton("Keyboard", selected = keyboard, onClick = onKeyboard)
         ToolButton("Joystick", selected = joystick, onClick = onJoystick)
         ToolButton("Rotate", onClick = onRotate)

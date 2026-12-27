@@ -115,3 +115,31 @@ class KeyboardTest {
         assertEquals("|TAPE RUN\"", MainActivity.plain("|TAPE\\(RET)RUN\"\\(RET)\\(WAIT 1)\\(RET)"))
     }
 }
+
+class DiscsTest {
+    @Test
+    fun theDiscsAtHandAreReadWithTheOneInTheDrive() {
+        val json = """{"discs":[{"name":"Game (disc 1).dsk","in_drive":false},{"name":"Game (disc 2).dsk","in_drive":true}],"side":null}"""
+        val atHand = DiscsAtHand.parse(json)
+        assertEquals(
+            listOf(DiscAtHand("Game (disc 1).dsk", false), DiscAtHand("Game (disc 2).dsk", true)),
+            atHand.discs,
+        )
+        assertEquals(null, atHand.side)
+        // a disc of two sides in a 3" drive: the side up
+        assertEquals("B", DiscsAtHand.parse("""{"discs":[{"name":"two.dsk","in_drive":true}],"side":"B"}""").side)
+    }
+
+    @Test
+    fun nothingIsAtHandWithoutAnEmulatorOrADisc() {
+        assertEquals(DiscsAtHand(), DiscsAtHand.parse("{}"))
+        assertEquals(DiscsAtHand(), DiscsAtHand.parse("""{"discs":[],"side":null}"""))
+        assertEquals(DiscsAtHand(), DiscsAtHand.parse("not json"))
+    }
+
+    @Test
+    fun aDiscChangeIsSaidPlainly() {
+        assertEquals("Game (disc 2).dsk in drive A", discMessage("ok:Game (disc 2).dsk"))
+        assertEquals("notes.txt: not a disc", discMessage("error:notes.txt: not a disc"))
+    }
+}

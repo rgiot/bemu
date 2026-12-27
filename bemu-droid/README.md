@@ -28,6 +28,13 @@ bemu-droid/
   - A cartridge boots on its own.
 
   This is `bemu::autorun`, which the desktop also has (`--autorun`).
+- **Games on several discs**: the Discs button shows drive A's discs at hand. Tap one to put it in the drive:
+  the CPC keeps running and nothing is typed, as when a game asks for its next disc.
+  - An archive that holds several discs brings them all: the first one is started, the others wait there.
+  - "Insert another disc…" adds a disc from a file (or the discs of an archive) the same way.
+  - A disc with two sides can be turned over, as in the CPC's 3" drive.
+  - A disc taken out keeps what the game wrote on it. Reset starts the game again from its first disc.
+  - Open still restarts the CPC with the file chosen.
 - **The CTM644** (on by default): the colour monitor's picture is drawn by the GPU, using the same CRT model as the desktop
   and the web page. It needs Vulkan with compute shaders. Without them the picture is shown raw. If the phone is too
   slow, turn it off in the settings to get the raw picture, which is the cheapest.
