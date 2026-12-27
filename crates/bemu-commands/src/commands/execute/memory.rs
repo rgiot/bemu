@@ -194,8 +194,12 @@ fn assembled_back(pc: u16, bytes: &[u8], written: &str) -> Option<String> {
             };
             named.then(|| written.to_owned())
         }
-        // BIT n,(IX+d) has eight encodings: an assembler makes the one that ends in 6 or E
-        [0xdd | 0xfd, 0xcb, _, opcode] if (0x40..=0x7f).contains(opcode) && opcode & 7 != 6 => None,
+        // BIT n,(IX+d) has eight encodings, which all do the same: the seven others are told
+        // by the register RES and SET copy into (basm takes it; nothing is copied)
+        [0xdd | 0xfd, 0xcb, _, opcode] if (0x40..=0x7f).contains(opcode) && opcode & 7 != 6 => {
+            let register = ["B", "C", "D", "E", "H", "L", "", "A"][usize::from(opcode & 7)];
+            Some(format!("{written}, {register}"))
+        }
         // a prefix that changes nothing is not written by an assembler
         [0xdd | 0xfd, ..] if !written.contains("IX") && !written.contains("IY") => None,
         _ => Some(written.to_owned()),
@@ -389,9 +393,10 @@ mod test {
         assert!(code.windows(2).any(|lines| lines == ["db &DD", "NOP"]), "{text}");
         assert!(code.windows(2).any(|lines| lines == ["db &FD", "LD BC, 0x3412"]), "{text}");
         assert!(code.contains(&"IN F, (C)") && code.contains(&"LD IXH, IXL"), "{text}");
-        // (the eight encodings of BIT n,(IX+d) apart, and a prefix before another)
+        // (a prefix before another apart)
+        assert!(code.contains(&"BIT 0x0, (IX + 0x12), B") && code.contains(&"BIT 0x7, (IY + 0x85), A"), "{text}");
         let prefixed = |line: &&&str| line.starts_with("db &DD,") || line.starts_with("db &FD,");
-        let known = |line: &&str| ["&CB,", "&DD", "&ED", "&FD"].iter().any(|next| line[7..].starts_with(next));
+        let known = |line: &&str| ["&DD", "&ED", "&FD"].iter().any(|next| line[7..].starts_with(next));
         let unknown: Vec<_> = code.iter().filter(prefixed).filter(|line| !known(line)).collect();
         assert!(unknown.is_empty(), "{unknown:?}");
         let made = crate::assembler::assemble(&crate::assembler::Source {
