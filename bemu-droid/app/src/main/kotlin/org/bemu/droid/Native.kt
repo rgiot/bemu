@@ -34,6 +34,25 @@ object Native {
     /** A disc, tape, cartridge or snapshot: "ok:" and what autorun types, or "error:" and why. */
     external fun load(handle: Long, name: String, bytes: ByteArray): String
 
+    /**
+     * A disc (or an archive of discs) put in drive A while the CPC runs on, nothing typed: the next
+     * disc of a game. "ok:" and the name of the disc now in the drive, or "error:" and why.
+     */
+    external fun insert(handle: Long, name: String, bytes: ByteArray): String
+
+    /**
+     * The discs at hand for drive A (the disc started, the other discs of its archive, those
+     * inserted since): {"discs": [{"name", "in_drive"}], "side": null | "A" | "B"} (the side up of
+     * a disc that can be turned over). See [DiscsAtHand].
+     */
+    external fun discs(handle: Long): String
+
+    /** The disc [index] of [discs] put in drive A, the CPC running on: as [insert]. */
+    external fun changeDisc(handle: Long, index: Int): String
+
+    /** The disc of drive A turned over: "ok:" and the side now up ("A" or "B"), or "error:" and why. */
+    external fun turnDisc(handle: Long): String
+
     external fun reset(handle: Long)
 
     /** New settings (JSON): null, or why they were refused. */

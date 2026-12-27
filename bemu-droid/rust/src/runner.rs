@@ -29,6 +29,15 @@ pub enum Command {
     Pause(bool),
     /// A medium: the machine restarts with it. What is typed for it, or why it was refused.
     Load(String, Vec<u8>, Sender<Result<Option<String>, String>>),
+    /// A disc put in drive A while the machine runs on (the next disc of a game): the name of
+    /// the disc now in the drive, or why it was refused.
+    Insert(String, Vec<u8>, Sender<Result<String, String>>),
+    /// One of the discs at hand put in drive A, the same way.
+    ChangeDisc(usize, Sender<Result<String, String>>),
+    /// The disc of drive A turned over: the side now up.
+    TurnDisc(Sender<Result<char, String>>),
+    /// The discs at hand (JSON, see `Native.discs`).
+    Discs(Sender<String>),
     Reset,
     Configure(Config, Sender<Result<(), String>>),
     /// The user keeps the CRT, too slow as it is.
@@ -238,6 +247,22 @@ impl Runner {
                 }
                 self.reset_performance();
                 let _ = reply.send(result);
+            }
+            Command::Insert(name, bytes, reply) => {
+                let result = self.machine.insert(&name, bytes);
+                if let Err(e) = &result {
+                    log::warn!("{e}");
+                }
+                let _ = reply.send(result);
+            }
+            Command::ChangeDisc(index, reply) => {
+                let _ = reply.send(self.machine.change_disc(index));
+            }
+            Command::TurnDisc(reply) => {
+                let _ = reply.send(self.machine.turn_disc_over());
+            }
+            Command::Discs(reply) => {
+                let _ = reply.send(serde_json::to_string(&self.machine.discs()).unwrap_or_default());
             }
             Command::Reset => {
                 if let Err(e) = self.machine.reset() {

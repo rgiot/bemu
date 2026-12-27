@@ -84,6 +84,10 @@ fun ToolButton2(label: String, onClick: () -> Unit) {
     }
 }
 
+/** What a call that changes the disc of drive A answered ([Native.insert]...), for a toast. */
+fun discMessage(answer: String): String =
+    if (answer.startsWith("ok:")) "${answer.removePrefix("ok:")} in drive A" else answer.removePrefix("error:")
+
 /**
  * The app's one activity: the emulator (in Rust, see [Native]) on the screen, the media given to it
  * from the file picker or from other apps ("Open with", "Share"), started by themselves.
@@ -116,6 +120,10 @@ class MainActivity : ComponentActivity(), Controls {
     private var _cartridgeLoaded = false
     /** Whether the Open dialog (recent files + browser) is shown. */
     private var showOpenDialog by mutableStateOf(false)
+    /** Whether the Discs dialog (drive A: the discs at hand) is shown. */
+    private var showDiscs by mutableStateOf(false)
+    /** Whether the Open dialog is shown to insert a disc in drive A (the CPC runs on). */
+    private var showInsertDialog by mutableStateOf(false)
     /**
      * The screen's orientation, remembered: "landscape", "portrait" or "auto" (follows the device).
      * A locked screen otherwise resets it to portrait on the next unlock, even though the phone has
@@ -126,6 +134,11 @@ class MainActivity : ComponentActivity(), Controls {
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(::load)
+    }
+
+    /** The picker of a disc to insert (its own: Android may make the activity again meanwhile). */
+    private val insertPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(::insert)
     }
 
     /** The M4's SD card: a folder of the app's on the shared storage, what RulezCharge downloads. */
@@ -164,6 +177,12 @@ class MainActivity : ComponentActivity(), Controls {
                 CompositionLocalProvider(LocalVibrate provides settings.vibrate, LocalKeyLegends provides legends) {
                     BemuScreen(this)
                     SpeedOverlay(handle)
+                }
+                if (showDiscs) {
+                    DiscsDialog()
+                }
+                if (showInsertDialog) {
+                    OpenDialog(insert = true)
                 }
                 if (showOpenDialog) {
                     OpenDialog()
@@ -328,14 +347,40 @@ class MainActivity : ComponentActivity(), Controls {
             loading = null
             // the CI's smoke test reads it (bemu-droid/tests/smoke.sh)
             Log.i("bemu", "load $name: $answer")
+            // a game of several discs: the others are one button away
+            val discs = if (answer.startsWith("ok:")) DiscsAtHand.parse(Native.discs(handle)).discs.size else 0
             runOnUiThread {
                 val message = when {
                     answer.startsWith("error:") -> answer.removePrefix("error:")
                     answer == "ok:" -> name
                     else -> "$name: ${plain(answer.removePrefix("ok:"))}"
                 }
-                Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+                val more = if (discs > 1) "\n$discs discs: change them with Discs" else ""
+                Toast.makeText(this, message + more, if (discs > 1) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
             }
+        }
+    }
+
+    /**
+     * The disc at [uri] read and put in drive A, off the UI thread: the CPC runs on, nothing is
+     * typed (the next disc of a game).
+     */
+    private fun insert(uri: Uri) {
+        thread(name = "bemu-insert") {
+            val name = displayName(uri)
+            val answer = try {
+                val bytes = contentResolver.openInputStream(uri)?.use(::readAtMost)
+                if (bytes == null) {
+                    "error:$name: unreadable or too big"
+                } else {
+                    rememberRecent(name, bytes)
+                    Native.insert(handle, name, bytes)
+                }
+            } catch (e: Exception) {
+                "error:$name: ${e.message}"
+            }
+            Log.i("bemu", "insert $name: $answer")
+            runOnUiThread { Toast.makeText(this, discMessage(answer), Toast.LENGTH_SHORT).show() }
         }
     }
 
@@ -429,36 +474,106 @@ class MainActivity : ComponentActivity(), Controls {
         showOpenDialog = true
     }
 
-    /** Shows the Open dialog: recent files first, then a browser for compatible files. */
+    override fun discs() {
+        showDiscs = true
+    }
+
+    /**
+     * Shows the Open dialog: recent files first, then a browser for compatible files. A file opened
+     * restarts the CPC with it; with [insert] it is a disc put in drive A, the CPC running on.
+     */
     @Composable
-    private fun OpenDialog() {
+    private fun OpenDialog(insert: Boolean = false) {
         val recent = remember { loadRecentFiles() }
+        val close = { if (insert) showInsertDialog = false else showOpenDialog = false }
         AlertDialog(
-            onDismissRequest = { showOpenDialog = false },
-            title = { Text("Open") },
+            onDismissRequest = close,
+            title = { Text(if (insert) "Insert a disc" else "Open") },
             confirmButton = {},
             text = {
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        if (insert) {
+                            "The disc goes in drive A and the CPC keeps running."
+                        } else {
+                            "The CPC restarts with the file. For the next disc of a game, use Discs."
+                        },
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
                     if (recent.isNotEmpty()) {
                         Text("Recent", fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
                         FlowRow {
                             recent.forEach { file ->
                                 ToolButton2(file.name) {
-                                    showOpenDialog = false
-                                    load(Uri.fromFile(file))
+                                    close()
+                                    if (insert) insert(Uri.fromFile(file)) else load(Uri.fromFile(file))
                                 }
                             }
                         }
                         Text("Browse", fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
                     }
                     ToolButton2("Browse files…") {
-                        showOpenDialog = false
-                        picker.launch(arrayOf("*/*"))
+                        close()
+                        (if (insert) insertPicker else picker).launch(arrayOf("*/*"))
                     }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showOpenDialog = false }) { Text("Cancel") }
+                TextButton(onClick = close) { Text("Cancel") }
+            },
+        )
+    }
+
+    /**
+     * Drive A: the discs at hand (those of the archive opened, those inserted since), one tap to
+     * put another in the drive while the CPC runs on, as a game of several discs asks; the disc
+     * turned over when it has two sides; another disc inserted from a file.
+     */
+    @Composable
+    private fun DiscsDialog() {
+        val atHand = remember { DiscsAtHand.parse(Native.discs(handle)) }
+        val done = { answer: String ->
+            showDiscs = false
+            Toast.makeText(this, discMessage(answer), Toast.LENGTH_SHORT).show()
+        }
+        AlertDialog(
+            onDismissRequest = { showDiscs = false },
+            title = { Text("Drive A") },
+            confirmButton = {},
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (atHand.discs.isEmpty()) {
+                        Text("No disc at hand.", fontSize = 14.sp)
+                    } else {
+                        Text(
+                            "Tap a disc to put it in the drive. The CPC keeps running.",
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                        atHand.discs.forEachIndexed { index, disc ->
+                            ToolButton2(if (disc.inDrive) "▶ ${disc.name} (in the drive)" else disc.name) {
+                                done(Native.changeDisc(handle, index))
+                            }
+                        }
+                    }
+                    atHand.side?.let { side ->
+                        ToolButton2("Turn the disc over (side $side is up)") {
+                            val answer = Native.turnDisc(handle)
+                            showDiscs = false
+                            val message =
+                                if (answer.startsWith("ok:")) "Side ${answer.removePrefix("ok:")} is up" else answer.removePrefix("error:")
+                            Toast.makeText(this@MainActivity, message, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    ToolButton2("Insert another disc…") {
+                        showDiscs = false
+                        showInsertDialog = true
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscs = false }) { Text("Close") }
             },
         )
     }

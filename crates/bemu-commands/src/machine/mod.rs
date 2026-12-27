@@ -133,16 +133,84 @@ struct Medium {
     bytes: Vec<u8>,
 }
 
+/// Another disc at hand (see [`Machine::discs`]).
+#[derive(Clone)]
+struct Disc {
+    name: String,
+    bytes: Vec<u8>,
+}
+
+/// One of the discs at hand, as a front end lists it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct DiscAtHand {
+    pub name: String,
+    pub in_drive: bool,
+}
+
+/// The discs at hand for drive A (see [`Machine::discs`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Discs {
+    pub discs: Vec<DiscAtHand>,
+    /// The side up of the disc in drive A (`A` or `B`), where it can be turned over for its
+    /// other side: an image with two sides in a 3" drive, which has one head.
+    pub side: Option<char>,
+}
+
 /// The files of a saved machine (see [`Machine::save_state`]).
 const STATE_FILE: &str = "state.json";
 const SNAPSHOT_FILE: &str = "state.sna";
 const MEDIUM_FILE: &str = "medium.bin";
+
+/// The file of the `index`th other disc at hand of a saved machine.
+fn disc_file(index: usize) -> String {
+    format!("disc{index}.bin")
+}
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SavedState {
     config: Config,
     /// The medium's name and kind (its bytes: [`MEDIUM_FILE`]).
     medium: Option<(String, String)>,
+    /// The names of the other discs at hand (their bytes: [`disc_file`]).
+    #[serde(default)]
+    discs: Vec<String>,
+    /// Which of the discs at hand is in drive A (none: as a power on leaves it), and whether it
+    /// is turned over.
+    #[serde(default)]
+    in_drive: Option<usize>,
+    #[serde(default)]
+    turned_over: bool,
+}
+
+/// The name of a file of an archive, without its folders.
+fn file_name(path: &str) -> String {
+    path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned()
+}
+
+/// The disc images `bytes` holds: the file itself, or the discs of an archive in its order.
+fn discs_of(name: &str, bytes: Vec<u8>) -> Result<Vec<Disc>, String> {
+    let entries = open_media::archive_entries(&bytes, &[]);
+    if entries.is_empty() {
+        if is_archive(&bytes) {
+            return Err(format!("{name}: no disc in this archive"));
+        }
+        return match open_media::classify(name, &bytes) {
+            Ok(Kind::Disc) => Ok(vec![Disc { name: name.to_owned(), bytes }]),
+            _ => Err(format!("{name}: not a disc (only a disc goes in the drive of a running machine)")),
+        };
+    }
+    let discs = entries
+        .iter()
+        .filter(|entry| entry.kind == Kind::Disc)
+        .map(|entry| {
+            let data = open_media::archive_file(&bytes, &entry.path).map_err(|e| format!("{name}: {e}"))?;
+            Ok(Disc { name: file_name(&entry.path), bytes: data })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    if discs.is_empty() {
+        return Err(format!("{name}: no disc in this archive"));
+    }
+    Ok(discs)
 }
 
 fn kind_name(kind: MediaKind) -> &'static str {
@@ -176,6 +244,11 @@ pub struct Machine {
     monitor: Monitor,
     typist: Option<Typist>,
     medium: Option<Medium>,
+    /// The other discs at hand: those of the archive the medium came from, and those inserted
+    /// since ([`Self::insert`]). With the medium, when it is a disc, before them: [`Self::discs`].
+    others: Vec<Disc>,
+    /// Which of the discs at hand is in drive A.
+    in_drive: Option<usize>,
     audio: Option<AudioConfig>,
 }
 
@@ -190,6 +263,8 @@ impl Machine {
             monitor: Monitor::default(),
             typist: None,
             medium: None,
+            others: Vec::new(),
+            in_drive: None,
             audio: None,
         })
     }
@@ -220,6 +295,7 @@ impl Machine {
             self.config = config;
             return Ok(());
         }
+        self.keep_drive();
         let old = std::mem::replace(&mut self.config, config);
         if let Err(e) = self.power_on() {
             self.config = old;
@@ -228,8 +304,10 @@ impl Machine {
         Ok(())
     }
 
-    /// Switched off and on, the medium in it started again.
+    /// Switched off and on, the medium in it started again: a game of several discs from its
+    /// first one, whichever is in the drive. The discs keep what the CPC wrote on them.
     pub fn reset(&mut self) -> Result<(), String> {
+        self.keep_drive();
         self.power_on().map(drop)
     }
 
@@ -238,17 +316,28 @@ impl Machine {
     /// key, and run with autorun), a YM song (played), or an archive (zip, 7z, tar.gz) holding one of them: its best
     /// entry, in any folder. The machine restarts with it and, with autorun, starts it. What is
     /// typed for it comes back.
+    ///
+    /// The other discs of an archive whose first disc is started are at hand for drive A
+    /// ([`Self::discs`]): the next discs of a game.
     pub fn load(&mut self, name: &str, bytes: Vec<u8>) -> Result<Option<String>, String> {
-        let (name, bytes) = match open_media::archive_entries(&bytes, &["ym"]).first() {
+        let entries = open_media::archive_entries(&bytes, &["ym"]);
+        let (name, bytes, others) = match entries.first() {
             Some(entry) => {
                 let data = open_media::archive_file(&bytes, &entry.path).map_err(|e| format!("{name}: {e}"))?;
-                let inner = entry.path.rsplit(['/', '\\']).next().unwrap_or(&entry.path).to_owned();
-                (inner, data)
+                let others = entries[1..]
+                    .iter()
+                    .filter(|other| entry.kind == Kind::Disc && other.kind == Kind::Disc)
+                    .filter_map(|other| {
+                        let bytes = open_media::archive_file(&bytes, &other.path).ok()?;
+                        Some(Disc { name: file_name(&other.path), bytes })
+                    })
+                    .collect();
+                (file_name(&entry.path), data, others)
             }
             None if is_archive(&bytes) => {
                 return Err(format!("{name}: nothing to open in this archive"));
             }
-            None => (name.to_owned(), bytes),
+            None => (name.to_owned(), bytes, Vec::new()),
         };
         let name = name.as_str();
         if bemu_firmware::ym::is_ym(name) {
@@ -274,18 +363,135 @@ impl Machine {
             Kind::Script => return Err(format!("{name}: CSL scripts are played by the desktop emulator")),
             Kind::Song => return Err(format!("{name}: only YM songs are played here")),
         };
+        // (the discs as the CPC wrote them, should they come back)
+        self.keep_drive();
         let old = self.medium.replace(Medium {
             kind,
             name: name.to_owned(),
             bytes,
         });
+        let old_others = std::mem::replace(&mut self.others, others);
+        let was_in_drive = self.in_drive.take();
         match self.power_on() {
             Ok(typed) => Ok(typed),
             Err(e) => {
                 self.medium = old;
+                self.others = old_others;
                 let _ = self.power_on();
+                if let Some(index) = was_in_drive {
+                    let _ = self.change_disc(index);
+                }
                 Err(e)
             }
+        }
+    }
+
+    /// Whether what a power on starts is a disc: the first of the discs at hand.
+    fn starts_a_disc(&self) -> bool {
+        self.medium.as_ref().is_some_and(|medium| medium.kind == MediaKind::Disc)
+    }
+
+    /// The name and the bytes of the `index`th disc at hand.
+    fn disc(&self, index: usize) -> Option<(&str, &[u8])> {
+        let medium = self.medium.as_ref().filter(|medium| medium.kind == MediaKind::Disc);
+        let mut discs = medium
+            .map(|medium| (medium.name.as_str(), medium.bytes.as_slice()))
+            .into_iter()
+            .chain(self.others.iter().map(|disc| (disc.name.as_str(), disc.bytes.as_slice())));
+        discs.nth(index)
+    }
+
+    fn disc_mut(&mut self, index: usize) -> Option<(&mut String, &mut Vec<u8>)> {
+        let first = usize::from(self.starts_a_disc());
+        if index < first {
+            self.medium.as_mut().map(|medium| (&mut medium.name, &mut medium.bytes))
+        } else {
+            self.others.get_mut(index - first).map(|disc| (&mut disc.name, &mut disc.bytes))
+        }
+    }
+
+    /// The disc of drive A, if the CPC wrote on it, kept as it is now among the discs at hand:
+    /// what that disc is from now on.
+    fn keep_drive(&mut self) {
+        let Some(index) = self.in_drive else { return };
+        if !self.motherboard.fdc().is_modified(FdcDrive::A) {
+            return;
+        }
+        let Some(written) = self.motherboard.fdc().image(FdcDrive::A).map(|disc| disc.to_bytes()) else {
+            return;
+        };
+        if let Some((name, bytes)) = self.disc_mut(index) {
+            *bytes = written;
+            if !name.to_ascii_lowercase().ends_with(".dsk") {
+                name.push_str(".dsk");
+            }
+        }
+    }
+
+    /// The discs at hand for drive A: the disc started and the other discs of its archive, then
+    /// those inserted since, with the one in the drive marked.
+    pub fn discs(&self) -> Discs {
+        let discs = (0..)
+            .map_while(|index| self.disc(index).map(|(name, _)| (index, name)))
+            .map(|(index, name)| DiscAtHand {
+                name: name.to_owned(),
+                in_drive: self.in_drive == Some(index),
+            })
+            .collect();
+        let fdc = self.motherboard.fdc();
+        let two_sides = fdc.image(FdcDrive::A).is_some_and(|disc| disc.is_double_sided());
+        let side = (two_sides && !fdc.drive_kind(FdcDrive::A).is_double_sided())
+            .then(|| if fdc.disc_side(FdcDrive::A) == 0 { 'A' } else { 'B' });
+        Discs { discs, side }
+    }
+
+    /// The `index`th disc at hand put in drive A while the machine runs on, nothing typed: the
+    /// next disc a game asks for. The disc taken out keeps what the CPC wrote on it. The name of
+    /// the disc now in the drive.
+    pub fn change_disc(&mut self, index: usize) -> Result<String, String> {
+        let (name, bytes) = self.disc(index).ok_or_else(|| "no such disc at hand".to_owned())?;
+        let name = name.to_owned();
+        if self.in_drive == Some(index) {
+            return Ok(name);
+        }
+        let disc = bemu_media::disc_image::load_disc_bytes(bytes, &name, None)?;
+        self.keep_drive();
+        self.motherboard.fdc_mut().insert_image(FdcDrive::A, Some(disc));
+        self.in_drive = Some(index);
+        Ok(name)
+    }
+
+    /// A disc given while the machine runs on: put in drive A with no restart and nothing typed,
+    /// and at hand from now on. An archive: all its discs at hand, its first in the drive. A
+    /// disc whose name is one of those at hand is that one, with what the CPC wrote on it. The
+    /// name of the disc now in the drive.
+    pub fn insert(&mut self, name: &str, bytes: Vec<u8>) -> Result<String, String> {
+        let given = discs_of(name, bytes)?;
+        for disc in &given {
+            bemu_media::disc_image::load_disc_bytes(&disc.bytes, &disc.name, None)?;
+        }
+        let mut first = None;
+        for disc in given {
+            let at_hand = (0..)
+                .map_while(|index| self.disc(index).map(|(name, _)| (index, name)))
+                .find(|(_, name)| name.eq_ignore_ascii_case(&disc.name))
+                .map(|(index, _)| index);
+            let index = at_hand.unwrap_or_else(|| {
+                self.others.push(disc);
+                usize::from(self.starts_a_disc()) + self.others.len() - 1
+            });
+            first.get_or_insert(index);
+        }
+        self.change_disc(first.expect("discs_of gives a disc"))
+    }
+
+    /// The disc of drive A taken out and put back the other side up (a 3" drive has one head:
+    /// the second side of an image is read so). The side now up: `A` or `B`.
+    pub fn turn_disc_over(&mut self) -> Result<char, String> {
+        match self.motherboard.fdc_mut().flip_disc(FdcDrive::A) {
+            Some(0) => Ok('A'),
+            Some(_) => Ok('B'),
+            None => Err("no disc to turn over in drive A".to_owned()),
         }
     }
 
@@ -312,9 +518,13 @@ impl Machine {
     /// A YM song (see [`bemu_firmware::ym`]): the machine restarts with no medium and plays it.
     fn play_ym(&mut self, name: &str, bytes: &[u8]) -> Result<Option<String>, String> {
         let song = bemu_firmware::ym::YmSong::parse(bytes).map_err(|e| format!("{name}: {e}"))?;
+        self.keep_drive();
         let old = self.medium.take();
+        let old_others = std::mem::take(&mut self.others);
+        self.in_drive = None;
         if let Err(e) = self.power_on_with(false) {
             self.medium = old;
+            self.others = old_others;
             return Err(e);
         }
         let image = song.image(&self.motherboard).map_err(|e| format!("{name}: {e}"))?;
@@ -338,6 +548,15 @@ impl Machine {
         };
         let mut motherboard = self.config.build(model, &self.sd)?;
         let mut typed = None;
+        // without a disc to start, the disc put in the drive by hand stays in it
+        let mut in_drive = self.in_drive.filter(|_| !self.starts_a_disc());
+        if let Some(index) = in_drive {
+            let disc = self.disc(index).and_then(|(name, bytes)| bemu_media::disc_image::load_disc_bytes(bytes, name, None).ok());
+            in_drive = disc.as_ref().map(|_| index);
+            if disc.is_some() {
+                motherboard.fdc_mut().insert_image(FdcDrive::A, disc);
+            }
+        }
         if let Some(medium) = &medium {
             let name = medium.name.as_str();
             match medium.kind {
@@ -345,6 +564,7 @@ impl Machine {
                     let disc = bemu_media::disc_image::load_disc_bytes(&medium.bytes, name, None)?;
                     typed = autorun::disc_command_on(&disc, &motherboard);
                     motherboard.fdc_mut().insert_image(FdcDrive::A, Some(disc));
+                    in_drive = Some(0);
                 }
                 MediaKind::Tape => {
                     let tape = bemu_media::tape::Tape::from_bytes(&medium.bytes).map_err(|e| format!("{name}: {e}"))?;
@@ -365,28 +585,24 @@ impl Machine {
         self.typist = typed.as_deref().map(|text| autorun::typist(text, &motherboard));
         self.motherboard = motherboard;
         self.monitor = Monitor::default();
+        self.in_drive = in_drive;
         Ok(typed)
     }
 
     /// The machine saved in `dir` (the app going to the background, which Android may then end):
-    /// the settings, the medium (the disc as the CPC wrote it, if it did) and a snapshot.
+    /// the settings, the medium and the other discs at hand (each as the CPC wrote it, if it did)
+    /// and a snapshot.
     pub fn save_state(&mut self, dir: &Path) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        // the disc as the CPC wrote it: what the medium is from now on
-        if let Some(medium) = self.medium.as_mut().filter(|m| m.kind == MediaKind::Disc) {
-            if self.motherboard.fdc().is_modified(FdcDrive::A) {
-                if let Some(disc) = self.motherboard.fdc().image(FdcDrive::A) {
-                    medium.bytes = disc.to_bytes();
-                    if !medium.name.to_ascii_lowercase().ends_with(".dsk") {
-                        medium.name.push_str(".dsk");
-                    }
-                }
-            }
-        }
+        // the disc as the CPC wrote it: what it is from now on
+        self.keep_drive();
         let sna = bemu_snapshot::snapshot::save_sna_bytes(&self.motherboard)?;
         let state = SavedState {
             config: self.config.clone(),
             medium: self.medium.as_ref().map(|m| (m.name.clone(), kind_name(m.kind).to_owned())),
+            discs: self.others.iter().map(|disc| disc.name.clone()).collect(),
+            in_drive: self.in_drive,
+            turned_over: self.motherboard.fdc().disc_side(FdcDrive::A) != 0,
         };
         let write = |name: &str, bytes: &[u8]| {
             // written aside, then renamed: a state half written is never read
@@ -398,6 +614,14 @@ impl Machine {
         };
         if let Some(medium) = &self.medium {
             write(MEDIUM_FILE, &medium.bytes)?;
+        }
+        for (index, disc) in self.others.iter().enumerate() {
+            write(&disc_file(index), &disc.bytes)?;
+        }
+        // (the discs of a machine saved before, with more of them)
+        let mut stale = self.others.len();
+        while std::fs::remove_file(dir.join(disc_file(stale))).is_ok() {
+            stale += 1;
         }
         write(SNAPSHOT_FILE, &sna)?;
         write(STATE_FILE, serde_json::to_string(&state).map_err(|e| e.to_string())?.as_bytes())
@@ -419,7 +643,19 @@ impl Machine {
                 bytes: std::fs::read(dir.join(MEDIUM_FILE)).ok()?,
             });
         }
+        for (index, name) in state.discs.into_iter().enumerate() {
+            let bytes = std::fs::read(dir.join(disc_file(index))).ok()?;
+            machine.others.push(Disc { name, bytes });
+        }
+        machine.in_drive = state.in_drive;
         machine.power_on_with(false).ok()?;
+        // the disc that was in the drive, the side up that was
+        if let Some(index) = state.in_drive.filter(|&index| machine.in_drive != Some(index)) {
+            machine.change_disc(index).ok()?;
+        }
+        if state.turned_over {
+            machine.motherboard.fdc_mut().flip_disc(FdcDrive::A);
+        }
         bemu_snapshot::snapshot::load_sna_bytes(&mut machine.motherboard, &sna).ok()?;
         Some(machine)
     }
@@ -428,6 +664,10 @@ impl Machine {
     pub fn forget_state(dir: &Path) {
         for name in [STATE_FILE, SNAPSHOT_FILE, MEDIUM_FILE] {
             let _ = std::fs::remove_file(dir.join(name));
+        }
+        let mut disc = 0;
+        while std::fs::remove_file(dir.join(disc_file(disc))).is_ok() {
+            disc += 1;
         }
     }
 
@@ -738,6 +978,155 @@ mod tests {
         run_seconds(&mut machine, 10);
         assert_eq!(machine.motherboard.read_bank_byte(2, 0x1000), Some(0x42), "GAME.BIN ran");
         assert!(machine.load("empty.zip", zip(&[("readme.txt", b"hi")])).is_err());
+    }
+
+    /// A blank data disc: the second disc of a game.
+    fn data_disc() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        cpclib_disc::builder::single_head_data_dsk().to_buffer(&mut bytes);
+        bytes
+    }
+
+    /// The first bytes of a sector of the disc in drive A (track 30, a game's saved position).
+    fn saved(machine: &Machine) -> Vec<u8> {
+        let disc = machine.motherboard.fdc().image(FdcDrive::A).expect("a disc in drive A");
+        disc.track(0, 30).unwrap().sectors[0].data[..5].to_vec()
+    }
+
+    fn save(machine: &mut Machine, what: &[u8; 5]) {
+        let written = machine.motherboard.fdc_mut().edit_image(FdcDrive::A, |disc| disc.write_sector_bytes(0, 30, 0, 0, 0, what));
+        written.unwrap().unwrap();
+    }
+
+    fn names(machine: &Machine) -> Vec<(String, bool)> {
+        machine.discs().discs.into_iter().map(|disc| (disc.name, disc.in_drive)).collect()
+    }
+
+    #[test]
+    fn the_discs_of_an_archive_are_changed_without_a_restart() {
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        let archive = zip(&[("Game (disc 1).dsk", &game_disc()), ("readme.txt", b"hi"), ("Game (disc 2).dsk", &data_disc())]);
+        let typed = machine.load("game.zip", archive).unwrap();
+        assert_eq!(typed.as_deref(), Some("RUN\"GAME.BIN\\(RET)"));
+        assert_eq!(names(&machine), [("Game (disc 1).dsk".to_owned(), true), ("Game (disc 2).dsk".to_owned(), false)]);
+        assert_eq!(machine.discs().side, None, "a disc of one side is not turned over");
+        run_seconds(&mut machine, 10);
+        assert_eq!(machine.motherboard.read_bank_byte(2, 0x1000), Some(0x42), "GAME.BIN ran");
+
+        // the second disc: the game runs on
+        let swaps = machine.motherboard.fdc().disc_swaps();
+        assert_eq!(machine.change_disc(1).as_deref(), Ok("Game (disc 2).dsk"));
+        assert_eq!(machine.motherboard.read_bank_byte(2, 0x1000), Some(0x42), "no restart");
+        assert!(machine.typist.is_none(), "nothing typed");
+        assert_eq!(machine.motherboard.fdc().disc_swaps(), swaps + 1, "the drive saw its disc change");
+        assert_eq!(names(&machine), [("Game (disc 1).dsk".to_owned(), false), ("Game (disc 2).dsk".to_owned(), true)]);
+        assert_eq!(saved(&machine), [0xe5; 5], "the blank disc");
+        // the same again changes nothing; a disc that is not there is refused
+        assert!(machine.change_disc(1).is_ok());
+        assert_eq!(machine.motherboard.fdc().disc_swaps(), swaps + 1);
+        assert!(machine.change_disc(2).is_err());
+
+        // what the game writes on a disc stays on it when it is taken out
+        save(&mut machine, b"SAVED");
+        machine.change_disc(0).unwrap();
+        assert_eq!(saved(&machine), [0xe5; 5], "the first disc");
+        machine.change_disc(1).unwrap();
+        assert_eq!(saved(&machine), b"SAVED");
+
+        // a reset starts the game again from its first disc, the second still at hand as written
+        machine.reset().unwrap();
+        assert_eq!(names(&machine), [("Game (disc 1).dsk".to_owned(), true), ("Game (disc 2).dsk".to_owned(), false)]);
+        assert!(machine.typist.is_some(), "the first disc is started");
+        machine.change_disc(1).unwrap();
+        assert_eq!(saved(&machine), b"SAVED");
+
+        // another file opened: its discs, not these
+        machine.load("game.dsk", game_disc()).unwrap();
+        assert_eq!(names(&machine), [("game.dsk".to_owned(), true)]);
+    }
+
+    #[test]
+    fn a_disc_is_inserted_in_a_running_machine() {
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        // in a machine with nothing in it
+        assert_eq!(machine.discs(), Discs::default());
+        assert_eq!(machine.insert("saves.dsk", data_disc()).as_deref(), Ok("saves.dsk"));
+        assert_eq!(names(&machine), [("saves.dsk".to_owned(), true)]);
+        assert!(machine.typist.is_none(), "nothing typed");
+        // (a reset leaves in the drive the disc put there by hand)
+        save(&mut machine, b"SAVED");
+        machine.reset().unwrap();
+        assert_eq!(names(&machine), [("saves.dsk".to_owned(), true)]);
+        assert_eq!(saved(&machine), b"SAVED");
+        assert!(machine.typist.is_none());
+
+        // beside a game
+        machine.load("game.dsk", game_disc()).unwrap();
+        run_seconds(&mut machine, 10);
+        assert_eq!(machine.motherboard.read_bank_byte(2, 0x1000), Some(0x42), "GAME.BIN ran");
+        assert_eq!(machine.insert("disc2.dsk", data_disc()).as_deref(), Ok("disc2.dsk"));
+        assert_eq!(machine.motherboard.read_bank_byte(2, 0x1000), Some(0x42), "no restart");
+        assert_eq!(names(&machine), [("game.dsk".to_owned(), false), ("disc2.dsk".to_owned(), true)]);
+        // the discs of an archive: all at hand, the first in the drive; a name at hand is that disc
+        save(&mut machine, b"SAVED");
+        let archive = zip(&[("disc3.dsk", &data_disc()), ("DISC2.DSK", &data_disc())]);
+        assert_eq!(machine.insert("more.zip", archive).as_deref(), Ok("disc3.dsk"));
+        assert_eq!(
+            names(&machine),
+            [("game.dsk".to_owned(), false), ("disc2.dsk".to_owned(), false), ("disc3.dsk".to_owned(), true)]
+        );
+        machine.change_disc(1).unwrap();
+        assert_eq!(saved(&machine), b"SAVED", "the disc at hand, not the file given again");
+
+        // only discs go in the drive of a running machine
+        let before = names(&machine);
+        assert!(machine.insert("notes.txt", b"hello".to_vec()).is_err());
+        assert!(machine.insert("broken.dsk", b"MV - CPC garbage".to_vec()).is_err());
+        assert!(machine.insert("empty.zip", zip(&[("readme.txt", b"hi")])).is_err());
+        assert_eq!(names(&machine), before);
+        assert_eq!(machine.motherboard.read_bank_byte(2, 0x1000), Some(0x42), "still running");
+    }
+
+    #[test]
+    fn a_disc_of_two_sides_is_turned_over() {
+        let mut bytes = Vec::new();
+        cpclib_disc::builder::double_head_data42_dsk().to_buffer(&mut bytes);
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        assert!(machine.turn_disc_over().is_err(), "no disc");
+        machine.insert("two.dsk", bytes).unwrap();
+        assert_eq!(machine.discs().side, Some('A'));
+        assert_eq!(machine.turn_disc_over(), Ok('B'));
+        assert_eq!(machine.discs().side, Some('B'));
+        assert_eq!(machine.turn_disc_over(), Ok('A'));
+    }
+
+    #[test]
+    fn a_machine_saved_comes_back_with_its_discs() {
+        let dir = sd().join("state-discs");
+        Machine::forget_state(&dir);
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        let archive = zip(&[("disc1.dsk", &game_disc()), ("disc2.dsk", &data_disc()), ("disc3.dsk", &data_disc())]);
+        machine.load("game.zip", archive).unwrap();
+        run_seconds(&mut machine, 7);
+        machine.change_disc(2).unwrap();
+        save(&mut machine, b"SAVED");
+        machine.save_state(&dir).unwrap();
+
+        let mut restored = Machine::restore(Config::default(), sd(), &dir).expect("restored");
+        let discs = [("disc1.dsk".to_owned(), false), ("disc2.dsk".to_owned(), false), ("disc3.dsk".to_owned(), true)];
+        assert_eq!(names(&restored), discs);
+        assert_eq!(saved(&restored), b"SAVED", "the third disc is in the drive, as written");
+        assert_eq!(restored.motherboard.read_bank_byte(2, 0x1000), Some(0x42));
+        restored.change_disc(1).unwrap();
+        assert_eq!(saved(&restored), [0xe5; 5]);
+
+        // saved again with fewer discs: the files of the others go
+        restored.load("game.dsk", game_disc()).unwrap();
+        restored.save_state(&dir).unwrap();
+        assert!(!dir.join(disc_file(0)).exists());
+        let again = Machine::restore(Config::default(), sd(), &dir).expect("restored");
+        assert_eq!(names(&again), [("game.dsk".to_owned(), true)]);
+        Machine::forget_state(&dir);
     }
 
     /// A YM3 of 100 frames, register by register: R0 &40 (&20 on the CPC), R8 volume 15.
