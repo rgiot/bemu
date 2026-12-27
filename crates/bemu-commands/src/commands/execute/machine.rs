@@ -7,10 +7,10 @@ use super::*;
 pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     let id = command.id;
     match id {
-        "machine-ga-40007" | "machine-ga-40010" => {
+        id!("machine-ga-40007") | id!("machine-ga-40010") => {
             target
                 .motherboard_mut()
-                .set_gate_array_type(if id == "machine-ga-40007" {
+                .set_gate_array_type(if id == id!("machine-ga-40007") {
                     GateArrayType::Ga40007_8
                 } else {
                     GateArrayType::Ga40010
@@ -18,27 +18,27 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .map_err(CommandError::Unavailable)?;
             done()
         }
-        "machine-language-en" | "machine-language-fr" | "machine-language-es" | "machine-language-dk" => {
-            let layout = KeyboardLayout::from_id(&id["machine-language-".len()..]).unwrap_or_default();
+        id!("machine-language-en") | id!("machine-language-fr") | id!("machine-language-es") | id!("machine-language-dk") => {
+            let layout = KeyboardLayout::from_id(&id.as_str()["machine-language-".len()..]).unwrap_or_default();
             let mb = target.motherboard_mut();
             mb.set_keyboard_layout(layout)
                 .map_err(CommandError::Unavailable)?;
             mb.restart();
             done()
         }
-        "machine-disc-interface-default"
-        | "machine-disc-interface-ddi1"
-        | "machine-disc-interface-none" => {
+        id!("machine-disc-interface-default")
+        | id!("machine-disc-interface-ddi1")
+        | id!("machine-disc-interface-none") => {
             let mb = target.motherboard_mut();
             let fitted = match id {
-                "machine-disc-interface-default" => mb.model().has_disc_interface(),
-                "machine-disc-interface-ddi1" => true,
+                id!("machine-disc-interface-default") => mb.model().has_disc_interface(),
+                id!("machine-disc-interface-ddi1") => true,
                 _ => false,
             };
             mb.set_disc_interface(fitted);
             said("disc interface changed: reset for AMSDOS to start")
         }
-        "rom-load" => {
+        id!("rom-load") => {
             let arg = arg!(
                 command,
                 "Upper ROM: SLOT=FILE (7=amsdos.rom, 5=inner://rulezcharge)",
@@ -81,7 +81,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             note_rom(target, slot, name);
             said(format!("{}: upper ROM {slot}", file.trim()))
         }
-        "rom-remove" => {
+        id!("rom-remove") => {
             let arg = arg!(
                 command,
                 "Empty the upper ROM slot",
@@ -100,35 +100,35 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             note_rom(target, slot, None);
             done()
         }
-        "rom-list" => host(
+        id!("rom-list") => host(
             target,
             HostRequest::ShowText {
                 title: "Embedded ROMs".into(),
                 text: bemu_base::roms::listing(),
             },
         ),
-        "keyboard-mapping-symbolic" | "keyboard-mapping-positional" | "keyboard-mapping-toggle" => {
+        id!("keyboard-mapping-symbolic") | id!("keyboard-mapping-positional") | id!("keyboard-mapping-toggle") => {
             let settings = settings(target)?;
             settings.keyboard = match id {
-                "keyboard-mapping-symbolic" => KeyboardMapping::Symbolic,
-                "keyboard-mapping-positional" => KeyboardMapping::Positional,
+                id!("keyboard-mapping-symbolic") => KeyboardMapping::Symbolic,
+                id!("keyboard-mapping-positional") => KeyboardMapping::Positional,
                 _ => settings.keyboard.other(),
             };
             said(format!("keyboard: {}", settings.keyboard.name()))
         }
-        "joystick-1-none"
-        | "joystick-1-host"
-        | "joystick-1-simulated"
-        | "joystick-2-none"
-        | "joystick-2-host"
-        | "joystick-2-simulated" => {
+        id!("joystick-1-none")
+        | id!("joystick-1-host")
+        | id!("joystick-1-simulated")
+        | id!("joystick-2-none")
+        | id!("joystick-2-host")
+        | id!("joystick-2-simulated") => {
             let settings = settings(target)?;
             let (slot, value) = match id {
-                "joystick-1-none" => (&mut settings.joystick_1, JoystickSource::None),
-                "joystick-1-host" => (&mut settings.joystick_1, JoystickSource::Host),
-                "joystick-1-simulated" => (&mut settings.joystick_1, JoystickSource::Simulated),
-                "joystick-2-none" => (&mut settings.joystick_2, JoystickSource::None),
-                "joystick-2-host" => (&mut settings.joystick_2, JoystickSource::Host),
+                id!("joystick-1-none") => (&mut settings.joystick_1, JoystickSource::None),
+                id!("joystick-1-host") => (&mut settings.joystick_1, JoystickSource::Host),
+                id!("joystick-1-simulated") => (&mut settings.joystick_1, JoystickSource::Simulated),
+                id!("joystick-2-none") => (&mut settings.joystick_2, JoystickSource::None),
+                id!("joystick-2-host") => (&mut settings.joystick_2, JoystickSource::Host),
                 _ => (&mut settings.joystick_2, JoystickSource::Simulated),
             };
             *slot = value;
@@ -137,12 +137,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             said(format!(
                 "joystick {}: {}",
-                id.trim_start_matches("joystick-"),
+                id.as_str().trim_start_matches("joystick-"),
                 value.name()
             ))
         }
-        "joystick-simulated-window" => host(target, HostRequest::Open(View::Joystick)),
-        "keyboard-write" => {
+        id!("joystick-simulated-window") => host(target, HostRequest::Open(View::Joystick)),
+        id!("keyboard-write") => {
             let arg = arg!(
                 command,
                 "Keyboard matrix: 10 rows, hexadecimal (FF: no key down)",
@@ -163,7 +163,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             target.motherboard_mut().keyboard_mut().set_lines(lines);
             done()
         }
-        "joystick-write" => {
+        id!("joystick-write") => {
             let arg = arg!(
                 command,
                 "Joystick: 0 or 1, then any of up down left right fire1 fire2 fire3",
@@ -202,7 +202,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
 
 /// How `id` shows, if it is one of this area's.
 #[allow(unused_variables)]
-pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
+pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
     let StateCx {
         target,
         mb,
@@ -215,61 +215,61 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
     let needs_settings = CommandState::enabled(has_settings);
     Some(match id {
         // no 664 board takes a 40007/40008 (see `bemu_chips::video::mounts`)
-        "machine-ga-40007" => CommandState {
+        id!("machine-ga-40007") => CommandState {
             enabled: mb.model() != CpcModel::Cpc664,
             checked: mb.gate_array_type() == GateArrayType::Ga40007_8,
         },
-        "machine-ga-40010" => {
+        id!("machine-ga-40010") => {
             CommandState::checked(mb.gate_array_type() == GateArrayType::Ga40010)
         }
-        "machine-language-en" | "machine-language-fr" | "machine-language-es" | "machine-language-dk" => {
-            let layout = KeyboardLayout::from_id(&id["machine-language-".len()..]).unwrap_or_default();
+        id!("machine-language-en") | id!("machine-language-fr") | id!("machine-language-es") | id!("machine-language-dk") => {
+            let layout = KeyboardLayout::from_id(&id.as_str()["machine-language-".len()..]).unwrap_or_default();
             CommandState {
                 enabled: layout.fits(mb.model()),
                 checked: mb.keyboard_layout() == layout,
             }
         }
-        "machine-disc-interface-default" => {
+        id!("machine-disc-interface-default") => {
             CommandState::checked(mb.has_disc_interface() == mb.model().has_disc_interface())
         }
-        "machine-disc-interface-ddi1" => CommandState {
+        id!("machine-disc-interface-ddi1") => CommandState {
             enabled: mb.model() == CpcModel::Cpc464,
             checked: mb.model() == CpcModel::Cpc464 && mb.has_disc_interface(),
         },
-        "machine-disc-interface-none" => {
+        id!("machine-disc-interface-none") => {
             CommandState::checked(!mb.has_disc_interface() && mb.model().has_disc_interface())
         }
-        "rom-load" | "rom-remove" => CommandState::enabled(true),
-        "rom-list" => host_can(
+        id!("rom-load") | id!("rom-remove") => CommandState::enabled(true),
+        id!("rom-list") => host_can(
             target,
             HostRequest::ShowText {
                 title: String::new(),
                 text: String::new(),
             },
         ),
-        "keyboard-mapping-symbolic" => {
+        id!("keyboard-mapping-symbolic") => {
             toggle(settings.is_some_and(|s| s.keyboard == KeyboardMapping::Symbolic))
         }
-        "keyboard-mapping-positional" => {
+        id!("keyboard-mapping-positional") => {
             toggle(settings.is_some_and(|s| s.keyboard == KeyboardMapping::Positional))
         }
-        "keyboard-mapping-toggle" => needs_settings,
-        "joystick-1-none" | "joystick-1-host" | "joystick-1-simulated" => {
-            let source = id.strip_prefix("joystick-1-").unwrap();
+        id!("keyboard-mapping-toggle") => needs_settings,
+        id!("joystick-1-none") | id!("joystick-1-host") | id!("joystick-1-simulated") => {
+            let source = id.as_str().strip_prefix("joystick-1-").unwrap();
             CommandState::checked(
                 settings.is_some_and(|s| s.joystick_1 == source.parse().unwrap_or_default()),
             )
         }
-        "joystick-2-none" | "joystick-2-host" | "joystick-2-simulated" => {
-            let source = id.strip_prefix("joystick-2-").unwrap();
+        id!("joystick-2-none") | id!("joystick-2-host") | id!("joystick-2-simulated") => {
+            let source = id.as_str().strip_prefix("joystick-2-").unwrap();
             CommandState::checked(
                 settings.is_some_and(|s| s.joystick_2 == source.parse().unwrap_or_default()),
             )
         }
-        "joystick-simulated-window" => CommandState::enabled(true),
-        "keyboard-write" => CommandState::enabled(true),
-        "joystick-write" => CommandState::enabled(true),
-        "keyboard-view" => CommandState::enabled(true),
+        id!("joystick-simulated-window") => CommandState::enabled(true),
+        id!("keyboard-write") => CommandState::enabled(true),
+        id!("joystick-write") => CommandState::enabled(true),
+        id!("keyboard-view") => CommandState::enabled(true),
         _ => return None,
     })
 }

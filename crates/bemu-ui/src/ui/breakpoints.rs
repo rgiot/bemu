@@ -483,7 +483,7 @@ mod test {
         manager.address = "main".into();
         let command = manager.command(&resolve).unwrap();
         assert_eq!(
-            (command.id, command.arg),
+            (command.id.as_str(), command.arg),
             ("breakpoint-add", Some(Arg::Number(0x4000)))
         );
 

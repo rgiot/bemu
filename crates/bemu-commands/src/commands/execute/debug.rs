@@ -8,15 +8,15 @@ use super::*;
 pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     let id = command.id;
     match id {
-        "debug-run" => set_paused(target, false),
-        "debug-pause" => set_paused(target, true),
+        id!("debug-run") => set_paused(target, false),
+        id!("debug-pause") => set_paused(target, true),
         // F8
-        "debug-pause-toggle" => {
+        id!("debug-pause-toggle") => {
             let paused = paused(target);
             set_paused(target, !paused)
         }
-        "machine-reset-soft" | "machine-reset-hard" => {
-            let hard = id == "machine-reset-hard";
+        id!("machine-reset-soft") | id!("machine-reset-hard") => {
+            let hard = id == id!("machine-reset-hard");
             // what was being typed (a queue, a held key, an autorun waiting) is not for the new run
             if let Some((debugger, mb)) = target.debugger_and_motherboard() {
                 debugger.cancel_typing(mb);
@@ -33,29 +33,29 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             done()
         }
-        "debug-step-in" => {
+        id!("debug-step-in") => {
             debugger(target)?.0.step();
             done()
         }
-        "debug-step-over" => {
+        id!("debug-step-over") => {
             let (debugger, mb) = debugger(target)?;
             debugger.step_over(mb);
             done()
         }
-        "debug-step-out" => {
+        id!("debug-step-out") => {
             let (debugger, mb) = debugger(target)?;
             debugger.step_out(mb);
             done()
         }
-        "debug-step-frame" => {
+        id!("debug-step-frame") => {
             debugger(target)?.0.step_frame();
             done()
         }
         #[cfg(feature = "rewind")]
-        "debug-back-instruction" | "debug-back-line" | "debug-back-frame" => {
+        id!("debug-back-instruction") | id!("debug-back-line") | id!("debug-back-frame") => {
             let grain = match id {
-                "debug-back-instruction" => crate::debugger::rewind::Grain::Instruction,
-                "debug-back-line" => crate::debugger::rewind::Grain::Line,
+                id!("debug-back-instruction") => crate::debugger::rewind::Grain::Instruction,
+                id!("debug-back-line") => crate::debugger::rewind::Grain::Line,
                 _ => crate::debugger::rewind::Grain::Frame,
             };
             debugger(target)?
@@ -65,23 +65,23 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         #[cfg(feature = "rewind")]
-        "debug-back-cancel" => {
+        id!("debug-back-cancel") => {
             debugger(target)?.0.cancel_back_run();
             done()
         }
         #[cfg(feature = "rewind")]
-        "basic-back-statement" | "basic-back-line" | "basic-back-breakpoint" => {
+        id!("basic-back-statement") | id!("basic-back-line") | id!("basic-back-breakpoint") => {
             use crate::debugger::Back;
             let back = match id {
-                "basic-back-statement" => Back::BasicStatement,
-                "basic-back-line" => Back::BasicLine,
+                id!("basic-back-statement") => Back::BasicStatement,
+                id!("basic-back-line") => Back::BasicLine,
                 _ => Back::BasicBreakpoint,
             };
             debugger(target)?.0.go_back(back).map_err(CommandError::Invalid)?;
             done()
         }
         #[cfg(feature = "rewind")]
-        "debug-back-breakpoint" => {
+        id!("debug-back-breakpoint") => {
             debugger(target)?
                 .0
                 .go_back(crate::debugger::Back::Breakpoint)
@@ -89,7 +89,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         #[cfg(feature = "rewind")]
-        "debug-back-to" => {
+        id!("debug-back-to") => {
             let (oldest, newest) = target
                 .debugger()
                 .and_then(|d| d.rewind())
@@ -114,7 +114,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         #[cfg(feature = "rewind")]
-        "history-branch-go" | "history-branch-forget" => {
+        id!("history-branch-go") | id!("history-branch-forget") => {
             // the branch, and where on it (a T-state): N, or N@T
             let arg = arg!(command, "The branch (N, or N@T-state)", ArgKind::Text);
             let invalid = || CommandError::Invalid("a branch of the past: N, or N@T-state".into());
@@ -129,7 +129,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 _ => return Err(invalid()),
             };
             let (debugger, _) = debugger(target)?;
-            if id == "history-branch-forget" {
+            if id == id!("history-branch-forget") {
                 debugger
                     .rewind_mut()
                     .ok_or_else(|| CommandError::Invalid("the machine's past is not kept".into()))?
@@ -143,7 +143,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         #[cfg(feature = "rewind")]
-        "history-who-wrote" => {
+        id!("history-who-wrote") => {
             // a RAM byte: Bnn:hhhh (a bank, an offset), or a CPU address (where a write goes now)
             let arg = arg!(command, "The RAM byte (Bnn:hhhh, or an address)", ArgKind::Text);
             let text = arg.text();
@@ -169,7 +169,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         #[cfg(feature = "rewind")]
-        "history-bookmark-add" => {
+        id!("history-bookmark-add") => {
             // a name, or none: the next free Bn
             let name = command.arg.as_ref().map(|arg| arg.text());
             let (debugger, mb) = debugger(target)?;
@@ -186,7 +186,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         #[cfg(feature = "rewind")]
-        "history-bookmark-go" | "history-bookmark-forget" => {
+        id!("history-bookmark-go") | id!("history-bookmark-forget") => {
             let arg = arg!(
                 command,
                 "The bookmark (its number, from 0)",
@@ -205,7 +205,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let timeline = debugger
                 .rewind_mut()
                 .ok_or_else(|| CommandError::Invalid("the machine's past is not kept".into()))?;
-            if id == "history-bookmark-forget" {
+            if id == id!("history-bookmark-forget") {
                 timeline.forget_bookmark(index).map_err(CommandError::Invalid)?;
             } else {
                 let back = match timeline.bookmark_target(index).map_err(CommandError::Invalid)? {
@@ -217,23 +217,23 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         #[cfg(feature = "rewind")]
-        "history-rewind-toggle" => {
+        id!("history-rewind-toggle") => {
             let debugger = target.debugger_mut().ok_or(CommandError::Unsupported)?;
             debugger.set_rewind(debugger.rewind().is_none());
             done()
         }
-        "debug-run-to-address" => {
+        id!("debug-run-to-address") => {
             let arg = arg!(command, "Run to the address or symbol", ArgKind::Address);
             let address = address(&arg, target)?;
             debugger(target)?.0.run_to(address);
             done()
         }
-        "debug-run-to-beam" | "breakpoint-add-raster" => {
+        id!("debug-run-to-beam") | id!("breakpoint-add-raster") => {
             let arg = arg!(command, "Beam position: LINE,NOP (NOP 0-63)", ArgKind::BeamPosition);
             let text = arg.text();
             let (line, nop) = text.split_once(',').unwrap_or((text.as_str(), "0"));
             let (debugger, mb) = debugger(target)?;
-            if id == "debug-run-to-beam" {
+            if id == id!("debug-run-to-beam") {
                 let number = |text: &str| {
                     Arg::Text(text.trim().to_owned())
                         .number()
@@ -255,13 +255,13 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             done()
         }
-        "debug-set-pc" => {
+        id!("debug-set-pc") => {
             let arg = arg!(command, "Set the PC to", ArgKind::Address);
             let address = address(&arg, target)?;
             target.motherboard_mut().set_pc(address);
             done()
         }
-        "breakpoint-add" => {
+        id!("breakpoint-add") => {
             let arg = arg!(
                 command,
                 "Execution breakpoint: address or symbol",
@@ -272,7 +272,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             debugger.add_exec_breakpoint(address, mb);
             said(format!("breakpoint at &{address:04X}"))
         }
-        "breakpoint-toggle" => {
+        id!("breakpoint-toggle") => {
             let arg = arg!(
                 command,
                 "Toggle the execution breakpoint: address or symbol",
@@ -287,7 +287,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 said(format!("breakpoint at &{address:04X}"))
             }
         }
-        "breakpoint-remove" => {
+        id!("breakpoint-remove") => {
             let arg = arg!(
                 command,
                 "Remove a breakpoint: address or symbol, or #N for memory / I/O breakpoint N",
@@ -317,7 +317,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 )))
             }
         }
-        "breakpoint-add-advanced" => {
+        id!("breakpoint-add-advanced") => {
             let arg = arg!(
                 command,
                 "Memory / I/O breakpoint: JSON {kind, access, addr, mask, value, run} or a REMU acebreak",
@@ -335,7 +335,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .map_err(CommandError::Invalid)?;
             done()
         }
-        "breakpoint-add-basic" => {
+        id!("breakpoint-add-basic") => {
             let arg = arg!(command, "Stop at the BASIC line", ArgKind::BasicLine);
             let line = basic_line(target, &arg)?;
             let (debugger, _) = debugger(target)?;
@@ -346,12 +346,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             debugger.set_basic_breakpoints_to(lines, statements);
             done()
         }
-        "breakpoints-clear" => {
+        id!("breakpoints-clear") => {
             let (debugger, mb) = debugger(target)?;
             debugger.clear_breakpoints(mb);
             done()
         }
-        "counter-between" => {
+        id!("counter-between") => {
             let arg = arg!(command, "Time between two places: FROM TO, and a name", ArgKind::Text);
             let text = arg.text();
             let mut words = text.split_whitespace();
@@ -375,7 +375,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             said(format!("{name}: timed from &{start:04X} to &{stop:04X}, in Debug > Counters"))
         }
-        "counter-new" | "counter-toggle" | "counter-reset" | "counter-delete" => {
+        id!("counter-new") | id!("counter-toggle") | id!("counter-reset") | id!("counter-delete") => {
             let arg = arg!(
                 command,
                 "Counter name (empty: all, to delete)",
@@ -389,16 +389,16 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .find(|(n, _, _)| *n == name)
                 .map(|(_, _, running)| *running);
             let result = match id {
-                "counter-delete" if name.trim().is_empty() || name == "all" => {
+                id!("counter-delete") if name.trim().is_empty() || name == "all" => {
                     debugger.api("DELETE", "/api/counters", &[], "", mb)
                 }
-                "counter-delete" => {
+                id!("counter-delete") => {
                     debugger.api("DELETE", "/api/counters", &[("name", &name)], "", mb)
                 }
                 _ => {
                     let action = match id {
-                        "counter-new" => "create",
-                        "counter-reset" => "reset",
+                        id!("counter-new") => "create",
+                        id!("counter-reset") => "reset",
                         _ if running == Some(true) => "stop",
                         _ => "start",
                     };
@@ -414,7 +414,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             result.map_err(CommandError::Invalid)?;
             done()
         }
-        "symbols-load" => {
+        id!("symbols-load") => {
             let arg = arg!(
                 command,
                 "Load symbols",
@@ -434,7 +434,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 }
             ))
         }
-        "source-map-load" => {
+        id!("source-map-load") => {
             let arg = arg!(command, "Load a source map", ArgKind::OpenFile(&["json", "map"]));
             let (name, bytes) = arg.bytes()?;
             let lines = crate::source_map::read(&bytes)
@@ -443,11 +443,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             debugger(target)?.0.set_source_lines(lines);
             said(format!("{name}: the lines of {files} source file{}", if files == 1 { "" } else { "s" }))
         }
-        "profile-reset" => {
+        id!("profile-reset") => {
             debugger(target)?.0.reset_activity();
             done()
         }
-        "memory-poke" => {
+        id!("memory-poke") => {
             let arg = arg!(
                 command,
                 "Poke: ADDRESS then hexadecimal bytes (&4000 3E 01 C9)",
@@ -479,7 +479,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             said(format!("{} bytes at &{start:04X}", bytes.len()))
         }
-        "screen-write-bytes" => {
+        id!("screen-write-bytes") => {
             let arg = arg!(command, "Write in the RAM: BANK:OFFSET=BYTE, in hexadecimal but the bank", ArgKind::Text);
             let places = arg
                 .text()
@@ -500,7 +500,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             done()
         }
-        "ga-set-ink" => {
+        id!("ga-set-ink") => {
             let arg = arg!(
                 command,
                 "Pen (0-15, 16 or B the border) then ink (0-26): 1 24",
@@ -532,7 +532,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             mb.ga_load_register(select(selected));
             done()
         }
-        "ga-set-mode" => {
+        id!("ga-set-mode") => {
             let arg = arg!(
                 command,
                 "Screen mode",
@@ -553,7 +553,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             mb.ga_load_register(mb.ga_rmr() & 0x8c | mode);
             done()
         }
-        "z80-set-register" => {
+        id!("z80-set-register") => {
             let arg = arg!(
                 command,
                 "Register = value (HL=&C000, A=3, PC=label)",
@@ -609,7 +609,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             done()
         }
-        "breakpoint-bad-vsync-toggle" => {
+        id!("breakpoint-bad-vsync-toggle") => {
             let (debugger, mb) = debugger(target)?;
             let on = !debugger.breaks_on_bad_vsync();
             debugger.set_break_on_bad_vsync(on, mb);
@@ -620,7 +620,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             .to_owned())
         }
-        "breakpoint-bad-hsync-toggle" => {
+        id!("breakpoint-bad-hsync-toggle") => {
             let (debugger, mb) = debugger(target)?;
             let on = !debugger.breaks_on_bad_hsync();
             debugger.set_break_on_bad_hsync(on, mb);
@@ -631,18 +631,18 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             .to_owned())
         }
-        "symbols-firmware-toggle" => {
+        id!("symbols-firmware-toggle") => {
             let (debugger, mb) = target.debugger_and_motherboard().ok_or(CommandError::Unsupported)?;
             let on = !debugger.names_firmware();
             debugger.name_firmware(on, mb);
             said(if on { "the firmware's entries are named" } else { "the firmware's entries are not named" })
         }
-        "history-record-toggle" => {
+        id!("history-record-toggle") => {
             let debugger = target.debugger_mut().ok_or(CommandError::Unsupported)?;
             debugger.set_recording_history(!debugger.records_history());
             done()
         }
-        "history-set-size" => {
+        id!("history-set-size") => {
             // the size now: what a configuration keeps
             let default = target.debugger().map_or(20, |d| d.history_size() as i64);
             let arg = arg!(
@@ -661,7 +661,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             debugger(target)?.0.set_history_size(size as usize);
             done()
         }
-        "basic-export" => {
+        id!("basic-export") => {
             let arg = arg!(
                 command,
                 "Export the BASIC listing",
@@ -672,11 +672,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .map_err(CommandError::Unavailable)?;
             save(target, &arg, "listing.bas", listing.into_bytes())
         }
-        "basic-step" | "basic-step-line" | "basic-step-over" | "basic-step-out" => {
+        id!("basic-step") | id!("basic-step-line") | id!("basic-step-over") | id!("basic-step-out") => {
             let mode = match id {
-                "basic-step-line" => "line",
-                "basic-step-over" => "over",
-                "basic-step-out" => "out",
+                id!("basic-step-line") => "line",
+                id!("basic-step-over") => "over",
+                id!("basic-step-out") => "out",
                 _ => "statement",
             };
             let (debugger, mb) = debugger(target)?;
@@ -685,14 +685,14 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .map_err(failed)?;
             done()
         }
-        "basic-pause" => {
+        id!("basic-pause") => {
             let (debugger, mb) = debugger(target)?;
             debugger
                 .api("POST", "/api/basic_pause", &[], "", mb)
                 .map_err(failed)?;
             done()
         }
-        "breakpoint-toggle-basic" => {
+        id!("breakpoint-toggle-basic") => {
             let arg = arg!(
                 command,
                 "BASIC breakpoint: a line, or a statement (&HHHH)",
@@ -728,7 +728,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             debugger.set_basic_breakpoints_to(lines, statements);
             done()
         }
-        "basic-run-to" => {
+        id!("basic-run-to") => {
             let arg = arg!(command, "Run to the BASIC line", ArgKind::BasicLine);
             let line = basic_line(target, &arg)?.to_string();
             let (debugger, mb) = debugger(target)?;
@@ -737,7 +737,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .map_err(CommandError::Invalid)?;
             done()
         }
-        "basic-load" => {
+        id!("basic-load") => {
             let arg = arg!(
                 command,
                 "Load a BASIC listing",
@@ -759,7 +759,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .map_err(CommandError::Invalid)?;
             done()
         }
-        "basic-put" => {
+        id!("basic-put") => {
             let arg = arg!(command, "Put a BASIC listing in memory", ArgKind::OpenFile(TEXT_FILES));
             let (name, bytes) = arg.bytes()?;
             if !open::is_text(&bytes) {
@@ -774,16 +774,16 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .map_err(CommandError::Invalid)?;
             done()
         }
-        "basic-break" => {
+        id!("basic-break") => {
             use bemu_input::keyboard::CpcKey;
             debugger(target)?.0.type_keys(vec![vec![CpcKey::Esc], vec![CpcKey::Esc]]);
             done()
         }
-        "debug-server-toggle" => {
+        id!("debug-server-toggle") => {
             let listening = target.debugger().and_then(|d| d.listening_port()).is_some();
             host(target, HostRequest::DebugServer(!listening))
         }
-        "debug-server-set-port" => {
+        id!("debug-server-set-port") => {
             // the port now: what a configuration keeps
             let default = target
                 .settings()
@@ -807,7 +807,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             done()
         }
-        "debug-server-open-doc" | "help-api-doc" => {
+        id!("debug-server-open-doc") | id!("help-api-doc") => {
             let port = target
                 .debugger()
                 .and_then(|d| d.listening_port())
@@ -819,17 +819,17 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 HostRequest::OpenUrl(format!("http://127.0.0.1:{port}/api/doc")),
             )
         }
-        "overlay-toggle" => {
+        id!("overlay-toggle") => {
             let settings = settings(target)?;
             settings.overlay = !settings.overlay;
             done()
         }
-        "overlay-interrupts-toggle" => {
+        id!("overlay-interrupts-toggle") => {
             let settings = settings(target)?;
             settings.overlay_interrupts = !settings.overlay_interrupts;
             done()
         }
-        "keys-shown-toggle" => {
+        id!("keys-shown-toggle") => {
             let settings = settings(target)?;
             settings.keys_shown = !settings.keys_shown;
             done()
@@ -840,7 +840,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
 
 /// How `id` shows, if it is one of this area's.
 #[allow(unused_variables)]
-pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
+pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
     let StateCx {
         target,
         mb,
@@ -853,133 +853,133 @@ pub(super) fn state(id: &str, cx: &StateCx) -> Option<CommandState> {
     let toggle = |on: bool| cx.toggle(on);
     let needs_debugger = CommandState::enabled(debugger.is_some());
     Some(match id {
-        "debug-run" => CommandState::enabled(paused),
-        "debug-pause" => CommandState::enabled(!paused),
-        "debug-pause-toggle" => CommandState {
+        id!("debug-run") => CommandState::enabled(paused),
+        id!("debug-pause") => CommandState::enabled(!paused),
+        id!("debug-pause-toggle") => CommandState {
             enabled: debugger.is_some() || cx.has_settings,
             checked: paused,
         },
-        "machine-reset-soft" | "machine-reset-hard" => CommandState::enabled(true),
-        "debug-step-in"
-        | "debug-step-over"
-        | "debug-step-out"
-        | "debug-run-to-address"
-        | "debug-run-to-beam"
-        | "breakpoint-add"
-        | "breakpoint-toggle"
-        | "breakpoint-remove"
-        | "breakpoint-add-advanced"
-        | "breakpoint-add-raster"
-        | "breakpoint-add-basic"
-        | "counter-new"
-        | "counter-between"
-        | "symbols-load"
-        | "source-map-load"
-        | "history-set-size"
-        | "breakpoint-toggle-basic"
-        | "basic-load"
-        | "basic-put"
-        | "autotype-text"
-        | "autotype-file" => needs_debugger,
-        "profile-reset" => CommandState::enabled(debugger.is_some_and(|d| d.activity().is_some())),
-        "debug-step-frame" => CommandState::enabled(debugger.is_some() && paused),
+        id!("machine-reset-soft") | id!("machine-reset-hard") => CommandState::enabled(true),
+        id!("debug-step-in")
+        | id!("debug-step-over")
+        | id!("debug-step-out")
+        | id!("debug-run-to-address")
+        | id!("debug-run-to-beam")
+        | id!("breakpoint-add")
+        | id!("breakpoint-toggle")
+        | id!("breakpoint-remove")
+        | id!("breakpoint-add-advanced")
+        | id!("breakpoint-add-raster")
+        | id!("breakpoint-add-basic")
+        | id!("counter-new")
+        | id!("counter-between")
+        | id!("symbols-load")
+        | id!("source-map-load")
+        | id!("history-set-size")
+        | id!("breakpoint-toggle-basic")
+        | id!("basic-load")
+        | id!("basic-put")
+        | id!("autotype-text")
+        | id!("autotype-file") => needs_debugger,
+        id!("profile-reset") => CommandState::enabled(debugger.is_some_and(|d| d.activity().is_some())),
+        id!("debug-step-frame") => CommandState::enabled(debugger.is_some() && paused),
         #[cfg(feature = "rewind")]
-        "debug-back-instruction" | "debug-back-line" | "debug-back-frame" | "debug-back-to" => {
+        id!("debug-back-instruction") | id!("debug-back-line") | id!("debug-back-frame") | id!("debug-back-to") => {
             CommandState::enabled(
                 debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.is_empty())),
             )
         }
         #[cfg(feature = "rewind")]
-        "history-branch-go" | "history-branch-forget" => CommandState::enabled(
+        id!("history-branch-go") | id!("history-branch-forget") => CommandState::enabled(
             debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| timeline.branches().len() > 1)),
         ),
         #[cfg(feature = "rewind")]
-        "history-who-wrote" => CommandState::enabled(
+        id!("history-who-wrote") => CommandState::enabled(
             debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.is_empty())),
         ),
         #[cfg(feature = "rewind")]
-        "history-bookmark-add" => CommandState::enabled(
+        id!("history-bookmark-add") => CommandState::enabled(
             debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.is_empty())),
         ),
         #[cfg(feature = "rewind")]
-        "history-bookmark-go" | "history-bookmark-forget" => CommandState::enabled(
+        id!("history-bookmark-go") | id!("history-bookmark-forget") => CommandState::enabled(
             debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.bookmarks().is_empty())),
         ),
         #[cfg(feature = "rewind")]
-        "debug-back-cancel" => CommandState::enabled(debugger.is_some_and(|d| d.back_progress().is_some())),
+        id!("debug-back-cancel") => CommandState::enabled(debugger.is_some_and(|d| d.back_progress().is_some())),
         #[cfg(feature = "rewind")]
-        "basic-back-statement" | "basic-back-line" => CommandState::enabled(
+        id!("basic-back-statement") | id!("basic-back-line") => CommandState::enabled(
             debugger.is_some_and(|d| d.rewind().is_some_and(|timeline| !timeline.is_empty())),
         ),
         #[cfg(feature = "rewind")]
-        "basic-back-breakpoint" => CommandState::enabled(debugger.is_some_and(|d| {
+        id!("basic-back-breakpoint") => CommandState::enabled(debugger.is_some_and(|d| {
             d.has_basic_breakpoints() && d.rewind().is_some_and(|timeline| !timeline.is_empty())
         })),
         #[cfg(feature = "rewind")]
-        "debug-back-breakpoint" => CommandState::enabled(debugger.is_some_and(|d| {
+        id!("debug-back-breakpoint") => CommandState::enabled(debugger.is_some_and(|d| {
             d.has_backward_stops() && d.rewind().is_some_and(|timeline| !timeline.is_empty())
         })),
         #[cfg(feature = "rewind")]
-        "history-rewind-toggle" => CommandState {
+        id!("history-rewind-toggle") => CommandState {
             enabled: debugger.is_some(),
             checked: debugger.is_some_and(|d| d.rewind().is_some()),
         },
         // in a program (not at the prompt), paused / running
-        "basic-step" | "basic-step-line" | "basic-step-over" | "basic-run-to" => {
+        id!("basic-step") | id!("basic-step-line") | id!("basic-step-over") | id!("basic-run-to") => {
             CommandState::enabled(
                 debugger.is_some()
                     && (paused || bemu_basic::basic_program::state(mb).line.is_none()),
             )
         }
-        "basic-step-out" => CommandState::enabled(
+        id!("basic-step-out") => CommandState::enabled(
             debugger.is_some() && paused && bemu_basic::basic_info::gosub_depth(mb) > 0,
         ),
-        "basic-pause" => CommandState::enabled(
+        id!("basic-pause") => CommandState::enabled(
             debugger.is_some_and(|d| !d.basic_running_to())
                 && !paused
                 && bemu_basic::basic_program::running(mb),
         ),
-        "debug-set-pc" | "memory-poke" | "screen-write-bytes" | "z80-set-register" | "ga-set-ink" | "ga-set-mode" => {
+        id!("debug-set-pc") | id!("memory-poke") | id!("screen-write-bytes") | id!("z80-set-register") | id!("ga-set-ink") | id!("ga-set-mode") => {
             CommandState::enabled(true)
         }
-        "breakpoints-clear" => CommandState::enabled(debugger.is_some_and(|d| d.has_breakpoints())),
-        "counter-toggle" | "counter-reset" | "counter-delete" => {
+        id!("breakpoints-clear") => CommandState::enabled(debugger.is_some_and(|d| d.has_breakpoints())),
+        id!("counter-toggle") | id!("counter-reset") | id!("counter-delete") => {
             CommandState::enabled(debugger.is_some_and(|d| !d.counters().is_empty()))
         }
-        "breakpoint-bad-vsync-toggle" => CommandState {
+        id!("breakpoint-bad-vsync-toggle") => CommandState {
             enabled: debugger.is_some(),
             checked: debugger.is_some_and(|d| d.breaks_on_bad_vsync()),
         },
-        "breakpoint-bad-hsync-toggle" => CommandState {
+        id!("breakpoint-bad-hsync-toggle") => CommandState {
             enabled: debugger.is_some(),
             checked: debugger.is_some_and(|d| d.breaks_on_bad_hsync()),
         },
-        "history-record-toggle" => CommandState {
+        id!("history-record-toggle") => CommandState {
             enabled: debugger.is_some(),
             checked: debugger.is_some_and(|d| d.records_history()),
         },
-        "symbols-firmware-toggle" => CommandState {
+        id!("symbols-firmware-toggle") => CommandState {
             enabled: debugger.is_some(),
             checked: debugger.is_some_and(|d| d.names_firmware()),
         },
-        "basic-break" => CommandState::enabled(
+        id!("basic-break") => CommandState::enabled(
             debugger.is_some_and(|d| !d.paused()) && bemu_basic::basic_program::running(mb),
         ),
-        "basic-export" => CommandState::enabled(bemu_basic::basic_program::program(mb).is_ok()),
-        "debug-server-toggle" => CommandState {
+        id!("basic-export") => CommandState::enabled(bemu_basic::basic_program::program(mb).is_ok()),
+        id!("debug-server-toggle") => CommandState {
             enabled: target.can(&HostRequest::DebugServer(true)),
             checked: debugger.and_then(|d| d.listening_port()).is_some(),
         },
-        "debug-server-set-port" => {
+        id!("debug-server-set-port") => {
             CommandState::enabled(has_settings && target.can(&HostRequest::DebugServer(true)))
         }
-        "debug-server-open-doc" | "help-api-doc" => CommandState::enabled(
+        id!("debug-server-open-doc") | id!("help-api-doc") => CommandState::enabled(
             debugger.and_then(|d| d.listening_port()).is_some()
                 && target.can(&HostRequest::OpenUrl(String::new())),
         ),
-        "overlay-toggle" => toggle(settings.is_some_and(|s| s.overlay)),
-        "overlay-interrupts-toggle" => toggle(settings.is_some_and(|s| s.overlay_interrupts)),
-        "keys-shown-toggle" => toggle(settings.is_some_and(|s| s.keys_shown)),
+        id!("overlay-toggle") => toggle(settings.is_some_and(|s| s.overlay)),
+        id!("overlay-interrupts-toggle") => toggle(settings.is_some_and(|s| s.overlay_interrupts)),
+        id!("keys-shown-toggle") => toggle(settings.is_some_and(|s| s.keys_shown)),
         _ => return None,
     })
 }

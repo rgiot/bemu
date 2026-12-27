@@ -376,16 +376,17 @@ fn ui_theme_state(_: &str, rest: &str, cx: &StateCx) -> CommandState {
 
 // rom-set-*
 fn rom_set_run(id: &str, _: &str, target: &mut dyn CommandTarget) -> CommandResult {
+    let id = super::Id::parse(id).ok_or_else(|| CommandError::Unknown(id.to_owned()))?;
     #[cfg(feature = "os-symbos")]
-    if id == "rom-set-symbos" {
+    if id == id!("rom-set-symbos") {
         return symbos_run(target);
     }
     #[cfg(feature = "os-futureos")]
-    if id == "rom-set-futureos" {
+    if id == id!("rom-set-futureos") {
         return futureos_run(target);
     }
     #[cfg(feature = "os-impdos")]
-    if id == "rom-set-impdos" {
+    if id == id!("rom-set-impdos") {
         return impdos_run(target);
     }
     let mb = target.motherboard_mut();
@@ -409,20 +410,20 @@ fn rom_set_run(id: &str, _: &str, target: &mut dyn CommandTarget) -> CommandResu
         }
     }
     // slot 7 was UniDOS: AMSDOS again (when the machine has a disc interface)
-    if id == "rom-set-unidos" && fitted {
+    if id == id!("rom-set-unidos") && fitted {
         let fitted = mb.has_disc_interface();
         mb.set_disc_interface(fitted);
     }
     // beside UniDOS the M4's ROM goes above 16, where UniDOS starts it after itself: in slot 6 it
     // takes the discs over and drive A is not found any more; without UniDOS, back in 6
     #[cfg(feature = "ext-m4")]
-    if id == "rom-set-unidos" {
+    if id == id!("rom-set-unidos") {
         use bemu_ext_m4::m4::{M4Board, M4_ROM_SLOT, M4_ROM_SLOT_WITH_UNIDOS};
         if let Some(m4) = mb.expansion_port_mut().and_then(|port| port.device_mut::<M4Board>()) {
             m4.set_slot(if fitted { M4_ROM_SLOT } else { M4_ROM_SLOT_WITH_UNIDOS });
         }
     }
-    if id == "rom-set-orgams" && !fitted && total_ram_kb(mb) < 576 {
+    if id == id!("rom-set-orgams") && !fitted && total_ram_kb(mb) < 576 {
         mb.set_total_ram_kb(Some(576)).map_err(failed)?;
     }
     for (slot, name) in slots {
@@ -457,7 +458,7 @@ fn symbos_run(target: &mut dyn CommandTarget) -> CommandResult {
             false,
         );
     }
-    let id = "rom-set-symbos";
+    let id = id!("rom-set-symbos");
     if !rom_set_fitted(id, mb) {
         symbos_roms(target)?;
         let mut notes = vec!["SymbOS fitted: reset, then |SYM".to_owned()];
@@ -520,16 +521,16 @@ pub fn symbos_set_up(
         symbos_run(target)?;
     }
     symbos_roms(target)?;
-    let cards: &[(&str, bool)] = match set_up {
-        SetUp::Disc => &[("drive-a-pc", false), ("drive-a-insert-no-autorun", true)],
-        SetUp::M4 => &[("m4-select-folder", true)],
-        SetUp::XMass { mouse: false } => &[("xmass-select-file", true)],
-        SetUp::XMass { mouse: true } => &[("xmass-select-file", true), ("albireo-mouse-toggle", false)],
-        SetUp::Albireo { mouse: false } => &[("albireo-select-path", true)],
-        SetUp::Albireo { mouse: true } => &[("albireo-select-path", true), ("albireo-mouse-toggle", false)],
+    let cards: &[(super::Id, bool)] = match set_up {
+        SetUp::Disc => &[(id!("drive-a-pc"), false), (id!("drive-a-insert-no-autorun"), true)],
+        SetUp::M4 => &[(id!("m4-select-folder"), true)],
+        SetUp::XMass { mouse: false } => &[(id!("xmass-select-file"), true)],
+        SetUp::XMass { mouse: true } => &[(id!("xmass-select-file"), true), (id!("albireo-mouse-toggle"), false)],
+        SetUp::Albireo { mouse: false } => &[(id!("albireo-select-path"), true)],
+        SetUp::Albireo { mouse: true } => &[(id!("albireo-select-path"), true), (id!("albireo-mouse-toggle"), false)],
     };
     for (id, takes_disc) in cards {
-        run_command(target, id, takes_disc.then(|| disc.clone()))?;
+        run_command(target, *id, takes_disc.then(|| disc.clone()))?;
     }
     // the time: an M4 has it
     #[cfg(feature = "ext-nova")]
@@ -544,9 +545,9 @@ pub fn symbos_set_up(
 /// set-up are plugged; the Nova too `for_m4`, which decodes its port and has the time.
 #[cfg(any(feature = "os-symbos", feature = "os-futureos", feature = "os-impdos"))]
 fn unplug_storage(target: &mut dyn CommandTarget, for_m4: bool) -> Result<(), CommandError> {
-    let storage = ["albireo-mouse-toggle", "expansion-albireo-toggle", "expansion-m4-toggle", "expansion-xmass-toggle"];
-    for card in storage.into_iter().chain(for_m4.then_some("expansion-nova-toggle")) {
-        if super::state(card, target).checked {
+    let storage = [id!("albireo-mouse-toggle"), id!("expansion-albireo-toggle"), id!("expansion-m4-toggle"), id!("expansion-xmass-toggle")];
+    for card in storage.into_iter().chain(for_m4.then_some(id!("expansion-nova-toggle"))) {
+        if super::state_of(card, target).checked {
             run_command(target, card, None)?;
         }
     }
@@ -556,11 +557,11 @@ fn unplug_storage(target: &mut dyn CommandTarget, for_m4: bool) -> Result<(), Co
 /// A Nova, for its clock: the one plugged, or one whose memory is kept in `home`.
 #[cfg(all(any(feature = "os-symbos", feature = "os-futureos"), feature = "ext-nova"))]
 fn plug_nova(target: &mut dyn CommandTarget, home: &std::path::Path) -> Result<(), CommandError> {
-    if super::state("expansion-nova-toggle", target).checked {
+    if super::state_of(id!("expansion-nova-toggle"), target).checked {
         return Ok(());
     }
     std::fs::create_dir_all(home).map_err(failed)?;
-    run_command(target, "nova-select-file", Some(home.join("nova.nvram")))
+    run_command(target, id!("nova-select-file"), Some(home.join("nova.nvram")))
 }
 
 /// Whether FutureOS's ROMs are in the machine.
@@ -626,19 +627,19 @@ pub fn futureos_set_up(
         note_rom(target, slot, None);
     }
     if m4 {
-        run_command(target, "m4-select-folder", Some(disc))?;
+        run_command(target, id!("m4-select-folder"), Some(disc))?;
     } else {
         plug_nova(target, home)?;
-        run_command(target, "drive-a-insert-no-autorun", Some(disc))?;
+        run_command(target, id!("drive-a-insert-no-autorun"), Some(disc))?;
     }
-    let others: &[&str] = match set_up {
+    let others: &[super::Id] = match set_up {
         SetUp::Nova | SetUp::M4 => &[],
-        SetUp::NovaMouse => &["albireo-mouse-toggle"],
-        SetUp::NovaSound => &["expansion-playcity-toggle", "expansion-digiblaster-toggle"],
+        SetUp::NovaMouse => &[id!("albireo-mouse-toggle")],
+        SetUp::NovaSound => &[id!("expansion-playcity-toggle"), id!("expansion-digiblaster-toggle")],
     };
     for card in others {
-        if !super::state(card, target).checked {
-            run_command(target, card, None)?;
+        if !super::state_of(*card, target).checked {
+            run_command(target, *card, None)?;
         }
     }
     target.autorun("|OS\n");
@@ -678,8 +679,8 @@ fn impdos_roms(target: &mut dyn CommandTarget, home: &std::path::Path) -> Result
         return Err(CommandError::Unsupported);
     }
     let roms = crate::impdos::roms(home).map_err(failed)?;
-    for set in ["rom-set-symbos", "rom-set-unidos"] {
-        if super::state(set, target).checked {
+    for set in [id!("rom-set-symbos"), id!("rom-set-unidos")] {
+        if super::state_of(set, target).checked {
             run_command(target, set, None)?;
         }
     }
@@ -704,15 +705,15 @@ pub fn impdos_set_up(
     unplug_storage(target, set_up == SetUp::M4)?;
     let disc = home.join("xmass.img");
     let new = !disc.is_file();
-    run_command(target, "xmass-select-file", Some(disc.clone()))?;
+    run_command(target, id!("xmass-select-file"), Some(disc.clone()))?;
     let beside = match set_up {
         SetUp::XMass => None,
-        SetUp::Albireo => Some(("albireo-select-path", home.join("key"))),
-        SetUp::M4 => Some(("m4-select-folder", home.join("card"))),
+        SetUp::Albireo => Some((id!("albireo-select-path"), home.join("key"))),
+        SetUp::M4 => Some((id!("m4-select-folder"), home.join("card"))),
     };
     if let Some((id, folder)) = &beside {
         std::fs::create_dir_all(folder).map_err(failed)?;
-        run_command(target, id, Some(folder.clone()))?;
+        run_command(target, *id, Some(folder.clone()))?;
     }
     // (its first drive; it asks before it formats)
     target.autorun(if new { "|P1\n|FORMAT\n\\(WAIT 1)Y" } else { "|P1\nCAT\n" });
@@ -722,7 +723,7 @@ pub fn impdos_set_up(
 
 /// The command `id`, its argument a path.
 #[cfg(any(feature = "os-symbos", feature = "os-futureos", feature = "os-impdos"))]
-fn run_command(target: &mut dyn CommandTarget, id: &str, path: Option<std::path::PathBuf>) -> Result<(), CommandError> {
+fn run_command(target: &mut dyn CommandTarget, id: super::Id, path: Option<std::path::PathBuf>) -> Result<(), CommandError> {
     let command = match path {
         Some(path) => Command::with_arg(id, Arg::Path(path))?,
         None => Command::new(id)?,
@@ -736,7 +737,7 @@ pub(super) fn symbos_fitted(mb: &Mb) -> bool {
     if mb.model().is_plus() {
         symbos_cartridge_in(mb)
     } else {
-        rom_set_fitted("rom-set-symbos", mb)
+        rom_set_fitted(id!("rom-set-symbos"), mb)
     }
 }
 
@@ -797,24 +798,27 @@ fn symbos_mass_storages(target: &dyn CommandTarget) -> Vec<std::path::PathBuf> {
 }
 
 fn rom_set_state(id: &str, _: &str, cx: &StateCx) -> CommandState {
+    let Some(id) = super::Id::parse(id) else {
+        return CommandState::DISABLED;
+    };
     let StateCx { mb, .. } = *cx;
     #[cfg(feature = "os-symbos")]
-    if id == "rom-set-symbos" {
+    if id == id!("rom-set-symbos") {
         return CommandState {
             enabled: true,
             checked: symbos_fitted(mb),
         };
     }
     #[cfg(feature = "os-futureos")]
-    if id == "rom-set-futureos" {
+    if id == id!("rom-set-futureos") {
         return CommandState { enabled: cx.files && cx.has_settings, checked: futureos_fitted(mb) };
     }
     #[cfg(feature = "os-impdos")]
-    if id == "rom-set-impdos" {
+    if id == id!("rom-set-impdos") {
         return CommandState { enabled: cx.files && cx.has_settings, checked: impdos_fitted(mb) };
     }
     #[allow(unused_mut)]
-    let mut available = id != "rom-set-rulezcharge";
+    let mut available = id != id!("rom-set-rulezcharge");
     #[cfg(feature = "ext-m4")]
     {
         available |= mb.has_expansion::<bemu_ext_m4::m4::M4Board>();

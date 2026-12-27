@@ -11,7 +11,7 @@ use serde_json::Value;
 /// Run `command` if it is one of this area's ([`elsewhere`] otherwise).
 pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     match command.id {
-        "disc-edit" => {
+        id!("disc-edit") => {
             let arg = arg!(
                 command,
                 "Change a disc: JSON {op, drive, ...} (see the disc editor)",
@@ -26,9 +26,9 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
 }
 
 /// How `id` shows, if it is one of this area's.
-pub(super) fn state(id: &str, _cx: &StateCx) -> Option<CommandState> {
+pub(super) fn state(id: Id, _cx: &StateCx) -> Option<CommandState> {
     match id {
-        "disc-edit" => Some(CommandState::enabled(true)),
+        id!("disc-edit") => Some(CommandState::enabled(true)),
         _ => None,
     }
 }
@@ -312,7 +312,7 @@ mod tests {
     }
 
     fn run_edit(target: &mut dyn CommandTarget, change: serde_json::Value) -> CommandResult {
-        Command::with_arg("disc-edit", Arg::Text(change.to_string()))
+        Command::with_arg(id!("disc-edit"), Arg::Text(change.to_string()))
             .unwrap()
             .execute(target)
     }
@@ -345,7 +345,7 @@ mod tests {
 
         // a file of the host, with a header added
         let import = json!({ "path": host_file, "header": true }).to_string();
-        Command::with_arg("drive-a-import-file", Arg::Text(import))
+        Command::with_arg(id!("drive-a-import-file"), Arg::Text(import))
             .unwrap()
             .execute(&mut target)
             .unwrap();
