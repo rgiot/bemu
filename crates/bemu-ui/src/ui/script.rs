@@ -57,7 +57,7 @@ impl ScriptWindow {
     fn bar(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
         ui.horizontal_wrapped(|ui| {
             self.source.new_button(ui);
-            widgets::command_button(ui, target, bus, "csl-open", "Open…");
+            widgets::command_button(ui, target, bus, name!("csl-open"), "Open…");
             if ui
                 .add_enabled(self.source.file.is_some() && self.source.changed, egui::Button::new("Save"))
                 .on_hover_text("Write the script to its file")
@@ -65,7 +65,7 @@ impl ScriptWindow {
             {
                 self.source.write();
             }
-            self.source.saving |= widgets::command_button(ui, target, bus, "csl-save", "Save as…").clicked();
+            self.source.saving |= widgets::command_button(ui, target, bus, name!("csl-save"), "Save as…").clicked();
             ui.separator();
             let running = target.csl_running();
             let ready = !running && !self.source.text.trim().is_empty();
@@ -74,11 +74,11 @@ impl ScriptWindow {
             );
             if run.clicked() {
                 if let Some(script) = self.ready() {
-                    bus.push_with("csl-load", Some(script));
+                    bus.push_with(id!("csl-load"), Some(script));
                 }
             }
-            widgets::command_button(ui, target, bus, "csl-stop", "Stop");
-            widgets::command_button(ui, target, bus, "view-csl-log", "Log");
+            widgets::command_button(ui, target, bus, name!("csl-stop"), "Stop");
+            widgets::command_button(ui, target, bus, name!("view-csl-log"), "Log");
             if running {
                 ui.spinner();
                 ui.label("The script is playing");

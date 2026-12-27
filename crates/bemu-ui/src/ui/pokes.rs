@@ -29,13 +29,13 @@ impl PokesWindow {
                 egui::TextEdit::singleline(&mut self.add).hint_text("&4000 9 Lives").desired_width(180.0),
             );
             let enter = widgets::submitted(&field);
-            field.on_hover_text(widgets::command_hover(ui.ctx(), "poke-add"));
+            field.on_hover_text(widgets::command_hover(ui.ctx(), name!("poke-add")));
             if ui.button("Add").clicked() || enter {
-                bus.push_with("poke-add", Some(Arg::Text(std::mem::take(&mut self.add))));
+                bus.push_with(id!("poke-add"), Some(Arg::Text(std::mem::take(&mut self.add))));
             }
-            widgets::command_button(ui, target, bus, "pokes-load", "Load…");
-            widgets::command_button(ui, target, bus, "pokes-save", "Save…");
-            widgets::command_button(ui, target, bus, "pokes-clear", "Remove all");
+            widgets::command_button(ui, target, bus, name!("pokes-load"), "Load…");
+            widgets::command_button(ui, target, bus, name!("pokes-save"), "Save…");
+            widgets::command_button(ui, target, bus, name!("pokes-clear"), "Remove all");
         });
         let list = target.settings().map(|settings| &settings.pokes[..]).unwrap_or_default();
         if list.is_empty() {
@@ -54,7 +54,7 @@ impl PokesWindow {
                         .on_hover_text("Written again whenever the program changes it; what was there comes back when it is not")
                         .changed()
                     {
-                        bus.push_with("poke-toggle", Some(number.clone()));
+                        bus.push_with(id!("poke-toggle"), Some(number.clone()));
                     }
                     ui.label(&poke.name);
                     let bytes: Vec<String> =
@@ -65,7 +65,7 @@ impl PokesWindow {
                     };
                     ui.monospace(shown).on_hover_text(bytes.join("\n"));
                     if ui.small_button("Remove").clicked() {
-                        bus.push_with("poke-remove", Some(number));
+                        bus.push_with(id!("poke-remove"), Some(number));
                     }
                     ui.end_row();
                 }
@@ -139,7 +139,7 @@ impl PokesWindow {
                         ui.weak(format!("was {}", finder.seen(*at)));
                         if ui.small_button("Hold").on_hover_text("Add it to the pokes, held").clicked() {
                             let text = format!("{} {}", pokes::show(*at), hold.unwrap_or(now));
-                            cx.bus.push_with("poke-add", Some(Arg::Text(text)));
+                            cx.bus.push_with(id!("poke-add"), Some(Arg::Text(text)));
                         }
                         if let Ok(address) = u16::try_from(*at) {
                             if ui.small_button("Memory").clicked() {

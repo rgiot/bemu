@@ -608,7 +608,7 @@ impl CommandBus {
     }
 
     /// Queue the command named `id` (an unknown name is reported).
-    pub fn push_id(&mut self, id: &str) {
+    pub fn push_id(&mut self, id: impl AsRef<str>) {
         match Command::new(id) {
             Ok(command) => self.push(command),
             Err(error) => self.reports.push_back(Report {
@@ -620,7 +620,8 @@ impl CommandBus {
 
     /// Queue the command named `id` with its argument, if it has one (an unknown name is
     /// reported, as by [`Self::push_id`]).
-    pub fn push_with(&mut self, id: &str, arg: Option<Arg>) {
+    pub fn push_with(&mut self, id: impl AsRef<str>, arg: Option<Arg>) {
+        let id = id.as_ref();
         let command = match arg {
             Some(arg) => Command::with_arg(id, arg),
             None => Command::new(id),

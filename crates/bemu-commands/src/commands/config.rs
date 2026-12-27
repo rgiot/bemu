@@ -89,8 +89,8 @@ const PRINTER_CHARSET: &str = "printer-charset-";
 
 /// The drives as `devices.gotek` names them, and the commands of their Goteks' USB keys.
 const GOTEKS: [(&str, &str, &str); 2] = [
-    ("driveA", "drive-a-gotek-key", "drive-a-gotek-key-remove"),
-    ("driveB", "drive-b-gotek-key", "drive-b-gotek-key-remove"),
+    ("driveA", name!("drive-a-gotek-key"), name!("drive-a-gotek-key-remove")),
+    ("driveB", name!("drive-b-gotek-key"), name!("drive-b-gotek-key-remove")),
 ];
 
 /// What the cards that need a file are plugged with, and the upper ROMs fitted by name: the
@@ -125,7 +125,7 @@ fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
             willy.insert("s2pBase".to_owned(), json!(format!("&{s2p:04X}")));
         }
         if let (true, true, Some(soundfont)) =
-            (host_files, plugged("willy-s2p-toggle"), files.willy_soundfont())
+            (host_files, plugged(name!("willy-s2p-toggle")), files.willy_soundfont())
         {
             willy.insert("s2pSoundfont".to_owned(), json!(soundfont));
         }
@@ -144,7 +144,7 @@ fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
             devices.insert(kept.key.to_owned(), saved);
         }
     }
-    if let (true, Some(prefix)) = (plugged("expansion-dmp2000-toggle"), &files.dmp2000_prefix) {
+    if let (true, Some(prefix)) = (plugged(name!("expansion-dmp2000-toggle")), &files.dmp2000_prefix) {
         let charset = super::COMMANDS
             .iter()
             .filter_map(|spec| spec.id.strip_prefix(PRINTER_CHARSET).map(|name| (spec.id, name)))
@@ -154,7 +154,7 @@ fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
             "dmp2000".to_owned(),
             json!({
                 "prefix": prefix, "charset": charset,
-                "realtime": plugged("printer-realtime-toggle"),
+                "realtime": plugged(name!("printer-realtime-toggle")),
             }),
         );
     }
@@ -172,10 +172,10 @@ fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
             devices.insert(card.key.to_owned(), json!(rom));
         }
     }
-    if let (true, Some(cartridge)) = (plugged("expansion-play2cpc-toggle"), &files.play2cpc) {
+    if let (true, Some(cartridge)) = (plugged(name!("expansion-play2cpc-toggle")), &files.play2cpc) {
         devices.insert("play2cpcCartridge".to_owned(), json!(cartridge));
     }
-    if !plugged("booster-none") {
+    if !plugged(name!("booster-none")) {
         let mut booster = serde_json::Map::new();
         if let Some(uart) = &files.booster_uart {
             booster.insert("uart".to_owned(), json!(uart));
@@ -224,7 +224,7 @@ fn load_device_settings(target: &mut dyn CommandTarget, devices: &Value, notes: 
         settings.devices = wanted;
     }
     // Willy's jumpers through their commands: the card plugged moves with them
-    let bases = [("willy-opl3-set-address", "opl3Base"), ("willy-s2p-set-address", "s2pBase")];
+    let bases = [(name!("willy-opl3-set-address"), "opl3Base"), (name!("willy-s2p-set-address"), "s2pBase")];
     for (at, (id, key)) in bases.into_iter().enumerate() {
         let base = |files: &super::DeviceFiles| {
             files.willy_bases().map(|(opl3, s2p)| if at == 0 { opl3 } else { s2p })
@@ -253,15 +253,15 @@ struct StopCard {
 
 const STOP_CARDS: [StopCard; 2] = [
     StopCard {
-        toggle: "expansion-multiface-toggle",
-        select: "multiface-select-rom",
+        toggle: name!("expansion-multiface-toggle"),
+        select: name!("multiface-select-rom"),
         key: "multifaceRom",
         rom_ref: |files| &files.multiface,
         rom_mut: |files| &mut files.multiface,
     },
     StopCard {
-        toggle: "expansion-imager-toggle",
-        select: "imager-select-rom",
+        toggle: name!("expansion-imager-toggle"),
+        select: name!("imager-select-rom"),
         key: "imagerRom",
         rom_ref: |files| &files.mirage_imager,
         rom_mut: |files| &mut files.mirage_imager,
@@ -310,7 +310,7 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
     let mut amsdos_gone = false;
     for (slot, name) in noted {
         if wanted.get(&slot) != Some(&name.as_str()) && slot_holds(target.motherboard(), slot, &name) {
-            run(target, "rom-remove", Some(Arg::Number(slot.into())), "roms", notes);
+            run(target, name!("rom-remove"), Some(Arg::Number(slot.into())), "roms", notes);
             amsdos_gone |= slot == 7 && !wanted.contains_key(&7);
         }
     }
@@ -325,7 +325,7 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
             continue;
         }
         if name.starts_with("inner://") || found(name, notes) {
-            run(target, "rom-load", Some(Arg::Text(format!("{slot}={name}"))), name, notes);
+            run(target, name!("rom-load"), Some(Arg::Text(format!("{slot}={name}"))), name, notes);
         }
     }
     // the files of a page are uploads: its cards stay as they are
@@ -342,15 +342,15 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
         .map(|(card, kept)| (card.toggle, card.unplug, kept.named(devices).is_none()))
         .chain([
             // another prefix: the printer is plugged again with it
-            ("expansion-dmp2000-toggle", "expansion-dmp2000-toggle", printer != printer_now.as_deref()),
-            ("willy-s2p-toggle", "willy-s2p-toggle", soundfont.is_none()),
+            (name!("expansion-dmp2000-toggle"), name!("expansion-dmp2000-toggle"), printer != printer_now.as_deref()),
+            (name!("willy-s2p-toggle"), name!("willy-s2p-toggle"), soundfont.is_none()),
         ]);
     // (the board stays for its mouse)
-    let mouse = plugged(target, "albireo-mouse-toggle");
+    let mouse = plugged(target, name!("albireo-mouse-toggle"));
     // (a card takes out with it the RAM it brought, but that is the file's by now)
     let ram = target.motherboard().total_ram_kb();
     for (card, unplug, left_out) in unplugged {
-        let unplug = if mouse && unplug == "expansion-albireo-toggle" { "albireo-eject" } else { unplug };
+        let unplug = if mouse && unplug == name!("expansion-albireo-toggle") { name!("albireo-eject") } else { unplug };
         if left_out && plugged(target, card) {
             run(target, unplug, None, card, notes);
         }
@@ -375,12 +375,12 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
         }
     }
     if let Some(on) = devices["hackit"]["on"].as_bool() {
-        if plugged(target, "expansion-hackit-toggle") && plugged(target, "hackit-switch-toggle") != on {
-            run(target, "hackit-switch-toggle", None, "hackit", notes);
+        if plugged(target, name!("expansion-hackit-toggle")) && plugged(target, name!("hackit-switch-toggle")) != on {
+            run(target, name!("hackit-switch-toggle"), None, "hackit", notes);
         }
     }
     if let Some(prefix) = printer {
-        let (what, card) = ("dmp2000", "expansion-dmp2000-toggle");
+        let (what, card) = ("dmp2000", name!("expansion-dmp2000-toggle"));
         if !plugged(target, card) {
             run(target, card, Some(Arg::Text(prefix.to_owned())), what, notes);
         }
@@ -391,8 +391,8 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
             run(target, &charset, None, what, notes);
         }
         let realtime = devices["dmp2000"]["realtime"].as_bool().unwrap_or(false);
-        if plugged(target, "printer-realtime-toggle") != realtime {
-            run(target, "printer-realtime-toggle", None, what, notes);
+        if plugged(target, name!("printer-realtime-toggle")) != realtime {
+            run(target, name!("printer-realtime-toggle"), None, what, notes);
         }
     }
     // (both keys out first: the two may have changed places)
@@ -408,16 +408,16 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
     }
     if let Some(soundfont) = soundfont.filter(|soundfont| found(soundfont, notes)) {
         let arg = Some(Arg::Path(soundfont.into()));
-        run(target, "willy-s2p-select-soundfont", arg, soundfont, notes);
+        run(target, name!("willy-s2p-select-soundfont"), arg, soundfont, notes);
     }
     // the Play2CPC is plugged by its switch: its cartridge
-    if plugged(target, "expansion-play2cpc-toggle") {
+    if plugged(target, name!("expansion-play2cpc-toggle")) {
         match file("play2cpcCartridge").filter(|cartridge| found(cartridge, notes)) {
             Some(cartridge) => {
-                run(target, "play2cpc-select-cartridge", Some(Arg::Path(cartridge.into())), cartridge, notes);
+                run(target, name!("play2cpc-select-cartridge"), Some(Arg::Path(cartridge.into())), cartridge, notes);
             }
             None if target.settings().is_some_and(|s| s.devices.play2cpc.is_some()) => {
-                run(target, "play2cpc-eject", None, "play2cpc-eject", notes);
+                run(target, name!("play2cpc-eject"), None, name!("play2cpc-eject"), notes);
             }
             None => {}
         }
@@ -531,14 +531,14 @@ pub fn load_part(
             settings.chosen_keys.clear();
         }
         if let Some(delays) = config.get(TYPING).and_then(Value::as_str) {
-            match Command::with_arg("autotype-delays", Arg::Text(delays.to_owned()))?.execute(target) {
+            match Command::with_arg(id!("autotype-delays"), Arg::Text(delays.to_owned()))?.execute(target) {
                 Ok(_) | Err(CommandError::Unsupported) => {}
                 Err(error) => notes.push(format!("{TYPING}: {error}")),
             }
         }
         for choice in config.get(KEYS).and_then(Value::as_array).into_iter().flatten() {
             let choice = Arg::Text(choice.as_str().unwrap_or_default().to_owned());
-            match Command::with_arg("keyboard-key-choose", choice)?.execute(target) {
+            match Command::with_arg(id!("keyboard-key-choose"), choice)?.execute(target) {
                 Ok(_) | Err(CommandError::Unsupported) => {}
                 Err(error) => notes.push(format!("{KEYS}: {error}")),
             }
@@ -653,7 +653,7 @@ mod tests {
     #[test]
     fn the_tape_is_wound_to_a_position() {
         let mut target = target();
-        assert!(Command::with_arg("tape-seek", Arg::Text("1".into()))
+        assert!(Command::with_arg(id!("tape-seek"), Arg::Text("1".into()))
             .unwrap()
             .execute(&mut target)
             .is_err());
@@ -663,14 +663,14 @@ mod tests {
         cdt.extend_from_slice(&4000u16.to_le_bytes());
         let tape = bemu_media::tape::Tape::from_cdt(&cdt).unwrap();
         target.0.insert_tape(Some(tape));
-        Command::with_arg("tape-seek", Arg::Text("1.5".into()))
+        Command::with_arg(id!("tape-seek"), Arg::Text("1.5".into()))
             .unwrap()
             .execute(&mut target)
             .unwrap();
         let deck = target.0.tape_deck().unwrap();
         assert!((deck.position_seconds() - 1.5).abs() < 1e-3 && deck.playing());
         // past the end: there
-        Command::with_arg("tape-seek", Arg::Text("10".into()))
+        Command::with_arg(id!("tape-seek"), Arg::Text("10".into()))
             .unwrap()
             .execute(&mut target)
             .unwrap();
@@ -734,11 +734,11 @@ mod tests {
         let mut target = target();
         let saved: Value = serde_json::from_str(&save(&mut target)).unwrap();
         assert_eq!(saved["frameSkip"], false);
-        Command::new("video-frame-skip-toggle").unwrap().execute(&mut target).unwrap();
+        Command::new(id!("video-frame-skip-toggle")).unwrap().execute(&mut target).unwrap();
         assert!(target.1.frame_skip);
         let saved: Value = serde_json::from_str(&save(&mut target)).unwrap();
         assert_eq!(saved["frameSkip"], true);
-        assert!(state("video-frame-skip-toggle", &target).enabled);
+        assert!(state(name!("video-frame-skip-toggle"), &target).enabled);
     }
 
     /// Video > Encode while recording: a switch of the configuration, off by default (the video
@@ -748,11 +748,11 @@ mod tests {
         let mut target = target();
         let saved: Value = serde_json::from_str(&save(&mut target)).unwrap();
         assert_eq!(saved["recordLive"], false);
-        Command::new("video-record-live-toggle").unwrap().execute(&mut target).unwrap();
+        Command::new(id!("video-record-live-toggle")).unwrap().execute(&mut target).unwrap();
         assert!(target.1.record_live);
         let saved: Value = serde_json::from_str(&save(&mut target)).unwrap();
         assert_eq!(saved["recordLive"], true);
-        assert!(state("video-record-live-toggle", &target).checked);
+        assert!(state(name!("video-record-live-toggle"), &target).checked);
     }
 
     /// A host with a debugger, as the window is.
@@ -805,7 +805,7 @@ mod tests {
     #[test]
     fn the_inputs_kept_propose_their_value() {
         let mut host = Host::new();
-        for (id, value) in [("debug-server-set-port", 7001), ("history-set-size", 500), ("ui-zoom-set", 150)] {
+        for (id, value) in [(name!("debug-server-set-port"), 7001), (name!("history-set-size"), 500), (name!("ui-zoom-set"), 150)] {
             Command::with_arg(id, Arg::Number(value)).unwrap().execute(&mut host).unwrap();
             assert_eq!(current_value(&mut host, id), Some(json!(value)), "{id}");
         }
@@ -819,7 +819,7 @@ mod tests {
     #[test]
     fn a_rom_goes_in_the_slot_asked() {
         let mut host = Host::new();
-        let run = |host: &mut Host, arg: Arg| Command::with_arg("rom-load", arg).unwrap().execute(host).unwrap();
+        let run = |host: &mut Host, arg: Arg| Command::with_arg(id!("rom-load"), arg).unwrap().execute(host).unwrap();
         let rom = |name: &str| Arg::Bytes { name: name.to_owned(), data: vec![1; 0x4000] };
         let asked = run(&mut host, Arg::Text("5=".into()));
         assert!(matches!(asked, crate::commands::Outcome::NeedsArg(_)));
@@ -858,56 +858,56 @@ mod tests {
         let prefix = dir.join("printout").display().to_string();
         let mut host = Host::new();
         for id in [
-            "machine-platform-cpc464",
-            "machine-crtc-1",
-            "speed-200",
-            "keyboard-mapping-positional",
-            "keyboard-host-layout-azerty",
-            "joystick-1-none",
-            "joystick-2-simulated",
-            "snapshot-version-2",
-            "audio-mono",
-            "audio-mute-toggle",
-            "overlay-toggle",
-            "overlay-interrupts-toggle",
-            "keys-shown-toggle",
+            name!("machine-platform-cpc464"),
+            name!("machine-crtc-1"),
+            name!("speed-200"),
+            name!("keyboard-mapping-positional"),
+            name!("keyboard-host-layout-azerty"),
+            name!("joystick-1-none"),
+            name!("joystick-2-simulated"),
+            name!("snapshot-version-2"),
+            name!("audio-mono"),
+            name!("audio-mute-toggle"),
+            name!("overlay-toggle"),
+            name!("overlay-interrupts-toggle"),
+            name!("keys-shown-toggle"),
             #[cfg(feature = "keyboard-sounds")]
-            "audio-keyboard-toggle",
+            name!("audio-keyboard-toggle"),
             #[cfg(feature = "ext-digiblaster")]
-            "expansion-amdrum-toggle",
+            name!("expansion-amdrum-toggle"),
             #[cfg(feature = "ext-speech")]
-            "expansion-ssa1-toggle",
-            "expansion-multiplay-toggle",
-            "multiplay-mouse-b-toggle",
-            "ui-menu-toggle",
-            "discs-save-automatically-toggle",
-            "files-watch-toggle",
-            "cpclib-tools-automatically-toggle",
-            "joystick-2-autofire-toggle",
-            "joystick-gunstick-toggle",
-            "expansion-kempston-mouse-toggle",
+            name!("expansion-ssa1-toggle"),
+            name!("expansion-multiplay-toggle"),
+            name!("multiplay-mouse-b-toggle"),
+            name!("ui-menu-toggle"),
+            name!("discs-save-automatically-toggle"),
+            name!("files-watch-toggle"),
+            name!("cpclib-tools-automatically-toggle"),
+            name!("joystick-2-autofire-toggle"),
+            name!("joystick-gunstick-toggle"),
+            name!("expansion-kempston-mouse-toggle"),
             #[cfg(feature = "ext-albireo")]
-            "albireo-mouse-toggle",
-            "breakpoint-bad-vsync-toggle",
-            "history-record-toggle",
+            name!("albireo-mouse-toggle"),
+            name!("breakpoint-bad-vsync-toggle"),
+            name!("history-record-toggle"),
         ] {
             Command::new(id).unwrap().execute(&mut host).unwrap_or_else(|e| panic!("{id}: {e}"));
         }
         for (id, arg) in [
-            ("audio-volume-set", Arg::Number(40)),
-            ("ui-zoom-set", Arg::Number(150)),
-            ("joystick-autofire-set-rate", Arg::Number(5)),
-            ("keyboard-key-choose", Arg::Text("Q=Joy0Up".into())),
-            ("autotype-delays", Arg::Text("20000 30000".into())),
-            ("debug-server-set-port", Arg::Number(7001)),
-            ("history-set-size", Arg::Number(500)),
-            ("rom-load", Arg::Text(format!("9={}", rom.display()))),
-            ("expansion-dmp2000-toggle", Arg::Text(prefix.clone())),
+            (name!("audio-volume-set"), Arg::Number(40)),
+            (name!("ui-zoom-set"), Arg::Number(150)),
+            (name!("joystick-autofire-set-rate"), Arg::Number(5)),
+            (name!("keyboard-key-choose"), Arg::Text("Q=Joy0Up".into())),
+            (name!("autotype-delays"), Arg::Text("20000 30000".into())),
+            (name!("debug-server-set-port"), Arg::Number(7001)),
+            (name!("history-set-size"), Arg::Number(500)),
+            (name!("rom-load"), Arg::Text(format!("9={}", rom.display()))),
+            (name!("expansion-dmp2000-toggle"), Arg::Text(prefix.clone())),
         ] {
             Command::with_arg(id, arg).unwrap().execute(&mut host).unwrap_or_else(|e| panic!("{id}: {e}"));
         }
-        Command::new("printer-charset-france").unwrap().execute(&mut host).unwrap();
-        Command::new("printer-realtime-toggle").unwrap().execute(&mut host).unwrap();
+        Command::new(id!("printer-charset-france")).unwrap().execute(&mut host).unwrap();
+        Command::new(id!("printer-realtime-toggle")).unwrap().execute(&mut host).unwrap();
         let (notes, mut fresh) = round_trip(&mut host);
         assert_eq!(notes, Vec::<String>::new());
         let settings = &fresh.settings;
@@ -925,16 +925,16 @@ mod tests {
         assert_eq!((settings.volume, settings.ui_zoom, settings.debug_port), (40, 1.5, 7001));
         assert!(fresh.motherboard.has_joystick_port::<bemu_core::mice::Gunstick>());
         assert!(fresh.motherboard.has_expansion::<bemu_core::mice::KempstonMouse>());
-        assert_eq!(state("albireo-mouse-toggle", &fresh).checked, cfg!(feature = "ext-albireo"));
+        assert_eq!(state(name!("albireo-mouse-toggle"), &fresh).checked, cfg!(feature = "ext-albireo"));
         assert!(fresh.debugger.breaks_on_bad_vsync() && fresh.debugger.records_history());
         assert_eq!(fresh.debugger.history_size(), 500);
         assert_eq!(fresh.motherboard.upper_rom(9).map(|rom| rom[0]), Some(0x5a));
         assert_eq!(settings.devices.dmp2000_prefix, Some(prefix));
-        assert!(state("printer-charset-france", &fresh).checked);
-        assert!(state("printer-realtime-toggle", &fresh).checked);
+        assert!(state(name!("printer-charset-france"), &fresh).checked);
+        assert!(state(name!("printer-realtime-toggle"), &fresh).checked);
         // the defaults again: the printer unplugged, the slot emptied
         load_part(&mut fresh, &json!({}), Part::Machine).unwrap();
-        assert!(!state("expansion-dmp2000-toggle", &fresh).checked);
+        assert!(!state(name!("expansion-dmp2000-toggle"), &fresh).checked);
         assert!(fresh.motherboard.upper_rom(9).is_none());
         assert!(fresh.settings.muted, "the preferences are not the machine's");
         // a file gone since: a note, the rest as kept
@@ -944,7 +944,7 @@ mod tests {
         let notes = load_part(&mut later, &machine, Part::Machine).unwrap();
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(notes[0].contains("some.rom") && notes[0].contains("not found"), "{notes:?}");
-        assert!(state("printer-charset-france", &later).checked);
+        assert!(state(name!("printer-charset-france"), &later).checked);
     }
 
     /// The cards plugged with a file come back with it, through their commands.
@@ -963,34 +963,34 @@ mod tests {
         std::fs::create_dir_all(&sd).unwrap();
         let mut host = Host::new();
         for (id, arg) in [
-            ("m4-select-folder", Arg::Path(sd.clone())),
-            ("m4-set-slot", Arg::Number(9)),
-            ("nova-select-file", Arg::Path(dir.join("nova.nvram"))),
-            ("willy-opl3-set-address", Arg::Text("&FEA4".into())),
+            (name!("m4-select-folder"), Arg::Path(sd.clone())),
+            (name!("m4-set-slot"), Arg::Number(9)),
+            (name!("nova-select-file"), Arg::Path(dir.join("nova.nvram"))),
+            (name!("willy-opl3-set-address"), Arg::Text("&FEA4".into())),
         ] {
             Command::with_arg(id, arg).unwrap().execute(&mut host).unwrap_or_else(|e| panic!("{id}: {e}"));
         }
-        for id in ["booster-mini", "expansion-playcity-toggle", "expansion-multiface-toggle", "expansion-imager-toggle", "willy-opl3-toggle"] {
+        for id in [name!("booster-mini"), name!("expansion-playcity-toggle"), name!("expansion-multiface-toggle"), name!("expansion-imager-toggle"), name!("willy-opl3-toggle")] {
             Command::new(id).unwrap().execute(&mut host).unwrap_or_else(|e| panic!("{id}: {e}"));
         }
         let eeprom = Arg::Path(dir.join("eeprom.bin"));
-        Command::with_arg("booster-select-eeprom", eeprom).unwrap().execute(&mut host).unwrap();
+        Command::with_arg(id!("booster-select-eeprom"), eeprom).unwrap().execute(&mut host).unwrap();
         // Hackit, with its ROM and its switch on
         std::fs::write(dir.join("hackit.rom"), [0u8; 0x4000]).unwrap();
         let rom = Arg::Path(dir.join("hackit.rom"));
-        Command::with_arg("hackit-select-rom", rom).unwrap().execute(&mut host).unwrap();
-        Command::new("hackit-switch-toggle").unwrap().execute(&mut host).unwrap();
+        Command::with_arg(id!("hackit-select-rom"), rom).unwrap().execute(&mut host).unwrap();
+        Command::new(id!("hackit-switch-toggle")).unwrap().execute(&mut host).unwrap();
         let (notes, mut fresh) = round_trip(&mut host);
         assert_eq!(notes, Vec::<String>::new());
-        assert!(state("expansion-hackit-toggle", &fresh).checked && state("hackit-switch-toggle", &fresh).checked);
+        assert!(state(name!("expansion-hackit-toggle"), &fresh).checked && state(name!("hackit-switch-toggle"), &fresh).checked);
         for id in [
-            "expansion-m4-toggle",
-            "expansion-nova-toggle",
-            "booster-mini",
-            "expansion-playcity-toggle",
-            "expansion-multiface-toggle",
-            "expansion-imager-toggle",
-            "willy-opl3-toggle",
+            name!("expansion-m4-toggle"),
+            name!("expansion-nova-toggle"),
+            name!("booster-mini"),
+            name!("expansion-playcity-toggle"),
+            name!("expansion-multiface-toggle"),
+            name!("expansion-imager-toggle"),
+            name!("willy-opl3-toggle"),
         ] {
             assert!(state(id, &fresh).checked, "{id}");
         }
@@ -1004,14 +1004,14 @@ mod tests {
         let mut later = Host::new();
         let notes = load_part(&mut later, &machine, Part::Machine).unwrap();
         assert_eq!(notes.len(), 1, "{notes:?}");
-        assert!(!state("expansion-m4-toggle", &later).checked);
-        assert!(state("expansion-nova-toggle", &later).checked);
+        assert!(!state(name!("expansion-m4-toggle"), &later).checked);
+        assert!(state(name!("expansion-nova-toggle"), &later).checked);
         // the defaults: the cards with a file unplugged as the others are
         load_part(&mut fresh, &json!({}), Part::Machine).unwrap();
-        for id in ["expansion-m4-toggle", "expansion-nova-toggle", "expansion-playcity-toggle"] {
+        for id in [name!("expansion-m4-toggle"), name!("expansion-nova-toggle"), name!("expansion-playcity-toggle")] {
             assert!(!state(id, &fresh).checked, "{id}");
         }
-        assert!(state("booster-none", &fresh).checked);
+        assert!(state(name!("booster-none"), &fresh).checked);
     }
 
     /// The cartridges with an SD card come back in the slot, with their folder and switches.
@@ -1030,21 +1030,21 @@ mod tests {
         let insert = |host: &mut Host, id| {
             Command::with_arg(id, Arg::Path(card.clone())).unwrap().execute(host).unwrap_or_else(|e| panic!("{id}: {e}"))
         };
-        insert(&mut host, "c4cpc-select-folder");
-        Command::with_arg("c4cpc-set-switches", Arg::Text("3".into())).unwrap().execute(&mut host).unwrap();
+        insert(&mut host, name!("c4cpc-select-folder"));
+        Command::with_arg(id!("c4cpc-set-switches"), Arg::Text("3".into())).unwrap().execute(&mut host).unwrap();
         let (notes, mut fresh) = round_trip(&mut host);
         assert_eq!(notes, Vec::<String>::new());
         let c4cpc = fresh.motherboard().cartridge_device::<bemu_ext_c4cpc::c4cpc::C4Cpc>().unwrap();
         assert_eq!((c4cpc.card(), c4cpc.switches()), (card.as_path(), 3));
         // the other one, in its place
-        insert(&mut host, "picogx-select-folder");
+        insert(&mut host, name!("picogx-select-folder"));
         let (notes, picogx) = round_trip(&mut host);
         assert_eq!(notes, Vec::<String>::new());
-        assert!(state("expansion-picogx-toggle", &picogx).checked);
-        assert!(!state("expansion-c4cpc-toggle", &picogx).checked);
+        assert!(state(name!("expansion-picogx-toggle"), &picogx).checked);
+        assert!(!state(name!("expansion-c4cpc-toggle"), &picogx).checked);
         // the defaults: taken out
         load_part(&mut fresh, &json!({}), Part::Machine).unwrap();
-        assert!(!state("expansion-c4cpc-toggle", &fresh).checked);
+        assert!(!state(name!("expansion-c4cpc-toggle"), &fresh).checked);
         std::fs::remove_dir_all(&card).unwrap();
     }
 
@@ -1060,32 +1060,32 @@ mod tests {
             let command = arg.map_or_else(|| Command::new(id), |arg| Command::with_arg(id, arg)).unwrap();
             command.execute(host).unwrap_or_else(|e| panic!("{id}: {e}"))
         };
-        run(&mut host, "xmem-select-file", Some(Arg::Path(dir.join("xmem.rom"))));
+        run(&mut host, name!("xmem-select-file"), Some(Arg::Path(dir.join("xmem.rom"))));
         assert_eq!(host.motherboard().total_ram_kb(), 576);
-        run(&mut host, "xmem-set-rom", Some(Arg::Text("5=inner://amsdos".into())));
-        run(&mut host, "xmem-free-toggle", None);
-        run(&mut host, "xmass-select-file", Some(Arg::Path(dir.join("disc.img"))));
+        run(&mut host, name!("xmem-set-rom"), Some(Arg::Text("5=inner://amsdos".into())));
+        run(&mut host, name!("xmem-free-toggle"), None);
+        run(&mut host, name!("xmass-select-file"), Some(Arg::Path(dir.join("disc.img"))));
         let (notes, mut fresh) = round_trip(&mut host);
         assert_eq!(notes, Vec::<String>::new());
         let port = fresh.motherboard().expansion_port().unwrap();
         assert!(port.device::<XMem>().unwrap().switches().writable && port.device::<XMass>().is_some());
-        assert!(state("xmem-free-toggle", &fresh).checked && !state("xmem-boot-toggle", &fresh).checked);
+        assert!(state(name!("xmem-free-toggle"), &fresh).checked && !state(name!("xmem-boot-toggle"), &fresh).checked);
         // its flash is in the file once it is out
-        run(&mut host, "expansion-xmem-toggle", None);
+        run(&mut host, name!("expansion-xmem-toggle"), None);
         assert_eq!(host.motherboard().total_ram_kb(), 128, "the machine's own RAM is back");
         assert_eq!(std::fs::read(dir.join("xmem.rom")).unwrap()[5 * 0x4000], 1);
         load_part(&mut fresh, &json!({}), Part::Machine).unwrap();
-        for id in ["expansion-xmem-toggle", "expansion-xmass-toggle"] {
+        for id in [name!("expansion-xmem-toggle"), name!("expansion-xmass-toggle")] {
             assert!(!state(id, &fresh).checked, "{id}");
         }
         assert_eq!(fresh.motherboard().total_ram_kb(), 128);
         // a machine with as much RAM and no X-MEM
         let mut machine = Host::new();
-        run(&mut machine, "machine-ram-576", None);
+        run(&mut machine, name!("machine-ram-576"), None);
         let machine = save_part(&mut machine, Part::Machine);
-        run(&mut fresh, "xmem-select-file", Some(Arg::Path(dir.join("xmem.rom"))));
+        run(&mut fresh, name!("xmem-select-file"), Some(Arg::Path(dir.join("xmem.rom"))));
         load_part(&mut fresh, &machine, Part::Machine).unwrap();
-        assert!(!state("expansion-xmem-toggle", &fresh).checked);
+        assert!(!state(name!("expansion-xmem-toggle"), &fresh).checked);
         assert_eq!(fresh.motherboard().total_ram_kb(), 576);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1107,29 +1107,29 @@ mod tests {
             Command::with_arg(id, Arg::Path(key.to_owned())).unwrap().execute(host).unwrap();
         };
         let mut host = Host::new();
-        select(&mut host, "drive-a-gotek-key", &keys[0]);
-        select(&mut host, "drive-b-gotek-key", &keys[1]);
+        select(&mut host, name!("drive-a-gotek-key"), &keys[0]);
+        select(&mut host, name!("drive-b-gotek-key"), &keys[1]);
         let (notes, mut fresh) = round_trip(&mut host);
         assert_eq!(notes, Vec::<String>::new());
         assert_eq!([FdcDrive::A, FdcDrive::B].map(|drive| key_of(&fresh, drive)), keys.clone().map(Some));
         // the keys the other way round
         let saved = save_part(&mut fresh, Part::Machine);
-        for id in ["drive-a-gotek-key-remove", "drive-b-gotek-key-remove"] {
+        for id in [name!("drive-a-gotek-key-remove"), name!("drive-b-gotek-key-remove")] {
             Command::new(id).unwrap().execute(&mut fresh).unwrap();
         }
-        select(&mut fresh, "drive-a-gotek-key", &keys[1]);
-        select(&mut fresh, "drive-b-gotek-key", &keys[0]);
+        select(&mut fresh, name!("drive-a-gotek-key"), &keys[1]);
+        select(&mut fresh, name!("drive-b-gotek-key"), &keys[0]);
         assert_eq!(load_part(&mut fresh, &saved, Part::Machine).unwrap(), Vec::<String>::new());
         assert_eq!([FdcDrive::A, FdcDrive::B].map(|drive| key_of(&fresh, drive)), keys.clone().map(Some));
         // a machine whose Gotek has no key
         let mut machine = Host::new();
-        Command::new("drive-a-gotek").unwrap().execute(&mut machine).unwrap();
+        Command::new(id!("drive-a-gotek")).unwrap().execute(&mut machine).unwrap();
         let machine = save_part(&mut machine, Part::Machine);
         load_part(&mut fresh, &machine, Part::Machine).unwrap();
-        assert!(state("drive-a-gotek", &fresh).checked && key_of(&fresh, FdcDrive::A).is_none());
+        assert!(state(name!("drive-a-gotek"), &fresh).checked && key_of(&fresh, FdcDrive::A).is_none());
         // the defaults: 3" drives, empty
         load_part(&mut fresh, &json!({}), Part::Machine).unwrap();
-        assert!(state("drive-a-original", &fresh).checked && state("drive-b-original", &fresh).checked);
+        assert!(state(name!("drive-a-original"), &fresh).checked && state(name!("drive-b-original"), &fresh).checked);
         assert!(!fresh.motherboard().fdc().has_disk(FdcDrive::B));
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1139,8 +1139,8 @@ mod tests {
     #[test]
     fn a_configuration_file_leaves_the_host_alone() {
         let mut host = Host::new();
-        Command::new("audio-mute-toggle").unwrap().execute(&mut host).unwrap();
-        Command::new("ui-menu-toggle").unwrap().execute(&mut host).unwrap();
+        Command::new(id!("audio-mute-toggle")).unwrap().execute(&mut host).unwrap();
+        Command::new(id!("ui-menu-toggle")).unwrap().execute(&mut host).unwrap();
         let saved: Value = serde_json::from_str(&save(&mut host)).unwrap();
         assert!(saved.get("mute").is_none() && saved.get("menuBar").is_none(), "{saved:#}");
         assert!(saved.get("platform").is_some() && saved.get("rendering").is_some());
@@ -1151,52 +1151,52 @@ mod tests {
     /// The cards' own radio items and switches kept in `devices`, with the card (they have no
     /// `Config` key of their own: without the card they mean nothing).
     const DEVICE_ITEMS: &[&str] = &[
-        "expansion-albireo-toggle",
-        "expansion-m4-toggle",
-        "m4-wifi-toggle",
-        "expansion-nova-toggle",
-        "expansion-dmp2000-toggle",
-        "printer-charset-usa",
-        "printer-charset-france",
-        "printer-charset-germany",
-        "printer-charset-uk",
-        "printer-charset-denmark",
-        "printer-charset-sweden",
-        "printer-charset-italy",
-        "printer-charset-spain",
-        "printer-charset-japan",
-        "printer-realtime-toggle",
-        "expansion-dandanator-toggle",
-        "dandanator-writable-toggle",
-        "expansion-hackit-toggle",
-        "hackit-switch-toggle",
-        "expansion-c4cpc-toggle",
-        "expansion-picogx-toggle",
-        "expansion-xmem-toggle",
-        "xmem-boot-toggle",
-        "xmem-free-toggle",
-        "xmem-hidden-toggle",
-        "expansion-xmass-toggle",
-        "willy-s2p-toggle",
-        "rom-set-orgams",
-        "rom-set-unidos",
-        "rom-set-symbos",
-        "rom-set-rulezcharge",
-        "rom-set-hxc",
-        "rom-set-futureos",
-        "rom-set-impdos",
+        name!("expansion-albireo-toggle"),
+        name!("expansion-m4-toggle"),
+        name!("m4-wifi-toggle"),
+        name!("expansion-nova-toggle"),
+        name!("expansion-dmp2000-toggle"),
+        name!("printer-charset-usa"),
+        name!("printer-charset-france"),
+        name!("printer-charset-germany"),
+        name!("printer-charset-uk"),
+        name!("printer-charset-denmark"),
+        name!("printer-charset-sweden"),
+        name!("printer-charset-italy"),
+        name!("printer-charset-spain"),
+        name!("printer-charset-japan"),
+        name!("printer-realtime-toggle"),
+        name!("expansion-dandanator-toggle"),
+        name!("dandanator-writable-toggle"),
+        name!("expansion-hackit-toggle"),
+        name!("hackit-switch-toggle"),
+        name!("expansion-c4cpc-toggle"),
+        name!("expansion-picogx-toggle"),
+        name!("expansion-xmem-toggle"),
+        name!("xmem-boot-toggle"),
+        name!("xmem-free-toggle"),
+        name!("xmem-hidden-toggle"),
+        name!("expansion-xmass-toggle"),
+        name!("willy-s2p-toggle"),
+        name!("rom-set-orgams"),
+        name!("rom-set-unidos"),
+        name!("rom-set-symbos"),
+        name!("rom-set-rulezcharge"),
+        name!("rom-set-hxc"),
+        name!("rom-set-futureos"),
+        name!("rom-set-impdos"),
     ];
 
     /// The radio items and switches that no session keeps, and why.
     const NOT_KEPT: &[(&str, &str)] = &[
-        ("speed-max-toggle", "F10: between two items of Machine > Speed, which `speed` keeps"),
-        ("debug-pause-toggle", "where the run is, not a choice"),
-        ("video-fullscreen-toggle", "the window's state: a start in fullscreen is asked, not kept"),
-        ("snapshot-save-on-exit-toggle", "names the file of this run's end"),
-        ("audio-channel-a-toggle", "to listen to a part of a tune: every start plays all of it"),
-        ("audio-channel-b-toggle", "as channel A"),
-        ("audio-channel-c-toggle", "as channel A"),
-        ("audio-extra-toggle", "as channel A"),
+        (name!("speed-max-toggle"), "F10: between two items of Machine > Speed, which `speed` keeps"),
+        (name!("debug-pause-toggle"), "where the run is, not a choice"),
+        (name!("video-fullscreen-toggle"), "the window's state: a start in fullscreen is asked, not kept"),
+        (name!("snapshot-save-on-exit-toggle"), "names the file of this run's end"),
+        (name!("audio-channel-a-toggle"), "to listen to a part of a tune: every start plays all of it"),
+        (name!("audio-channel-b-toggle"), "as channel A"),
+        (name!("audio-channel-c-toggle"), "as channel A"),
+        (name!("audio-extra-toggle"), "as channel A"),
     ];
 
     /// Whether a configuration keeps the command `id` by a `Config` key.
@@ -1294,7 +1294,7 @@ mod tests {
         assert!(target.1.autorun);
         let saved: Value = serde_json::from_str(&save(&mut target)).unwrap();
         assert_eq!(saved["autorun"], true);
-        Command::new("autorun-toggle").unwrap().execute(&mut target).unwrap();
+        Command::new(id!("autorun-toggle")).unwrap().execute(&mut target).unwrap();
         let saved: Value = serde_json::from_str(&save(&mut target)).unwrap();
         assert_eq!(saved["autorun"], false);
         load(&mut target, "{}").unwrap();

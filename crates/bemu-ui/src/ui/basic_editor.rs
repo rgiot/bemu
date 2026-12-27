@@ -112,9 +112,9 @@ impl BasicEditorWindow {
             if edited {
                 let data = self.source.text.clone().into_bytes();
                 self.sent = Some((self.source.text.clone(), listing?));
-                bus.push_with("basic-put", Some(Arg::Bytes { name: "BASIC".into(), data }));
+                bus.push_with(id!("basic-put"), Some(Arg::Bytes { name: "BASIC".into(), data }));
             } else if std::mem::take(&mut self.run) {
-                bus.push_with("autotype-text", Some(Arg::Text("RUN\\(RET)".into())));
+                bus.push_with(id!("autotype-text"), Some(Arg::Text("RUN\\(RET)".into())));
             }
             return Ok(());
         }
@@ -125,7 +125,7 @@ impl BasicEditorWindow {
         let now = mb.t_state_counter().value();
         let asked = self.stopped.is_some_and(|at| now >= at && now - at < AGAIN);
         if !asked && basic_program::running(mb) {
-            bus.push_id("basic-break");
+            bus.push_id(id!("basic-break"));
             self.stopped = Some(now);
         }
         Err("The change waits until BASIC is at its prompt".into())
@@ -154,7 +154,7 @@ impl BasicEditorWindow {
 
     fn bar(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
         ui.horizontal_wrapped(|ui| {
-            widgets::command_button(ui, target, bus, "basic-open", "Open…");
+            widgets::command_button(ui, target, bus, name!("basic-open"), "Open…");
             if ui
                 .add_enabled(self.source.file.is_some() && self.source.changed, egui::Button::new("Save"))
                 .on_hover_text("Write the program to its file")
@@ -163,7 +163,7 @@ impl BasicEditorWindow {
             {
                 self.saved = self.typed_now();
             }
-            widgets::command_button(ui, target, bus, "basic-save", "Save as…");
+            widgets::command_button(ui, target, bus, name!("basic-save"), "Save as…");
             ui.separator();
             let ready = !self.run && !self.source.text.trim().is_empty();
             let run = ui
@@ -172,8 +172,8 @@ impl BasicEditorWindow {
             if run.clicked() {
                 self.run = true;
             }
-            widgets::command_button(ui, target, bus, "basic-break", "Break");
-            widgets::command_button(ui, target, bus, "view-basic", "Debugger");
+            widgets::command_button(ui, target, bus, name!("basic-break"), "Break");
+            widgets::command_button(ui, target, bus, name!("view-basic"), "Debugger");
         });
     }
 }
@@ -293,7 +293,7 @@ mod test {
         }
 
         fn typed(&mut self, text: &str) {
-            self.bus.push_with("autotype-text", Some(Arg::Text(text.into())));
+            self.bus.push_with(id!("autotype-text"), Some(Arg::Text(text.into())));
             self.bus.run(&mut self.target);
         }
 
@@ -346,7 +346,7 @@ mod test {
         desk.typed("20 CLS\\(RET)");
         desk.go(150).unwrap();
         assert!(desk.window.source.changed);
-        assert_eq!(desk.window.file("basic-save", &file).unwrap(), b"10 PRINT 1\n20 CLS\n");
+        assert_eq!(desk.window.file(name!("basic-save"), &file).unwrap(), b"10 PRINT 1\n20 CLS\n");
         desk.go(1).unwrap();
         assert!(!desk.window.source.changed);
         let _ = std::fs::remove_dir_all(&folder);

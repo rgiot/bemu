@@ -19,7 +19,7 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
     let _ = mb;
     if cfg!(feature = "ext-playcity") {
         if super::widgets::missing(ui, "No PlayCity", Some("Plug it")) {
-            bus.push_id("expansion-playcity-toggle");
+            bus.push_id(id!("expansion-playcity-toggle"));
         }
     } else {
         super::widgets::missing(ui, "This build has no PlayCity", None);

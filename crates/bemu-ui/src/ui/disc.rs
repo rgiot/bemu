@@ -161,7 +161,7 @@ fn letter(index: usize) -> &'static str {
 }
 
 fn edit(bus: &mut CommandBus, change: Value) {
-    bus.push_with("disc-edit", Some(Arg::Text(change.to_string())));
+    bus.push_with(id!("disc-edit"), Some(Arg::Text(change.to_string())));
 }
 
 /// The text of `file`: an ASCII file's (to its end, &1A), a BASIC program's listing; none for

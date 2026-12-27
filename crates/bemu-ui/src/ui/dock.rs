@@ -416,7 +416,7 @@ mod test {
         assert_eq!(Dock::load(&saved).tree, dock.tree);
         let text = saved.to_string();
         // a window this version has not: the others stay
-        let less = Dock::load(&serde_json::from_str(&text.replace("view-crtc", "view-gone")).unwrap());
+        let less = Dock::load(&serde_json::from_str(&text.replace(name!("view-crtc"), "view-gone")).unwrap());
         assert_eq!(less.keys().collect::<Vec<_>>(), [ViewKey::of(View::Z80)]);
         for broken in [text.replace("picture#", "x").replace("\"picture\"", "\"gone\""), "{}".into(), "null".into(), "[3]".into()] {
             let dock = Dock::load(&serde_json::from_str(&broken).unwrap());

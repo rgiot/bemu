@@ -216,7 +216,7 @@ fn load_commands(files: &[(String, Vec<u8>)]) -> Vec<commands::Command> {
     files
         .iter()
         .filter_map(|(name, data)| {
-            commands::Command::with_arg("load-file", Arg::Bytes { name: name.clone(), data: data.clone() }).ok()
+            commands::Command::with_arg(id!("load-file"), Arg::Bytes { name: name.clone(), data: data.clone() }).ok()
         })
         .collect()
 }
@@ -1012,7 +1012,7 @@ impl Gui {
         apply_shortcuts(&ctx, target);
         menu_keys::take(&ctx, &mut raw);
         for (name, data) in self.files.drain(..) {
-            bus.push_with("file-write", Some(Arg::Bytes { name, data }));
+            bus.push_with(id!("file-write"), Some(Arg::Bytes { name, data }));
         }
         ctx.data_mut(|data| {
             data.remove::<FileTarget>(egui::Id::unique(HOVERED_FILE));
@@ -1405,7 +1405,7 @@ fn paste(ctx: &egui::Context, bus: &mut CommandBus) {
         }
     });
     if let Some(text) = text.filter(|text| !text.is_empty()) {
-        bus.push_with("autotype-text", Some(Arg::Text(text)));
+        bus.push_with(id!("autotype-text"), Some(Arg::Text(text)));
     }
 }
 
@@ -1501,7 +1501,7 @@ mod tests {
         let click = Pointer { buttons: [true, false, false], at: Some((0.5, 0.5)), ..Pointer::default() };
         let given = gui.pointer_of_the_machine(click, |_| Some((120, 33)));
         assert!(given.buttons[0], "nothing asked: the CPC's click");
-        bus.push_id("breakpoint-add-raster");
+        bus.push_id(id!("breakpoint-add-raster"));
         bus.run(&mut target);
         frame(&mut gui, &target, &mut bus, 0.0);
         let given = gui.pointer_of_the_machine(click, |_| Some((120, 33)));
@@ -1525,7 +1525,7 @@ mod tests {
         );
         let mut bus = CommandBus::default();
         let mut gui = Gui::new();
-        bus.push_id("breakpoint-add-raster");
+        bus.push_id(id!("breakpoint-add-raster"));
         bus.run(&mut target);
         frame(&mut gui, &target, &mut bus, 0.0);
         assert!(gui.wants_beam_position());
@@ -1630,7 +1630,7 @@ mod tests {
         frame(&mut gui, &target, &mut bus, 0.02);
         bus.run(&mut target);
         let ran: Vec<&str> = bus.take_reports().map(|report| report.id).collect();
-        assert_eq!(ran, ["load-file"]);
+        assert_eq!(ran, [name!("load-file")]);
         // on the menu bar: nothing
         drag_out(&gui.ctx, file.clone(), Some(egui::pos2(500.0, 2.0)));
         frame(&mut gui, &target, &mut bus, 0.03);
@@ -1806,7 +1806,7 @@ mod tests {
         let mut gui = Gui::new();
         frame(&mut gui, &target, &mut bus, 0.0);
         assert_eq!(gui.surround(), [0; 3], "dark: black");
-        bus.push_id("ui-theme-light");
+        bus.push_id(id!("ui-theme-light"));
         bus.run(&mut target);
         frame(&mut gui, &target, &mut bus, 0.02);
         let panel = gui.ctx.global_style().visuals.panel_fill;
@@ -1889,7 +1889,7 @@ mod tests {
         frame(&mut gui, &target, &mut bus, 0.0);
         frame(&mut gui, &target, &mut bus, 0.1);
         assert!(!gui.wants_keyboard() && keys_on_picture(&gui.ctx));
-        assert!(widgets::chord(&gui.ctx, "debug-step-over").unwrap().ends_with("+F10"));
+        assert!(widgets::chord(&gui.ctx, name!("debug-step-over")).unwrap().ends_with("+F10"));
         let picture = gui.picture_rect().expect("shown");
         let click = |gui: &mut Gui, target: &Target, bus: &mut CommandBus, pos: egui::Pos2, time: f64| {
             for (n, pressed) in [true, false].into_iter().enumerate() {
@@ -1915,7 +1915,7 @@ mod tests {
         let docked = egui::pos2(picture.right() + 60.0, picture.bottom() - 10.0);
         click(&mut gui, &target, &mut bus, docked, 0.2);
         assert!(gui.wants_keyboard() && !keys_on_picture(&gui.ctx));
-        assert_eq!(widgets::chord(&gui.ctx, "debug-step-over").as_deref(), Some("F10"));
+        assert_eq!(widgets::chord(&gui.ctx, name!("debug-step-over")).as_deref(), Some("F10"));
         click(&mut gui, &target, &mut bus, picture.center(), 0.4);
         assert!(!gui.wants_keyboard());
         // the last window closed: the CPC's
@@ -2043,7 +2043,7 @@ mod tests {
         is(&open(&mut gui, "c.csl"), &[(0, "a"), (0, "b"), (1, "c")]);
         is(&open(&mut gui, "d.csl"), &[(0, "a"), (0, "b"), (1, "c"), (1, "d")]);
         gui.windows.use_now(first);
-        gui.handle(&HostRequest::SaveFrom { view: View::Script, id: "csl-save", file: "e.csl".into() });
+        gui.handle(&HostRequest::SaveFrom { view: View::Script, id: name!("csl-save"), file: "e.csl".into() });
         assert_eq!(gui.files.last().map(|(file, data)| (file.as_str(), data.as_slice())), Some(("e.csl", &b"b"[..])));
     }
 
@@ -2263,7 +2263,7 @@ mod tests {
     fn enter_typed_elsewhere_answers_no_question() {
         use bemu_commands::commands::{ArgKind, ArgPrompt};
         let target = Target(Motherboard::default(), bemu_commands::commands::debugger(), HostSettings::default());
-        let question = |kind| ArgPrompt { id: "debug-server-set-port", title: "A number", kind };
+        let question = |kind| ArgPrompt { id: name!("debug-server-set-port"), title: "A number", kind };
         for kind in [
             ArgKind::Number { min: 0, max: 100, default: 50 },
             ArgKind::Decimal { min: 0.0, max: 1.0, default: 0.5 },

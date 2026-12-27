@@ -132,26 +132,26 @@ impl FindWindow {
             let bounds = start.zip(end).filter(|(start, end)| start <= end);
             if ui.add_enabled(bounds.is_some(), egui::Button::new("Set")).clicked() || set {
                 if let Some((start, end)) = bounds {
-                    bus.push_with("memory-block-set", Some(Arg::Text(format!("{start} {end}"))));
+                    bus.push_with(id!("memory-block-set"), Some(Arg::Text(format!("{start} {end}"))));
                 }
             }
-            widgets::command_button(ui, target, bus, "memory-block-load", "Load…");
-            widgets::command_button(ui, target, bus, "memory-block-save", "Save…");
-            widgets::command_button(ui, target, bus, "memory-block-disassemble", "Save as source…");
+            widgets::command_button(ui, target, bus, name!("memory-block-load"), "Load…");
+            widgets::command_button(ui, target, bus, name!("memory-block-save"), "Save…");
+            widgets::command_button(ui, target, bus, name!("memory-block-disassemble"), "Save as source…");
         });
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.fill).hint_text("00").desired_width(90.0));
             let fill = Pattern::parse(&self.fill).is_ok_and(|pattern| pattern.bytes().is_some());
             if ui
                 .add_enabled(fill, egui::Button::new("Fill"))
-                .on_hover_text(widgets::command_hover(ui.ctx(), "memory-block-fill"))
+                .on_hover_text(widgets::command_hover(ui.ctx(), name!("memory-block-fill")))
                 .clicked()
             {
-                bus.push_with("memory-block-fill", Some(Arg::Text(self.fill.clone())));
+                bus.push_with(id!("memory-block-fill"), Some(Arg::Text(self.fill.clone())));
             }
             ui.separator();
             let (_, to) = widgets::address_field(ui, &mut self.to, "address", 70.0, symbols, why);
-            for (id, label) in [("memory-block-copy", "Copy there"), ("memory-block-compare", "Compare with")] {
+            for (id, label) in [(name!("memory-block-copy"), "Copy there"), (name!("memory-block-compare"), "Compare with")] {
                 if ui
                     .add_enabled(to.is_some(), egui::Button::new(label))
                     .on_hover_text(widgets::command_hover(ui.ctx(), id))

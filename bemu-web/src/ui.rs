@@ -4,6 +4,7 @@
 //! and what only the page can do (pick a file, download one, the speed, the volume,
 //! fullscreen) goes back to it as requests (`Emulator::take_ui_requests`).
 
+use bemu::name;
 use bemu::commands::{
     ChordKey, Command, CommandBus, CommandError, CommandTarget, HostRequest, HostSettings, KeyPressed, Modifier,
     Press, Recording, Speed, Taken,
@@ -423,7 +424,7 @@ impl WebUi {
                     let on_picture = bemu::ui::keys_on_picture(self.gui.context());
                     // the palette at once: the next keys are its own
                     if !self.gui.asks_chord()
-                        && self.settings.shortcuts.command(chord, on_picture) == Some("palette-open")
+                        && self.settings.shortcuts.command(chord, on_picture) == Some(name!("palette-open"))
                     {
                         self.gui.handle(&HostRequest::Open(bemu::commands::View::Palette));
                     } else {

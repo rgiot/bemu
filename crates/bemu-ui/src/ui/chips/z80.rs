@@ -83,8 +83,7 @@ pub fn registers(
             let mut on = f & mask != 0;
             if ui.checkbox(&mut on, *name).changed() {
                 let flags = if on { f | mask } else { f & !mask };
-                bus.push_with(
-                    "z80-set-register",
+                bus.push_with(id!("z80-set-register"),
                     Some(Arg::Text(format!("AF={}", (af & 0xff00) | u16::from(flags)))),
                 );
             }
@@ -106,8 +105,7 @@ pub fn registers(
             )
         });
         if response.changed() && edited != u32::from(value) {
-            bus.push_with(
-                "z80-set-register",
+            bus.push_with(id!("z80-set-register"),
                 Some(Arg::Text(format!("{name}={edited}"))),
             );
         }
@@ -148,8 +146,7 @@ pub fn registers(
                 .changed()
                     && edited != u32::from(value)
                 {
-                    bus.push_with(
-                        "z80-set-register",
+                    bus.push_with(id!("z80-set-register"),
                         Some(Arg::Text(format!("{name}={edited}"))),
                     );
                 }

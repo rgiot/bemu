@@ -384,10 +384,10 @@ impl CatalogueView {
     /// What a downloaded file is for: handed to the commands, or saved.
     fn act_on(&mut self, cx: &mut Cx, action: Action, name: String, data: Vec<u8>) {
         let command = match action {
-            Action::Run => Some("file-open"),
+            Action::Run => Some(name!("file-open")),
             // the disc goes in, whatever File > Autorun says
-            Action::InsertA => Some("drive-a-insert-no-autorun"),
-            Action::InsertB => Some("drive-b-select-disc"),
+            Action::InsertA => Some(name!("drive-a-insert-no-autorun")),
+            Action::InsertB => Some(name!("drive-b-select-disc")),
             Action::Save => None,
         };
         let outcome = match command {

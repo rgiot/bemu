@@ -173,10 +173,10 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
                 let notches = wheel(ui, &tape);
                 if notches != 0 {
                     let to = (deck.position_seconds() - 5.0 * f64::from(notches)).max(0.0);
-                    bus.push_with("tape-seek", Some(Arg::Text(format!("{to:.1}"))));
+                    bus.push_with(id!("tape-seek"), Some(Arg::Text(format!("{to:.1}"))));
                 }
                 if tape.secondary_clicked() {
-                    bus.push_id(if deck.playing() { "tape-stop" } else { "tape-play" });
+                    bus.push_id(if deck.playing() { name!("tape-stop") } else { name!("tape-play") });
                 }
             }
             let block = deck
@@ -197,25 +197,25 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
                         .custom_formatter(|seconds, _| clock(seconds))
                         .clamping(egui::SliderClamping::Always);
                     if ui.add(slider).on_hover_text("Where the tape is: drag to wind it").changed() {
-                        bus.push_with("tape-seek", Some(Arg::Text(format!("{position:.1}"))));
+                        bus.push_with(id!("tape-seek"), Some(Arg::Text(format!("{position:.1}"))));
                     }
                     ui.separator();
                 }
                 let recent = settings.map_or(no_files, |s| &s.media.recent_tapes);
-                recent_files(ui, bus, "tape-insert", recent, "tape");
+                recent_files(ui, bus, name!("tape-insert"), recent, "tape");
                 items(ui, &["File", "Tape"], target, bus);
             });
             if let Some(deck) = deck {
                 // the deck's keys: rewind, and PLAY or STOP (right to left: the last is the first)
                 let playing = deck.playing();
                 let (icon, id, tip) = if playing {
-                    (crate::ui::widgets::Icon::Pause, "tape-stop", "STOP: the tape stops")
+                    (crate::ui::widgets::Icon::Pause, name!("tape-stop"), "STOP: the tape stops")
                 } else {
-                    (crate::ui::widgets::Icon::Run, "tape-play", "PLAY: the tape runs when the CPC starts the motor")
+                    (crate::ui::widgets::Icon::Run, name!("tape-play"), "PLAY: the tape runs when the CPC starts the motor")
                 };
                 for (icon, id, tip) in [
                     (icon, id, tip),
-                    (crate::ui::widgets::Icon::BackBreakpoint, "tape-rewind", "Rewind the tape to its start"),
+                    (crate::ui::widgets::Icon::BackBreakpoint, name!("tape-rewind"), "Rewind the tape to its start"),
                 ] {
                     if key(ui, icon).on_hover_text(crate::ui::widgets::with_chord(ui.ctx(), id, tip)).clicked() {
                         bus.push_id(id);
@@ -356,7 +356,7 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
                 .on_hover_text("The cartridge: a click for its menu");
             part_menu(&cartridge, |ui| {
                 let recent = settings.map_or(no_files, |s| &s.media.recent_cartridges);
-                recent_files(ui, bus, "cartridge-insert", recent, "cartridge");
+                recent_files(ui, bus, name!("cartridge-insert"), recent, "cartridge");
                 items(ui, &["File", "Cartridge"], target, bus);
             });
         }
@@ -398,9 +398,9 @@ fn precision_part(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
     }
     // (the wheel: up for more of the picture)
     const PRECISIONS: [(&str, Precision); 3] = [
-        ("machine-precision-nop", Precision::Nop),
-        ("machine-precision-auto", Precision::Auto),
-        ("machine-precision-ga", Precision::Ga),
+        (name!("machine-precision-nop"), Precision::Nop),
+        (name!("machine-precision-auto"), Precision::Auto),
+        (name!("machine-precision-ga"), Precision::Ga),
     ];
     let notches = wheel(ui, &response);
     if notches != 0 {
@@ -487,13 +487,13 @@ fn speed_part(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBu
     let response = marquee.show(ui);
     // the wheel goes from a speed to the next, the right button pauses or runs
     const SPEEDS: [(&str, f32); 7] = [
-        ("speed-25", 0.25),
-        ("speed-50", 0.5),
-        ("speed-normal", 1.0),
-        ("speed-200", 2.0),
-        ("speed-400", 4.0),
-        ("speed-800", 8.0),
-        ("speed-max", f32::INFINITY),
+        (name!("speed-25"), 0.25),
+        (name!("speed-50"), 0.5),
+        (name!("speed-normal"), 1.0),
+        (name!("speed-200"), 2.0),
+        (name!("speed-400"), 4.0),
+        (name!("speed-800"), 8.0),
+        (name!("speed-max"), f32::INFINITY),
     ];
     let notches = wheel(ui, &response);
     if notches != 0 && !target.csl_running() {
@@ -509,7 +509,7 @@ fn speed_part(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBu
         }
     }
     if response.secondary_clicked() {
-        bus.push_id(if paused { "debug-run" } else { "debug-pause" });
+        bus.push_id(if paused { name!("debug-run") } else { name!("debug-pause") });
     }
     let response = response.on_hover_text(
         "How fast the machine runs: the share of a real CPC's time (4 MHz Z80) it emulates each \
@@ -518,14 +518,14 @@ fn speed_part(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBu
          right button to pause or run.",
     );
     part_menu(&response, |ui| {
-        let (id, label) = if paused { ("debug-run", "Run") } else { ("debug-pause", "Pause") };
+        let (id, label) = if paused { (name!("debug-run"), "Run") } else { (name!("debug-pause"), "Pause") };
         if crate::ui::widgets::command_button(ui, target, bus, id, label).clicked() {
             ui.close();
         }
         ui.separator();
         items(ui, &["Machine", "Speed"], target, bus);
         ui.separator();
-        one(ui, "video-frame-skip-toggle", target, bus);
+        one(ui, name!("video-frame-skip-toggle"), target, bus);
     });
 }
 
@@ -560,10 +560,10 @@ fn sound_part(
     // the wheel is the volume's knob, the right button mutes
     let notches = wheel(ui, &response);
     for _ in 0..notches.abs() {
-        bus.push_id(if notches > 0 { "audio-volume-up" } else { "audio-volume-down" });
+        bus.push_id(if notches > 0 { name!("audio-volume-up") } else { name!("audio-volume-down") });
     }
     if response.secondary_clicked() {
-        bus.push_id("audio-mute-toggle");
+        bus.push_id(id!("audio-mute-toggle"));
     }
     let response = response.on_hover_text(
         "The sound: a click for its volume and the Audio menu (its recordings too), the wheel for louder or \
@@ -574,7 +574,7 @@ fn sound_part(
         ui.spacing_mut().slider_width = 160.0;
         let slider = egui::Slider::new(&mut volume, 0..=100).suffix(" %");
         if ui.add(slider).on_hover_text("The volume").changed() {
-            bus.push_with("audio-volume-set", Some(Arg::Number(i64::from(volume))));
+            bus.push_with(id!("audio-volume-set"), Some(Arg::Number(i64::from(volume))));
         }
         ui.separator();
         items(ui, &["Audio"], target, bus);
@@ -647,7 +647,7 @@ fn joystick_part(
         if held.is_empty() { "nothing".to_owned() } else { held.join(", ") }
     ));
     if response.secondary_clicked() {
-        bus.push_id("joystick-simulated-window");
+        bus.push_id(id!("joystick-simulated-window"));
     }
     part_menu(&response, |ui| items(ui, &["Machine", "Joystick"], target, bus));
     led(ui, !held.is_empty(), green).on_hover_text("lit while a direction or a fire button is held");
@@ -692,8 +692,8 @@ fn skipped_part(
              program and the sound keep their speed (Video > Skip frames when too slow). {count} since the start."
         ));
     part_menu(&response, |ui| {
-        one(ui, "video-frame-skip-toggle", target, bus);
-        one(ui, "video-crt-gpu-toggle", target, bus);
+        one(ui, name!("video-frame-skip-toggle"), target, bus);
+        one(ui, name!("video-crt-gpu-toggle"), target, bus);
     });
 }
 
@@ -719,7 +719,7 @@ fn typing_part(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandB
         .on_hover_text(format!(
             "A text is being typed on the CPC's keyboard: {left} keys left of {most}. A click to stop it."
         ));
-    part_menu(&response, |ui| one(ui, "autotype-cancel", target, bus));
+    part_menu(&response, |ui| one(ui, name!("autotype-cancel"), target, bus));
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
 }
 
@@ -729,10 +729,10 @@ fn recordings(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBu
     use bemu_commands::commands::Recording;
     let red = theme::led_rec(ui.visuals());
     for (recording, name, id) in [
-        (Recording::Wav, "WAV", "wav-start"),
-        (Recording::Ym, "YM", "ym-start"),
-        (Recording::Video, "VIDEO", "video-start"),
-        (Recording::ScreenshotSeries, "SHOTS", "screenshot-series-start"),
+        (Recording::Wav, "WAV", name!("wav-start")),
+        (Recording::Ym, "YM", name!("ym-start")),
+        (Recording::Video, "VIDEO", name!("video-start")),
+        (Recording::ScreenshotSeries, "SHOTS", name!("screenshot-series-start")),
     ] {
         if !target.is_recording(recording) {
             continue;
@@ -774,19 +774,19 @@ fn monitor_part(
         ));
     }
     tip.push_str(&crate::ui::widgets::with_chord(ui.ctx(), 
-        "video-rendering-next",
+        name!("video-rendering-next"),
         "\n\nThe right button or the wheel: the next rendering",
     ));
     let response = part(ui, text, false, 160.0);
     if response.secondary_clicked() || wheel(ui, &response) != 0 {
-        bus.push_id("video-rendering-next");
+        bus.push_id(id!("video-rendering-next"));
     }
     let response = response.on_hover_text(tip);
     part_menu(&response, |ui| {
         items(ui, &["Video", "Monitor", "Rendering"], target, bus);
         ui.separator();
         // the GPU, or the CPU in its place
-        one(ui, "video-crt-gpu-toggle", target, bus);
+        one(ui, name!("video-crt-gpu-toggle"), target, bus);
     });
 }
 
@@ -837,12 +837,12 @@ fn past_indicator(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
             if ui
                 .button("Stop keeping the past")
                 .on_hover_text(crate::ui::widgets::with_chord(ui.ctx(), 
-                    "history-rewind-toggle",
+                    name!("history-rewind-toggle"),
                     "Forget the machine's past (Debug > History > Keep the past)",
                 ))
                 .clicked()
             {
-                bus.push_id("history-rewind-toggle");
+                bus.push_id(id!("history-rewind-toggle"));
                 ui.close();
             }
         });

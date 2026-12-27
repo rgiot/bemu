@@ -657,7 +657,7 @@ mod argument_test {
         );
         // words that are not an id: a search
         assert_eq!(id_and_argument("set pc"), None);
-        assert_eq!(id_and_argument("debug-set-pc"), None);
+        assert_eq!(id_and_argument(name!("debug-set-pc")), None);
         // the rows of a long list follow the selection
         assert_eq!(first_shown(0), 0);
         assert_eq!(first_shown(SHOWN - 1), 0);
@@ -672,7 +672,7 @@ mod argument_test {
             .unwrap();
         assert_eq!(
             choice_value(crtc, "2").map(|s| s.id),
-            Some("machine-crtc-2")
+            Some(name!("machine-crtc-2"))
         );
     }
 }

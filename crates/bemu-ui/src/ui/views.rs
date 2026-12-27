@@ -167,11 +167,11 @@ fn address_link_to(
             ui.close();
         }
         if ui.button("Toggle a breakpoint").clicked() {
-            bus.push_with("breakpoint-toggle", Some(Arg::Number(i64::from(address))));
+            bus.push_with(id!("breakpoint-toggle"), Some(Arg::Number(i64::from(address))));
             ui.close();
         }
         if ui.button("Run to here").clicked() {
-            bus.push_with("debug-run-to-address", Some(Arg::Number(i64::from(address))));
+            bus.push_with(id!("debug-run-to-address"), Some(Arg::Number(i64::from(address))));
             ui.close();
         }
     });
@@ -270,12 +270,12 @@ pub(super) fn controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
     use super::widgets::Icon;
     let run = |ui: &mut egui::Ui, bus: &mut CommandBus| {
         for (id, icon, label) in [
-            ("debug-run", Icon::Run, "Run"),
-            ("debug-pause", Icon::Pause, "Pause"),
-            ("debug-step-in", Icon::Step, "Step in"),
-            ("debug-step-over", Icon::StepOver, "Step over"),
-            ("debug-step-out", Icon::StepOut, "Step out"),
-            ("debug-step-frame", Icon::Frame, "Frame"),
+            (name!("debug-run"), Icon::Run, "Run"),
+            (name!("debug-pause"), Icon::Pause, "Pause"),
+            (name!("debug-step-in"), Icon::Step, "Step in"),
+            (name!("debug-step-over"), Icon::StepOver, "Step over"),
+            (name!("debug-step-out"), Icon::StepOut, "Step out"),
+            (name!("debug-step-frame"), Icon::Frame, "Frame"),
         ] {
             super::widgets::command_icon_button(ui, target, bus, id, icon, label);
         }
@@ -366,7 +366,7 @@ pub(super) fn past_controls(
     let keeping = target.debugger().is_some_and(|d| d.rewind().is_some());
     {
         // (the rule before the group is `two_groups`')
-        let switch = commands::state("history-rewind-toggle", target);
+        let switch = commands::state(id!("history-rewind-toggle"), target);
         let tip = if keeping {
             "The machine's past is kept, to step back in it (a checkpoint each frame and each \
              step). A click forgets it."
@@ -375,39 +375,39 @@ pub(super) fn past_controls(
              past). Off until turned on."
         };
         if super::widgets::icon_toggle(ui, Icon::Past, "Keep the past", switch.enabled, keeping)
-            .on_hover_text(super::widgets::with_chord(ui.ctx(), "history-rewind-toggle", tip))
+            .on_hover_text(super::widgets::with_chord(ui.ctx(), name!("history-rewind-toggle"), tip))
             .clicked()
         {
-            bus.push_id("history-rewind-toggle");
+            bus.push_id(id!("history-rewind-toggle"));
         }
         let steps: &[(&str, Icon, &str, &str)] = match grains {
             PastGrains::Machine => &[
                 (
-                    "debug-back-instruction",
+                    name!("debug-back-instruction"),
                     Icon::Back,
                     "Back",
                     "Back to the instruction before",
                 ),
-                ("debug-back-line", Icon::BackLine, "Raster line", "Back a raster line (64 NOPs)"),
-                ("debug-back-frame", Icon::BackFrame, "Frame", "Back a frame (19968 NOPs)"),
+                (name!("debug-back-line"), Icon::BackLine, "Raster line", "Back a raster line (64 NOPs)"),
+                (name!("debug-back-frame"), Icon::BackFrame, "Frame", "Back a frame (19968 NOPs)"),
                 (
-                    "debug-back-breakpoint",
+                    name!("debug-back-breakpoint"),
                     Icon::BackBreakpoint,
                     "Run back",
                     "Run backwards, to where a breakpoint last stopped the machine",
                 ),
             ],
             PastGrains::Basic => &[
-                ("basic-back-statement", Icon::Back, "Back", "Back to the statement run before"),
+                (name!("basic-back-statement"), Icon::Back, "Back", "Back to the statement run before"),
                 (
-                    "basic-back-line",
+                    name!("basic-back-line"),
                     Icon::BackLine,
                     "Line",
                     "Back to the start of the line run before (the start of this one, when in \
                      its middle)",
                 ),
                 (
-                    "basic-back-breakpoint",
+                    name!("basic-back-breakpoint"),
                     Icon::BackBreakpoint,
                     "Run back",
                     "Run the program backwards, to where a BASIC breakpoint last stopped it",
@@ -442,7 +442,7 @@ pub(super) fn past_controls(
                 "The past is searched for the last stop, the newest first; the stretches where no \
                  breakpoint's address was used are left out",
             );
-            super::widgets::command_button(ui, target, bus, "debug-back-cancel", "Give up");
+            super::widgets::command_button(ui, target, bus, name!("debug-back-cancel"), "Give up");
         }
     }
 }
@@ -451,11 +451,11 @@ pub(super) fn past_controls(
 /// whichever branch it is), its cross forgets it.
 #[cfg(feature = "rewind")]
 fn past_bookmarks(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus, keeping: bool) {
-    let pin = commands::state("history-bookmark-add", target).enabled;
+    let pin = commands::state(id!("history-bookmark-add"), target).enabled;
     if ui
         .add_enabled(pin, egui::Button::new("Pin"))
         .on_hover_text(super::widgets::with_chord(ui.ctx(), 
-            "history-bookmark-add",
+            name!("history-bookmark-add"),
             "Pin where the machine is, to come back to it (a flag on the timeline bar)",
         ))
         .on_disabled_hover_text(if keeping {
@@ -465,7 +465,7 @@ fn past_bookmarks(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
         })
         .clicked()
     {
-        bus.push_id("history-bookmark-add");
+        bus.push_id(id!("history-bookmark-add"));
     }
     let bookmarks = target
         .debugger()
@@ -489,12 +489,12 @@ fn past_bookmarks(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Comma
                     .on_hover_text(format!("Go there: {place}"))
                     .clicked()
                 {
-                    bus.push_with("history-bookmark-go", Some(Arg::Number(bookmark.index as i64)));
+                    bus.push_with(id!("history-bookmark-go"), Some(Arg::Number(bookmark.index as i64)));
                     ui.close();
                 }
                 ui.weak(place);
                 if ui.small_button("×").on_hover_text("Remove the bookmark").clicked() {
-                    bus.push_with("history-bookmark-forget", Some(Arg::Number(bookmark.index as i64)));
+                    bus.push_with(id!("history-bookmark-forget"), Some(Arg::Number(bookmark.index as i64)));
                 }
             });
         }
@@ -638,7 +638,7 @@ pub(super) fn past_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut 
         }
         if response.clicked() || response.drag_stopped() {
             if let Some(pos) = response.interact_pointer_pos() {
-                bus.push_with("debug-back-to", Some(Arg::Number(t_of(pos.x) as i64)));
+                bus.push_with(id!("debug-back-to"), Some(Arg::Number(t_of(pos.x) as i64)));
             }
         }
         ui.weak(info).on_hover_text(format!(
@@ -810,7 +810,7 @@ fn past_values(
     };
     if response.clicked() {
         if let Some(pos) = response.interact_pointer_pos() {
-            bus.push_with("debug-back-to", Some(Arg::Number(t_of(pos.x) as i64)));
+            bus.push_with(id!("debug-back-to"), Some(Arg::Number(t_of(pos.x) as i64)));
         }
     }
 }
@@ -986,7 +986,7 @@ fn past_tree(
     };
     if response.clicked() {
         if let Some((branch, at)) = response.interact_pointer_pos().and_then(under) {
-            bus.push_with("history-branch-go", Some(Arg::Text(format!("{}@{at}", branch.id))));
+            bus.push_with(id!("history-branch-go"), Some(Arg::Text(format!("{}@{at}", branch.id))));
         }
     }
     let menu_id = response.id.with("branch");
@@ -999,7 +999,7 @@ fn past_tree(
         match branch.and_then(|id| branches.iter().find(|b| b.id == id)) {
             Some(branch) if !branch.on_path => {
                 if ui.button(format!("Forget branch {}", branch.id)).clicked() {
-                    bus.push_with("history-branch-forget", Some(Arg::Number(i64::from(branch.id))));
+                    bus.push_with(id!("history-branch-forget"), Some(Arg::Number(i64::from(branch.id))));
                     ui.close();
                 }
             }
@@ -1234,12 +1234,12 @@ fn history(
     if ui
         .checkbox(&mut recording, "Record")
         .on_hover_text(widgets::with_chord(ui.ctx(), 
-            "history-record-toggle",
+            name!("history-record-toggle"),
             "Keep the instructions run even with no breakpoint (Debug > History > Record the history)",
         ))
         .changed()
     {
-        bus.push_id("history-record-toggle");
+        bus.push_id(id!("history-record-toggle"));
     }
     ui.label(format!(
         "The last {} instructions, the newest at the bottom: {total} NOPs (Debug > History > Set history size){}",
@@ -1279,7 +1279,7 @@ fn history(
             .on_disabled_hover_text("NOPs from where the machine is (the past kept, a click goes there)")
             .clicked()
         {
-            bus.push_with("debug-back-to", Some(Arg::Number(entry.start as i64)));
+            bus.push_with(id!("debug-back-to"), Some(Arg::Number(entry.start as i64)));
         }
         // each address in a disassembly window of its own
         address_link_to(ui, format!("{:04X}", entry.pc), entry.pc, links, bus, true);
@@ -1372,7 +1372,7 @@ pub(super) fn about(ui: &mut egui::Ui, cx: &mut Cx) {
     ui.label("An Amstrad CPC, CPC+ and GX4000 emulator.");
     ui.label(env!("CARGO_PKG_AUTHORS"));
     ui.label(super::licences::BUILD_LICENCE);
-    widgets::command_button(ui, cx.target, cx.bus, "help-licences", "Third-party licences");
+    widgets::command_button(ui, cx.target, cx.bus, name!("help-licences"), "Third-party licences");
 }
 
 /// The symbols, filtered by name.
@@ -1400,7 +1400,7 @@ impl ViewWindow for Symbols {
         ui.horizontal(|ui| {
             ui.label("Filter");
             needle = widgets::filter_field(ui, &mut self.filter, "a part of a name");
-            widgets::command_button(ui, target, bus, "symbols-load", "Load…");
+            widgets::command_button(ui, target, bus, name!("symbols-load"), "Load…");
         });
         let mut any = false;
         widgets::table("symbols").show(ui, |ui| {
@@ -1454,10 +1454,10 @@ impl ViewWindow for Counters {
             let entered = widgets::submitted(&ui.add(field));
             let new = ui
                 .button("New")
-                .on_hover_text(widgets::command_hover(ui.ctx(), "counter-new"))
+                .on_hover_text(widgets::command_hover(ui.ctx(), name!("counter-new")))
                 .clicked();
             if (new || entered) && !self.name.is_empty() {
-                bus.push_with("counter-new", Some(Arg::Text(self.name.clone())));
+                bus.push_with(id!("counter-new"), Some(Arg::Text(self.name.clone())));
             }
         });
         ui.horizontal(|ui| {
@@ -1466,11 +1466,11 @@ impl ViewWindow for Counters {
             let mut entered = widgets::submitted(&ui.add(place(&mut self.from)));
             ui.label("to");
             entered |= widgets::submitted(&ui.add(place(&mut self.to)));
-            let hover = widgets::command_hover(ui.ctx(), "counter-between");
+            let hover = widgets::command_hover(ui.ctx(), name!("counter-between"));
             let add = ui.button("Add").on_hover_text(hover).clicked();
             if (add || entered) && !self.from.trim().is_empty() && !self.to.trim().is_empty() {
                 let text = format!("{} {} {}", self.from.trim(), self.to.trim(), self.name.trim());
-                bus.push_with("counter-between", Some(Arg::Text(text)));
+                bus.push_with(id!("counter-between"), Some(Arg::Text(text)));
             }
         });
         let counters = debugger.counters();
@@ -1494,13 +1494,13 @@ impl ViewWindow for Counters {
                         .on_hover_text("In NOPs: a microsecond each, 64 a line");
                 }
                 if ui.button(if running { "Stop" } else { "Start" }).clicked() {
-                    bus.push_with("counter-toggle", Some(Arg::Text(name.clone())));
+                    bus.push_with(id!("counter-toggle"), Some(Arg::Text(name.clone())));
                 }
                 if ui.button("Reset").clicked() {
-                    bus.push_with("counter-reset", Some(Arg::Text(name.clone())));
+                    bus.push_with(id!("counter-reset"), Some(Arg::Text(name.clone())));
                 }
                 if ui.button("Remove").clicked() {
-                    bus.push_with("counter-delete", Some(Arg::Text(name)));
+                    bus.push_with(id!("counter-delete"), Some(Arg::Text(name)));
                 }
                 ui.end_row();
             }
@@ -1532,8 +1532,8 @@ impl ViewWindow for Breakpoints {
         super::widgets::rule(ui);
         // ACE's BadVBL and BadHBL
         for (id, label) in [
-            ("breakpoint-bad-vsync-toggle", "Stop on a bad VSYNC"),
-            ("breakpoint-bad-hsync-toggle", "Stop on a bad HSYNC"),
+            (name!("breakpoint-bad-vsync-toggle"), "Stop on a bad VSYNC"),
+            (name!("breakpoint-bad-hsync-toggle"), "Stop on a bad HSYNC"),
         ] {
             super::widgets::command_checkbox(ui, target, bus, id, label);
         }
@@ -1547,7 +1547,7 @@ impl ViewWindow for Breakpoints {
                     ui.monospace(widgets::fmt::address(*address));
                     ui.weak(symbols.describe(*address).unwrap_or_default());
                     if ui.small_button("Remove").clicked() {
-                        bus.push_with("breakpoint-remove", Some(Arg::Number(i64::from(*address))));
+                        bus.push_with(id!("breakpoint-remove"), Some(Arg::Number(i64::from(*address))));
                     }
                     ui.end_row();
                 }
@@ -1568,14 +1568,14 @@ impl ViewWindow for Breakpoints {
                         ui.monospace(super::breakpoints::summary(breakpoint))
                             .on_hover_text(breakpoint.to_string());
                         if ui.small_button("Remove").clicked() {
-                            bus.push_with("breakpoint-remove", Some(Arg::Text(format!("#{index}"))));
+                            bus.push_with(id!("breakpoint-remove"), Some(Arg::Text(format!("#{index}"))));
                         }
                         ui.end_row();
                     }
                 });
             }
         }
-        super::widgets::command_button(ui, target, bus, "breakpoints-clear", "Remove all");
+        super::widgets::command_button(ui, target, bus, name!("breakpoints-clear"), "Remove all");
         super::widgets::raw_section(ui, target, &["breakpoints", "raster_bp"]);
     }
 }
@@ -1590,14 +1590,14 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
         .show(ui, |ui| {
             ui.label("Rendering");
             let renderings = [
-                ("video-rendering-raw", "Raw"),
-                ("video-rendering-lcd", "LCD"),
-                ("video-rendering-ctm", "CTM"),
-                ("video-rendering-krusty", "CTM Krusty"),
-                ("video-rendering-gt65", "GT64/65"),
-                ("video-rendering-mm12", "MM12"),
-                ("video-rendering-trinitron", "Trinitron"),
-                ("video-rendering-atari", "Atari"),
+                (name!("video-rendering-raw"), "Raw"),
+                (name!("video-rendering-lcd"), "LCD"),
+                (name!("video-rendering-ctm"), "CTM"),
+                (name!("video-rendering-krusty"), "CTM Krusty"),
+                (name!("video-rendering-gt65"), "GT64/65"),
+                (name!("video-rendering-mm12"), "MM12"),
+                (name!("video-rendering-trinitron"), "Trinitron"),
+                (name!("video-rendering-atari"), "Atari"),
             ];
             ui.vertical(|ui| {
                 for row in renderings.chunks(3) {
@@ -1615,7 +1615,7 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
                 .add(egui::Slider::new(&mut curvature, 0.0..=4.0))
                 .changed()
             {
-                bus.push_with("video-curvature-set", Some(Arg::Text(curvature.to_string())));
+                bus.push_with(id!("video-curvature-set"), Some(Arg::Text(curvature.to_string())));
             }
             ui.end_row();
             ui.label("Afterglow");
@@ -1625,18 +1625,18 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
                 .on_hover_text("How long the phosphors glow once the beam has gone: 0 none, 1 the tube's")
                 .changed()
             {
-                bus.push_with("video-afterglow-set", Some(Arg::Text(afterglow.to_string())));
+                bus.push_with(id!("video-afterglow-set"), Some(Arg::Text(afterglow.to_string())));
             }
             ui.end_row();
             ui.label("Brightness");
             let mut level = settings.brightness;
             if ui.add(egui::Slider::new(&mut level, -100..=100)).changed() {
-                bus.push_with("video-brightness-set", Some(Arg::Number(i64::from(level))));
+                bus.push_with(id!("video-brightness-set"), Some(Arg::Number(i64::from(level))));
             }
             ui.end_row();
             for (label, id, hold) in [
-                ("H-hold", "video-hhold-set", settings.hhold),
-                ("V-hold", "video-vhold-set", settings.vhold),
+                ("H-hold", name!("video-hhold-set"), settings.hhold),
+                ("V-hold", name!("video-vhold-set"), settings.vhold),
             ] {
                 ui.label(label);
                 let mut hold = hold;
@@ -1651,25 +1651,25 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
                 .add(egui::Slider::new(&mut volume, 0..=100).suffix(" %"))
                 .changed()
             {
-                bus.push_with("audio-volume-set", Some(Arg::Number(i64::from(volume))));
+                bus.push_with(id!("audio-volume-set"), Some(Arg::Number(i64::from(volume))));
             }
             ui.end_row();
             ui.label("Keyboard");
             ui.horizontal(|ui| {
                 for (id, label) in [
-                    ("keyboard-mapping-symbolic", "Symbolic"),
-                    ("keyboard-mapping-positional", "Positional"),
+                    (name!("keyboard-mapping-symbolic"), "Symbolic"),
+                    (name!("keyboard-mapping-positional"), "Positional"),
                 ] {
                     super::widgets::command_radio(ui, target, bus, id, label);
                 }
             });
             ui.end_row();
             for (id, label) in [
-                ("ui-menu-toggle", "Menu bar"),
-                ("audio-mute-toggle", "Mute"),
-                ("discs-save-automatically-toggle", "Write discs back"),
-                ("overlay-toggle", "CRTC / GA overlay"),
-                ("overlay-interrupts-toggle", "Interrupts overlay"),
+                (name!("ui-menu-toggle"), "Menu bar"),
+                (name!("audio-mute-toggle"), "Mute"),
+                (name!("discs-save-automatically-toggle"), "Write discs back"),
+                (name!("overlay-toggle"), "CRTC / GA overlay"),
+                (name!("overlay-interrupts-toggle"), "Interrupts overlay"),
             ] {
                 ui.label("");
                 super::widgets::command_checkbox(ui, target, bus, id, label);

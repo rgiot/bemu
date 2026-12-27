@@ -92,7 +92,7 @@ impl MediaWindow {
                     if entry.file {
                         let row = row.on_hover_text(format!("{} K\nDouble click: open it", entry.size.div_ceil(1024)));
                         if row.double_clicked() {
-                            cx.bus.push_with("file-open", Some(Arg::Path(path)));
+                            cx.bus.push_with(id!("file-open"), Some(Arg::Path(path)));
                         } else if row.clicked() {
                             self.choose(path);
                         }
@@ -113,13 +113,13 @@ impl MediaWindow {
         let given = || Some(Arg::Path(path.clone()));
         ui.strong(path.file_name().unwrap_or_default().to_string_lossy());
         ui.horizontal(|ui| {
-            widgets::command_button_with(ui, target, bus, "file-open", "Open", given());
+            widgets::command_button_with(ui, target, bus, name!("file-open"), "Open", given());
             if is(path, DISCS) {
-                widgets::command_button_with(ui, target, bus, "drive-a-select-disc", "Drive A", given());
-                widgets::command_button_with(ui, target, bus, "drive-b-select-disc", "Drive B", given());
+                widgets::command_button_with(ui, target, bus, name!("drive-a-select-disc"), "Drive A", given());
+                widgets::command_button_with(ui, target, bus, name!("drive-b-select-disc"), "Drive B", given());
             }
             if is(path, TAPES) {
-                widgets::command_button_with(ui, target, bus, "tape-insert", "Insert the tape", given());
+                widgets::command_button_with(ui, target, bus, name!("tape-insert"), "Insert the tape", given());
             }
         });
         match &self.catalogue {

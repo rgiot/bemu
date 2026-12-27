@@ -40,12 +40,12 @@ impl KeysWindow {
         egui::ComboBox::from_id_salt(("cpc-key", format!("{host:?}"))).selected_text(text).show_ui(ui, |ui| {
             for key in all_keys() {
                 if ui.selectable_label(presses == Some(*key), format!("{key:?}")).clicked() {
-                    cx.bus.push_with("keyboard-key-choose", Some(Arg::Text(commands::key_choice(&(host, *key)))));
+                    cx.bus.push_with(id!("keyboard-key-choose"), Some(Arg::Text(commands::key_choice(&(host, *key)))));
                 }
             }
         });
         if chosen.is_some() && ui.small_button("Default").on_hover_text("As the mapping has it").clicked() {
-            cx.bus.push_with("keyboard-key-choose", Some(Arg::Text(format!("{host:?}=default"))));
+            cx.bus.push_with(id!("keyboard-key-choose"), Some(Arg::Text(format!("{host:?}=default"))));
         }
         ui.end_row();
     }
@@ -54,8 +54,8 @@ impl KeysWindow {
 /// A joystick a line: what gives its state, its autofire; then what both have.
 fn joysticks(ui: &mut egui::Ui, cx: &mut Cx) {
     for (name, sources, autofire) in [
-        ("Joystick 1", ["joystick-1-none", "joystick-1-host", "joystick-1-simulated"], "joystick-1-autofire-toggle"),
-        ("Joystick 2", ["joystick-2-none", "joystick-2-host", "joystick-2-simulated"], "joystick-2-autofire-toggle"),
+        ("Joystick 1", [name!("joystick-1-none"), name!("joystick-1-host"), name!("joystick-1-simulated")], name!("joystick-1-autofire-toggle")),
+        ("Joystick 2", [name!("joystick-2-none"), name!("joystick-2-host"), name!("joystick-2-simulated")], name!("joystick-2-autofire-toggle")),
     ] {
         ui.horizontal_wrapped(|ui| {
             ui.strong(name);
@@ -67,12 +67,12 @@ fn joysticks(ui: &mut egui::Ui, cx: &mut Cx) {
         });
     }
     ui.horizontal_wrapped(|ui| {
-        widgets::command_checkbox(ui, cx.target, cx.bus, "joystick-amx-mouse-toggle", "AMX mouse");
-        widgets::command_checkbox(ui, cx.target, cx.bus, "joystick-gunstick-toggle", "Gunstick");
+        widgets::command_checkbox(ui, cx.target, cx.bus, name!("joystick-amx-mouse-toggle"), "AMX mouse");
+        widgets::command_checkbox(ui, cx.target, cx.bus, name!("joystick-gunstick-toggle"), "Gunstick");
         ui.separator();
-        widgets::command_button(ui, cx.target, cx.bus, "joystick-autofire-set-rate", "Autofire rate…");
-        widgets::command_button(ui, cx.target, cx.bus, "joystick-simulated-window", "Simulated joystick");
-        widgets::command_button(ui, cx.target, cx.bus, "keyboard-view", "Keyboard");
+        widgets::command_button(ui, cx.target, cx.bus, name!("joystick-autofire-set-rate"), "Autofire rate…");
+        widgets::command_button(ui, cx.target, cx.bus, name!("joystick-simulated-window"), "Simulated joystick");
+        widgets::command_button(ui, cx.target, cx.bus, name!("keyboard-view"), "Keyboard");
     });
 }
 
@@ -81,12 +81,12 @@ impl ViewWindow for KeysWindow {
         joysticks(ui, cx);
         widgets::rule(ui);
         ui.horizontal_wrapped(|ui| {
-            for (id, label) in [("keyboard-mapping-symbolic", "Symbolic"), ("keyboard-mapping-positional", "Positional")] {
+            for (id, label) in [(name!("keyboard-mapping-symbolic"), "Symbolic"), (name!("keyboard-mapping-positional"), "Positional")] {
                 widgets::command_radio(ui, cx.target, cx.bus, id, label);
             }
             ui.separator();
             ui.checkbox(&mut self.chosen, "Chosen only");
-            widgets::command_button(ui, cx.target, cx.bus, "keyboard-keys-reset", "Forget the keys chosen");
+            widgets::command_button(ui, cx.target, cx.bus, name!("keyboard-keys-reset"), "Forget the keys chosen");
         });
         let needle = widgets::filter_field(ui, &mut self.filter, "a key");
         let Some(settings) = cx.target.settings() else {

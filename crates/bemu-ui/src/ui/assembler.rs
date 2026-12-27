@@ -127,19 +127,19 @@ impl AssemblerWindow {
         if self.symbols && symbol_count > 0 {
             told.push_str(&format!(", {}", fmt::plural(symbol_count, "symbol")));
             let arg = Arg::Bytes { name: "assembler".into(), data: symbols };
-            bus.push_with("symbols-load", Some(arg));
+            bus.push_with(id!("symbols-load"), Some(arg));
         }
         if let Some(lines) = lines.to_data() {
-            bus.push_with("source-map-load", Some(Arg::Bytes { name: "assembler".into(), data: lines }));
+            bus.push_with(id!("source-map-load"), Some(Arg::Bytes { name: "assembler".into(), data: lines }));
         }
         let id = match then {
-            Then::Load => "program-put",
-            Then::Run => "program-start",
+            Then::Load => name!("program-put"),
+            Then::Run => name!("program-start"),
         };
         if then == Then::Run {
             told.push_str(&format!(", started at {}", fmt::address(start)));
             if self.reset {
-                bus.push_id("machine-reset-soft");
+                bus.push_id(id!("machine-reset-soft"));
             }
         }
         bus.push_with(id, Some(Arg::Bytes { name: "assembler".into(), data }));
@@ -183,7 +183,7 @@ impl AssemblerWindow {
             let there = [Some(Path::new(file).to_owned()), near].into_iter().flatten().find(|file| file.is_file());
             if let Some(there) = there.filter(|_| !here) {
                 if ui.button("Go to it").on_hover_text("Open that file here").clicked() {
-                    bus.push_with("assembler-open", Some(Arg::Text(format!("{}:{line}", there.display()))));
+                    bus.push_with(id!("assembler-open"), Some(Arg::Text(format!("{}:{line}", there.display()))));
                 }
             }
         });
@@ -192,7 +192,7 @@ impl AssemblerWindow {
     fn bar(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
         ui.horizontal_wrapped(|ui| {
             self.source.new_button(ui);
-            widgets::command_button(ui, target, bus, "assembler-open", "Open…");
+            widgets::command_button(ui, target, bus, name!("assembler-open"), "Open…");
             if ui
                 .add_enabled(self.source.file.is_some() && self.source.changed, egui::Button::new("Save"))
                 .on_hover_text("Write the source to its file")
@@ -200,7 +200,7 @@ impl AssemblerWindow {
             {
                 self.source.write();
             }
-            self.source.saving |= widgets::command_button(ui, target, bus, "assembler-save", "Save as…").clicked();
+            self.source.saving |= widgets::command_button(ui, target, bus, name!("assembler-save"), "Save as…").clicked();
             ui.separator();
             egui::ComboBox::from_id_salt("assembler-flavour")
                 .selected_text(&self.flavour)

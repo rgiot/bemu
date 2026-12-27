@@ -264,9 +264,9 @@ mod test {
         tabs.open_file(Path::new("a.csl"), "wait 1".into(), None);
         tabs.source().unwrap().saving = true;
         tabs.open_file(Path::new("b.csl"), "wait 2".into(), None);
-        assert_eq!(tabs.file("csl-save", Path::new("c.csl")).unwrap(), b"wait 1");
+        assert_eq!(tabs.file(name!("csl-save"), Path::new("c.csl")).unwrap(), b"wait 1");
         assert_eq!(names(&mut tabs), ["c.csl", "b.csl"]);
-        assert_eq!(tabs.file("csl-save", Path::new("d.csl")).unwrap(), b"wait 2");
+        assert_eq!(tabs.file(name!("csl-save"), Path::new("d.csl")).unwrap(), b"wait 2");
     }
 
     #[test]

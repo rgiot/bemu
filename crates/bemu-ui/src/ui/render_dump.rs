@@ -318,7 +318,7 @@ fn render_dump_on() {
         frames(&mut mb, &mut debugger, 60);
         let mut target = Target(mb, debugger, HostSettings::default());
         let rom = Arg::Text("5=inner://amsdos".into());
-        Command::with_arg("rom-load", rom).unwrap().execute(&mut target).unwrap();
+        Command::with_arg(id!("rom-load"), rom).unwrap().execute(&mut target).unwrap();
         let poke = bemu_commands::pokes::Poke::parse("&4000 9 Infinite lives").unwrap();
         target.2.pokes.push(poke);
         target.2.chosen_keys.push((bemu_core::input::HostKey::Q, bemu_input::keyboard::CpcKey::Joy0Up));
@@ -741,9 +741,9 @@ fn gallery_on() {
     }
     let mut target = Target(mb, debugger, settings);
     // (a build with the card)
-    let _ = Command::new("expansion-playcity-toggle").unwrap().execute(&mut target);
-    for (id, arg) in [("breakpoint-add", "TXT_OUTPUT"), ("breakpoint-add", "&4000"), ("counter-new", "frame"),
-        ("counter-new", "music"), ("counter-toggle", "music"), ("breakpoint-add-basic", "120")] {
+    let _ = Command::new(id!("expansion-playcity-toggle")).unwrap().execute(&mut target);
+    for (id, arg) in [(name!("breakpoint-add"), "TXT_OUTPUT"), (name!("breakpoint-add"), "&4000"), (name!("counter-new"), "frame"),
+        (name!("counter-new"), "music"), (name!("counter-toggle"), "music"), (name!("breakpoint-add-basic"), "120")] {
         if let Err(e) = Command::with_arg(id, Arg::Text(arg.into())).unwrap().execute(&mut target) {
             eprintln!("{id} {arg}: {e:?}");
         }

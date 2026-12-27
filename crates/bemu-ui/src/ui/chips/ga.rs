@@ -29,7 +29,7 @@ pub(super) fn ga_mode(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus)
                 .clicked()
                 && active != wanted
             {
-                bus.push_with("ga-set-mode", Some(Arg::Text(wanted.to_string())));
+                bus.push_with(id!("ga-set-mode"), Some(Arg::Text(wanted.to_string())));
             }
         }
         if mb.ga_next_mode() != active {
@@ -83,7 +83,7 @@ fn ga_inks(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
                         } else {
                             index.to_string()
                         };
-                        bus.push_with("ga-set-ink", Some(Arg::Text(format!("{pen} {new}"))));
+                        bus.push_with(id!("ga-set-ink"), Some(Arg::Text(format!("{pen} {new}"))));
                     }
                 });
                 if index == 8 {

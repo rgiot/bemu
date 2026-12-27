@@ -138,8 +138,7 @@ impl WatchWindow {
         if on {
             for i in 0..watch.size.bytes() {
                 if Self::breakpoints(target, watch, subject)[usize::from(i)].is_none() {
-                    bus.push_with(
-                        "breakpoint-add-advanced",
+                    bus.push_with(id!("breakpoint-add-advanced"),
                         Some(Arg::Text(breakpoint_text(
                             watch,
                             address.wrapping_add(i),
@@ -156,7 +155,7 @@ impl WatchWindow {
                 .collect();
             found.sort_unstable();
             for index in found.into_iter().rev() {
-                bus.push_with("breakpoint-remove", Some(Arg::Text(format!("#{index}"))));
+                bus.push_with(id!("breakpoint-remove"), Some(Arg::Text(format!("#{index}"))));
             }
         }
     }
@@ -276,7 +275,7 @@ impl ViewWindow for WatchWindow {
                                     .debugger()
                                     .and_then(|d| d.advanced_named(&breakpoint_name(watch, 1)));
                                 if let Some(index) = second {
-                                    bus.push_with("breakpoint-remove", Some(Arg::Text(format!("#{index}"))));
+                                    bus.push_with(id!("breakpoint-remove"), Some(Arg::Text(format!("#{index}"))));
                                 }
                             }
                             watch.size = if word { Size::Word } else { Size::Byte };

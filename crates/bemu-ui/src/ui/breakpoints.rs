@@ -297,13 +297,12 @@ impl Manager {
             Tab::Raster if breakpoint.every_line() => {
                 return Err("a raster breakpoint here needs its line".to_owned())
             }
-            Tab::Raster => Command::with_arg(
-                "breakpoint-add-raster",
+            Tab::Raster => Command::with_arg(id!("breakpoint-add-raster"),
                 Arg::Text(format!("{},{}", breakpoint.address, breakpoint.nop)),
             ),
             // a plain execution one: the PC breakpoint (which holds no name)
             Tab::Exec if breakpoint.is_plain_exec() && self.name.trim().is_empty() => {
-                Command::with_arg("breakpoint-add", Arg::Number(i64::from(breakpoint.address)))
+                Command::with_arg(id!("breakpoint-add"), Arg::Number(i64::from(breakpoint.address)))
             }
             _ => {
                 let label = self.name.trim();
@@ -311,7 +310,7 @@ impl Manager {
                 if !label.is_empty() {
                     body["name"] = json!(label);
                 }
-                Command::with_arg("breakpoint-add-advanced", Arg::Text(body.to_string()))
+                Command::with_arg(id!("breakpoint-add-advanced"), Arg::Text(body.to_string()))
             }
         };
         command.map_err(|e| e.to_string())
@@ -484,13 +483,13 @@ mod test {
         let command = manager.command(&resolve).unwrap();
         assert_eq!(
             (command.id.as_str(), command.arg),
-            ("breakpoint-add", Some(Arg::Number(0x4000)))
+            (name!("breakpoint-add"), Some(Arg::Number(0x4000)))
         );
 
         // named, it is one of those that hold a name
         manager.name = "start".into();
         let command = manager.command(&resolve).unwrap();
-        assert_eq!(command.id, "breakpoint-add-advanced");
+        assert_eq!(command.id, name!("breakpoint-add-advanced"));
         let Some(Arg::Text(body)) = command.arg else {
             panic!()
         };
@@ -501,7 +500,7 @@ mod test {
         manager.tab = Tab::Io;
         manager.apply(&IO[2]);
         let command = manager.command(&resolve).unwrap();
-        assert_eq!(command.id, "breakpoint-add-advanced");
+        assert_eq!(command.id, name!("breakpoint-add-advanced"));
         let Some(Arg::Text(body)) = command.arg else {
             panic!()
         };

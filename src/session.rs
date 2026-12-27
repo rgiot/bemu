@@ -7,6 +7,7 @@
 //! recording, a screenshot, a window of the interface). The menus, the palette and the
 //! function keys all queue commands on the [`CommandBus`], run before the next frame.
 
+use bemu::id;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -461,7 +462,7 @@ impl Window {
             HostRequest::PasteClipboard => match self.window.clipboard_text() {
                 Some(text) => {
                     if let Ok(command) =
-                        commands::Command::with_arg("autotype-text", commands::Arg::Text(text))
+                        commands::Command::with_arg(id!("autotype-text"), commands::Arg::Text(text))
                     {
                         bus.push(command);
                     }
@@ -1229,7 +1230,7 @@ pub fn run_window(
             if claimed.contains(&path) {
                 continue;
             }
-            if let Ok(command) = commands::Command::with_arg("file-open", commands::Arg::Path(path)) {
+            if let Ok(command) = commands::Command::with_arg(id!("file-open"), commands::Arg::Path(path)) {
                 bus.push(command);
             }
         }

@@ -21,7 +21,7 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
             )
             .clicked()
         {
-            bus.push_id("expansion-picogx-toggle");
+            bus.push_id(id!("expansion-picogx-toggle"));
         }
     } else {
         ui.weak("This build has no PicoGX.");
@@ -38,7 +38,7 @@ fn cartridge_ui(ui: &mut egui::Ui, picogx: &bemu_ext_picogx::picogx::PicoGx, bus
             .button("Menu")
             .on_hover_text("Restart in the menu of its firmware, a .uf2 file at the top of the card");
         if menu.clicked() {
-            bus.push_id("picogx-menu");
+            bus.push_id(id!("picogx-menu"));
         }
         match started.and_then(|file| file.file_name()) {
             _ if picogx.in_menu() => ui.weak("In its menu"),
@@ -57,7 +57,7 @@ fn cartridge_ui(ui: &mut egui::Ui, picogx: &bemu_ext_picogx::picogx::PicoGx, bus
         does: "Start this cartridge",
     };
     if let Some(cartridge) = browser.show(ui) {
-        if let Ok(command) = Command::with_arg("picogx-start", Arg::Text(cartridge)) {
+        if let Ok(command) = Command::with_arg(id!("picogx-start"), Arg::Text(cartridge)) {
             bus.push(command);
         }
     }

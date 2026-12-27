@@ -112,7 +112,7 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, state: &mut PrinterWindow, bus:
         .and_then(|port| port.device_as::<Dmp2000>())
     else {
         if super::widgets::missing(ui, "No printer", Some("Plug the DMP2000")) {
-            bus.push_id("expansion-dmp2000-toggle");
+            bus.push_id(id!("expansion-dmp2000-toggle"));
         }
         return;
     };
@@ -124,12 +124,12 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, state: &mut PrinterWindow, bus:
         if ui
             .button("Save printout…")
             .on_hover_text(super::widgets::with_chord(ui.ctx(), 
-                "printer-save-printout",
+                name!("printer-save-printout"),
                 "The text, the bytes the CPC sent and a PNG for each sheet",
             ))
             .clicked()
         {
-            bus.push_id("printer-save-printout");
+            bus.push_id(id!("printer-save-printout"));
         }
     });
     ui.separator();
