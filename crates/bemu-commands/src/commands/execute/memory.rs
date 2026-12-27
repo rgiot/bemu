@@ -393,11 +393,11 @@ mod test {
         assert!(code.windows(2).any(|lines| lines == ["db &DD", "NOP"]), "{text}");
         assert!(code.windows(2).any(|lines| lines == ["db &FD", "LD BC, 0x3412"]), "{text}");
         assert!(code.contains(&"IN F, (C)") && code.contains(&"LD IXH, IXL"), "{text}");
-        // (a prefix before another apart)
+        // a prefix before another is alone: the second one starts the next instruction
+        assert!(code.windows(2).any(|lines| lines == ["db &DD", "db &DD"]), "{text}");
         assert!(code.contains(&"BIT 0x0, (IX + 0x12), B") && code.contains(&"BIT 0x7, (IY + 0x85), A"), "{text}");
         let prefixed = |line: &&&str| line.starts_with("db &DD,") || line.starts_with("db &FD,");
-        let known = |line: &&str| ["&DD", "&ED", "&FD"].iter().any(|next| line[7..].starts_with(next));
-        let unknown: Vec<_> = code.iter().filter(prefixed).filter(|line| !known(line)).collect();
+        let unknown: Vec<_> = code.iter().filter(prefixed).collect();
         assert!(unknown.is_empty(), "{unknown:?}");
         let made = crate::assembler::assemble(&crate::assembler::Source {
             text: text.clone(),
