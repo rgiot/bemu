@@ -137,9 +137,12 @@ const MONITOR_PULL_LATE: [(i64, i64); 6] = [
 ];
 const MONITOR_PULL_END_LATE: i64 = 31 * 16;
 /// A second sync up to this far ahead of the line sync still pulls (see `discriminate`).
-const MONITOR_PULL_END_EARLY: i64 = 12 * 16;
+const MONITOR_PULL_END_EARLY: i64 = 13 * 16;
 /// Its pull (ticks), by its width: the real CTM 644's photos of Shaker D3 A-D 8-11 (1 to 4 usec,
-/// 7 to 12 usec ahead). AMSpiriT Lite moves the picture half as much.
+/// 7 to 12 usec ahead). AMSpiriT Lite moves the picture half as much. At 13 usec ahead it is still
+/// whole: Shaker D3 A8-D8 on the cost-down CPC and the CPC+, whose programs put the second sync a
+/// character sooner (R2=#21 for #22), show the 12 usec pulls of the CRTC 0 photos (22 to 24
+/// pixels for 4 usec; that cost-down CPC's monitor gives the CRTC 0 one's pulls everywhere else).
 const MONITOR_NEAR_AHEAD_PULL: [(i64, i64); 5] = [(0, 0), (16, 7), (32, 12), (48, 18), (64, 23)];
 /// With a late second sync the picture does not stop where its first step takes it: it creeps on,
 /// line after line (1/256 tick a line, by the pulse's width), for [`MONITOR_CREEP_LINES`] lines at
@@ -163,7 +166,7 @@ const MONITOR_CREEP_FADE: [(i64, i64); 3] = [(0, 1000), (20 * 16, 1000), (28 * 1
 /// 4) leans a quarter as far on its photos: not explained, not modelled.
 const MONITOR_NEAR_CREEP_GAIN: i64 = 1270;
 const MONITOR_NEAR_CREEP_LIMIT: i32 = 71;
-/// Further ahead, from 12 to 28 characters before the line sync (two HSYNC positions a line, the
+/// Further ahead, from 13 to 28 characters before the line sync (two HSYNC positions a line, the
 /// screen splitting of Onescreen Colonies #1), a second sync pulls the picture right by
 /// [`MONITOR_AHEAD_PULL`] (1/16 ticks, interpolated on the pulse's width in ticks), tapered by
 /// [`MONITOR_AHEAD_TAPER`] (thousandths) from 28 to 33 characters ahead; the beam covers 3/8 of the
