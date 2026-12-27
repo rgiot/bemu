@@ -770,6 +770,39 @@ in the videos. The sounds are a real keyboard's, recorded for bemu.
 See `src/psg.rs` for the mixing (CPC stereo wiring), the resampling and the
 known differences with the AY-3-8912.
 
+## 50 frames a second on the host's screen
+
+A CPC shows 50 frames a second. A scroller moves evenly only if each of them stays on the host's
+screen for the same time, which depends on the screen's refresh rate:
+
+- **A multiple of 50 Hz** (50, 100, 150 or 200 Hz): each frame is shown on 1, 2, 3 or 4
+  refreshes, in a window as in fullscreen, and the screen's own vertical sync times the frames.
+- **A variable refresh rate** (G-Sync, FreeSync, an adaptive screen): the frames are handed to the
+  screen 20 ms apart, to a few hundredths of a millisecond, and the screen follows at 50 Hz where
+  the system lets a program's frames set the rate (often in fullscreen only).
+- **Any other fixed rate** (60 Hz): the frames are 20 ms apart as well, and the screen shows one in
+  five of them twice. Nothing can be done about it short of another rate.
+
+Fullscreen (right Alt+Enter) looks for a multiple of 50 Hz by itself. On Windows and X11 it takes
+a video mode at such a rate when the monitor has one. On macOS it puts the screen at such a rate,
+the picture's size unchanged, and gives its own rate back when the fullscreen is left or the
+emulator ends. Wayland lets no program choose the rate: set the desktop to 50 or 100 Hz in the
+system's settings, which a window follows too, on every system.
+
+A system may tell a rate that the window's frames do not wait for (a compositor that draws two
+screens and follows the other one): the emulator notices frames that come faster than 50 a second,
+says so, and times them by its clock.
+
+The emulator says in its terminal which case it is in ("window: at the desktop's 100.000 Hz: a
+CPC frame every 2 refresh(es)"), and `BEMU_PACE_DEBUG=1` adds, every second, the time between
+two frames handed to the screen and the sound queued ahead of the device.
+
+The sound device's clock and the screen's are not the same one. On a screen at a multiple of
+50 Hz the screen's times the frames and the sound follows: it is played slower or faster by what
+the two clocks differ, 0.16 % for a "50 Hz" mode that is 49.92 Hz and 0.5 % at most (a twelfth of
+a semitone). At any other rate the sound is played as it is made. A recording (WAV, YM, video)
+always gets the sound as it is made.
+
 ## Flat panel
 
 `--display lcd` (Video > Monitor > Rendering > LCD, or right Alt+F2) shows the picture as a flat panel

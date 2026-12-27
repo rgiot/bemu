@@ -33,8 +33,8 @@ use crate::frontend::{Frontend, MinifbFrontend};
 use crate::{
     exact_monitor, export_samples, finish_printer_export, finish_wav, finish_ym, open_audio,
     play_frame_audio, recording_wav, recording_ym, start_wav, start_ym, stop_requested,
-    type_due_keys, viewing_monitor, AudioOut, Reloader, Typist, FRAME_SHOWN_EVERY, FRAME_T_STATES,
-    RECORD_AUDIO,
+    type_due_keys, viewing_monitor, AudioOut, FrameClock, Reloader, Typist, FRAME_SHOWN_EVERY,
+    FRAME_T_STATES, RECORD_AUDIO,
 };
 
 /// Frame skip: the most frames in a row made without a picture (a picture at least every third).
@@ -72,6 +72,38 @@ fn frame_time(
         emulation_ms: emulation_starts.elapsed().as_secs_f32() * 1e3,
         turn_ms: last_turn.as_secs_f32() * 1e3,
         seen,
+    }
+}
+
+/// `BEMU_PACE_DEBUG`: the time between the frames handed to the window, said every 50 of them.
+#[derive(Default)]
+struct PaceTrace {
+    last: Option<std::time::Instant>,
+    steps: Vec<f64>,
+}
+
+impl PaceTrace {
+    /// A frame is about to be shown, with `queued` sound ahead of the device.
+    fn frame(&mut self, queued: Option<std::time::Duration>, by_refresh: bool) {
+        let now = std::time::Instant::now();
+        if let Some(last) = self.last.replace(now) {
+            self.steps.push((now - last).as_secs_f64() * 1e3);
+        }
+        if self.steps.len() < 50 {
+            return;
+        }
+        let mean = self.steps.iter().sum::<f64>() / self.steps.len() as f64;
+        let least = self.steps.iter().copied().fold(f64::MAX, f64::min);
+        let most = self.steps.iter().copied().fold(0.0, f64::max);
+        let uneven = self.steps.iter().filter(|step| (**step - mean).abs() > 0.25).count();
+        let queued = queued.map_or(String::new(), |queued| {
+            format!(", {:.0} ms of sound queued", queued.as_secs_f64() * 1e3)
+        });
+        eprintln!(
+            "pace: a frame every {mean:.3} ms ({least:.2} to {most:.2}, {uneven} of 50 off by more than 0.25){queued}, timed by the {}",
+            if by_refresh { "screen's refresh" } else { "clock" }
+        );
+        self.steps.clear();
     }
 }
 
@@ -272,6 +304,10 @@ struct Window {
     /// The files the reloader watches.
     watched: [Option<String>; 4],
     paced_fps: usize,
+    /// When the frames paced by the sound device are shown.
+    frame_clock: FrameClock,
+    /// `BEMU_PACE_DEBUG`: how evenly the frames are shown, said every second.
+    pace_trace: Option<PaceTrace>,
     /// Faster than real time, the frames not shown run without a picture, several to one shown
     /// (see `frames_per_picture`): whether the machine allows it now.
     batched: bool,
@@ -758,10 +794,11 @@ impl Window {
 
     /// Whether the machine is behind real time: the sound queued ahead of the device is under half
     /// of its target (the sound paces the window), else the last turn of the loop took more than a
-    /// frame and a half.
+    /// frame and a half. (Where the screen's vertical sync times the frames, the sound queued
+    /// tells how the two clocks drift, not whether the host keeps up.)
     fn behind(&self, settings: &HostSettings, last_turn: std::time::Duration) -> bool {
         #[cfg(feature = "audio")]
-        if !settings.muted {
+        if !settings.muted && !self.window.paced_by_refresh() {
             if let Some(audio) = &self.audio {
                 return bemu::audio_mix::Pacing::DESKTOP.is_behind(audio.buffered());
             }
@@ -804,7 +841,7 @@ impl Window {
     fn hear_keyboard(&mut self, _core: &Core, _samples: &mut [f32]) {}
 
     /// Hand the frame's sound to the device: at the real speed only, at the volume chosen.
-    fn play(&self, settings: &HostSettings, samples: &[f32]) {
+    fn play(&mut self, settings: &HostSettings, samples: &[f32]) {
         if settings.muted || settings.speed != Speed::Factor(1.0) {
             return;
         }
@@ -813,13 +850,14 @@ impl Window {
             stereo: settings.stereo,
             volume: settings.volume,
         };
+        let (audio, window) = (self.audio.as_ref(), self.window.as_ref());
         if mix.is_neutral(channels) {
-            play_frame_audio(self.audio.as_ref(), samples, self.window.as_ref());
+            play_frame_audio(audio, samples, window, &mut self.frame_clock);
             return;
         }
         let mut samples = samples.to_vec();
         mix.apply(&mut samples, channels);
-        play_frame_audio(self.audio.as_ref(), &samples, self.window.as_ref());
+        play_frame_audio(audio, &samples, window, &mut self.frame_clock);
     }
 
     fn audio_stereo(&self) -> bool {
@@ -1011,6 +1049,8 @@ pub fn run_window(
         buffer: vec![0; fw * fh],
         // the audio device's clock paces the emulation, if there is one
         paced_fps: if audio.is_some() { 0 } else { 50 },
+        frame_clock: FrameClock::default(),
+        pace_trace: std::env::var_os("BEMU_PACE_DEBUG").map(|_| PaceTrace::default()),
         batched: false,
         audio,
         recorder: None,
@@ -1480,6 +1520,13 @@ pub fn run_window(
             last_present = std::time::Instant::now();
         } else {
             window.play(&core.settings, &samples);
+        }
+        if let Some(trace) = &mut window.pace_trace {
+            #[cfg(feature = "audio")]
+            let queued = window.audio.as_ref().map(|audio| audio.buffered());
+            #[cfg(not(feature = "audio"))]
+            let queued = None;
+            trace.frame(queued, window.window.paced_by_refresh());
         }
         let shown = if window.direct {
             window.window.present_frame(&frame, core.settings.display)

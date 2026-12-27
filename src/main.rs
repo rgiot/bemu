@@ -1268,22 +1268,114 @@ fn open_audio(sound: bool, motherboard: &mut Motherboard) -> Option<AudioOut> {
     }
 }
 
-/// Hand the frame's samples to the device, then wait while enough sound is
-/// already queued: this keeps the emulation in step with the device.
+/// Hand the frame's samples to the device, then wait until the frame is to be shown: this keeps
+/// the emulation in step with the device. Where the screen's vertical sync times the frames, the
+/// sound follows the screen (see [`bemu::audio_mix::ScreenSound`]) and nothing is waited for;
+/// else until the frame's place on `clock`'s grid.
 #[allow(unused_variables)]
-fn play_frame_audio(audio: Option<&AudioOut>, samples: &[f32], window: &dyn Frontend) {
+fn play_frame_audio(
+    audio: Option<&AudioOut>,
+    samples: &[f32],
+    window: &dyn Frontend,
+    clock: &mut FrameClock,
+) {
     #[cfg(feature = "audio")]
     if let Some(audio) = audio {
-        audio.push(samples);
-        while bemu::audio_mix::Pacing::DESKTOP.should_wait(audio.buffered()) && window.is_open() {
-            std::thread::sleep(std::time::Duration::from_millis(2));
+        let by_screen = window.paced_by_refresh();
+        let channels = if audio.config().stereo { 2 } else { 1 };
+        let missing = audio.missing_frames();
+        let ran_dry = std::mem::replace(&mut clock.missing, missing) != missing;
+        let queued = by_screen.then(|| audio.buffered());
+        audio.push(clock.sound.follow(samples, channels, queued, ran_dry));
+        if by_screen {
+            // (a present that did not wait for the refresh: the sound is not left to pile up)
+            let most = bemu::audio_mix::Pacing::DESKTOP.target + bemu::audio_mix::FrameGrid::FRAME;
+            while audio.buffered() > most && window.is_open() {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        } else {
+            clock.wait(audio.buffered());
         }
+    }
+}
+
+/// The clock of the frames shown at the real speed, when the sound device paces them (see
+/// [`bemu::audio_mix::FrameGrid`]), and their sound when the screen does.
+#[cfg_attr(not(feature = "audio"), allow(dead_code))]
+struct FrameClock {
+    grid: bemu::audio_mix::FrameGrid,
+    sound: bemu::audio_mix::ScreenSound,
+    /// The sample frames the device had to make up for, at the last frame played.
+    missing: u64,
+    origin: std::time::Instant,
+    /// The end of each wait that is spun, not slept: what the system's sleep may wake late by.
+    spun: std::time::Duration,
+}
+
+impl Default for FrameClock {
+    fn default() -> Self {
+        Self {
+            grid: bemu::audio_mix::FrameGrid::new(bemu::audio_mix::Pacing::DESKTOP),
+            sound: bemu::audio_mix::ScreenSound::new(bemu::audio_mix::Pacing::DESKTOP),
+            missing: 0,
+            origin: std::time::Instant::now(),
+            spun: Self::SPUN.start,
+        }
+    }
+}
+
+#[cfg_attr(not(feature = "audio"), allow(dead_code))]
+impl FrameClock {
+    /// What is spun at the end of a wait, at least and at most.
+    const SPUN: std::ops::Range<std::time::Duration> =
+        std::time::Duration::from_micros(200)..std::time::Duration::from_millis(4);
+
+    /// Wait until the frame whose sound was just queued (`buffered` with it) is to be shown, to
+    /// a few microseconds. The system's sleep wakes late, by a millisecond or two at times:
+    /// it is asked to wake that much early, and the rest is spun.
+    fn wait(&mut self, buffered: std::time::Duration) {
+        let release = self.grid.release(self.origin.elapsed(), buffered);
+        let deadline = self.origin + release;
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left > self.spun {
+            let wake = deadline - self.spun;
+            std::thread::sleep(left - self.spun);
+            let late = std::time::Instant::now().saturating_duration_since(wake);
+            self.spun = Self::spun_after(self.spun, late);
+        }
+        while std::time::Instant::now() < deadline {
+            std::hint::spin_loop();
+        }
+    }
+
+    /// What to spin at the end of the next wait, after a sleep that woke `late`: half as much
+    /// again as the worst lateness seen lately (up at once, down by a hundredth a frame).
+    fn spun_after(spun: std::time::Duration, late: std::time::Duration) -> std::time::Duration {
+        (late * 3 / 2)
+            .max(spun * 99 / 100)
+            .clamp(Self::SPUN.start, Self::SPUN.end)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The end of a wait that is spun covers the sleeps that woke late, and comes back down.
+    #[test]
+    fn the_spun_end_of_a_wait_follows_the_late_sleeps() {
+        use std::time::Duration;
+        let least = FrameClock::SPUN.start;
+        assert_eq!(FrameClock::spun_after(least, Duration::from_micros(50)), least);
+        let spun = FrameClock::spun_after(least, Duration::from_millis(2));
+        assert_eq!(spun, Duration::from_millis(3));
+        assert_eq!(FrameClock::spun_after(spun, Duration::from_secs(1)), FrameClock::SPUN.end);
+        let mut later = spun;
+        for _ in 0..50 {
+            later = FrameClock::spun_after(later, Duration::ZERO);
+        }
+        assert!(later < spun * 2 / 3 && later > spun / 2, "{later:?} a second later");
+    }
 
     /// A snapshot of bemu's brings the time its machine had: `--seconds`, `--from` and `--every` are
     /// counted from the start of the run.
