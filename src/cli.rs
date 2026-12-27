@@ -681,17 +681,6 @@ impl Args {
         (self.ddi || self.no_disc).then_some(self.ddi)
     }
 
-    /// `--booster` or `--miniboster`.
-    pub fn booster(&self) -> Option<&'static str> {
-        if self.booster {
-            Some("booster")
-        } else if self.miniboster {
-            Some("miniboster")
-        } else {
-            None
-        }
-    }
-
     /// The OPL3LPT's base, if Willy has one.
     pub fn willy_opl3(&self) -> Option<String> {
         match &self.willy_opl3_at {
@@ -731,6 +720,29 @@ impl Args {
 
     pub fn debug_server(&self) -> bool {
         self.debug_server || self.debug_paused || self.debug_port.is_some() || self.debug_bind.is_some()
+    }
+
+    /// Whether the command line asks for `card` of the registry.
+    pub fn wants(&self, card: &bemu::commands::cards::Card) -> bool {
+        match card.flag {
+            "--m4" => self.m4.is_some(),
+            "--albireo" => self.albireo.is_some() || self.albireo_mouse,
+            "--nova" => self.nova.is_some(),
+            "--dandanator" => self.dandanator.is_some(),
+            "--hackit" => self.hackit.is_some(),
+            "--c4cpc" => self.c4cpc.is_some(),
+            "--picogx" => self.picogx.is_some(),
+            "--xmem" => self.xmem.is_some(),
+            "--xmass" => self.xmass.is_some(),
+            "--multiface2" => self.multiface2.is_some(),
+            "--mirage-imager" => self.mirage_imager.is_some(),
+            "--play2cpc" => self.play2cpc.is_some(),
+            "--booster" => self.booster,
+            "--miniboster" => self.miniboster,
+            "--willy-opl3" => self.willy_opl3().is_some(),
+            "--willy-s2p" => self.willy_s2p.is_some(),
+            other => unreachable!("{other}: a card without its option"),
+        }
     }
 
     /// What the cards are plugged with, as the settings keep it: the files and jumpers the command
@@ -1059,6 +1071,21 @@ mod tests {
         // a file that is not there is told with its option
         let missing = Args::try_parse_from(["bemu", "--hackit", "/nowhere/hackit.rom"]).unwrap().device_files();
         assert!(missing.is_err_and(|e| e.starts_with("--hackit: /nowhere/hackit.rom")));
+    }
+
+    /// Each card of the registry has its option, asked or not.
+    #[test]
+    fn every_card_of_the_registry_has_its_option() {
+        let none = Args::try_parse_from(["bemu"]).unwrap();
+        let options = Args::command();
+        for card in bemu::commands::cards::CARDS {
+            let long = card.flag.trim_start_matches("--");
+            assert!(options.get_arguments().any(|option| option.get_long() == Some(long)), "{}", card.flag);
+            assert!(!none.wants(card), "{}", card.flag);
+        }
+        let asked = Args::try_parse_from(["bemu", "--nova", "n.nvram", "--miniboster"]).unwrap();
+        let wanted: Vec<_> = bemu::commands::cards::CARDS.iter().filter(|card| asked.wants(card)).map(|card| card.name).collect();
+        assert_eq!(wanted, ["Nova", "MiniBooster"]);
     }
 
     /// The Gotek shows its own discs: the one named for its drive would lend its file to them.
