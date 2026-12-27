@@ -733,6 +733,63 @@ impl Args {
         self.debug_server || self.debug_paused || self.debug_port.is_some() || self.debug_bind.is_some()
     }
 
+    /// What the cards are plugged with, as the settings keep it: the files and jumpers the command
+    /// line names, the files read. A file that cannot be read is told with its option.
+    pub fn device_files(&self) -> Result<bemu::commands::DeviceFiles, String> {
+        use std::path::PathBuf;
+        let args = self;
+        let mut devices = bemu::commands::DeviceFiles::default();
+        let named = |option: &str, file: &String| {
+            let bytes = std::fs::read(file).map_err(|e| format!("{option}: {file}: {e}"))?;
+            Ok::<_, String>((file.clone(), bytes.into()))
+        };
+        // (an empty name: the ROM bemu comes with)
+        let own_rom = |option: &str, rom: &Option<String>| {
+            rom.as_ref().filter(|rom| !rom.is_empty()).map(|rom| named(option, rom)).transpose()
+        };
+        devices.m4_sd = args.m4.as_ref().map(PathBuf::from);
+        devices.m4_rom = args.m4_rom.clone();
+        devices.m4_slot = args.m4_slot.unwrap_or(devices.m4_slot);
+        devices.m4_wifi = !args.m4_no_wifi;
+        devices.albireo = args.albireo.as_ref().map(PathBuf::from);
+        devices.c4cpc = args.c4cpc.as_ref().map(PathBuf::from);
+        devices.c4cpc_switches = args.c4cpc_switches;
+        devices.picogx = args.picogx.as_ref().map(PathBuf::from);
+        devices.gotek = [&args.gotek, &args.gotek_b].map(|key| key.as_ref().map(PathBuf::from));
+        devices.xmem = args.xmem.as_ref().map(PathBuf::from);
+        let switch = |name: &str| args.xmem_switches.iter().any(|switch| switch == name);
+        (devices.xmem_boot, devices.xmem_free, devices.xmem_hidden) = (switch("boot"), switch("free"), switch("hidden"));
+        devices.xmass = args.xmass.as_ref().map(PathBuf::from);
+        devices.nova = args.nova.as_ref().map(PathBuf::from);
+        devices.dmp2000_prefix = args.dmp2000.clone();
+        devices.booster_uart = args.booster_uart.clone();
+        devices.booster_eeprom = args.booster_eeprom.as_ref().map(PathBuf::from);
+        devices.booster_flash = args.booster_flash.as_ref().map(PathBuf::from);
+        devices.booster_adc = args.booster_adc.as_ref().map(PathBuf::from);
+        devices.dandanator = args.dandanator.as_ref().map(|romset| named("--dandanator", romset)).transpose()?;
+        devices.dandanator_writable = args.dandanator_writable;
+        devices.multiface = own_rom("--multiface2", &args.multiface2)?;
+        devices.mirage_imager = own_rom("--mirage-imager", &args.mirage_imager)?;
+        devices.hackit = own_rom("--hackit", &args.hackit)?;
+        #[cfg(feature = "ext-willy")]
+        {
+            use bemu::willy::{parse_base, S2P_BASE};
+            let opl3 = args.willy_opl3().map(|base| parse_base(&base).map_err(|e| format!("--willy-opl3-at {e}"))).transpose()?;
+            let s2p = match &args.willy_s2p {
+                Some(soundfont) => {
+                    let base = args.willy_s2p_at.as_deref().map_or(Ok(S2P_BASE), parse_base);
+                    let (name, soundfont) = named("--willy-s2p", soundfont)?;
+                    Some((base.map_err(|e| format!("--willy-s2p-at {e}"))?, name, soundfont))
+                }
+                None => None,
+            };
+            devices.set_willy(opl3, s2p);
+        }
+        devices.play2cpc = args.play2cpc.clone().filter(|file| !file.is_empty());
+        devices.roms = args.roms.iter().cloned().collect();
+        Ok(devices)
+    }
+
     /// Who the debug server answers.
     pub fn debug_access(&self) -> bemu::debug_server::Access {
         let local = bemu::debug_server::Access::default();
@@ -979,6 +1036,29 @@ mod tests {
         assert_eq!(args.willy_opl3().as_deref(), Some("&FEBC"));
         assert!(Args::try_parse_from(["bemu", "--ddi", "--no-disc"]).is_err());
         assert!(Args::try_parse_from(["bemu", "--ram", "100"]).is_err());
+    }
+
+    /// The cards of the command line are plugged from the settings it fills, as the menus plug them.
+    #[test]
+    fn the_cards_named_are_what_the_settings_keep() {
+        let rom = std::env::temp_dir().join(format!("bemu_cli_hackit_{}.rom", std::process::id()));
+        std::fs::write(&rom, vec![0u8; 0x4000]).unwrap();
+        let rom_name = rom.to_str().unwrap();
+        let line = ["bemu", "--nova", "n.nvram", "--xmem", "x.rom", "--xmem-switches", "boot,hidden", "--hackit", rom_name, "--multiface2", ""];
+        let devices = Args::try_parse_from(line).unwrap().device_files().unwrap();
+        assert_eq!(devices.nova.as_deref(), Some(std::path::Path::new("n.nvram")));
+        assert_eq!((devices.xmem_boot, devices.xmem_free, devices.xmem_hidden), (true, false, true));
+        assert_eq!(devices.hackit.as_ref().map(|(name, rom)| (name.as_str(), rom.len())), Some((rom_name, 0x4000)));
+        assert!(devices.multiface.is_none(), "the ROM bemu comes with");
+        #[cfg(feature = "ext-multiface")]
+        {
+            assert!(bemu::commands::cards::hackit(&devices).is_ok());
+            assert!(bemu::commands::cards::stop_card::<bemu::multiface::Multiface2>(&devices.multiface).is_ok());
+        }
+        std::fs::remove_file(&rom).unwrap();
+        // a file that is not there is told with its option
+        let missing = Args::try_parse_from(["bemu", "--hackit", "/nowhere/hackit.rom"]).unwrap().device_files();
+        assert!(missing.is_err_and(|e| e.starts_with("--hackit: /nowhere/hackit.rom")));
     }
 
     /// The Gotek shows its own discs: the one named for its drive would lend its file to them.

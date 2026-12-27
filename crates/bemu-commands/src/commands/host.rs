@@ -436,7 +436,7 @@ impl DeviceFiles {
         }
     }
 
-    pub(crate) fn willy_bases(&self) -> Option<(u16, u16)> {
+    pub fn willy_bases(&self) -> Option<(u16, u16)> {
         #[cfg(feature = "ext-willy")]
         return Some((self.opl3_base, self.s2p_base));
         #[cfg(not(feature = "ext-willy"))]

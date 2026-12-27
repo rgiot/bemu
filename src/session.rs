@@ -931,48 +931,8 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
     settings.media.disc_inserted(1, args.dsk_b.clone());
     settings.media.snapshot = args.sna.as_ref().map(PathBuf::from);
     settings.media.tape = args.cdt.clone();
-    let devices = &mut settings.devices;
-    devices.m4_sd = args.m4.as_ref().map(PathBuf::from);
-    devices.m4_rom = args.m4_rom.clone();
-    devices.m4_slot = args.m4_slot.unwrap_or(devices.m4_slot);
-    devices.m4_wifi = !args.m4_no_wifi;
-    devices.albireo = args.albireo.as_ref().map(PathBuf::from);
-    devices.c4cpc = args.c4cpc.as_ref().map(PathBuf::from);
-    devices.c4cpc_switches = args.c4cpc_switches;
-    devices.picogx = args.picogx.as_ref().map(PathBuf::from);
-    devices.gotek = [&args.gotek, &args.gotek_b].map(|key| key.as_ref().map(PathBuf::from));
-    devices.xmem = args.xmem.as_ref().map(PathBuf::from);
-    let switch = |name: &str| args.xmem_switches.iter().any(|switch| switch == name);
-    (devices.xmem_boot, devices.xmem_free, devices.xmem_hidden) = (switch("boot"), switch("free"), switch("hidden"));
-    devices.xmass = args.xmass.as_ref().map(PathBuf::from);
-    devices.nova = args.nova.as_ref().map(PathBuf::from);
-    devices.dmp2000_prefix = args.dmp2000.clone();
-    devices.booster_uart = args.booster_uart.clone();
-    devices.booster_eeprom = args.booster_eeprom.as_ref().map(PathBuf::from);
-    devices.booster_flash = args.booster_flash.as_ref().map(PathBuf::from);
-    devices.booster_adc = args.booster_adc.as_ref().map(PathBuf::from);
-    // the files main plugged, read as the menus read them (Dandanator > Writable needs its
-    // romset)
-    let named = |file: &String| Some((file.clone(), std::fs::read(file).ok()?.into()));
-    devices.dandanator = args.dandanator.as_ref().and_then(named);
-    devices.dandanator_writable = args.dandanator_writable;
-    let own_rom = |rom: &Option<String>| rom.as_ref().filter(|rom| !rom.is_empty()).and_then(named);
-    devices.multiface = own_rom(&args.multiface2);
-    devices.mirage_imager = own_rom(&args.mirage_imager);
-    devices.hackit = own_rom(&args.hackit);
-    #[cfg(feature = "ext-willy")]
-    {
-        // (main has refused what does not parse)
-        use bemu::willy::{parse_base, S2P_BASE};
-        let opl3 = args.willy_opl3().and_then(|base| parse_base(&base).ok());
-        let s2p = args.willy_s2p.as_ref().and_then(named).map(|(name, soundfont)| {
-            let base = args.willy_s2p_at.as_deref().and_then(|base| parse_base(base).ok());
-            (base.unwrap_or(S2P_BASE), name, soundfont)
-        });
-        devices.set_willy(opl3, s2p);
-    }
-    devices.play2cpc = args.play2cpc.clone().filter(|file| !file.is_empty());
-    devices.roms = args.roms.iter().cloned().collect();
+    // (main has refused what cannot be read)
+    settings.devices = args.device_files().unwrap_or_else(|e| panic!("{e}"));
     settings
 }
 

@@ -19,6 +19,7 @@
 //! over the registers and counters of the previous one, the RAM keeps its content when it grows,
 //! the cards are plugged and unplugged with the power on.
 
+pub mod cards;
 pub mod config;
 mod execute;
 pub(crate) use execute::crtc_choice;
