@@ -937,6 +937,60 @@ fn a_block_saved_as_a_source_has_code_where_the_program_ran() {
     assert!(text.contains("not used"), "{text}");
 }
 
+/// Debug > History > Save the history…: nothing to save until instructions are kept, then a
+/// file whose kind follows its extension, an instruction a line, the oldest first.
+#[test]
+fn the_history_is_saved_to_a_file() {
+    let base = std::env::temp_dir().join(format!("bemu-history-{}", std::process::id()));
+    let mut host = Host::new();
+    host.debugger.frame_completed(&host.motherboard);
+    if state("history-record-toggle", &host).checked {
+        host.run("history-record-toggle").unwrap();
+    }
+    assert!(!state("history-save", &host).enabled);
+    assert!(host.run_with("history-save", Arg::Path(base.with_extension("txt"))).is_err());
+
+    host.run("history-record-toggle").unwrap();
+    host.run_with("history-set-size", Arg::Text("500".into())).unwrap();
+    for _ in 0..2_000 {
+        host.motherboard.execute_next_opcode_no_video();
+        host.debugger.after_instruction(&mut host.motherboard);
+    }
+    assert!(state("history-save", &host).enabled);
+    let save = |host: &mut Host, extension: &str| {
+        let file = base.with_extension(extension);
+        host.run_with("history-save", Arg::Path(file.clone())).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let _ = std::fs::remove_file(&file);
+        text
+    };
+
+    let kept = host.debugger.history_entries().count();
+    assert!(kept > 100 && kept <= 500, "{kept}");
+    let text = save(&mut host, "txt");
+    let lines: Vec<&str> = text.lines().filter(|line| line.starts_with(' ')).collect();
+    assert_eq!(lines.len(), kept, "{text}");
+    // the first at 0 NOP, the last where the processor was
+    assert!(lines[0].trim_start().starts_with("0  "), "{text}");
+    let last = host.debugger.history_entries().last().unwrap().pc;
+    assert!(lines[kept - 1].contains(&format!("  {last:04X}  ")), "{text}");
+
+    let csv = save(&mut host, "csv");
+    assert_eq!(csv.lines().count(), kept + 1, "{csv}");
+    assert!(csv.starts_with("t_states,nop,address,"), "{csv}");
+
+    let json = save(&mut host, "jsonl");
+    let mut at = 0;
+    for line in json.lines() {
+        let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+        let nop = entry["nop"].as_u64().unwrap();
+        assert!(nop >= at && entry["nops"].as_u64().unwrap() >= 1, "{line}");
+        assert!(!entry["instruction"].as_str().unwrap().is_empty(), "{line}");
+        at = nop;
+    }
+    assert_eq!(json.lines().count(), kept);
+}
+
 /// Debug > Code and memory > Name the firmware's entries: on at first, the entries of the
 /// firmware have their names (cpclib's) wherever an address is named or asked, while the
 /// jumpblock is in the RAM; the program's own symbols come first.

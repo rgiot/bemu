@@ -449,6 +449,13 @@ then one line "loop &LLLL-&HHHH again × N (M instructions, K NOPs)" stands for 
 a click opens it, another folds it back. Thirty thousand instructions of a frame then read in a
 screen.
 
+Debug > History > Save the history… writes the instructions kept to a file, the oldest first and
+none folded: when each started (in NOPs from the first), its address, its bytes as they were
+fetched (the memory may hold others since), the instruction, the NOPs it took, and the symbol of
+its address. The file's extension chooses its kind: `.csv`, `.jsonl` (a JSON object a line), both
+with the T-states too, anything else a listing. The history holds at most the size set by Set
+history size… (100000 at most): a longer trace is not kept.
+
 The bar's tooltip shows the picture at that time: the frames shown are kept small as they were
 drawn (192 × 136, a pixel picked from each block, so the CPC's colours stay exact, rasters, split
 screens and CRTC tricks included: nothing is drawn again), ten a second in the last 10 seconds,

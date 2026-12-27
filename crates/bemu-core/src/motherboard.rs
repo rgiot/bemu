@@ -2767,13 +2767,24 @@ impl<V: VideoChips> Board<V> {
     /// Disassemble the instruction at the given address
     pub fn disassemble_instruction_at(&self, mut pc: u16) -> DisassembledInstruction {
         let address = pc;
-
-        let mut read = || {
+        disassemble_from(address, || {
             let byte = self.read_byte(pc);
             pc = pc.wrapping_add(1);
             byte
-        };
+        })
+    }
+}
 
+/// The instruction made of `bytes`, as if at `address` (the bytes an instruction was fetched
+/// from, kept by a history: the memory may hold others now). Bytes missing are zeros.
+pub fn disassemble_bytes(address: u16, bytes: &[u8]) -> DisassembledInstruction {
+    let mut bytes = bytes.iter().copied();
+    disassemble_from(address, || bytes.next().unwrap_or(0))
+}
+
+/// The instruction at `address`, whose bytes `read` gives one after the other.
+pub fn disassemble_from(address: u16, mut read: impl FnMut() -> u8) -> DisassembledInstruction {
+    {
         let mut current_prefix = OpcodePrefix::None;
         let mut instruction_bytes: SmallVec<[u8; 4]> = Default::default();
         let mut ir;
@@ -2845,7 +2856,9 @@ impl<V: VideoChips> Board<V> {
             address,
         }
     }
+}
 
+impl<V: VideoChips> Board<V> {
     /// Execute the right amount of ticks to be sure next CPU tick will be in the start of an instruction
     pub fn tick_until_next_instruction(&mut self) {
         while !self.is_aligned_with_new_instruction() {
