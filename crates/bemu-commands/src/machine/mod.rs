@@ -131,6 +131,22 @@ struct Medium {
     kind: MediaKind,
     name: String,
     bytes: Vec<u8>,
+    /// What the file was when it was given ([`mark`]): `bytes` change once the CPC writes on a disc.
+    given: Option<u64>,
+}
+
+/// A mark of the bytes of a file as it is given, to know the same file given again from another
+/// one of the same name (FNV-1a: kept in a saved machine, it must not change with the compiler).
+fn mark(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// `name` with ` (n)` before its extension: the `n`th disc given under that name.
+fn numbered(name: &str, n: usize) -> String {
+    match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => format!("{stem} ({n}).{extension}"),
+        _ => format!("{name} ({n})"),
+    }
 }
 
 /// Another disc at hand (see [`Machine::discs`]).
@@ -138,6 +154,15 @@ struct Medium {
 struct Disc {
     name: String,
     bytes: Vec<u8>,
+    /// As [`Medium::given`].
+    given: Option<u64>,
+}
+
+impl Disc {
+    fn new(name: String, bytes: Vec<u8>) -> Self {
+        let given = Some(mark(&bytes));
+        Self { name, bytes, given }
+    }
 }
 
 /// One of the discs at hand, as a front end lists it.
@@ -174,6 +199,10 @@ struct SavedState {
     /// The names of the other discs at hand (their bytes: [`disc_file`]).
     #[serde(default)]
     discs: Vec<String>,
+    /// The marks of the medium and of the other discs as they were given (none: a machine saved
+    /// before they were kept).
+    #[serde(default)]
+    given: Vec<Option<u64>>,
     /// Which of the discs at hand is in drive A (none: as a power on leaves it), and whether it
     /// is turned over.
     #[serde(default)]
@@ -195,7 +224,7 @@ fn discs_of(name: &str, bytes: Vec<u8>) -> Result<Vec<Disc>, String> {
             return Err(format!("{name}: no disc in this archive"));
         }
         return match open_media::classify(name, &bytes) {
-            Ok(Kind::Disc) => Ok(vec![Disc { name: name.to_owned(), bytes }]),
+            Ok(Kind::Disc) => Ok(vec![Disc::new(name.to_owned(), bytes)]),
             _ => Err(format!("{name}: not a disc (only a disc goes in the drive of a running machine)")),
         };
     }
@@ -204,7 +233,7 @@ fn discs_of(name: &str, bytes: Vec<u8>) -> Result<Vec<Disc>, String> {
         .filter(|entry| entry.kind == Kind::Disc)
         .map(|entry| {
             let data = open_media::archive_file(&bytes, &entry.path).map_err(|e| format!("{name}: {e}"))?;
-            Ok(Disc { name: file_name(&entry.path), bytes: data })
+            Ok(Disc::new(file_name(&entry.path), data))
         })
         .collect::<Result<Vec<_>, String>>()?;
     if discs.is_empty() {
@@ -329,7 +358,7 @@ impl Machine {
                     .filter(|other| entry.kind == Kind::Disc && other.kind == Kind::Disc)
                     .filter_map(|other| {
                         let bytes = open_media::archive_file(&bytes, &other.path).ok()?;
-                        Some(Disc { name: file_name(&other.path), bytes })
+                        Some(Disc::new(file_name(&other.path), bytes))
                     })
                     .collect();
                 (file_name(&entry.path), data, others)
@@ -368,6 +397,7 @@ impl Machine {
         let old = self.medium.replace(Medium {
             kind,
             name: name.to_owned(),
+            given: Some(mark(&bytes)),
             bytes,
         });
         let old_others = std::mem::replace(&mut self.others, others);
@@ -399,6 +429,16 @@ impl Machine {
             .into_iter()
             .chain(self.others.iter().map(|disc| (disc.name.as_str(), disc.bytes.as_slice())));
         discs.nth(index)
+    }
+
+    /// The mark of the `index`th disc at hand as it was given.
+    fn given(&self, index: usize) -> Option<u64> {
+        let first = usize::from(self.starts_a_disc());
+        if index < first {
+            self.medium.as_ref().and_then(|medium| medium.given)
+        } else {
+            self.others.get(index - first).and_then(|disc| disc.given)
+        }
     }
 
     fn disc_mut(&mut self, index: usize) -> Option<(&mut String, &mut Vec<u8>)> {
@@ -463,8 +503,9 @@ impl Machine {
 
     /// A disc given while the machine runs on: put in drive A with no restart and nothing typed,
     /// and at hand from now on. An archive: all its discs at hand, its first in the drive. A
-    /// disc whose name is one of those at hand is that one, with what the CPC wrote on it. The
-    /// name of the disc now in the drive.
+    /// file given again is the disc at hand, with what the CPC wrote on it; another disc under
+    /// the name of one at hand is a new one, its name numbered (`game (2).dsk`). The name of the
+    /// disc now in the drive.
     pub fn insert(&mut self, name: &str, bytes: Vec<u8>) -> Result<String, String> {
         let given = discs_of(name, bytes)?;
         for disc in &given {
@@ -472,11 +513,23 @@ impl Machine {
         }
         let mut first = None;
         for disc in given {
-            let at_hand = (0..)
-                .map_while(|index| self.disc(index).map(|(name, _)| (index, name)))
-                .find(|(_, name)| name.eq_ignore_ascii_case(&disc.name))
-                .map(|(index, _)| index);
-            let index = at_hand.unwrap_or_else(|| {
+            let mut disc = disc;
+            let wanted = disc.name.clone();
+            let index = (2..).find_map(|n| {
+                let named = |name: &str| name.eq_ignore_ascii_case(&disc.name);
+                let at_hand = (0..).map_while(|index| self.disc(index)).position(|(name, _)| named(name));
+                match at_hand {
+                    // the file given again (or a disc of a machine saved before the marks were kept)
+                    Some(index) if self.given(index).is_none_or(|given| Some(given) == disc.given) => Some(Some(index)),
+                    // another disc under that name
+                    Some(_) => {
+                        disc.name = numbered(&wanted, n);
+                        None
+                    }
+                    None => Some(None),
+                }
+            });
+            let index = index.flatten().unwrap_or_else(|| {
                 self.others.push(disc);
                 usize::from(self.starts_a_disc()) + self.others.len() - 1
             });
@@ -601,6 +654,9 @@ impl Machine {
             config: self.config.clone(),
             medium: self.medium.as_ref().map(|m| (m.name.clone(), kind_name(m.kind).to_owned())),
             discs: self.others.iter().map(|disc| disc.name.clone()).collect(),
+            given: std::iter::once(self.medium.as_ref().and_then(|medium| medium.given))
+                .chain(self.others.iter().map(|disc| disc.given))
+                .collect(),
             in_drive: self.in_drive,
             turned_over: self.motherboard.fdc().disc_side(FdcDrive::A) != 0,
         };
@@ -641,11 +697,13 @@ impl Machine {
                 kind: kind_of(&kind)?,
                 name,
                 bytes: std::fs::read(dir.join(MEDIUM_FILE)).ok()?,
+                given: state.given.first().copied().flatten(),
             });
         }
         for (index, name) in state.discs.into_iter().enumerate() {
             let bytes = std::fs::read(dir.join(disc_file(index))).ok()?;
-            machine.others.push(Disc { name, bytes });
+            let given = state.given.get(index + 1).copied().flatten();
+            machine.others.push(Disc { name, bytes, given });
         }
         machine.in_drive = state.in_drive;
         machine.power_on_with(false).ok()?;
@@ -1077,6 +1135,13 @@ mod tests {
         );
         machine.change_disc(1).unwrap();
         assert_eq!(saved(&machine), b"SAVED", "the disc at hand, not the file given again");
+        // another disc under the name of one at hand is not that one: at hand too, its name numbered
+        assert_eq!(machine.insert("Disc2.dsk", game_disc()).as_deref(), Ok("Disc2 (2).dsk"));
+        assert_eq!(names(&machine).last(), Some(&("Disc2 (2).dsk".to_owned(), true)));
+        assert_eq!(machine.insert("disc2.dsk", game_disc()).as_deref(), Ok("Disc2 (2).dsk"), "given again");
+        assert_eq!(machine.insert("DISC2.DSK", data_disc()).as_deref(), Ok("disc2.dsk"));
+        assert_eq!(saved(&machine), b"SAVED");
+        assert_eq!(names(&machine).len(), 4);
 
         // only discs go in the drive of a running machine
         let before = names(&machine);
