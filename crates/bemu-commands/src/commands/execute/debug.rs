@@ -637,6 +637,28 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             debugger.name_firmware(on, mb);
             said(if on { "the firmware's entries are named" } else { "the firmware's entries are not named" })
         }
+        id!("history-save") => {
+            let arg = arg!(
+                command,
+                "Save the history (.txt, .csv, or .jsonl for JSON Lines)",
+                ArgKind::SaveFile(&["txt", "csv", "jsonl"], "history.txt")
+            );
+            let debugger = target.debugger().ok_or(CommandError::Unsupported)?;
+            let name = match &arg {
+                Arg::Path(path) => path.to_string_lossy().into_owned(),
+                Arg::Text(name) => name.clone(),
+                _ => String::new(),
+            };
+            let format = HistoryFormat::of(&name);
+            let entries: Vec<_> = debugger.history_entries().collect();
+            if entries.is_empty() {
+                return Err(failed(
+                    "no instruction kept: Debug > History > Record the history, or a breakpoint",
+                ));
+            }
+            let text = history_text(&entries, debugger.symbols(), format);
+            super::save(target, &arg, "history.txt", text.into_bytes())
+        }
         id!("history-record-toggle") => {
             let debugger = target.debugger_mut().ok_or(CommandError::Unsupported)?;
             debugger.set_recording_history(!debugger.records_history());
@@ -958,6 +980,9 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
             enabled: debugger.is_some(),
             checked: debugger.is_some_and(|d| d.records_history()),
         },
+        id!("history-save") => {
+            CommandState::enabled(debugger.is_some_and(|d| d.history().next().is_some()))
+        }
         id!("symbols-firmware-toggle") => CommandState {
             enabled: debugger.is_some(),
             checked: debugger.is_some_and(|d| d.names_firmware()),
@@ -994,5 +1019,168 @@ fn basic_line(target: &dyn CommandTarget, arg: &Arg) -> Result<u16, CommandError
         Ok(line)
     } else {
         Err(CommandError::Invalid(format!("the program has no line {line}")))
+    }
+}
+
+/// How the history is written to a file, by the file's extension.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HistoryFormat {
+    /// A listing: an instruction a line, the labels on lines of their own.
+    Text,
+    Csv,
+    /// A JSON object a line.
+    JsonLines,
+}
+
+impl HistoryFormat {
+    fn of(name: &str) -> Self {
+        match name
+            .rsplit_once('.')
+            .map(|(_, extension)| extension.to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("csv") => Self::Csv,
+            Some("jsonl" | "ndjson" | "json") => Self::JsonLines,
+            _ => Self::Text,
+        }
+    }
+}
+
+/// The instructions run, the oldest first, as a file: when each started (in T-states, and in NOPs
+/// from the first), its address, its bytes as they were fetched, the instruction, the NOPs it
+/// took, the symbol of its address.
+fn history_text(
+    entries: &[crate::debugger::RanInstruction],
+    symbols: &bemu_base::symbols::SymbolTable,
+    format: HistoryFormat,
+) -> String {
+    use std::fmt::Write;
+    let first = entries.first().map_or(0, |entry| entry.start);
+    let mut text = match format {
+        HistoryFormat::Text => format!("; {} instructions, the oldest first: NOPs from the first, address, bytes, instruction, NOPs taken\n", entries.len()),
+        HistoryFormat::Csv => "t_states,nop,address,bytes,instruction,nops,label\n".to_owned(),
+        HistoryFormat::JsonLines => String::new(),
+    };
+    for entry in entries {
+        let decoded = bemu_core::motherboard::disassemble_bytes(entry.pc, &entry.bytes);
+        let hex: String = decoded
+            .memory
+            .iter()
+            .map(|byte| format!("{byte:02X}"))
+            .collect();
+        let instruction = decoded.token.to_string().trim().to_owned();
+        let at = (entry.start - first) / 4;
+        let nops = (entry.end - entry.start) / 4;
+        let label = symbols.name_at(entry.pc);
+        let _ = match format {
+            HistoryFormat::Text => {
+                if let Some(label) = label {
+                    let _ = writeln!(text, "{label}:");
+                }
+                writeln!(
+                    text,
+                    "{at:>10}  {:04X}  {hex:<8}  {instruction:<24}; {nops}",
+                    entry.pc
+                )
+            }
+            HistoryFormat::Csv => {
+                // (an instruction has commas: quoted)
+                writeln!(
+                    text,
+                    "{},{at},{:04X},{hex},\"{instruction}\",{nops},{}",
+                    entry.start,
+                    entry.pc,
+                    label.unwrap_or("")
+                )
+            }
+            HistoryFormat::JsonLines => {
+                let line = serde_json::json!({
+                    "t_states": entry.start,
+                    "nop": at,
+                    "address": entry.pc,
+                    "bytes": hex,
+                    "instruction": instruction,
+                    "nops": nops,
+                    "label": label,
+                });
+                writeln!(text, "{line}")
+            }
+        };
+    }
+    text
+}
+
+#[cfg(test)]
+mod history_file {
+    use super::*;
+    use crate::debugger::RanInstruction;
+
+    #[test]
+    fn the_history_is_written_as_text_csv_or_json_lines() {
+        assert_eq!(HistoryFormat::of("run.CSV"), HistoryFormat::Csv);
+        assert_eq!(HistoryFormat::of("run.jsonl"), HistoryFormat::JsonLines);
+        assert_eq!(HistoryFormat::of("run"), HistoryFormat::Text);
+        // LD A,&12 (2 NOPs), then CALL &BB5A (5 NOPs): the bytes kept go past the instruction
+        let entries = [
+            RanInstruction {
+                pc: 0x4000,
+                bytes: [0x3e, 0x12, 0xcd, 0x5a],
+                start: 1000,
+                end: 1008,
+            },
+            RanInstruction {
+                pc: 0x4002,
+                bytes: [0xcd, 0x5a, 0xbb, 0xc9],
+                start: 1008,
+                end: 1028,
+            },
+        ];
+        let mut symbols = bemu_base::symbols::SymbolTable::default();
+        symbols.insert("start", 0x4000);
+
+        let text = history_text(&entries, &symbols, HistoryFormat::Text);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[1], "start:");
+        assert!(
+            lines[2].contains("4000  3E12 ") && lines[2].ends_with("; 2"),
+            "{text}"
+        );
+        assert!(
+            lines[3].trim_start().starts_with("2  4002  CD5ABB") && lines[3].ends_with("; 5"),
+            "{text}"
+        );
+
+        let csv = history_text(&entries, &symbols, HistoryFormat::Csv);
+        let rows: Vec<&str> = csv.lines().collect();
+        assert_eq!(rows[0], "t_states,nop,address,bytes,instruction,nops,label");
+        assert!(
+            rows[1].starts_with("1000,0,4000,3E12,\"") && rows[1].ends_with("\",2,start"),
+            "{csv}"
+        );
+        assert!(
+            rows[2].starts_with("1008,2,4002,CD5ABB,\"") && rows[2].ends_with("\",5,"),
+            "{csv}"
+        );
+
+        let json = history_text(&entries, &symbols, HistoryFormat::JsonLines);
+        let objects: Vec<serde_json::Value> = json
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(objects.len(), 2);
+        assert_eq!(
+            (objects[0]["address"].as_u64(), objects[0]["label"].as_str()),
+            (Some(0x4000), Some("start"))
+        );
+        assert_eq!(
+            (objects[1]["bytes"].as_str(), objects[1]["nops"].as_u64()),
+            (Some("CD5ABB"), Some(5))
+        );
+        assert!(objects[1]["label"].is_null());
+        assert!(objects[1]["instruction"]
+            .as_str()
+            .unwrap()
+            .to_ascii_lowercase()
+            .starts_with("call"));
     }
 }
