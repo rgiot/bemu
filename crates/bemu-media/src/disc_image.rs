@@ -561,7 +561,8 @@ impl DiscImage {
                 "Invalid standard DSK track size {standard_track_size}"
             ));
         }
-        if extended && TRACK_SIZE_TABLE + nb_slots > DISC_INFO_LEN {
+        // (a standard image too: it is written back as an extended one, with the table)
+        if TRACK_SIZE_TABLE + nb_slots > DISC_INFO_LEN {
             return Err(format!(
                 "{nb_tracks} tracks x {nb_heads} heads do not fit the disc information block"
             ));
@@ -784,7 +785,6 @@ const SEVENZ_MAGIC: &[u8] = &[b'7', b'z', 0xBC, 0xAF, 0x27, 0x1C];
 
 /// Every file of a 7z or tar.gz archive, with its path. (A zip is read entry by entry instead.)
 fn unpack_all(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
-    use std::io::Read;
     let mut files = Vec::new();
     if bytes.starts_with(SEVENZ_MAGIC) {
         let mut reader = sevenz_rust2::ArchiveReader::new(
@@ -794,8 +794,7 @@ fn unpack_all(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         .map_err(|e| format!("7z: {e}"))?;
         reader
             .for_each_entries(|entry, data| {
-                let mut content = Vec::new();
-                data.read_to_end(&mut content)?;
+                let content = read_capped(data)?;
                 if !entry.is_directory() {
                     files.push((entry.name().to_owned(), content));
                 }
@@ -829,19 +828,30 @@ fn unpack_all(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
                 .map_err(|e| format!("tar.gz: {e}"))?
                 .to_string_lossy()
                 .into_owned();
-            let mut content = Vec::new();
-            entry
-                .read_to_end(&mut content)
-                .map_err(|e| format!("tar.gz: {e}"))?;
+            let content = read_capped(&mut entry).map_err(|e| format!("tar.gz: {e}"))?;
             files.push((name, content));
         }
     }
     Ok(files)
 }
 
+/// The most an archive's entry unpacks to: no medium of a CPC is larger, and a small archive can
+/// claim any size.
+const MAX_UNPACKED: u64 = 256 << 20;
+
+/// The whole of an archive's entry, refused beyond [`MAX_UNPACKED`].
+fn read_capped(entry: &mut dyn std::io::Read) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut content = Vec::new();
+    entry.take(MAX_UNPACKED + 1).read_to_end(&mut content)?;
+    if content.len() as u64 > MAX_UNPACKED {
+        return Err(std::io::Error::other("an entry of the archive unpacks to more than 256 MB"));
+    }
+    Ok(content)
+}
+
 /// Every file of an archive (zip, 7z or tar.gz) with its path, in the archive's order.
 pub fn archive_files(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
-    use std::io::Read;
     if !bytes.starts_with(b"PK\x03\x04") {
         return unpack_all(bytes);
     }
@@ -854,10 +864,7 @@ pub fn archive_files(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
             continue;
         }
         let name = file.name().to_owned();
-        let mut data = Vec::new();
-        if file.read_to_end(&mut data).is_err() {
-            continue;
-        }
+        let Ok(data) = read_capped(&mut file) else { continue };
         files.push((name, data));
     }
     Ok(files)
@@ -871,7 +878,6 @@ pub fn zip_entry_with(
     extensions: &[&str],
     what: &str,
 ) -> Result<(String, Vec<u8>), String> {
-    use std::io::Read;
     let mut unpacked = Vec::new();
     let mut zip = None;
     let names: Vec<String> = if bytes.starts_with(b"PK\x03\x04") {
@@ -907,8 +913,7 @@ pub fn zip_entry_with(
     .clone();
     if let Some(mut archive) = zip {
         let mut file = archive.by_name(&chosen).map_err(|e| e.to_string())?;
-        let mut data = Vec::new();
-        file.read_to_end(&mut data).map_err(|e| e.to_string())?;
+        let data = read_capped(&mut file).map_err(|e| e.to_string())?;
         return Ok((chosen, data));
     }
     let data = unpacked

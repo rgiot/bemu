@@ -355,7 +355,11 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
             bemu_ext_booster::booster::Booster => "Booster",
             #[cfg(feature = "ext-willy")]
             bemu_ext_willy::willy::Opl3Lpt => "Willy",
+            #[cfg(feature = "ext-willy")]
+            bemu_ext_willy::willy::S2p => "Willy",
         );
+        // (Willy's two cards are one name)
+        cards.dedup();
         if let Some(device) = mb.joystick_port() {
             cards.push(device.name());
         }

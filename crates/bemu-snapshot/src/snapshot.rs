@@ -307,6 +307,15 @@ fn snapshot_of(motherboard: &Motherboard, with_bemu: bool) -> Result<Snapshot, S
 }
 
 fn load_snapshot(motherboard: &mut Motherboard, snapshot: &Snapshot) -> Result<(), String> {
+    // What can be refused is, before anything of the machine changes: a snapshot loads whole or not
+    // at all.
+    snapshot.memory_dump()?;
+    if let Some(chunk) = snapshot.chunks().iter().find(|chunk| chunk.code().as_str() == "CPC+") {
+        if !model_of_snapshot(snapshot).unwrap_or(motherboard.model()).is_plus() {
+            return Err("a CPC+ chunk in the snapshot of a CPC".to_owned());
+        }
+        bemu_chips::asic::check_snapshot_chunk(chunk.data())?;
+    }
     // Another machine now: a past kept is of the one before.
     motherboard.host_changed();
     let word = |flag: SnapshotFlag| -> u16 {

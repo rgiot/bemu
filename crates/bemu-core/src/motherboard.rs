@@ -1037,9 +1037,9 @@ impl<V: VideoChips> Board<V> {
         self.update_sound_mix();
     }
 
-    /// A card on the expansion port, or a device making sound on the printer port.
+    /// A card making sound on the expansion port, or a device making sound on the printer port.
     fn sound_cards_fitted(&self) -> bool {
-        self.expansion_port.is_some()
+        self.expansion_port.as_ref().is_some_and(|port| port.has_sound())
             || self
                 .printer_port
                 .as_ref()

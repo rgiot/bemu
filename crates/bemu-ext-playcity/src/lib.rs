@@ -536,6 +536,10 @@ impl ExpansionDevice for PlayCity {
         self.reset_card();
     }
 
+    fn has_sound(&self) -> bool {
+        true
+    }
+
     fn sound(&self) -> [f32; 2] {
         let [right, left] = self.levels();
         [left * 0.5, right * 0.5]

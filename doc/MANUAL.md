@@ -847,6 +847,10 @@ an endpoint's query parameters, body fields, answer and an example,
 `/api/doc?format=openapi` the whole API as OpenAPI 3 (for Swagger UI or client
 generators), and `/api/doc?format=html` a page to read in a browser.
 
+The server answers this computer only: a request made by a web page of another site, or sent
+to another name than `localhost` or a loopback address, gets a 403. Pages served from this
+computer and editor panels are answered.
+
 Beyond the first endpoints (`ping`, `state`, `z80`, `ram` on every 16K bank,
 `exec`, `step`, `config`, `keytype`), it streams Server-Sent Events
 (`GET /api/events`: `frame`, `z80_bp`, `pause`, `reset`, `watch`), takes

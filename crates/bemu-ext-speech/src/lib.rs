@@ -97,6 +97,10 @@ macro_rules! speech_card {
                 *self = Self::default();
             }
 
+            fn has_sound(&self) -> bool {
+                true
+            }
+
             fn sound(&self) -> [f32; 2] {
                 self.samples.level(Self::CLOCKS_PER_SAMPLE, Self::LOUDNESS)
             }

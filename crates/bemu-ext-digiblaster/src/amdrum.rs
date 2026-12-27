@@ -53,6 +53,10 @@ impl ExpansionDevice for AmDrum {
         }
     }
 
+    fn has_sound(&self) -> bool {
+        true
+    }
+
     fn sound(&self) -> [f32; 2] {
         [self.sample * 0.5; 2]
     }

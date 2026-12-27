@@ -392,6 +392,10 @@ impl ExpansionDevice for Play2Cpc {
         self.registers = Registers { playcity, ..Registers::default() };
     }
 
+    fn has_sound(&self) -> bool {
+        true
+    }
+
     fn sound(&self) -> [f32; 2] {
         let ay = self.registers.playcity.sound()[0];
         self.opn3.sample().map(|fm| ay + fm)

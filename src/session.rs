@@ -957,6 +957,17 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
     devices.multiface = own_rom(&args.multiface2);
     devices.mirage_imager = own_rom(&args.mirage_imager);
     devices.hackit = own_rom(&args.hackit);
+    #[cfg(feature = "ext-willy")]
+    {
+        // (main has refused what does not parse)
+        use bemu::willy::{parse_base, S2P_BASE};
+        let opl3 = args.willy_opl3().and_then(|base| parse_base(&base).ok());
+        let s2p = args.willy_s2p.as_ref().and_then(named).map(|(name, soundfont)| {
+            let base = args.willy_s2p_at.as_deref().and_then(|base| parse_base(base).ok());
+            (base.unwrap_or(S2P_BASE), name, soundfont)
+        });
+        devices.set_willy(opl3, s2p);
+    }
     devices.play2cpc = args.play2cpc.clone().filter(|file| !file.is_empty());
     devices.roms = args.roms.iter().cloned().collect();
     settings

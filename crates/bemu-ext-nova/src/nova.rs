@@ -61,10 +61,16 @@ impl Nova {
         let mut ram = vec![0u8; SIZE];
         if let Some(path) = &file {
             match std::fs::read(path) {
-                Ok(data) => {
-                    let length = data.len().min(SIZE);
-                    ram[..length].copy_from_slice(&data[..length]);
+                // (another file is not one: it would be written over)
+                Ok(data) if !data.is_empty() && data.len() != SIZE => {
+                    return Err(format!(
+                        "{}: {} bytes, the Nova's NVRAM is a file of {SIZE}, or a new one",
+                        path.display(),
+                        data.len()
+                    ));
                 }
+                Ok(data) if data.is_empty() => {}
+                Ok(data) => ram.copy_from_slice(&data),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(format!("{}: {e}", path.display())),
             }
@@ -342,6 +348,16 @@ fn seconds_of(registers: &[u8; 7]) -> Option<i64> {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// Another file given as the NVRAM is refused, and left as it was.
+    #[test]
+    fn a_file_that_is_not_an_nvram_is_not_written_over() {
+        let path = std::env::temp_dir().join(format!("bemu_nova_{}.bin", std::process::id()));
+        std::fs::write(&path, b"a ROM, a disc...").unwrap();
+        assert!(Nova::new(Some(path.clone())).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"a ROM, a disc...");
+        std::fs::remove_file(&path).unwrap();
+    }
 
     #[test]
     fn pages_map_where_asked() {

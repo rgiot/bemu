@@ -353,7 +353,53 @@ fn router(shared: Shared) -> Router {
         // the AMSpiriT answers (a JSON 405 with its Allow), not axum's
         .method_not_allowed_fallback(untyped)
         .fallback(untyped)
+        .layer(axum::middleware::from_fn(local_callers_only))
         .with_state(shared)
+}
+
+/// Whether `host` (a Host header, or the host of an Origin) is this computer: `localhost`, or an
+/// address written in numbers (a name that resolves here by a trick of its DNS is not).
+fn is_local(host: &str) -> bool {
+    let name = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => host.rsplit_once(':').map_or(host, |(name, port)| {
+            if port.bytes().all(|b| b.is_ascii_digit()) { name } else { host }
+        }),
+    };
+    name.eq_ignore_ascii_case("localhost") || name.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Whether a page of `origin` may call the API: one served by this computer, or an editor's panel.
+fn origin_allowed(origin: &str) -> bool {
+    match origin.split_once("://") {
+        Some(("http" | "https", host)) => is_local(host),
+        Some(("vscode-webview" | "vscode-file", _)) => true,
+        _ => false,
+    }
+}
+
+/// The server answers this computer's programs only: a request a web page of another site makes (its
+/// Origin), or one sent to another name than this computer's (its Host), is refused. The page allowed
+/// is named in the answer, for the browser to give it.
+async fn local_callers_only(request: Request, next: axum::middleware::Next) -> Response {
+    let (origin, host) = {
+        let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_owned);
+        (header("origin"), header("host"))
+    };
+    let refused = |why: String| to_response(ApiResponse::json(403, json!({ "error": why })));
+    if let Some(host) = host.filter(|host| !is_local(host)) {
+        return refused(format!("the debug server answers this computer only, not {host}"));
+    }
+    if let Some(origin) = origin.as_deref().filter(|origin| !origin_allowed(origin)) {
+        return refused(format!("the debug server does not answer the pages of {origin}"));
+    }
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert("vary", HeaderValue::from_static("origin"));
+    if let Some(origin) = origin.and_then(|origin| HeaderValue::try_from(origin).ok()) {
+        headers.insert("access-control-allow-origin", origin);
+    }
+    response
 }
 
 // ------------------------------------------------------------------ forwarding
@@ -406,7 +452,6 @@ fn to_response(answer: ApiResponse) -> Response {
         }
     };
     set("content-type", answer.content_type);
-    set("access-control-allow-origin", "*");
     set("cache-control", "no-store");
     for (name, value) in &answer.headers {
         set(name, value);
@@ -734,7 +779,6 @@ async fn events(
     let headers = response.headers_mut();
     headers.insert("content-type", HeaderValue::from_static("text/event-stream"));
     headers.insert("cache-control", HeaderValue::from_static("no-store"));
-    headers.insert("access-control-allow-origin", HeaderValue::from_static("*"));
     EventStream(response)
 }
 
@@ -808,13 +852,31 @@ mod test {
         });
         let answer = ask(
             port,
-            "POST /api/raster_bp?name=split%20screen&add=1 HTTP/1.1\r\nHost: x\r\n\
-             Content-Length: 3\r\nConnection: close\r\n\r\nabc",
+            "POST /api/raster_bp?name=split%20screen&add=1 HTTP/1.1\r\nHost: 127.0.0.1\r\n\
+             Origin: http://localhost:8080\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc",
         );
         assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
         assert!(answer.contains(r#"["name","split screen"]"#), "{answer}");
         assert!(answer.contains(r#""body":"abc""#), "{answer}");
-        assert!(answer.to_ascii_lowercase().contains("access-control-allow-origin: *"), "{answer}");
+        // a page of this computer is named in the answer
+        assert!(answer.to_ascii_lowercase().contains("access-control-allow-origin: http://localhost:8080"), "{answer}");
+    }
+
+    /// A page of another site, or a name that is not this computer's, gets nothing of the machine.
+    #[test]
+    fn only_this_computer_is_answered() {
+        let (_listener, port) = serve(|_| panic!("not for the emulation"));
+        for head in [
+            "Host: 127.0.0.1\r\nOrigin: https://example.com",
+            "Host: example.com:6128",
+            "Host: 127.0.0.1.example.com",
+        ] {
+            let answer = ask(port, &format!("POST /api/quit HTTP/1.1\r\n{head}\r\nConnection: close\r\n\r\n"));
+            assert!(answer.starts_with("HTTP/1.1 403"), "{head}: {answer}");
+            assert!(!answer.to_ascii_lowercase().contains("access-control-allow-origin"), "{answer}");
+        }
+        assert!(is_local("localhost:6128") && is_local("[::1]:6128") && is_local("127.0.0.1"));
+        assert!(origin_allowed("vscode-webview://abc") && !origin_allowed("null"));
     }
 
     #[test]
@@ -822,7 +884,7 @@ mod test {
         let (_listener, port) = serve(|_| panic!("a preflight is not the emulation's"));
         let answer = ask(
             port,
-            "OPTIONS /api/z80 HTTP/1.1\r\nHost: x\r\nOrigin: http://example\r\nConnection: close\r\n\r\n",
+            "OPTIONS /api/z80 HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://localhost:3000\r\nConnection: close\r\n\r\n",
         );
         assert!(answer.starts_with("HTTP/1.1 204"), "{answer}");
         assert!(answer.to_ascii_lowercase().contains("access-control-allow-methods: get, post, delete"), "{answer}");
@@ -831,7 +893,7 @@ mod test {
     #[test]
     fn an_unknown_path_is_the_emulation_threads_to_answer() {
         let (_listener, port) = serve(|request| ApiResponse::json(404, json!({ "path": request.path })));
-        let answer = ask(port, "GET /api/nothing HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        let answer = ask(port, "GET /api/nothing HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
         assert!(answer.starts_with("HTTP/1.1 404"), "{answer}");
         assert!(answer.contains(r#""path":"/api/nothing""#), "{answer}");
     }
