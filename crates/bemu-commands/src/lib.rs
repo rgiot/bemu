@@ -11,6 +11,7 @@ pub mod pacer;
 pub mod precision;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod machine;
+pub mod machine_spec;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod webp;
 pub mod sound_export;

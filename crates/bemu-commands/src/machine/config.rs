@@ -3,7 +3,7 @@
 //! PlayCity, and the media started by themselves (autorun).
 
 use bemu_display::display::DisplayMode;
-use bemu_core::motherboard::{CpcModel, Motherboard, MotherboardBuilder};
+use bemu_core::motherboard::{CpcModel, Motherboard};
 use bemu_base::roms::load_rom;
 use serde::{Deserialize, Serialize};
 
@@ -124,32 +124,23 @@ impl Config {
             Some(model) => model,
             None => self.model()?,
         };
-        let mut builder = MotherboardBuilder::default();
-        builder.enable_interruptions();
-        builder.set_model(model);
-        if let Some(crtc) = self.crtc {
-            builder.set_crtc(crtc);
-        }
-        builder.set_precision(self.precision()?);
-        match self.language.as_str() {
-            "" => {}
+        let language = match self.language.as_str() {
+            "" => None,
             id => match bemu_input::keyboard::KeyboardLayout::from_id(id) {
-                Some(layout) if layout.fits(model) => {
-                    builder.set_keyboard_layout(layout);
-                }
-                // no ROMs of it for this model: the English ones
-                Some(_) => {}
+                // (no ROMs of it for this model: the English ones)
+                Some(layout) => Some(layout).filter(|layout| layout.fits(model)),
                 None => return Err(format!("language must be en, fr, es or dk, not {id:?}")),
             },
-        }
-        #[cfg(feature = "ext-playcity")]
-        if self.playcity {
-            builder.plug::<bemu_core::sound_cards::PlayCity>();
-        }
-        #[cfg(not(feature = "ext-playcity"))]
-        if self.playcity {
-            return Err("this build has no PlayCity".into());
-        }
+        };
+        let spec = crate::machine_spec::MachineSpec {
+            model: Some(model),
+            crtc: self.crtc,
+            precision: Some(self.precision()?),
+            language,
+            playcity: self.playcity,
+            ..Default::default()
+        };
+        let builder = spec.builder()?;
         // no such CPC was made (a 664 with a CRTC 4, a CPC+ with another CRTC than its ASIC's)
         builder.check()?;
         let mut motherboard = builder.build();
@@ -163,11 +154,13 @@ impl Config {
             } else {
                 bemu_ext_m4::m4::M4_ROM_SLOT
             };
-            let board = bemu_ext_m4::m4::M4Board::with_bundled_rom(sd)?.in_slot(slot);
-            // without its WiFi in the build, the board has none to switch
-            #[cfg(feature = "ext-m4-wifi")]
-            let board = board.with_wifi(self.m4_wifi);
-            motherboard.plug_expansion(Box::new(board));
+            let files = crate::commands::DeviceFiles {
+                m4_sd: Some(sd.to_owned()),
+                m4_slot: slot,
+                m4_wifi: self.m4_wifi,
+                ..Default::default()
+            };
+            motherboard.plug_expansion(Box::new(crate::commands::cards::m4(&files)?));
         }
         #[cfg(not(feature = "ext-m4"))]
         if self.m4 {
@@ -186,12 +179,12 @@ impl Config {
         use bemu_core::mice::{AmxMouse, Gunstick, KempstonMouse};
         motherboard.unplug_expansion::<KempstonMouse>();
         motherboard.unplug_joystick_port();
-        match self.mouse.as_str() {
-            "none" | "" => {}
-            "kempston" => motherboard.plug_expansion(Box::new(KempstonMouse::default())),
-            "amx" => motherboard.plug_joystick_port(Box::new(AmxMouse::default())),
-            "gunstick" => motherboard.plug_joystick_port(Box::new(Gunstick::default())),
-            other => return Err(format!("mouse must be none, kempston, amx or gunstick, not {other:?}")),
+        use crate::machine_spec::Mouse;
+        match Mouse::parse(&self.mouse).map_err(|e| format!("mouse must be {e}"))? {
+            None => {}
+            Some(Mouse::Kempston) => motherboard.plug_expansion(Box::new(KempstonMouse::default())),
+            Some(Mouse::Amx) => motherboard.plug_joystick_port(Box::new(AmxMouse::default())),
+            Some(Mouse::Gunstick) => motherboard.plug_joystick_port(Box::new(Gunstick::default())),
         }
         Ok(())
     }

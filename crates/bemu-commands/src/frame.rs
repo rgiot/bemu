@@ -228,6 +228,26 @@ fn run_frame_once(
     frame
 }
 
+/// What a turn of the host's loop found (see [`turn`]).
+#[cfg(feature = "debug")]
+pub struct Turn {
+    /// What the cards and the drives have for the user to know.
+    pub notices: Vec<String>,
+    /// The screen at the time a step back went to: what the host shows while paused.
+    pub back_picture: Option<RgbImage>,
+}
+
+/// The turn every host's loop makes before it runs a frame, in one place: the debugger's
+/// requests applied, what the machine has to tell taken, the step back asked made.
+#[cfg(feature = "debug")]
+pub fn turn(debugger: &mut DebugServer, motherboard: &mut Motherboard, monitor: &mut dyn AnyMonitor) -> Turn {
+    debugger.poll_with(motherboard, Some(&*monitor));
+    let notices = motherboard.take_notices();
+    // Debug > Step back, /api/step_back: the machine run again from its checkpoint
+    step_back(debugger, motherboard, monitor);
+    Turn { notices, back_picture: debugger.take_back_picture() }
+}
+
 #[cfg(feature = "debug")]
 /// Make the step back the debugger was asked for (Debug > Step back): the machine run again
 /// from the checkpoint before, its picture drawn again on `monitor`. `false`: none asked.
@@ -817,6 +837,28 @@ mod test {
         let (with_shots, all, taken) = play(true, true);
         assert_eq!((with_shots, taken), (seen, 1));
         assert!(all + 1 >= every, "{all} pictures of {every}");
+    }
+
+    /// A host's turn makes the step back asked, as the hosts did each by its own lines, and has
+    /// nothing to tell of a machine that has nothing.
+    #[test]
+    fn a_turn_makes_the_step_back_asked() {
+        let mut machine = Motherboard::default();
+        let mut monitor = Monitor::default();
+        let mut debugger = DebugServer::offline();
+        debugger.set_rewind(true);
+        for _ in 0..30 {
+            run_frame(&mut machine, &mut monitor, Some(&mut debugger), None, FRAME_T_STATES * 2);
+        }
+        let quiet = turn(&mut debugger, &mut machine, &mut monitor);
+        assert!(quiet.notices.is_empty() && quiet.back_picture.is_none());
+        debugger.step();
+        run_frame(&mut machine, &mut monitor, Some(&mut debugger), None, FRAME_T_STATES * 2);
+        let now = machine.t_state_counter().value();
+        debugger.step_back(crate::debugger::rewind::Grain::Frame).unwrap();
+        turn(&mut debugger, &mut machine, &mut monitor);
+        assert!(machine.t_state_counter().value() < now, "gone back");
+        assert!(!debugger.has_step_back(), "made once");
     }
 
     /// The window's way: frames run through the debugger keep the past; a step back made on

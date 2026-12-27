@@ -83,6 +83,7 @@ pub use bemu_core::monitor;
 /// The machine a front end drives (Android, libretro): settings, media, input, one frame at a time.
 #[cfg(not(target_arch = "wasm32"))]
 pub use bemu_commands::machine;
+pub use bemu_commands::machine_spec;
 
 /// The windows of the online catalogues (Demozoo, Pouet, CPC Power, CPCRulez).
 #[cfg(all(feature = "databases", feature = "gui", not(target_arch = "wasm32")))]
