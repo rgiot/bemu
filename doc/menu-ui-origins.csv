@@ -137,6 +137,8 @@ counter-toggle,POST /api/counters,added,
 counter-reset,POST /api/counters,added,
 counter-delete,DELETE /api/counters,added,
 view-counters,GET /api/counters,added,"ACE, RVM"
+view-monitor,--console; POST /api/monitor,added,VICE
+monitor-run,POST /api/monitor,added,VICE
 symbols-load,--sym,added,"WinAPE, ACE, RVM"
 source-map-load,new,added,
 memory-poke,POST /api/ram,added,

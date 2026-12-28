@@ -33,6 +33,7 @@ mod tabs;
 mod compare;
 mod find;
 mod csl_log;
+mod monitor;
 mod catart;
 mod disc;
 mod dock;

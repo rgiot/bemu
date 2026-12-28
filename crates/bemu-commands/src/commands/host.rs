@@ -684,6 +684,8 @@ views! {
     Machine,
     States,
     Log,
+    /// VICE's monitor: commands typed at a prompt, and their answers.
+    Monitor,
     Media,
     /// The keys of the host, what each presses on the CPC, and the joysticks.
     Keys,
@@ -784,6 +786,7 @@ impl View {
             View::Machine => I::debugger("view-machine", "Machine settings").not_debugger().resizable(720.0, 520.0),
             View::States => I::debugger("view-states", "Saved states").resizable(660.0, 480.0),
             View::Log => I::debugger("view-log", "Messages").resizable(640.0, 360.0),
+            View::Monitor => I::debugger("view-monitor", "Monitor").resizable(760.0, 440.0),
             View::Media => I::debugger("view-media", "Media browser").resizable(760.0, 480.0),
             View::Keys => I::debugger("view-keys", "Keys and joysticks").not_debugger().resizable(620.0, 560.0),
             View::Sound => I::debugger("view-sound", "Sound").resizable(560.0, 460.0),
