@@ -93,7 +93,7 @@ const COMMANDS: &[Spec] = &[
     spec("return", &["ret"], "", "Run until the current routine returns."),
     spec("until", &["un"], "[<address>]", "Run to an address, once; with none, list the checkpoints."),
     spec("registers", &["r"], "[<register> = <number> [, <register> = <number>]*]", "The Z80's registers, or set some (pc sp ix iy af bc de hl af' bc' de' hl', a f b c d e h l i r, iff1 iff2 im)."),
-    spec("reset", &[], "[0|1]", "Reset the machine: 0 the reset button (the default), 1 off and on."),
+    spec("reset", &[], "[0|1]", "Reset the machine, which then runs: 0 the reset button (the default), 1 off and on."),
     spec("stopwatch", &["sw"], "[reset]", "The time run since the last `stopwatch reset`, in NOPs (microseconds) and T-states."),
     spec("cpuhistory", &["chis"], "[<count>]", "The last instructions run (10 hexadecimal, 16, by default); the first look starts keeping them."),
     spec("io", &[], "[crtc|ga|psg|fdc|asic]", "The state of a chip."),
@@ -570,6 +570,11 @@ impl DebugServer {
                     Some(_) => return Err(wrong()),
                 };
                 self.run_command(command, None, motherboard).map_err(|error| error.error)?;
+                // as in VICE, a machine reset is a machine that runs: the lines after it wait
+                if !self.paused {
+                    self.monitor.stopped = None;
+                    return Ok(Flow::Run);
+                }
             }
             "stopwatch" => {
                 let now = motherboard.t_state_counter().value();

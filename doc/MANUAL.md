@@ -1062,6 +1062,7 @@ What to know when coming from VICE:
   it.
 - `load` and `save` take VICE's device number (`0`) and ignore it: files are the host's. `load`
   reads where the file's AMSDOS header says when no address is given.
+- `reset` leaves the machine running, as in VICE.
 - Not there yet: `backtrace`, the assembler (`a`), `command`, `playback` and `record`, `radix`,
   `enable` and `disable`.
 
