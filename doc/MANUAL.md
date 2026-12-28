@@ -812,6 +812,11 @@ The emulator says in its terminal which case it is in ("window: at the desktop's
 CPC frame every 2 refresh(es)"), and `BEMU_PACE_DEBUG=1` adds, every second, the time between
 two frames handed to the screen and the sound queued ahead of the device.
 
+`--pacer` (experimental) times the window's frames as the web page's are, by the pacer both then
+share, in the place of what is described above: the sound queued ahead of the device says which
+frames to run, and the sound is played as it is made. It is there to compare the two timings on
+a screen; `BEMU_PACE_DEBUG=1` works with it.
+
 The sound device's clock and the screen's are not the same one. On a screen at a multiple of
 50 Hz the screen's times the frames and the sound follows: it is played slower or faster by what
 the two clocks differ, 0.16 % for a "50 Hz" mode that is 49.92 Hz and 0.5 % at most (a twelfth of
