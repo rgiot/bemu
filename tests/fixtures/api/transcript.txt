@@ -1,0 +1,3684 @@
+
+# The requests of the API's regression test (src/integration_tests/api_regression.rs): one a line,
+
+# METHOD /path?query body. A body that is not JSON has its lines written with \n; @file:NAME is
+
+# the file NAME of tests/fixtures. After each request the machine has a turn to do what was asked,
+
+# as a frontend's loop gives it: it runs until it pauses or ends a frame.
+
+# @bare: a new machine with no ROM, paused on its first instruction. @booted: a new 6128 at
+
+# BASIC's prompt, paused. @turns N: N turns more. A line that starts with # is a title of the
+
+# transcript.
+
+# The server
+
+>>> GET /api/ping
+200 application/json
+{
+  "emu": {
+    "applied_cmd_seq": 0,
+    "autotype_remaining": 0,
+    "autotyping": false,
+    "cpc_model": "6128",
+    "crtc_type": 0,
+    "fps": "<varies>",
+    "frames": 0,
+    "paused": true,
+    "ram_apply_seq": 0,
+    "ticks": 0
+  },
+  "features": [
+    "step_modes",
+    "run_to",
+    "z80_bp_edit",
+    "stop_reason",
+    "register_pairs",
+    "raster_names",
+    "openapi",
+    "memory_spaces",
+    "autorun",
+    "access_by"
+  ],
+  "frontend": "bemu",
+  "ok": true,
+  "version": "<varies>"
+}
+
+>>> GET /api/doc
+200 application/json
+{
+  "conventions": [
+    "Integers in the query or in a JSON body: decimal, or hexadecimal with 0x (a JSON body also takes JSON numbers).",
+    "JSON bodies are objects; a field is looked up at any depth ({\"a\":1} and {\"x\":{\"a\":1}} both carry a).",
+    "A query flag is 1 or 0; an empty query value (?mode=) is no value.",
+    "Errors answer 400 with {error, field?}, 404 for an unknown path, 405 (with Allow) for a method a path does not take.",
+    "Commands answer cmd_seq; the events they cause (GET /api/events) carry it.",
+    "Addresses are CPU addresses (the current mapping) unless a bank is given; Bnn:hhhh names offset hhhh of 16K RAM bank nn (hex).",
+    "Memory is named by a location: a CPU address, read through a paging (C0-C7, &C0-&FF, Pn, L, -L, U, -U, Un, LPn, LBn, R, -R, W; default the CPU's), or SPACE:hhhh in a space: Bnn (RAM bank), LOWER, UPPERnn, CARTnn (cartridge page), ASIC."
+  ],
+  "endpoints": [
+    {
+      "doc": "/api/doc?endpoint=ping",
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/ping",
+      "summary": "connectivity probe, with the emu object"
+    },
+    {
+      "doc": "/api/doc?endpoint=state",
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/state",
+      "summary": "z80, ga, crtc, psg and emu state"
+    },
+    {
+      "doc": "/api/doc?endpoint=z80",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/z80",
+      "summary": "read / write the Z80 registers"
+    },
+    {
+      "doc": "/api/doc?endpoint=ram",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/ram",
+      "summary": "read / write RAM (bank, view=raw|cpu), optional jump"
+    },
+    {
+      "doc": "/api/doc?endpoint=exec",
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/exec",
+      "summary": "set PC"
+    },
+    {
+      "doc": "/api/doc?endpoint=step",
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/step",
+      "summary": "execute one instruction and pause (?mode=over|out|frame: step over, out, a frame)"
+    },
+    {
+      "doc": "/api/doc?endpoint=step_back",
+      "extension": true,
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/step_back",
+      "summary": "go back an instruction, a raster line, a frame or to the last breakpoint stop, and pause (?grain=instruction|line|frame|breakpoint; needs the past kept: POST /api/rewind)"
+    },
+    {
+      "doc": "/api/doc?endpoint=rewind",
+      "extension": true,
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/rewind",
+      "summary": "whether the machine's past is kept, how far back; POST {\"on\":true} keeps it"
+    },
+    {
+      "doc": "/api/doc?endpoint=bookmark",
+      "extension": true,
+      "methods": [
+        "POST",
+        "DELETE"
+      ],
+      "path": "/api/bookmark",
+      "summary": "a bookmark of the machine's past: pin where the machine is (?name=), go to one (?go=), forget one (DELETE ?index=)"
+    },
+    {
+      "doc": "/api/doc?endpoint=branch",
+      "extension": true,
+      "methods": [
+        "POST",
+        "DELETE"
+      ],
+      "path": "/api/branch",
+      "summary": "a branch of the machine's past (?id=, see GET /api/rewind): go there (?at= a T-state on it), or forget it"
+    },
+    {
+      "doc": "/api/doc?endpoint=run_to",
+      "extension": true,
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/run_to",
+      "summary": "run to an address or symbol (addr), or a beam position (line, nop), once"
+    },
+    {
+      "doc": "/api/doc?endpoint=config",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/config",
+      "summary": "pause/resume, soft/hard reset"
+    },
+    {
+      "doc": "/api/doc?endpoint=z80_bp",
+      "methods": [
+        "POST",
+        "DELETE"
+      ],
+      "path": "/api/z80_bp",
+      "summary": "replace the PC breakpoints (?add=1: add them): CPU addresses, symbols (label, label+n) or Bnn:hhhh, comma-separated; DELETE removes those listed"
+    },
+    {
+      "doc": "/api/doc?endpoint=symbols",
+      "extension": true,
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/symbols",
+      "summary": "the symbols (snapshot SYMB/REMU labels, --sym files), by address"
+    },
+    {
+      "doc": "/api/doc?endpoint=keytype",
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/keytype",
+      "summary": "type text on the CPC keyboard (\\r = RETURN)"
+    },
+    {
+      "doc": "/api/doc?endpoint=autorun",
+      "extension": true,
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/autorun",
+      "summary": "start the disc or tape inserted, as --autorun"
+    },
+    {
+      "doc": "/api/doc?endpoint=events",
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/events",
+      "summary": "Server-Sent Events: frame, z80_bp, basic_bp, basic_error, pause, reset, watch (?topics=)"
+    },
+    {
+      "doc": "/api/doc?endpoint=breakpoints",
+      "extension": true,
+      "methods": [
+        "GET",
+        "POST",
+        "DELETE"
+      ],
+      "path": "/api/breakpoints",
+      "summary": "advanced breakpoints: list, add (JSON or REMU acebreak text), remove (?index=)"
+    },
+    {
+      "doc": "/api/doc?endpoint=quit",
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/quit",
+      "summary": "leave the emulator"
+    },
+    {
+      "doc": "/api/doc?endpoint=monitor",
+      "extension": true,
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/monitor",
+      "summary": "run lines of monitor commands (VICE's: m, d, r, z, break...), their text answered"
+    },
+    {
+      "doc": "/api/doc?endpoint=monitor_complete",
+      "extension": true,
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/monitor_complete",
+      "summary": "what may be typed next on a line of the monitor: commands, keywords, registers, labels, files"
+    },
+    {
+      "doc": "/api/doc?endpoint=history",
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/history",
+      "summary": "last executed instructions (?n=), bytes as fetched and as now"
+    },
+    {
+      "doc": "/api/doc?endpoint=screenshot",
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/screenshot",
+      "summary": "frame as PNG: crop=1 visible 768x272 | crop=0 whole 1024x350; live=1 the frame being drawn; full=0 over the previous one"
+    },
+    {
+      "doc": "/api/doc?endpoint=machine",
+      "extension": true,
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/machine",
+      "summary": "the machine as a whole: model, CRTC, Gate Array, RAM, disc interface, language, brand, precision; POST sets several together, with a reset"
+    },
+    {
+      "doc": "/api/doc?endpoint=expansions",
+      "extension": true,
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/expansions",
+      "summary": "the expansion cards plugged; POST plugs and unplugs several together, with a reset"
+    },
+    {
+      "doc": "/api/doc?endpoint=command",
+      "extension": true,
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/command",
+      "summary": "the commands of the menus (?q= the ones that hold these words); POST {id, arg} runs one, {commands:[{id, arg}...]} several in order"
+    },
+    {
+      "doc": "/api/doc?endpoint=record",
+      "extension": true,
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/record",
+      "summary": "record the sound (wav), the sound chip's registers (ym), a video or a series of screenshots to a file of the host: what runs; POST {kind, on, path} starts or stops one"
+    },
+    {
+      "doc": "/api/doc?endpoint=snapshot",
+      "extension": true,
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/snapshot",
+      "summary": "the machine's state as a version 3 .sna file (save it, load it back with /api/media)"
+    },
+    {
+      "doc": "/api/doc?endpoint=media",
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/media",
+      "summary": "load a .sna/.dsk/.cdt/.wav/.voc/.cpr (by content) or .bin/.amsdos (?name=, ?drive=)"
+    },
+    {
+      "doc": "/api/doc?endpoint=memmap",
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/memmap",
+      "summary": "what is mapped in each 16K region (ROM, absolute RAM bank), RMR, MMR"
+    },
+    {
+      "doc": "/api/doc?endpoint=crtc",
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/crtc",
+      "summary": "CRTC registers, selected register and counters"
+    },
+    {
+      "doc": "/api/doc?endpoint=ga",
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/ga",
+      "summary": "Gate Array: mode, pens, inks, RMR and banking"
+    },
+    {
+      "doc": "/api/doc?endpoint=psg",
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/psg",
+      "summary": "PSG registers, decoded"
+    },
+    {
+      "doc": "/api/doc?endpoint=fdc",
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/fdc",
+      "summary": "FDC status registers, phase, motor and heads; the discs as the head sees them"
+    },
+    {
+      "doc": "/api/doc?endpoint=asic",
+      "extension": true,
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/asic",
+      "summary": "CPC+ ASIC: lock, palette, registers, DMA channels, sprites"
+    },
+    {
+      "doc": "/api/doc?endpoint=drive",
+      "extension": true,
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/drive",
+      "summary": "a drive (?drive=0|1): its kind (kind=3|3.5), turn its disc over (flip=1, 3\" drive)"
+    },
+    {
+      "doc": "/api/doc?endpoint=beam",
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/beam",
+      "summary": "beam position (?crop=1: relative to the screenshot), also in NOPs: nop, line, frame_nop"
+    },
+    {
+      "doc": "/api/doc?endpoint=raster_bp",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/raster_bp",
+      "summary": "beam breakpoint: ?x=&y= (or line=, nop=, frame_nop=), enable=0 clears, add=1 keeps the others"
+    },
+    {
+      "doc": "/api/doc?endpoint=counters",
+      "extension": true,
+      "methods": [
+        "GET",
+        "POST",
+        "DELETE"
+      ],
+      "path": "/api/counters",
+      "summary": "named NOP counters: list, {name, action: create|reset|start|stop}, delete (?name=)"
+    },
+    {
+      "doc": "/api/doc?endpoint=basic",
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/basic",
+      "summary": "load a BASIC program (text body) in place of the one in RAM (?reset=1, ?run=1)"
+    },
+    {
+      "doc": "/api/doc?endpoint=basic_state",
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/basic_state",
+      "summary": "BASIC program and variable areas, line and statement being run"
+    },
+    {
+      "doc": "/api/doc?endpoint=basic_export",
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/basic_export",
+      "summary": "the BASIC program in RAM as text"
+    },
+    {
+      "doc": "/api/doc?endpoint=basic_listing",
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/basic_listing",
+      "summary": "the BASIC program as lines of statements, with their addresses"
+    },
+    {
+      "doc": "/api/doc?endpoint=basic_step",
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/basic_step",
+      "summary": "run to the next BASIC statement (?mode=line: line, over: over a GOSUB, out: out of the GOSUB)"
+    },
+    {
+      "doc": "/api/doc?endpoint=basic_pause",
+      "extension": true,
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/basic_pause",
+      "summary": "stop the BASIC program at its next statement"
+    },
+    {
+      "doc": "/api/doc?endpoint=basic_program",
+      "extension": true,
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/basic_program",
+      "summary": "the BASIC program's summary: lines (hidden ones), size, line run, the interpreter's areas and its GOSUB/FOR/WHILE stack"
+    },
+    {
+      "doc": "/api/doc?endpoint=basic_vars",
+      "extension": true,
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/basic_vars",
+      "summary": "the BASIC variables, DEF FNs and arrays, decoded (?limit= elements of an array)"
+    },
+    {
+      "doc": "/api/doc?endpoint=basic_bp",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/basic_bp",
+      "summary": "BASIC breakpoints: comma-separated line numbers and statement addresses (&HHHH), empty clears"
+    },
+    {
+      "doc": "/api/doc?endpoint=basic_runto",
+      "methods": [
+        "POST"
+      ],
+      "path": "/api/basic_runto",
+      "summary": "run to a BASIC line (?line=) or statement (?addr=), once"
+    },
+    {
+      "doc": "/api/doc?endpoint=doc",
+      "methods": [
+        "GET"
+      ],
+      "path": "/api/doc",
+      "summary": "this documentation: ?endpoint= one in detail, ?format=openapi|html"
+    }
+  ],
+  "formats": [
+    "json",
+    "openapi",
+    "html"
+  ],
+  "frontend": "bemu",
+  "mcp": "/mcp",
+  "reference": "/api/doc/ui",
+  "version": "<varies>"
+}
+
+>>> GET /api/doc?endpoint=nope
+400 application/json
+{
+  "error": "no endpoint \"nope\" (GET /api/doc lists them)",
+  "field": "endpoint"
+}
+
+>>> GET /api/nope
+404 application/json
+{
+  "error": "not found",
+  "path": "/api/nope"
+}
+
+>>> DELETE /api/ping
+405 application/json
+Allow: GET
+{
+  "allow": [
+    "GET"
+  ],
+  "error": "method not allowed"
+}
+
+# Registers and memory
+
+>>> POST /api/z80 {"A":66,"BC":"0x7f10","HL":4660}
+200 application/json
+{
+  "cmd_seq": 1,
+  "ok": true
+}
+
+>>> GET /api/z80
+200 application/json
+{
+  "A": 66,
+  "A2": 0,
+  "B": 127,
+  "B2": 0,
+  "C": 16,
+  "C2": 0,
+  "D": 0,
+  "D2": 0,
+  "E": 0,
+  "E2": 0,
+  "F": 255,
+  "F2": 0,
+  "H": 18,
+  "H2": 0,
+  "I": 0,
+  "IFF1": 0,
+  "IFF2": 0,
+  "IM": 0,
+  "IX": 0,
+  "IY": 0,
+  "L": 52,
+  "L2": 0,
+  "PC": 0,
+  "R": 0,
+  "SP": 65535,
+  "WZ": 0,
+  "flags": "SZYHXPNC",
+  "halted": false,
+  "ticks": 0
+}
+
+>>> POST /api/z80 {"A":"zz"}
+400 application/json
+{
+  "error": "field \"A\": invalid value: string \"zz\", expected an integer: a number, or a string (decimal, or hexadecimal with 0x)",
+  "field": "A"
+}
+
+>>> POST /api/ram {"at":"0x4000","data":"3E 07 3C 3C 18 FC"}
+200 application/json
+{
+  "cmd_seq": 2,
+  "ok": true,
+  "seq": 1
+}
+
+>>> GET /api/ram?at=0x4000&len=8
+200 application/json
+{
+  "addr": 16384,
+  "at": "0x4000",
+  "hex": "3e073c3c18fc0000",
+  "len": 8
+}
+
+>>> GET /api/ram?at=0x4000&len=8&paging=C4
+200 application/json
+{
+  "addr": 16384,
+  "at": "0x4000",
+  "hex": "0000000000000000",
+  "len": 8,
+  "paging": "C4"
+}
+
+>>> GET /api/memmap
+200 application/json
+{
+  "mmr": 192,
+  "ram_banks": 8,
+  "ram_mode": 0,
+  "ram_page": 0,
+  "regions": [
+    {
+      "base": 0,
+      "ext": false,
+      "name": "0000",
+      "ram_bank": 0,
+      "rom": false,
+      "source": "B00",
+      "write_bank": 0
+    },
+    {
+      "base": 16384,
+      "ext": false,
+      "name": "4000",
+      "ram_bank": 1,
+      "rom": false,
+      "source": "B01",
+      "write_bank": 1
+    },
+    {
+      "base": 32768,
+      "ext": false,
+      "name": "8000",
+      "ram_bank": 2,
+      "rom": false,
+      "source": "B02",
+      "write_bank": 2
+    },
+    {
+      "base": 49152,
+      "ext": false,
+      "name": "C000",
+      "ram_bank": 3,
+      "rom": false,
+      "source": "B03",
+      "write_bank": 3
+    }
+  ],
+  "rmr": 141
+}
+
+>>> GET /api/memmap?paging=C4,-L
+200 application/json
+{
+  "mmr": 196,
+  "ram_banks": 8,
+  "ram_mode": 4,
+  "ram_page": 0,
+  "regions": [
+    {
+      "base": 0,
+      "ext": false,
+      "name": "0000",
+      "ram_bank": 0,
+      "rom": false,
+      "source": "B00",
+      "write_bank": 0
+    },
+    {
+      "base": 16384,
+      "ext": true,
+      "name": "4000",
+      "ram_bank": 4,
+      "rom": false,
+      "source": "B04",
+      "write_bank": 4
+    },
+    {
+      "base": 32768,
+      "ext": false,
+      "name": "8000",
+      "ram_bank": 2,
+      "rom": false,
+      "source": "B02",
+      "write_bank": 2
+    },
+    {
+      "base": 49152,
+      "ext": false,
+      "name": "C000",
+      "ram_bank": 3,
+      "rom": false,
+      "source": "B03",
+      "write_bank": 3
+    }
+  ],
+  "rmr": 141
+}
+
+>>> POST /api/exec {"addr":"0x4000"}
+200 application/json
+{
+  "cmd_seq": 3,
+  "ok": true,
+  "seq": 2
+}
+
+>>> GET /api/state
+200 application/json
+{
+  "beam": {
+    "ch": 272,
+    "cw": 768,
+    "cx": 147,
+    "cy": 31,
+    "frame_nop": 0,
+    "line": 0,
+    "nop": 0,
+    "x": 0,
+    "y": 0
+  },
+  "crtc": {
+    "hcc": 63,
+    "ma": 0,
+    "rasterline": 0,
+    "regs": [
+      63,
+      40,
+      46,
+      142,
+      38,
+      0,
+      25,
+      30,
+      0,
+      7,
+      0,
+      0,
+      48,
+      0
+    ],
+    "selected_reg": 0,
+    "type": 0,
+    "vcc": 38,
+    "vlc": 7,
+    "vsc": 0,
+    "vtac": 0
+  },
+  "emu": {
+    "applied_cmd_seq": 3,
+    "autotype_remaining": 0,
+    "autotyping": false,
+    "cpc_model": "6128",
+    "crtc_type": 0,
+    "fps": "<varies>",
+    "frames": 0,
+    "paused": true,
+    "ram_apply_seq": 2,
+    "ticks": 0
+  },
+  "fdc": {
+    "command": "Invalid",
+    "drives": [
+      {
+        "connected": true,
+        "disc": null,
+        "disk": false,
+        "kind": "3",
+        "side": "A",
+        "track": 0
+      },
+      {
+        "connected": true,
+        "disc": null,
+        "disk": false,
+        "kind": "3",
+        "side": "A",
+        "track": 0
+      }
+    ],
+    "motor": false,
+    "msr": 128,
+    "phase": "command",
+    "sr0": 0,
+    "sr1": 0,
+    "sr2": 0
+  },
+  "ga": {
+    "border_idx": 4,
+    "border_rgb": 619,
+    "ink_firmware": [
+      13,
+      13,
+      13,
+      13,
+      13,
+      13,
+      13,
+      13,
+      13,
+      13,
+      13,
+      13,
+      13,
+      13,
+      13,
+      13,
+      1
+    ],
+    "ink_idx": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "ink_rgb": [
+      7241067,
+      7241067,
+      7241067,
+      7241067,
+      7241067,
+      7241067,
+      7241067,
+      7241067,
+      7241067,
+      7241067,
+      7241067,
+      7241067,
+      7241067,
+      7241067,
+      7241067,
+      7241067
+    ],
+    "lower_rom": false,
+    "mode": 1,
+    "pen": 0,
+    "r52": 0,
+    "ram_mode": 0,
+    "ram_page": 0,
+    "rmr": 141,
+    "upper_rom": false
+  },
+  "psg": {
+    "channels": [
+      {
+        "cents": null,
+        "envelope": false,
+        "frequency_hz": 62500.0,
+        "midi": null,
+        "noise": true,
+        "note": null,
+        "period": 0,
+        "tone": true,
+        "volume": 0
+      },
+      {
+        "cents": null,
+        "envelope": false,
+        "frequency_hz": 62500.0,
+        "midi": null,
+        "noise": true,
+        "note": null,
+        "period": 0,
+        "tone": true,
+        "volume": 0
+      },
+      {
+        "cents": null,
+        "envelope": false,
+        "frequency_hz": 62500.0,
+        "midi": null,
+        "noise": true,
+        "note": null,
+        "period": 0,
+        "tone": true,
+        "volume": 0
+      }
+    ],
+    "env_period": 0,
+    "env_shape": 0,
+    "envelope_hz": 3906.25,
+    "mixer": 0,
+    "noise": 0,
+    "noise_hz": 62500.0,
+    "period_a": 0,
+    "period_b": 0,
+    "period_c": 0,
+    "port_a_input": true,
+    "regs": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "selected_reg": null,
+    "vol_a": 0,
+    "vol_b": 0,
+    "vol_c": 0
+  },
+  "z80": {
+    "A": 66,
+    "A2": 0,
+    "B": 127,
+    "B2": 0,
+    "C": 16,
+    "C2": 0,
+    "D": 0,
+    "D2": 0,
+    "E": 0,
+    "E2": 0,
+    "F": 255,
+    "F2": 0,
+    "H": 18,
+    "H2": 0,
+    "I": 0,
+    "IFF1": 0,
+    "IFF2": 0,
+    "IM": 0,
+    "IX": 0,
+    "IY": 0,
+    "L": 52,
+    "L2": 0,
+    "PC": 16384,
+    "R": 0,
+    "SP": 65535,
+    "WZ": 0,
+    "flags": "SZYHXPNC",
+    "halted": false,
+    "ticks": 0
+  }
+}
+
+# Stepping
+
+>>> POST /api/step
+200 application/json
+{
+  "cmd_seq": 4,
+  "ok": true
+}
+
+>>> GET /api/z80
+200 application/json
+{
+  "A": 7,
+  "A2": 0,
+  "B": 127,
+  "B2": 0,
+  "C": 16,
+  "C2": 0,
+  "D": 0,
+  "D2": 0,
+  "E": 0,
+  "E2": 0,
+  "F": 255,
+  "F2": 0,
+  "H": 18,
+  "H2": 0,
+  "I": 0,
+  "IFF1": 0,
+  "IFF2": 0,
+  "IM": 0,
+  "IX": 0,
+  "IY": 0,
+  "L": 52,
+  "L2": 0,
+  "PC": 16386,
+  "R": 1,
+  "SP": 65535,
+  "WZ": 7,
+  "flags": "SZYHXPNC",
+  "halted": false,
+  "ticks": 1
+}
+
+>>> POST /api/step?mode=over
+200 application/json
+{
+  "cmd_seq": 5,
+  "ok": true
+}
+
+>>> POST /api/step?mode=nope
+400 application/json
+{
+  "error": "field \"mode\": unknown variant `nope`, expected one of `in`, `over`, `out`, `frame`",
+  "field": "mode"
+}
+
+>>> GET /api/history?n=4
+200 application/json
+[
+  {
+    "current_hex": "3C3C18FC",
+    "hex": "3C3C18FC",
+    "pc": 16386
+  }
+]
+
+>>> POST /api/run_to {"addr":"0x4004"}
+200 application/json
+{
+  "cmd_seq": 6,
+  "ok": true
+}
+
+>>> GET /api/z80
+200 application/json
+{
+  "A": 9,
+  "A2": 0,
+  "B": 127,
+  "B2": 0,
+  "C": 16,
+  "C2": 0,
+  "D": 0,
+  "D2": 0,
+  "E": 0,
+  "E2": 0,
+  "F": 9,
+  "F2": 0,
+  "H": 18,
+  "H2": 0,
+  "I": 0,
+  "IFF1": 0,
+  "IFF2": 0,
+  "IM": 0,
+  "IX": 0,
+  "IY": 0,
+  "L": 52,
+  "L2": 0,
+  "PC": 16388,
+  "R": 3,
+  "SP": 65535,
+  "WZ": 7,
+  "flags": "----X--C",
+  "halted": false,
+  "ticks": 4
+}
+
+>>> POST /api/config {"history_size":16}
+200 application/json
+{
+  "cmd_seq": 7,
+  "ok": true
+}
+
+>>> POST /api/config {}
+400 application/json
+{
+  "error": "no recognised field: supported are paused, do_soft_reset, do_hard_reset, history_size"
+}
+
+>>> GET /api/config
+200 application/json
+{
+  "crtc_type": 0,
+  "history_size": 16,
+  "paused": true
+}
+
+# Breakpoints and counters
+
+>>> POST /api/z80_bp 0x4002
+200 application/json
+{
+  "cmd_seq": 8,
+  "ok": true,
+  "resolved": [
+    {
+      "entry": "0x4002",
+      "location": "B01:0002"
+    }
+  ]
+}
+
+>>> POST /api/config {"paused":false}
+200 application/json
+{
+  "cmd_seq": 9,
+  "ok": true
+}
+
+>>> GET /api/z80
+200 application/json
+{
+  "A": 9,
+  "A2": 0,
+  "B": 127,
+  "B2": 0,
+  "C": 16,
+  "C2": 0,
+  "D": 0,
+  "D2": 0,
+  "E": 0,
+  "E2": 0,
+  "F": 9,
+  "F2": 0,
+  "H": 18,
+  "H2": 0,
+  "I": 0,
+  "IFF1": 0,
+  "IFF2": 0,
+  "IM": 0,
+  "IX": 0,
+  "IY": 0,
+  "L": 52,
+  "L2": 0,
+  "PC": 16386,
+  "R": 4,
+  "SP": 65535,
+  "WZ": 252,
+  "flags": "----X--C",
+  "halted": false,
+  "ticks": 7
+}
+
+>>> DELETE /api/z80_bp 0x4002
+200 application/json
+{
+  "cmd_seq": 10,
+  "ok": true,
+  "removed": [
+    {
+      "entry": "0x4002",
+      "location": "B01:0002"
+    }
+  ]
+}
+
+>>> POST /api/breakpoints {"kind":"mem","access":"w","addr":"0x5000","size":2}
+200 application/json
+{
+  "cmd_seq": 11,
+  "index": 0,
+  "ok": true
+}
+
+>>> POST /api/breakpoints {"addr":"0x4002","run":"count","start":"loop"}
+200 application/json
+{
+  "cmd_seq": 12,
+  "index": 1,
+  "ok": true
+}
+
+>>> GET /api/breakpoints
+200 application/json
+{
+  "advanced": [
+    {
+      "access": "w",
+      "addr": 20480,
+      "after": 0,
+      "condition": null,
+      "counters": [],
+      "hits": 0,
+      "index": 0,
+      "kind": "mem",
+      "mask": 65535,
+      "name": null,
+      "run": "stop",
+      "size": 2,
+      "valmask": 0,
+      "value": 0
+    },
+    {
+      "access": "rw",
+      "addr": 16386,
+      "after": 0,
+      "condition": null,
+      "counters": [
+        {
+          "action": "start",
+          "name": "loop"
+        }
+      ],
+      "hits": 0,
+      "index": 1,
+      "kind": "exec",
+      "mask": 65535,
+      "name": null,
+      "run": "count",
+      "size": 1,
+      "valmask": 0,
+      "value": 0
+    }
+  ],
+  "z80_bp": []
+}
+
+>>> POST /api/breakpoints {"kind":"nope"}
+400 application/json
+{
+  "error": "field \"kind\": unknown kind \"nope\": expected one of exec, mem, io",
+  "field": "kind"
+}
+
+>>> POST /api/counters {"name":"loop","action":"create"}
+200 application/json
+{
+  "counters": [
+    {
+      "name": "loop",
+      "nops": 0,
+      "running": true
+    }
+  ],
+  "ok": true
+}
+
+>>> GET /api/counters
+200 application/json
+{
+  "counters": [
+    {
+      "name": "loop",
+      "nops": 0,
+      "running": true
+    }
+  ]
+}
+
+>>> DELETE /api/counters?name=loop
+200 application/json
+{
+  "counters": [],
+  "ok": true
+}
+
+>>> DELETE /api/breakpoints
+200 application/json
+{
+  "cmd_seq": 13,
+  "ok": true
+}
+
+>>> GET /api/breakpoints
+200 application/json
+{
+  "advanced": [],
+  "z80_bp": []
+}
+
+>>> POST /api/raster_bp?line=100&nop=10
+200 application/json
+{
+  "breakpoints": [
+    {
+      "frame_nop": 6410,
+      "index": 0,
+      "line": 100,
+      "nop": 10,
+      "x": 160,
+      "y": 100
+    }
+  ],
+  "cmd_seq": 14,
+  "ok": true
+}
+
+>>> GET /api/raster_bp
+200 application/json
+{
+  "breakpoints": [
+    {
+      "frame_nop": 6410,
+      "index": 0,
+      "line": 100,
+      "nop": 10,
+      "x": 160,
+      "y": 100
+    }
+  ]
+}
+
+>>> POST /api/raster_bp?enable=0
+200 application/json
+{
+  "breakpoints": [],
+  "cmd_seq": 15,
+  "ok": true
+}
+
+>>> GET /api/beam
+200 application/json
+{
+  "ch": 272,
+  "cw": 768,
+  "cx": 147,
+  "cy": 31,
+  "frame_nop": 7,
+  "line": 0,
+  "nop": 7,
+  "nops_per_frame": 19968,
+  "nops_per_line": 64,
+  "x": 112,
+  "y": 0
+}
+
+# Symbols and the monitor
+
+>>> POST /api/monitor al 4000 .start\nr\nm 4000 4007\nd 4000 4005\nnosuch
+200 application/json
+{
+  "cmd_seq": 15,
+  "error": "nosuch: no such command (help lists them)",
+  "output": "(Stop on exec 4002)\n.C:4002  3c           INC A              - AF:0909 BC:7f10 DE:0000 HL:1234 IX:0000 IY:0000 SP:ffff ----3--C\n  ADDR AF   BC   DE   HL   IX   IY   SP   AF'  BC'  DE'  HL'  I  R  IM IFF SZ5H3PNC\n.;4002 0909 7f10 0000 1234 0000 0000 ffff 0000 0000 0000 0000 00 04 0  00  ----3--C\n>C:4000  3e 07 3c 3c 18 fc 00 00                           >.<<....\n.start:\n.C:4000  3e 07        LD A, 0x7\n.C:4002  3c           INC A\n.C:4003  3c           INC A\n.C:4004  18 fc        JR 0xfffffffe ; start+2\n",
+  "prompt": "(C:$4002) ",
+  "running": false
+}
+
+>>> POST /api/monitor_complete disass .s
+200 application/json
+{
+  "candidates": [
+    ".sp",
+    ".start"
+  ],
+  "start": 7
+}
+
+>>> GET /api/symbols
+200 application/json
+[
+  {
+    "address": 16384,
+    "name": "start"
+  }
+]
+
+# The past
+
+>>> GET /api/rewind
+200 application/json
+{
+  "bookmarks": [],
+  "branches": [],
+  "budget": 0,
+  "bytes": "<varies>",
+  "checkpoints": 0,
+  "marks": [],
+  "nops_back": 0,
+  "on": false,
+  "replayable": null,
+  "replaying": false
+}
+
+>>> POST /api/rewind {"on":true}
+200 application/json
+{
+  "bookmarks": [],
+  "branches": [],
+  "budget": 268435456,
+  "bytes": "<varies>",
+  "checkpoints": 0,
+  "marks": [],
+  "nops_back": 0,
+  "on": true,
+  "replayable": null,
+  "replaying": false
+}
+
+>>> POST /api/step
+200 application/json
+{
+  "cmd_seq": 16,
+  "ok": true
+}
+
+>>> POST /api/step
+200 application/json
+{
+  "cmd_seq": 17,
+  "ok": true
+}
+
+>>> GET /api/z80
+200 application/json
+{
+  "A": 11,
+  "A2": 0,
+  "B": 127,
+  "B2": 0,
+  "C": 16,
+  "C2": 0,
+  "D": 0,
+  "D2": 0,
+  "E": 0,
+  "E2": 0,
+  "F": 9,
+  "F2": 0,
+  "H": 18,
+  "H2": 0,
+  "I": 0,
+  "IFF1": 0,
+  "IFF2": 0,
+  "IM": 0,
+  "IX": 0,
+  "IY": 0,
+  "L": 52,
+  "L2": 0,
+  "PC": 16388,
+  "R": 6,
+  "SP": 65535,
+  "WZ": 252,
+  "flags": "----X--C",
+  "halted": false,
+  "ticks": 9
+}
+
+>>> POST /api/bookmark?name=here
+200 application/json
+{
+  "cmd_seq": 17,
+  "ok": true
+}
+
+>>> GET /api/rewind
+200 application/json
+{
+  "bookmarks": [
+    {
+      "branch": null,
+      "index": 0,
+      "name": "here",
+      "nop": 9,
+      "t_state": 36
+    }
+  ],
+  "branches": [
+    {
+      "bytes": "<varies>",
+      "end": 36,
+      "end_nop": 9,
+      "id": 0,
+      "on_path": true,
+      "parent": null,
+      "start": 28,
+      "start_nop": 7
+    }
+  ],
+  "budget": 268435456,
+  "bytes": "<varies>",
+  "checkpoints": 2,
+  "marks": [],
+  "nops_back": 2,
+  "on": true,
+  "replayable": null,
+  "replaying": false
+}
+
+>>> POST /api/step_back
+200 application/json
+{
+  "cmd_seq": 18,
+  "ok": true
+}
+
+>>> GET /api/z80
+200 application/json
+{
+  "A": 10,
+  "A2": 0,
+  "B": 127,
+  "B2": 0,
+  "C": 16,
+  "C2": 0,
+  "D": 0,
+  "D2": 0,
+  "E": 0,
+  "E2": 0,
+  "F": 9,
+  "F2": 0,
+  "H": 18,
+  "H2": 0,
+  "I": 0,
+  "IFF1": 0,
+  "IFF2": 0,
+  "IM": 0,
+  "IX": 0,
+  "IY": 0,
+  "L": 52,
+  "L2": 0,
+  "PC": 16387,
+  "R": 5,
+  "SP": 65535,
+  "WZ": 252,
+  "flags": "----X--C",
+  "halted": false,
+  "ticks": 8
+}
+
+>>> POST /api/step_back?grain=nope
+400 application/json
+{
+  "error": "grain nope: instruction, line, frame, breakpoint or write",
+  "field": "grain"
+}
+
+>>> POST /api/z80 {"A":1}
+200 application/json
+{
+  "cmd_seq": 19,
+  "ok": true
+}
+
+>>> POST /api/step
+200 application/json
+{
+  "cmd_seq": 20,
+  "ok": true
+}
+
+>>> GET /api/rewind
+200 application/json
+{
+  "bookmarks": [
+    {
+      "branch": 1,
+      "index": 0,
+      "name": "here",
+      "nop": 9,
+      "t_state": 36
+    }
+  ],
+  "branches": [
+    {
+      "bytes": "<varies>",
+      "end": 32,
+      "end_nop": 8,
+      "id": 0,
+      "on_path": true,
+      "parent": null,
+      "start": 28,
+      "start_nop": 7
+    },
+    {
+      "bytes": "<varies>",
+      "end": 36,
+      "end_nop": 9,
+      "id": 1,
+      "on_path": false,
+      "parent": 0,
+      "start": 32,
+      "start_nop": 8
+    },
+    {
+      "bytes": "<varies>",
+      "end": 36,
+      "end_nop": 9,
+      "id": 2,
+      "on_path": true,
+      "parent": 0,
+      "start": 32,
+      "start_nop": 8
+    }
+  ],
+  "budget": 268435456,
+  "bytes": "<varies>",
+  "checkpoints": 2,
+  "marks": [
+    {
+      "kinds": [
+        "edit"
+      ],
+      "nop": 8,
+      "t_state": 32
+    }
+  ],
+  "nops_back": 2,
+  "on": true,
+  "replayable": null,
+  "replaying": false
+}
+
+>>> POST /api/bookmark?go=0
+200 application/json
+{
+  "cmd_seq": 21,
+  "ok": true
+}
+
+>>> GET /api/z80
+200 application/json
+{
+  "A": 11,
+  "A2": 0,
+  "B": 127,
+  "B2": 0,
+  "C": 16,
+  "C2": 0,
+  "D": 0,
+  "D2": 0,
+  "E": 0,
+  "E2": 0,
+  "F": 9,
+  "F2": 0,
+  "H": 18,
+  "H2": 0,
+  "I": 0,
+  "IFF1": 0,
+  "IFF2": 0,
+  "IM": 0,
+  "IX": 0,
+  "IY": 0,
+  "L": 52,
+  "L2": 0,
+  "PC": 16388,
+  "R": 6,
+  "SP": 65535,
+  "WZ": 252,
+  "flags": "----X--C",
+  "halted": false,
+  "ticks": 9
+}
+
+>>> POST /api/branch?id=1
+200 application/json
+{
+  "cmd_seq": 22,
+  "ok": true
+}
+
+>>> POST /api/branch?id=99
+200 application/json
+{
+  "cmd_seq": 23,
+  "ok": true
+}
+
+>>> DELETE /api/branch?id=99
+200 application/json
+{
+  "cmd_seq": 23,
+  "ok": true
+}
+
+>>> DELETE /api/bookmark?index=0
+200 application/json
+{
+  "cmd_seq": 23,
+  "ok": true
+}
+
+>>> POST /api/rewind {"on":false}
+200 application/json
+{
+  "bookmarks": [],
+  "branches": [],
+  "budget": 0,
+  "bytes": "<varies>",
+  "checkpoints": 0,
+  "marks": [],
+  "nops_back": 0,
+  "on": false,
+  "replayable": null,
+  "replaying": false
+}
+
+# The chips
+
+>>> GET /api/crtc
+200 application/json
+{
+  "hcc": 7,
+  "ma": 49166,
+  "rasterline": 0,
+  "regs": [
+    63,
+    40,
+    46,
+    142,
+    38,
+    0,
+    25,
+    30,
+    0,
+    7,
+    0,
+    0,
+    48,
+    0
+  ],
+  "selected_reg": 0,
+  "type": 0,
+  "vcc": 0,
+  "vlc": 0,
+  "vsc": 0,
+  "vtac": 0
+}
+
+>>> GET /api/ga
+200 application/json
+{
+  "border_idx": 4,
+  "border_rgb": 619,
+  "ink_firmware": [
+    13,
+    13,
+    13,
+    13,
+    13,
+    13,
+    13,
+    13,
+    13,
+    13,
+    13,
+    13,
+    13,
+    13,
+    13,
+    13,
+    1
+  ],
+  "ink_idx": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "ink_rgb": [
+    7241067,
+    7241067,
+    7241067,
+    7241067,
+    7241067,
+    7241067,
+    7241067,
+    7241067,
+    7241067,
+    7241067,
+    7241067,
+    7241067,
+    7241067,
+    7241067,
+    7241067,
+    7241067
+  ],
+  "lower_rom": false,
+  "mode": 1,
+  "pen": 0,
+  "r52": 0,
+  "ram_mode": 0,
+  "ram_page": 0,
+  "rmr": 141,
+  "upper_rom": false
+}
+
+>>> GET /api/psg
+200 application/json
+{
+  "channels": [
+    {
+      "cents": null,
+      "envelope": false,
+      "frequency_hz": 62500.0,
+      "midi": null,
+      "noise": true,
+      "note": null,
+      "period": 0,
+      "tone": true,
+      "volume": 0
+    },
+    {
+      "cents": null,
+      "envelope": false,
+      "frequency_hz": 62500.0,
+      "midi": null,
+      "noise": true,
+      "note": null,
+      "period": 0,
+      "tone": true,
+      "volume": 0
+    },
+    {
+      "cents": null,
+      "envelope": false,
+      "frequency_hz": 62500.0,
+      "midi": null,
+      "noise": true,
+      "note": null,
+      "period": 0,
+      "tone": true,
+      "volume": 0
+    }
+  ],
+  "env_period": 0,
+  "env_shape": 0,
+  "envelope_hz": 3906.25,
+  "mixer": 0,
+  "noise": 0,
+  "noise_hz": 62500.0,
+  "period_a": 0,
+  "period_b": 0,
+  "period_c": 0,
+  "port_a_input": true,
+  "regs": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    255,
+    0
+  ],
+  "selected_reg": null,
+  "vol_a": 0,
+  "vol_b": 0,
+  "vol_c": 0
+}
+
+>>> GET /api/fdc
+200 application/json
+{
+  "command": "Invalid",
+  "drives": [
+    {
+      "connected": true,
+      "disc": null,
+      "disk": false,
+      "kind": "3",
+      "side": "A",
+      "track": 0
+    },
+    {
+      "connected": true,
+      "disc": null,
+      "disk": false,
+      "kind": "3",
+      "side": "A",
+      "track": 0
+    }
+  ],
+  "motor": false,
+  "msr": 128,
+  "phase": "command",
+  "sr0": 0,
+  "sr1": 0,
+  "sr2": 0
+}
+
+>>> GET /api/asic
+200 application/json
+null
+
+# The machine, the commands, the recordings
+
+>>> GET /api/machine
+200 application/json
+{
+  "brand": "amstrad",
+  "choices": {
+    "brand": [
+      "amstrad",
+      "schneider",
+      "awa",
+      "orion",
+      "saisho",
+      "solavox",
+      "triumph",
+      "lsp"
+    ],
+    "crtc": [
+      "0",
+      "1",
+      "1b",
+      "2",
+      "3",
+      "4"
+    ],
+    "disc_interface": [
+      "default",
+      "ddi1",
+      "none"
+    ],
+    "ga": [
+      "40007",
+      "40010"
+    ],
+    "language": [
+      "en",
+      "fr",
+      "es",
+      "dk"
+    ],
+    "model": [
+      "cpc464",
+      "cpc664",
+      "cpc6128",
+      "cpc464plus",
+      "cpc6128plus",
+      "gx4000"
+    ],
+    "precision": [
+      "auto",
+      "ga",
+      "nop"
+    ],
+    "ram": [
+      "default",
+      "64",
+      "128",
+      "192",
+      "256",
+      "320",
+      "384",
+      "448",
+      "512",
+      "576",
+      "4160"
+    ]
+  },
+  "crtc": "0",
+  "disc_interface": "default",
+  "ga": "40010",
+  "language": "en",
+  "model": "cpc6128",
+  "precision": "ga",
+  "ram": "128",
+  "said": []
+}
+
+>>> POST /api/machine {"model":"cpc464","crtc":"1","ram":256}
+200 application/json
+{
+  "brand": "amstrad",
+  "choices": {
+    "brand": [
+      "amstrad",
+      "schneider",
+      "awa",
+      "orion",
+      "saisho",
+      "solavox",
+      "triumph",
+      "lsp"
+    ],
+    "crtc": [
+      "0",
+      "1",
+      "1b",
+      "2",
+      "3",
+      "4"
+    ],
+    "disc_interface": [
+      "default",
+      "ddi1",
+      "none"
+    ],
+    "ga": [
+      "40007",
+      "40010"
+    ],
+    "language": [
+      "en",
+      "fr",
+      "es",
+      "dk"
+    ],
+    "model": [
+      "cpc464",
+      "cpc664",
+      "cpc6128",
+      "cpc464plus",
+      "cpc6128plus",
+      "gx4000"
+    ],
+    "precision": [
+      "auto",
+      "ga",
+      "nop"
+    ],
+    "ram": [
+      "default",
+      "64",
+      "128",
+      "192",
+      "256",
+      "320",
+      "384",
+      "448",
+      "512",
+      "576",
+      "4160"
+    ]
+  },
+  "crtc": "1",
+  "disc_interface": "default",
+  "ga": "40010",
+  "language": "en",
+  "model": "cpc464",
+  "precision": "ga",
+  "ram": "256",
+  "said": [
+    "464",
+    "CRTC 1A",
+    "256K of RAM"
+  ]
+}
+
+>>> POST /api/machine {"crtc":"9"}
+400 application/json
+{
+  "error": "9: one of 0, 1, 1b, 2, 3, 4",
+  "field": "crtc"
+}
+
+>>> GET /api/expansions
+200 application/json
+{
+  "cards": {
+    "albireo": false,
+    "amdrum": false,
+    "c4cpc": false,
+    "dandanator": false,
+    "digiblaster": false,
+    "dk_speech": false,
+    "dmp2000": false,
+    "hackit": false,
+    "imager": false,
+    "kempston_mouse": false,
+    "m4": false,
+    "multiface": false,
+    "multiplay": false,
+    "nova": false,
+    "picogx": false,
+    "play2cpc": false,
+    "playcity": false,
+    "ssa1": false,
+    "techni_musique": false,
+    "xmass": false,
+    "xmem": false
+  },
+  "said": []
+}
+
+>>> POST /api/expansions {"playcity":true}
+200 application/json
+{
+  "cards": {
+    "albireo": false,
+    "amdrum": false,
+    "c4cpc": false,
+    "dandanator": false,
+    "digiblaster": false,
+    "dk_speech": false,
+    "dmp2000": false,
+    "hackit": false,
+    "imager": false,
+    "kempston_mouse": false,
+    "m4": false,
+    "multiface": false,
+    "multiplay": false,
+    "nova": false,
+    "picogx": false,
+    "play2cpc": false,
+    "playcity": true,
+    "ssa1": false,
+    "techni_musique": false,
+    "xmass": false,
+    "xmem": false
+  },
+  "said": []
+}
+
+>>> POST /api/expansions {"nosuch":true}
+400 application/json
+{
+  "error": "no such card: playcity, digiblaster, amdrum, ssa1, dk_speech, techni_musique, play2cpc, c4cpc, picogx, dandanator, albireo, m4, xmass, xmem, nova, multiface, imager, hackit, kempston_mouse, multiplay, dmp2000",
+  "field": "nosuch"
+}
+
+>>> GET /api/command?q=crtc
+200 application/json
+{
+  "commands": [
+    {
+      "aim": "Write version 2 snapshots (for older emulators: no CRTC counters, no CPC+ state)",
+      "id": "snapshot-version-2",
+      "kind": "radio",
+      "menu": [
+        "File",
+        "Snapshot",
+        "Version",
+        "Version 2"
+      ],
+      "note": "Radio; CSL's snapshot_version",
+      "stop": null
+    },
+    {
+      "aim": "Write version 3 snapshots (the CRTC counters and the CPC+ state included)",
+      "id": "snapshot-version-3",
+      "kind": "radio",
+      "menu": [
+        "File",
+        "Snapshot",
+        "Version",
+        "Version 3"
+      ],
+      "note": "Radio; default",
+      "stop": null
+    },
+    {
+      "aim": "Load a machine configuration (model, CRTC, RAM, ROMs, expansions, display)",
+      "id": "config-load",
+      "kind": "input",
+      "menu": [
+        "File",
+        "Machine",
+        "Load configuration"
+      ],
+      "note": "Open a file browser if no file is provided",
+      "stop": null
+    },
+    {
+      "aim": "Go back to the default machine (6128, CRTC 0, GA 40010, raw display)",
+      "id": "config-reset",
+      "kind": "action",
+      "menu": [
+        "File",
+        "Machine",
+        "Restore default configuration"
+      ],
+      "note": "",
+      "stop": null
+    },
+    {
+      "aim": "CRTC type 0",
+      "id": "machine-crtc-0",
+      "kind": "radio",
+      "menu": [
+        "Machine",
+        "CRTC",
+        "CRTC 0"
+      ],
+      "note": "Radio; applied without losing the state",
+      "stop": null
+    },
+    {
+      "aim": "CRTC type 1A (UM6845R)",
+      "id": "machine-crtc-1",
+      "kind": "radio",
+      "menu": [
+        "Machine",
+        "CRTC",
+        "CRTC 1A"
+      ],
+      "note": "Radio",
+      "stop": null
+    },
+    {
+      "aim": "CRTC type 1B (UM6845R that takes R5=#10 in a rupture for dummies as no parity in the C9=R9 test)",
+      "id": "machine-crtc-1b",
+      "kind": "radio",
+      "menu": [
+        "Machine",
+        "CRTC",
+        "CRTC 1B"
+      ],
+      "note": "Radio",
+      "stop": null
+    },
+    {
+      "aim": "CRTC type 2",
+      "id": "machine-crtc-2",
+      "kind": "radio",
+      "menu": [
+        "Machine",
+        "CRTC",
+        "CRTC 2"
+      ],
+      "note": "Radio",
+      "stop": null
+    },
+    {
+      "aim": "CRTC type 3",
+      "id": "machine-crtc-3",
+      "kind": "radio",
+      "menu": [
+        "Machine",
+        "CRTC",
+        "CRTC 3"
+      ],
+      "note": "Radio",
+      "stop": null
+    },
+    {
+      "aim": "CRTC type 4 (draft stopped at 3; the code accepts 0-4)",
+      "id": "machine-crtc-4",
+      "kind": "radio",
+      "menu": [
+        "Machine",
+        "CRTC",
+        "CRTC 4"
+      ],
+      "note": "Radio",
+      "stop": null
+    },
+    {
+      "aim": "The short cuts: the chips' pins followed an instruction at a time, the picture made a character of the CRTC at a time. Faster, the same program",
+      "id": "machine-precision-nop",
+      "kind": "radio",
+      "menu": [
+        "Machine",
+        "Precision",
+        "NOP"
+      ],
+      "note": "Radio; the picture is late by a character where the CRTC moves inside one. A CPC+ and a cost-down CPC keep their whole picture",
+      "stop": null
+    },
+    {
+      "aim": "Plug / unplug the Play2CPC: a CPC+'s cartridge on a CPC, 512K of V-ROM, a sound chip, an NMI on the CRTC's CURSOR",
+      "id": "expansion-play2cpc-toggle",
+      "kind": "toggle",
+      "menu": [
+        "Machine",
+        "Expansions",
+        "Cartridges",
+        "Play2CPC",
+        "Plugged"
+      ],
+      "note": "Checkable; with no cartridge the CPC starts as without it",
+      "stop": null
+    },
+    {
+      "aim": "Open the video RAM as the CRTC and the Gate Array show it (or from an address, width, mode given)",
+      "id": "view-screen",
+      "kind": "action",
+      "menu": [
+        "Debug",
+        "Code and memory",
+        "Screen memory"
+      ],
+      "note": "",
+      "stop": null
+    },
+    {
+      "aim": "Open the CRTC registers and counters",
+      "id": "view-crtc",
+      "kind": "action",
+      "menu": [
+        "Debug",
+        "Chips",
+        "CRTC"
+      ],
+      "note": "",
+      "stop": null
+    },
+    {
+      "aim": "Show the beam position and the CPU / CRTC counters",
+      "id": "view-beam",
+      "kind": "action",
+      "menu": [
+        "Debug",
+        "Chips",
+        "Beam position"
+      ],
+      "note": "",
+      "stop": null
+    },
+    {
+      "aim": "Draw where the CPU wrote to the CRTC / GA (screen and screenshots)",
+      "id": "overlay-toggle",
+      "kind": "toggle",
+      "menu": [
+        "Video",
+        "Overlay",
+        "Show CRTC / Gate Array writes"
+      ],
+      "note": "Checkable. Also in the Video menu? Keep it here: it is a debug aid",
+      "stop": null
+    }
+  ],
+  "host": true,
+  "notes": []
+}
+
+>>> POST /api/command {"id":"machine-crtc-2"}
+200 application/json
+{
+  "results": [
+    {
+      "handed": false,
+      "id": "machine-crtc-2",
+      "message": "CRTC 2"
+    }
+  ]
+}
+
+>>> POST /api/command {"commands":[{"id":"machine-crtc-0"},{"id":"no-such-command"}]}
+400 application/json
+{
+  "error": "no-such-command: no-such-command: no such command",
+  "results": [
+    {
+      "handed": false,
+      "id": "machine-crtc-0",
+      "message": "CRTC 0"
+    }
+  ]
+}
+
+>>> POST /api/command {"id":"speed-max"}
+200 application/json
+{
+  "results": [
+    {
+      "handed": true,
+      "id": "speed-max",
+      "message": null
+    }
+  ]
+}
+
+>>> POST /api/command {"id":"audio-mute-toggle"}
+400 application/json
+{
+  "error": "audio-mute-toggle: not available here",
+  "results": []
+}
+
+>>> GET /api/record
+200 application/json
+{
+  "can": [
+    "wav",
+    "ym",
+    "video",
+    "screenshots"
+  ],
+  "notes": [],
+  "recording": []
+}
+
+>>> POST /api/record {"kind":"wav","on":true,"path":"never-written.wav"}
+200 application/json
+{
+  "can": [
+    "wav",
+    "ym",
+    "video",
+    "screenshots"
+  ],
+  "notes": [],
+  "recording": [
+    {
+      "kind": "wav",
+      "path": "never-written.wav",
+      "pending": true
+    }
+  ]
+}
+
+>>> POST /api/record {"kind":"wav","on":false}
+400 application/json
+{
+  "error": "wav: not recorded",
+  "field": "on"
+}
+
+>>> POST /api/drive?drive=0&kind=3.5
+200 application/json
+{
+  "command": "Invalid",
+  "drives": [
+    {
+      "connected": true,
+      "disc": null,
+      "disk": false,
+      "kind": "3.5",
+      "side": "A",
+      "track": 0
+    },
+    {
+      "connected": true,
+      "disc": null,
+      "disk": false,
+      "kind": "3",
+      "side": "A",
+      "track": 0
+    }
+  ],
+  "motor": false,
+  "msr": 128,
+  "phase": "command",
+  "sr0": 0,
+  "sr1": 0,
+  "sr2": 0
+}
+
+>>> POST /api/drive?drive=7
+400 application/json
+{
+  "error": "\"drive\" must be between 0 and 1",
+  "field": "drive"
+}
+
+# The assistant's protocol
+
+>>> POST /mcp {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
+200 application/json
+{
+  "id": 1,
+  "jsonrpc": "2.0",
+  "result": {
+    "capabilities": {
+      "resources": {},
+      "tools": {}
+    },
+    "instructions": "bemu is an Amstrad CPC emulator with a debugger. `monitor` runs the commands of its machine-language monitor (VICE's): registers, memory, disassembly, steps, checkpoints, labels, an assembler, files; `help` lists them. `screenshot` shows the CPC's screen and `type_text` types on its keyboard. `api` calls any route of the HTTP debug API, which `api_doc` lists and describes. A machine left to run (`goto`) tells what it met at the head of the next `monitor` answer.",
+    "protocolVersion": "2025-06-18",
+    "serverInfo": {
+      "name": "bemu",
+      "title": "bemu, the Amstrad CPC emulator",
+      "version": "<varies>"
+    }
+  }
+}
+
+>>> POST /mcp {"jsonrpc":"2.0","id":2,"method":"tools/list"}
+200 application/json
+{
+  "id": 2,
+  "jsonrpc": "2.0",
+  "result": {
+    "tools": [
+      {
+        "annotations": {
+          "openWorldHint": false,
+          "readOnlyHint": false,
+          "title": "Monitor commands"
+        },
+        "description": "Run lines of the machine-language monitor (the commands of VICE's, on the Z80 and the CPC) and get what they print. Main commands: `registers` (`r pc = 4000, a = 1` sets), `mem c000 c0ff`, `disass 4000`, `step [n]`, `next [n]`, `return`, `until <address>`, `goto [address]` (runs: the answer comes at once), `break <address> [if <condition>]`, `watch store|load <address>`, `trace`, `delete <n>`, `> <address> <bytes>`, `fill`, `hunt`, `a <address> <instructions>` (assembles), `load \"file\" 0 <address>`, `attach \"file\"` and `autostart \"file\"` (a disc, a snapshot, a cartridge, a tape), `add_label`, `show_labels`, `backtrace`, `io crtc|ga|psg|fdc|asic`, `bank`, `cpuhistory`, `stopwatch`, `keybuf <text>`, `reset`. `help` lists them all and `help <command>` describes one. Numbers are hexadecimal (`+10` decimal, `%1010` binary); an address is also a label or a register (`.pc`, `.hl`). The lines run in order until one runs the machine. A step is answered once made. After `goto`, call again with no line to learn what the run met (the traces, the checkpoint that stopped it); the answer ends with the prompt, and says when the machine still runs.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "lines": {
+              "description": "The commands, one a line. Empty: only what the machine met since the last answer.",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "monitor",
+        "title": "Monitor commands"
+      },
+      {
+        "annotations": {
+          "openWorldHint": false,
+          "readOnlyHint": true,
+          "title": "Screenshot"
+        },
+        "description": "The CPC's screen as a PNG picture, in the shape a monitor gives it: the visible part (768x544), or the whole raster with the borders and the blanking (1024x700). Each line of the CPC is two rows of the picture; the positions told with it are in the CPC's own pixels and lines.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "live": {
+              "description": "The frame being drawn, up to the beam, instead of the last complete one (default: while the machine is paused).",
+              "type": "boolean"
+            },
+            "whole": {
+              "description": "The whole raster instead of the visible picture (default false).",
+              "type": "boolean"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "screenshot",
+        "title": "Screenshot"
+      },
+      {
+        "annotations": {
+          "openWorldHint": false,
+          "readOnlyHint": true,
+          "title": "Machine state"
+        },
+        "description": "The state of the machine as JSON: the Z80's registers, the Gate Array, the CRTC, the sound chip, and the emulator (paused or not, the model).",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "required": [],
+          "type": "object"
+        },
+        "name": "state",
+        "title": "Machine state"
+      },
+      {
+        "annotations": {
+          "openWorldHint": false,
+          "readOnlyHint": false,
+          "title": "Type on the CPC"
+        },
+        "description": "Type a text on the CPC's keyboard, a key at a time (it takes the machine some frames: the machine must run). `\\r` or a new line is RETURN.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "text": {
+              "description": "The characters to type.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "name": "type_text",
+        "title": "Type on the CPC"
+      },
+      {
+        "annotations": {
+          "openWorldHint": false,
+          "readOnlyHint": false,
+          "title": "Debug API request"
+        },
+        "description": "Call a route of the HTTP debug API (`api_doc` lists them): pause and resume (`POST /api/config` `{\"paused\":true}`), RAM, breakpoints with counters, the beam and raster breakpoints, the BASIC program and its debugger, the past of the machine (rewind, step back), the chips' states, a recording of the sound or of a video (`/api/record`), and any command of the menus (`/api/command`: the machine's model, its CRTC, the drives, the speed). The answer is the route's: JSON or text as it is, a picture as a picture.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "body": {
+              "description": "The body: a text, or a JSON value sent as JSON.",
+              "type": [
+                "string",
+                "object",
+                "array"
+              ]
+            },
+            "method": {
+              "description": "Default GET.",
+              "enum": [
+                "GET",
+                "POST",
+                "DELETE"
+              ],
+              "type": "string"
+            },
+            "path": {
+              "description": "The route, as /api/crtc.",
+              "type": "string"
+            },
+            "query": {
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "description": "The query's parameters, by name.",
+              "type": "object"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
+        "name": "api",
+        "title": "Debug API request"
+      },
+      {
+        "annotations": {
+          "openWorldHint": false,
+          "readOnlyHint": true,
+          "title": "Debug API documentation"
+        },
+        "description": "The routes of the HTTP debug API with what each is for, or one route in detail: its parameters, its body, its answer, an example.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "endpoint": {
+              "description": "A route (as /api/ram) to describe; none: the list.",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "api_doc",
+        "title": "Debug API documentation"
+      }
+    ]
+  }
+}
+
+>>> POST /mcp {"jsonrpc":"2.0","id":3,"method":"resources/list"}
+200 application/json
+{
+  "id": 3,
+  "jsonrpc": "2.0",
+  "result": {
+    "resources": [
+      {
+        "description": "The HTTP debug API, described as OpenAPI",
+        "mimeType": "application/json",
+        "name": "openapi",
+        "uri": "bemu://api/openapi.json"
+      },
+      {
+        "description": "The commands of the monitor",
+        "mimeType": "text/plain",
+        "name": "monitor-help",
+        "uri": "bemu://monitor/help"
+      }
+    ]
+  }
+}
+
+>>> POST /mcp {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"state"}}
+200 application/json
+{
+  "id": 4,
+  "jsonrpc": "2.0",
+  "result": {
+    "content": [
+      {
+        "text": "{\"beam\":{\"ch\":272,\"cw\":768,\"cx\":147,\"cy\":31,\"frame_nop\":11,\"line\":0,\"nop\":11,\"x\":176,\"y\":0},\"crtc\":{\"hcc\":63,\"ma\":1,\"rasterline\":0,\"regs\":[63,40,46,14,38,0,25,30,0,7,0,0,48,0],\"selected_reg\":0,\"type\":0,\"vcc\":38,\"vlc\":7,\"vsc\":0,\"vtac\":0},\"emu\":{\"applied_cmd_seq\":23,\"autotype_remaining\":0,\"autotyping\":false,\"cpc_model\":\"464\",\"crtc_type\":0,\"fps\":0.0,\"frames\":0,\"paused\":true,\"ram_apply_seq\":2,\"ticks\":8},\"fdc\":{\"command\":\"Invalid\",\"drives\":[{\"connected\":true,\"disc\":null,\"disk\":false,\"kind\":\"3.5\",\"side\":\"A\",\"track\":0},{\"connected\":true,\"disc\":null,\"disk\":false,\"kind\":\"3\",\"side\":\"A\",\"track\":0}],\"motor\":false,\"msr\":128,\"phase\":\"command\",\"sr0\":0,\"sr1\":0,\"sr2\":0},\"ga\":{\"border_idx\":4,\"border_rgb\":619,\"ink_firmware\":[13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,1],\"ink_idx\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"ink_rgb\":[7241067,7241067,7241067,7241067,7241067,7241067,7241067,7241067,7241067,7241067,7241067,7241067,7241067,7241067,7241067,7241067],\"lower_rom\":true,\"mode\":1,\"pen\":0,\"r52\":0,\"ram_mode\":0,\"ram_page\":0,\"rmr\":129,\"upper_rom\":true},\"psg\":{\"channels\":[{\"cents\":null,\"envelope\":false,\"frequency_hz\":62500.0,\"midi\":null,\"noise\":true,\"note\":null,\"period\":0,\"tone\":true,\"volume\":0},{\"cents\":null,\"envelope\":false,\"frequency_hz\":62500.0,\"midi\":null,\"noise\":true,\"note\":null,\"period\":0,\"tone\":true,\"volume\":0},{\"cents\":null,\"envelope\":false,\"frequency_hz\":62500.0,\"midi\":null,\"noise\":true,\"note\":null,\"period\":0,\"tone\":true,\"volume\":0}],\"env_period\":0,\"env_shape\":0,\"envelope_hz\":3906.25,\"mixer\":0,\"noise\":0,\"noise_hz\":62500.0,\"period_a\":0,\"period_b\":0,\"period_c\":0,\"port_a_input\":true,\"regs\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"selected_reg\":null,\"vol_a\":0,\"vol_b\":0,\"vol_c\":0},\"z80\":{\"A\":255,\"A2\":0,\"B\":127,\"B2\":0,\"C\":16,\"C2\":0,\"D\":0,\"D2\":0,\"E\":0,\"E2\":0,\"F\":255,\"F2\":0,\"H\":18,\"H2\":0,\"I\":0,\"IFF1\":0,\"IFF2\":0,\"IM\":0,\"IX\":0,\"IY\":0,\"L\":52,\"L2\":0,\"PC\":0,\"R\":5,\"SP\":65535,\"WZ\":252,\"flags\":\"SZYHXPNC\",\"halted\":false,\"ticks\":8}}",
+        "type": "text"
+      }
+    ],
+    "isError": false
+  }
+}
+
+>>> POST /mcp {"jsonrpc":"2.0","id":5,"method":"nope"}
+200 application/json
+{
+  "error": {
+    "code": -32601,
+    "message": "nope: no such method"
+  },
+  "id": 5,
+  "jsonrpc": "2.0"
+}
+
+# BASIC, on a machine at its prompt
+
+>>> GET /api/ping
+200 application/json
+{
+  "emu": {
+    "applied_cmd_seq": 0,
+    "autotype_remaining": 0,
+    "autotyping": false,
+    "cpc_model": "6128",
+    "crtc_type": 0,
+    "fps": "<varies>",
+    "frames": 75,
+    "paused": true,
+    "ram_apply_seq": 0,
+    "ticks": 1513097
+  },
+  "features": [
+    "step_modes",
+    "run_to",
+    "z80_bp_edit",
+    "stop_reason",
+    "register_pairs",
+    "raster_names",
+    "openapi",
+    "memory_spaces",
+    "autorun",
+    "access_by"
+  ],
+  "frontend": "bemu",
+  "ok": true,
+  "version": "<varies>"
+}
+
+>>> GET /api/screenshot
+200 image/png
+X-Crop-W: 768
+X-Crop-H: 272
+X-Crop-X: 147
+X-Crop-Y: 31
+X-Beam-X: 342
+X-Beam-Y: 0
+a picture of 768x272
+
+>>> GET /api/screenshot?crop=0
+200 image/png
+X-Crop-W: 1024
+X-Crop-H: 350
+X-Crop-X: 0
+X-Crop-Y: 0
+X-Beam-X: 342
+X-Beam-Y: 0
+a picture of 1024x350
+
+>>> GET /api/beam?crop=1
+200 application/json
+{
+  "ch": 272,
+  "cw": 768,
+  "cx": 147,
+  "cy": 31,
+  "frame_nop": 21,
+  "line": 0,
+  "nop": 21,
+  "nops_per_frame": 19968,
+  "nops_per_line": 64,
+  "x": 195,
+  "y": -31
+}
+
+>>> GET /api/basic_state
+200 application/json
+{
+  "arrend": 370,
+  "basic_ver": 11,
+  "chain_heads_addr": 44471,
+  "cur_linenum": 65535,
+  "prog_size": 2,
+  "prog_start": 368,
+  "stmt_addr": 65535,
+  "txttop": 370,
+  "var_size": 0,
+  "vartop": 370
+}
+
+>>> POST /api/basic 10 A=1:B$="HI"\n20 PRINT A\n30 GOTO 20\n
+200 application/json
+{
+  "cmd_seq": 1,
+  "ok": true
+}
+
+>>> GET /api/basic_export
+200 text/plain; charset=utf-8
+10 A=1:B$="HI"
+20 PRINT A
+30 GOTO 20
+
+>>> GET /api/basic_listing
+200 application/json
+{
+  "lines": [
+    {
+      "addr": 368,
+      "num": 10,
+      "stmts": [
+        {
+          "addr": 371,
+          "colon": false,
+          "end": 378,
+          "text": "A=1",
+          "vars": [
+            "A"
+          ]
+        },
+        {
+          "addr": 378,
+          "colon": true,
+          "end": 388,
+          "text": "B$=\"HI\"",
+          "vars": [
+            "B$"
+          ]
+        }
+      ]
+    },
+    {
+      "addr": 389,
+      "num": 20,
+      "stmts": [
+        {
+          "addr": 392,
+          "colon": false,
+          "end": 399,
+          "text": "PRINT A",
+          "vars": [
+            "A"
+          ]
+        }
+      ]
+    },
+    {
+      "addr": 400,
+      "num": 30,
+      "stmts": [
+        {
+          "addr": 403,
+          "colon": false,
+          "end": 409,
+          "text": "GOTO 20",
+          "vars": []
+        }
+      ]
+    }
+  ]
+}
+
+>>> GET /api/basic_program
+200 application/json
+{
+  "areas": [
+    {
+      "addr": 367,
+      "name": "READ pointer",
+      "pointer": 44567
+    },
+    {
+      "addr": 368,
+      "name": "Program",
+      "pointer": 44644,
+      "size": 44
+    },
+    {
+      "addr": 412,
+      "name": "Variables, DEF FN",
+      "pointer": 44648,
+      "size": 0
+    },
+    {
+      "addr": 412,
+      "name": "Arrays",
+      "pointer": 44650,
+      "size": 0
+    },
+    {
+      "addr": 412,
+      "name": "Free",
+      "pointer": 44652,
+      "size": 42208
+    },
+    {
+      "addr": 42619,
+      "name": "HIMEM",
+      "pointer": 44638
+    },
+    {
+      "addr": 42620,
+      "name": "Strings",
+      "pointer": 45169,
+      "size": 0
+    },
+    {
+      "addr": 44170,
+      "name": "Input buffer",
+      "size": 256
+    },
+    {
+      "addr": 44656,
+      "name": "Execution stack (used)",
+      "pointer": 45167,
+      "size": 0
+    }
+  ],
+  "basic_ver": 11,
+  "hidden_lines": 0,
+  "lines": 3,
+  "protected": false,
+  "size": 44,
+  "stack": [],
+  "stmt_addr": 65535,
+  "trace": false
+}
+
+>>> POST /api/basic_bp 20
+200 application/json
+{
+  "cmd_seq": 2,
+  "lines": [
+    20
+  ],
+  "ok": true,
+  "statements": []
+}
+
+>>> GET /api/basic_bp
+200 application/json
+{
+  "lines": [
+    20
+  ],
+  "statements": []
+}
+
+>>> POST /api/keytype {"text":"RUN\r"}
+200 application/json
+{
+  "cmd_seq": 3,
+  "ok": true
+}
+
+>>> POST /api/config {"paused":false}
+200 application/json
+{
+  "cmd_seq": 4,
+  "ok": true
+}
+
+>>> GET /api/basic_state
+200 application/json
+{
+  "arrend": 428,
+  "basic_ver": 11,
+  "chain_heads_addr": 44471,
+  "cur_linenum": 20,
+  "prog_size": 44,
+  "prog_start": 368,
+  "stmt_addr": 392,
+  "txttop": 412,
+  "var_size": 16,
+  "vartop": 428
+}
+
+>>> POST /api/basic_pause
+200 application/json
+{
+  "cmd_seq": 5,
+  "ok": true
+}
+
+>>> GET /api/basic_vars
+200 application/json
+{
+  "arrays": [],
+  "basic_ver": 11,
+  "defaults": "!!!!!!!!!!!!!!!!!!!!!!!!!!",
+  "variables": [
+    {
+      "addr": 416,
+      "kind": "real",
+      "name": "a!",
+      "value": 1.0
+    },
+    {
+      "addr": 425,
+      "kind": "string",
+      "name": "b$",
+      "value": "HI"
+    }
+  ]
+}
+
+>>> POST /api/basic_step
+200 application/json
+{
+  "cmd_seq": 6,
+  "ok": true
+}
+
+>>> POST /api/basic_runto?line=30
+200 application/json
+{
+  "cmd_seq": 7,
+  "ok": true
+}
+
+>>> POST /api/autorun
+400 application/json
+{
+  "error": "nothing to run: no disc in drive A, nor a tape in the deck"
+}
+
+>>> POST /api/media?name=test.dsk @file:disctest_data_errors.dsk
+200 application/json
+{
+  "cmd_seq": 8,
+  "media": "dsk",
+  "ok": true
+}
+
+>>> GET /api/fdc
+200 application/json
+{
+  "command": "Specify",
+  "drives": [
+    {
+      "connected": true,
+      "disc": {
+        "catalogue": [
+          {
+            "hidden": false,
+            "kilobytes": 8,
+            "name": "README.TXT",
+            "user": 0
+          },
+          {
+            "hidden": false,
+            "kilobytes": 6,
+            "name": "GAME.BIN",
+            "user": 0
+          },
+          {
+            "hidden": false,
+            "kilobytes": 9,
+            "name": "DATA.DAT",
+            "user": 0
+          }
+        ],
+        "double_sided": false,
+        "format": "Data",
+        "head_track": 0,
+        "image": "DSK",
+        "next_sector": 0,
+        "sectors": [
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 193,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 194,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 195,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 196,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 197,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 198,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 199,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 200,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 201,
+            "size": 512
+          }
+        ],
+        "side": "A",
+        "track_kinds": [
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "unformatted",
+          "standard",
+          "another_layout",
+          "another_layout",
+          "another_layout",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard"
+        ],
+        "track_sectors": [
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18
+          ],
+          [
+            193
+          ],
+          [
+            65,
+            193,
+            255,
+            0
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ],
+          [
+            193,
+            194,
+            195,
+            196,
+            197,
+            198,
+            199,
+            200,
+            201
+          ]
+        ],
+        "tracks": 42
+      },
+      "disk": true,
+      "kind": "3",
+      "side": "A",
+      "track": 0
+    },
+    {
+      "connected": true,
+      "disc": null,
+      "disk": false,
+      "kind": "3",
+      "side": "A",
+      "track": 0
+    }
+  ],
+  "motor": false,
+  "msr": 128,
+  "phase": "command",
+  "sr0": 0,
+  "sr1": 0,
+  "sr2": 0
+}
+
+>>> POST /api/autorun
+200 application/json
+{
+  "cmd_seq": 9,
+  "ok": true,
+  "typed": "RUN\"GAME.BIN\\(RET)"
+}
+
+>>> GET /api/snapshot
+200 application/octet-stream
+Content-Disposition: attachment; filename="bemu.sna"
+2314 bytes
+
+>>> POST /api/media not a file
+400 application/json
+{
+  "error": "unsupported media: a .sna, .dsk, .cdt, .wav, .voc or .cpr (recognised by its content), or a .bin/.amsdos named by ?name="
+}
+
+>>> POST /api/quit
+200 application/json
+{
+  "cmd_seq": 10,
+  "ok": true
+}
