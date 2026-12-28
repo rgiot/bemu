@@ -2,7 +2,7 @@
 //! files in memory (a web page's: [`MemoryCard`]).
 //!
 //! The board's ROM (Duke's open source M4ROM, https://github.com/M4Duke/m4rom, v2.0.8 as
-//! M4FIRM.BIN carries it, in `roms/m4rom.rom`) is served in upper ROM slot 6 through ROMDIS
+//! M4FIRM.BIN carries it, in bemu-roms' `roms/m4rom.rom`) is served in upper ROM slot 6 through ROMDIS
 //! and the data bus. The ROM talks to the board's microcontroller
 //! through two ports: the bytes of a command go to &FExx (a length, the command word, low byte
 //! first, its parameters), any byte to &FCxx runs it. The board answers at once by writing into

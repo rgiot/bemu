@@ -1,0 +1,24 @@
+# The ROMs bemu embeds: Amstrad's firmware, BASIC and AMSDOS, the CPC+ system cartridges, and
+# those of the extensions (each behind its feature). They are not bemu's: see NOTICE.md.
+[package]
+name = "bemu-roms"
+version.workspace = true
+edition = "2021"
+license-file = "../../NOTICE.md"
+publish = false
+
+[dependencies]
+# the embedded ROMs are packed (build.rs) and unpacked when first used
+lz4_flex = { version = "0.11", default-features = false, features = ["std", "checked-decode"] }
+
+[build-dependencies]
+lz4_flex = { version = "0.11", default-features = false, features = ["std"] }
+
+[features]
+# the embedded ROMs of the extensions
+ext-m4 = []
+ext-m4-wifi = ["ext-m4"]
+os-unidos = []
+os-symbos = []
+app-orgams = []
+app-hxc = []

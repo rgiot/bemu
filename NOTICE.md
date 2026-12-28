@@ -37,7 +37,7 @@ in Help > Third-party licences, and the Android app in Settings > Licences.
 build) and from [third_party/extra.json](third_party/extra.json) (what Cargo does not know). The CI
 checks that it is up to date.
 
-### The ROMs in `roms/`
+### The ROMs in `crates/bemu-roms/roms/`
 
 They are embedded in the executable (`inner://NAME`, `--list-roms`) so that one file runs
 everything. Each stays its authors' property, under its own terms, and is distributed unmodified, except the
