@@ -271,8 +271,8 @@ pub const CARDS: &[Card] = &[
         name: "M4 board",
         flag: "--m4",
         feature: "m4",
-        toggle: "expansion-m4-toggle",
-        unplug: "m4-eject",
+        toggle: name!("expansion-m4-toggle"),
+        unplug: name!("m4-eject"),
         plug: built!("ext-m4", |mb, files| {
             fit(mb, m4(files)?);
             Ok(format!("{}: the M4 board's SD card", path(&files.m4_sd).unwrap_or_default()))
@@ -284,7 +284,7 @@ pub const CARDS: &[Card] = &[
             more: |files, _| {
                 vec![("rom", json!(files.m4_rom)), ("slot", json!(files.m4_slot)), ("wifi", json!(files.m4_wifi))]
             },
-            select: "m4-select-folder",
+            select: name!("m4-select-folder"),
             must_exist: true,
         }),
     },
@@ -292,8 +292,8 @@ pub const CARDS: &[Card] = &[
         name: "Albireo",
         flag: "--albireo",
         feature: "albireo",
-        toggle: "expansion-albireo-toggle",
-        unplug: "expansion-albireo-toggle",
+        toggle: name!("expansion-albireo-toggle"),
+        unplug: name!("expansion-albireo-toggle"),
         plug: built!("ext-albireo", |mb, files| {
             #[cfg(feature = "ext-m4")]
             if mb.has_expansion::<bemu_ext_m4::m4::M4Board>() {
@@ -310,7 +310,7 @@ pub const CARDS: &[Card] = &[
             inner: None,
             file: |files| path(&files.albireo),
             more: no_more,
-            select: "albireo-select-path",
+            select: name!("albireo-select-path"),
             must_exist: true,
         }),
     },
@@ -318,8 +318,8 @@ pub const CARDS: &[Card] = &[
         name: "Nova",
         flag: "--nova",
         feature: "nova",
-        toggle: "expansion-nova-toggle",
-        unplug: "expansion-nova-toggle",
+        toggle: name!("expansion-nova-toggle"),
+        unplug: name!("expansion-nova-toggle"),
         plug: built!("ext-nova", |mb, files| {
             fit(mb, nova(files)?);
             Ok(format!("{}: the Nova's NVRAM", path(&files.nova).unwrap_or_default()))
@@ -329,7 +329,7 @@ pub const CARDS: &[Card] = &[
             inner: None,
             file: |files| path(&files.nova),
             more: no_more,
-            select: "nova-select-file",
+            select: name!("nova-select-file"),
             must_exist: false,
         }),
     },
@@ -337,8 +337,8 @@ pub const CARDS: &[Card] = &[
         name: "Dandanator",
         flag: "--dandanator",
         feature: "dandanator",
-        toggle: "expansion-dandanator-toggle",
-        unplug: "dandanator-eject",
+        toggle: name!("expansion-dandanator-toggle"),
+        unplug: name!("dandanator-eject"),
         plug: built!("ext-dandanator", |mb, files| {
             fit(mb, dandanator(files, true)?);
             let romset = files.dandanator.as_ref().map_or("", |(name, _)| name);
@@ -349,7 +349,7 @@ pub const CARDS: &[Card] = &[
             inner: Some("romset"),
             file: |files| files.dandanator.as_ref().map(|(name, _)| name.clone()),
             more: |files, _| vec![("writable", json!(files.dandanator_writable))],
-            select: "dandanator-select-romset",
+            select: name!("dandanator-select-romset"),
             must_exist: true,
         }),
     },
@@ -357,8 +357,8 @@ pub const CARDS: &[Card] = &[
         name: "Hackit",
         flag: "--hackit",
         feature: "multiface",
-        toggle: "expansion-hackit-toggle",
-        unplug: "expansion-hackit-toggle",
+        toggle: name!("expansion-hackit-toggle"),
+        unplug: name!("expansion-hackit-toggle"),
         plug: built!("ext-multiface", |mb, files| {
             fit(mb, hackit(files)?);
             Ok("Hackit is plugged, its switch off (Machine > Expansions has it)".to_owned())
@@ -367,8 +367,8 @@ pub const CARDS: &[Card] = &[
             key: "hackit",
             inner: Some("rom"),
             file: |files| files.hackit.as_ref().map(|(name, _)| name.clone()),
-            more: |_, checked| vec![("on", json!(checked("hackit-switch-toggle")))],
-            select: "hackit-select-rom",
+            more: |_, checked| vec![("on", json!(checked(name!("hackit-switch-toggle"))))],
+            select: name!("hackit-select-rom"),
             must_exist: true,
         }),
     },
@@ -376,8 +376,8 @@ pub const CARDS: &[Card] = &[
         name: "C4CPC",
         flag: "--c4cpc",
         feature: "c4cpc",
-        toggle: "expansion-c4cpc-toggle",
-        unplug: "c4cpc-remove",
+        toggle: name!("expansion-c4cpc-toggle"),
+        unplug: name!("c4cpc-remove"),
         plug: built!("ext-c4cpc", |mb, files| {
             let card = c4cpc(files)?;
             let said = format!("the C4CPC: {}, slot {:X}", path(&files.c4cpc).unwrap_or_default(), card.switches());
@@ -390,7 +390,7 @@ pub const CARDS: &[Card] = &[
             inner: Some("folder"),
             file: |files| path(&files.c4cpc),
             more: |files, _| vec![("switches", json!(files.c4cpc_switches))],
-            select: "c4cpc-select-folder",
+            select: name!("c4cpc-select-folder"),
             must_exist: true,
         }),
     },
@@ -398,8 +398,8 @@ pub const CARDS: &[Card] = &[
         name: "PicoGX",
         flag: "--picogx",
         feature: "picogx",
-        toggle: "expansion-picogx-toggle",
-        unplug: "picogx-remove",
+        toggle: name!("expansion-picogx-toggle"),
+        unplug: name!("picogx-remove"),
         plug: built!("ext-picogx", |mb, files| {
             let card = picogx(files)?;
             let mut said = format!("the PicoGX: {}", path(&files.picogx).unwrap_or_default());
@@ -417,7 +417,7 @@ pub const CARDS: &[Card] = &[
             inner: None,
             file: |files| path(&files.picogx),
             more: no_more,
-            select: "picogx-select-folder",
+            select: name!("picogx-select-folder"),
             must_exist: true,
         }),
     },
@@ -425,8 +425,8 @@ pub const CARDS: &[Card] = &[
         name: "X-MEM",
         flag: "--xmem",
         feature: "xmem",
-        toggle: "expansion-xmem-toggle",
-        unplug: "expansion-xmem-toggle",
+        toggle: name!("expansion-xmem-toggle"),
+        unplug: name!("expansion-xmem-toggle"),
         plug: built!("ext-xmem", |mb, files| {
             fit(mb, xmem(files)?);
             if mb.total_ram_kb() < XMEM_RAM_KB {
@@ -441,12 +441,12 @@ pub const CARDS: &[Card] = &[
             file: |files| path(&files.xmem),
             more: |_, checked| {
                 vec![
-                    ("boot", json!(checked("xmem-boot-toggle"))),
-                    ("free", json!(checked("xmem-free-toggle"))),
-                    ("hidden", json!(checked("xmem-hidden-toggle"))),
+                    ("boot", json!(checked(name!("xmem-boot-toggle")))),
+                    ("free", json!(checked(name!("xmem-free-toggle")))),
+                    ("hidden", json!(checked(name!("xmem-hidden-toggle")))),
                 ]
             },
-            select: "xmem-select-file",
+            select: name!("xmem-select-file"),
             must_exist: false,
         }),
     },
@@ -454,8 +454,8 @@ pub const CARDS: &[Card] = &[
         name: "X-MASS",
         flag: "--xmass",
         feature: "xmem",
-        toggle: "expansion-xmass-toggle",
-        unplug: "expansion-xmass-toggle",
+        toggle: name!("expansion-xmass-toggle"),
+        unplug: name!("expansion-xmass-toggle"),
         plug: built!("ext-xmem", |mb, files| {
             let card = xmass(files)?;
             let said =
@@ -468,7 +468,7 @@ pub const CARDS: &[Card] = &[
             inner: None,
             file: |files| path(&files.xmass),
             more: no_more,
-            select: "xmass-select-file",
+            select: name!("xmass-select-file"),
             must_exist: false,
         }),
     },
@@ -476,8 +476,8 @@ pub const CARDS: &[Card] = &[
         name: "Multiface II",
         flag: "--multiface2",
         feature: "multiface",
-        toggle: "expansion-multiface-toggle",
-        unplug: "expansion-multiface-toggle",
+        toggle: name!("expansion-multiface-toggle"),
+        unplug: name!("expansion-multiface-toggle"),
         plug: built!("ext-multiface", |mb, files| {
             fit(mb, stop_card::<bemu_ext_multiface::multiface::Multiface2>(&files.multiface)?);
             Ok("the Multiface II is plugged (Machine > Expansions has its stop button)".to_owned())
@@ -488,8 +488,8 @@ pub const CARDS: &[Card] = &[
         name: "Mirage Imager",
         flag: "--mirage-imager",
         feature: "multiface",
-        toggle: "expansion-imager-toggle",
-        unplug: "expansion-imager-toggle",
+        toggle: name!("expansion-imager-toggle"),
+        unplug: name!("expansion-imager-toggle"),
         plug: built!("ext-multiface", |mb, files| {
             fit(mb, stop_card::<bemu_ext_multiface::mirage::MirageImager>(&files.mirage_imager)?);
             Ok("the Mirage Imager is plugged (Machine > Expansions has its stop button)".to_owned())
@@ -500,8 +500,8 @@ pub const CARDS: &[Card] = &[
         name: "Play2CPC",
         flag: "--play2cpc",
         feature: "play2cpc",
-        toggle: "expansion-play2cpc-toggle",
-        unplug: "expansion-play2cpc-toggle",
+        toggle: name!("expansion-play2cpc-toggle"),
+        unplug: name!("expansion-play2cpc-toggle"),
         plug: built!("ext-play2cpc", |mb, files| {
             fit(mb, play2cpc(files)?);
             let cartridge = if files.play2cpc.is_some() { ", its cartridge in it" } else { "" };
@@ -513,8 +513,8 @@ pub const CARDS: &[Card] = &[
         name: "CPC Booster+",
         flag: "--booster",
         feature: "booster",
-        toggle: "booster-plus",
-        unplug: "booster-none",
+        toggle: name!("booster-plus"),
+        unplug: name!("booster-none"),
         plug: built!("ext-booster", |mb, files| {
             fit(mb, booster(files, bemu_ext_booster::booster::Model::BoosterPlus)?);
             Ok("the CPC Booster+ is plugged".to_owned())
@@ -525,8 +525,8 @@ pub const CARDS: &[Card] = &[
         name: "MiniBooster",
         flag: "--miniboster",
         feature: "booster",
-        toggle: "booster-mini",
-        unplug: "booster-none",
+        toggle: name!("booster-mini"),
+        unplug: name!("booster-none"),
         plug: built!("ext-booster", |mb, files| {
             fit(mb, booster(files, bemu_ext_booster::booster::Model::MiniBooster)?);
             Ok("the MiniBooster is plugged".to_owned())
@@ -537,8 +537,8 @@ pub const CARDS: &[Card] = &[
         name: "Willy's OPL3LPT",
         flag: "--willy-opl3",
         feature: "willy",
-        toggle: "willy-opl3-toggle",
-        unplug: "willy-opl3-toggle",
+        toggle: name!("willy-opl3-toggle"),
+        unplug: name!("willy-opl3-toggle"),
         plug: built!("ext-willy", |mb, files| {
             fit(mb, opl3(files));
             Ok(format!("Willy with an OPL3LPT at &{:04X}", files.opl3_base))
@@ -549,8 +549,8 @@ pub const CARDS: &[Card] = &[
         name: "Willy's S2P",
         flag: "--willy-s2p",
         feature: "willy",
-        toggle: "willy-s2p-toggle",
-        unplug: "willy-s2p-toggle",
+        toggle: name!("willy-s2p-toggle"),
+        unplug: name!("willy-s2p-toggle"),
         plug: built!("ext-willy", |mb, files| {
             fit(mb, s2p(files)?);
             let soundfont = files.s2p_soundfont.as_ref().map_or("", |(name, _)| name);
@@ -596,7 +596,7 @@ mod tests {
         files.nova = Some("n.nvram".into());
         files.xmem = Some("x.rom".into());
         assert_eq!(kept("--nova").saved(&files, &|_| false), Some(json!("n.nvram")));
-        let xmem = kept("--xmem").saved(&files, &|id| id == "xmem-boot-toggle").unwrap();
+        let xmem = kept("--xmem").saved(&files, &|id| id == name!("xmem-boot-toggle")).unwrap();
         assert_eq!(xmem, json!({ "flash": "x.rom", "boot": true, "free": false, "hidden": false }));
         let devices = json!({ "nova": "n.nvram", "xmem": xmem });
         assert_eq!(kept("--nova").named(&devices), Some("n.nvram"));

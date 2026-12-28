@@ -13,10 +13,10 @@ const SPANS_MS: [f32; 4] = [2.0, 5.0, 10.0, 20.0];
 
 /// What each part of the mix is, and the command that hears it or not.
 const PARTS: [(&str, &str); 4] = [
-    ("A", "audio-channel-a-toggle"),
-    ("B", "audio-channel-b-toggle"),
-    ("C", "audio-channel-c-toggle"),
-    ("Cards and tape", "audio-extra-toggle"),
+    ("A", name!("audio-channel-a-toggle")),
+    ("B", name!("audio-channel-b-toggle")),
+    ("C", name!("audio-channel-c-toggle")),
+    ("Cards and tape", name!("audio-extra-toggle")),
 ];
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -150,17 +150,17 @@ impl SoundWindow {
 impl ViewWindow for SoundWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         ui.horizontal_wrapped(|ui| {
-            widgets::command_checkbox(ui, cx.target, cx.bus, "audio-mute-toggle", "Mute");
+            widgets::command_checkbox(ui, cx.target, cx.bus, name!("audio-mute-toggle"), "Mute");
             if let Some(settings) = cx.target.settings() {
                 let mut volume = settings.volume;
                 let slider = egui::Slider::new(&mut volume, 0..=100).suffix(" %");
-                let hover = commands::spec("audio-volume-set").map_or("", |spec| spec.aim);
+                let hover = commands::spec(name!("audio-volume-set")).map_or("", |spec| spec.aim);
                 if ui.add(slider).on_hover_text(hover).changed() {
-                    cx.bus.push_with("audio-volume-set", Some(Arg::Number(volume.into())));
+                    cx.bus.push_with(id!("audio-volume-set"), Some(Arg::Number(volume.into())));
                 }
             }
-            widgets::command_radio(ui, cx.target, cx.bus, "audio-stereo", "Stereo");
-            widgets::command_radio(ui, cx.target, cx.bus, "audio-mono", "Mono");
+            widgets::command_radio(ui, cx.target, cx.bus, name!("audio-stereo"), "Stereo");
+            widgets::command_radio(ui, cx.target, cx.bus, name!("audio-mono"), "Mono");
         });
         ui.horizontal_wrapped(|ui| {
             ui.label("Across:");

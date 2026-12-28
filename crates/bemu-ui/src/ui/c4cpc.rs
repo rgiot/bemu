@@ -26,7 +26,7 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
             )
             .clicked()
         {
-            bus.push_id("expansion-c4cpc-toggle");
+            bus.push_id(id!("expansion-c4cpc-toggle"));
         }
     } else {
         ui.weak("This build has no C4CPC.");
@@ -46,7 +46,7 @@ fn cartridge_ui(ui: &mut egui::Ui, c4cpc: &C4Cpc, bus: &mut CommandBus) {
     let mut reset = false;
     ui.horizontal(|ui| {
         if let Some(slot) = dip_switches(ui, switches) {
-            run("c4cpc-set-switches", format!("{slot:X}"));
+            run(name!("c4cpc-set-switches"), format!("{slot:X}"));
         }
         ui.vertical(|ui| {
             ui.strong(slot_folder(switches));
@@ -68,10 +68,10 @@ fn cartridge_ui(ui: &mut egui::Ui, c4cpc: &C4Cpc, bus: &mut CommandBus) {
         does: "Start this cartridge",
     };
     if let Some(cartridge) = browser.show(ui) {
-        run("c4cpc-start", cartridge);
+        run(name!("c4cpc-start"), cartridge);
     }
     if reset {
-        bus.push_id("c4cpc-button");
+        bus.push_id(id!("c4cpc-button"));
     }
 }
 

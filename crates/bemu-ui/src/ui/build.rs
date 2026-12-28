@@ -218,9 +218,9 @@ impl BuildWindow {
             match made.filter(|made| made.is_file()) {
                 // played, not edited
                 Some(made) if made.extension().is_some_and(|e| e.eq_ignore_ascii_case("csl")) => {
-                    bus.push_with("csl-load", Some(Arg::Path(made)));
+                    bus.push_with(id!("csl-load"), Some(Arg::Path(made)));
                 }
-                Some(made) => bus.push_with("file-open", Some(Arg::Text(made.display().to_string()))),
+                Some(made) => bus.push_with(id!("file-open"), Some(Arg::Text(made.display().to_string()))),
                 None => self.result = Some(Err(format!("{name} is built, but is not a file to open: choose one that is"))),
             }
         }
@@ -233,7 +233,7 @@ impl BuildWindow {
     fn bar(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
         ui.horizontal_wrapped(|ui| {
             self.source.new_button(ui);
-            widgets::command_button(ui, target, bus, "build-project-open", "Open…");
+            widgets::command_button(ui, target, bus, name!("build-project-open"), "Open…");
             if ui
                 .add_enabled(self.source.file.is_some() && self.source.changed, egui::Button::new("Save"))
                 .on_hover_text("Write the project to its file")
@@ -241,7 +241,7 @@ impl BuildWindow {
             {
                 self.source.write();
             }
-            self.source.saving |= widgets::command_button(ui, target, bus, "build-project-save", "Save as…").clicked();
+            self.source.saving |= widgets::command_button(ui, target, bus, name!("build-project-save"), "Save as…").clicked();
             ui.separator();
             ui.label("Target");
             let shown = if self.target.is_empty() { "Default" } else { &self.target };
@@ -261,8 +261,8 @@ impl BuildWindow {
             });
             let ready = self.building.is_none() && self.source.file.is_some();
             for (id, label, ready) in [
-                ("build-target", "Build", ready),
-                ("build-target-open", "Build and open", ready && !self.target.is_empty()),
+                (name!("build-target"), "Build", ready),
+                (name!("build-target-open"), "Build and open", ready && !self.target.is_empty()),
             ] {
                 let button = ui
                     .add_enabled(ready, egui::Button::new(label))
@@ -313,7 +313,7 @@ impl BuildWindow {
         if self.source.file.as_deref() == Some(&*file) {
             self.source.go = Some(line);
         } else {
-            bus.push_with("assembler-open", Some(Arg::Text(format!("{}:{line}", file.display()))));
+            bus.push_with(id!("assembler-open"), Some(Arg::Text(format!("{}:{line}", file.display()))));
         }
     }
 }

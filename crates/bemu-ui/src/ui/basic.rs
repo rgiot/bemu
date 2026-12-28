@@ -169,23 +169,23 @@ pub(super) fn line_picker(
 pub(super) fn basic_controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
     let run = |ui: &mut egui::Ui, bus: &mut CommandBus| {
         let enabled = |id: &str| commands::state(id, target).enabled;
-        if icon_button(ui, Icon::Run, "Run", enabled("debug-run"))
-            .on_hover_text(with_chord(ui.ctx(), "debug-run", "Resume the emulation"))
+        if icon_button(ui, Icon::Run, "Run", enabled(name!("debug-run")))
+            .on_hover_text(with_chord(ui.ctx(), name!("debug-run"), "Resume the emulation"))
             .clicked()
         {
-            bus.push_id("debug-run");
+            bus.push_id(id!("debug-run"));
         }
-        if icon_button(ui, Icon::Pause, "Pause", enabled("basic-pause"))
-            .on_hover_text(with_chord(ui.ctx(), "basic-pause", "Stop the BASIC program at its next statement"))
+        if icon_button(ui, Icon::Pause, "Pause", enabled(name!("basic-pause")))
+            .on_hover_text(with_chord(ui.ctx(), name!("basic-pause"), "Stop the BASIC program at its next statement"))
             .clicked()
         {
-            bus.push_id("basic-pause");
+            bus.push_id(id!("basic-pause"));
         }
         for (id, icon, label, help) in [
-            ("basic-step", Some(Icon::Step), "Statement", "Run to the next statement"),
-            ("basic-step-line", None, "Line", "Run to the next line"),
-            ("basic-step-over", Some(Icon::StepOver), "Over", "Run to the next statement, a GOSUB as a whole"),
-            ("basic-step-out", Some(Icon::StepOut), "Out", "Run until the GOSUB returns"),
+            (name!("basic-step"), Some(Icon::Step), "Statement", "Run to the next statement"),
+            (name!("basic-step-line"), None, "Line", "Run to the next line"),
+            (name!("basic-step-over"), Some(Icon::StepOver), "Over", "Run to the next statement, a GOSUB as a whole"),
+            (name!("basic-step-out"), Some(Icon::StepOut), "Out", "Run until the GOSUB returns"),
         ] {
             let clicked = match icon {
                 Some(icon) => icon_button(ui, icon, label, enabled(id)),
@@ -198,11 +198,11 @@ pub(super) fn basic_controls(ui: &mut egui::Ui, target: &dyn CommandTarget, bus:
             }
         }
         if ui
-            .add_enabled(enabled("basic-run-to"), egui::Button::new("Run to line…"))
-            .on_hover_text(with_chord(ui.ctx(), "basic-run-to", "Run to a line of the program, once"))
+            .add_enabled(enabled(name!("basic-run-to")), egui::Button::new("Run to line…"))
+            .on_hover_text(with_chord(ui.ctx(), name!("basic-run-to"), "Run to a line of the program, once"))
             .clicked()
         {
-            bus.push_id("basic-run-to");
+            bus.push_id(id!("basic-run-to"));
         }
     };
     // the past, as in the machine's windows, the steps back in the program's terms: beside the
@@ -530,7 +530,7 @@ impl ViewWindow for BasicWindow {
                             .on_hover_text("Breakpoint on the line (its first statement)")
                             .clicked()
                         {
-                            bus.push_with("breakpoint-toggle-basic", Some(Arg::Text(line.number.to_string())));
+                            bus.push_with(id!("breakpoint-toggle-basic"), Some(Arg::Text(line.number.to_string())));
                         }
                         // a hidden line: in italics, its number as its content
                         let number = egui::RichText::new(format!("{:>5}", line.number)).monospace().strong();
@@ -690,7 +690,7 @@ impl ViewWindow for BasicWindow {
                                     }
                                 ));
                             let toggle = |bus: &mut CommandBus| {
-                                bus.push_with("breakpoint-toggle-basic", Some(Arg::Text(super::widgets::fmt::address(statement.addr))))
+                                bus.push_with(id!("breakpoint-toggle-basic"), Some(Arg::Text(super::widgets::fmt::address(statement.addr))))
                             };
                             if response.double_clicked() {
                                 toggle(bus);
@@ -715,11 +715,11 @@ impl ViewWindow for BasicWindow {
                                     })
                                     .clicked()
                                 {
-                                    bus.push_with("breakpoint-toggle-basic", Some(Arg::Text(line.number.to_string())));
+                                    bus.push_with(id!("breakpoint-toggle-basic"), Some(Arg::Text(line.number.to_string())));
                                     ui.close();
                                 }
                                 if ui.button("Run to this line").clicked() {
-                                    bus.push_with("basic-run-to", Some(Arg::Number(i64::from(line.number))));
+                                    bus.push_with(id!("basic-run-to"), Some(Arg::Number(i64::from(line.number))));
                                     ui.close();
                                 }
                             });

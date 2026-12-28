@@ -44,7 +44,7 @@ impl ViewWindow for ShortcutsWindow {
         ui.horizontal(|ui| {
             looked_for = filter_field(ui, &mut self.filter, "Filter");
             ui.checkbox(&mut self.all, "Commands without a shortcut");
-            let id = "shortcuts-reset";
+            let id = name!("shortcuts-reset");
             widgets::command_button(ui, cx.target, cx.bus, id, "Default for all");
         });
         widgets::rule(ui);
@@ -92,12 +92,12 @@ impl ViewWindow for ShortcutsWindow {
                         }
                         let none = egui::Button::new("None").small();
                         if ui.add_enabled(!chords.is_empty(), none).clicked() {
-                            cx.bus.push_with("shortcut-set", Some(given(spec.id, &[])));
+                            cx.bus.push_with(id!("shortcut-set"), Some(given(spec.id, &[])));
                         }
                         let default = egui::Button::new("Default").small();
                         if ui.add_enabled(shortcuts.is_changed(spec.id), default).clicked() {
                             let arg = Arg::Text(format!("{}=default", spec.id));
-                            cx.bus.push_with("shortcut-set", Some(arg));
+                            cx.bus.push_with(id!("shortcut-set"), Some(arg));
                         }
                     });
                 }
@@ -145,7 +145,7 @@ impl ShortcutsWindow {
             }
         });
         if let Some(chords) = chords {
-            cx.bus.push_with("shortcut-set", Some(given(id, &chords)));
+            cx.bus.push_with(id!("shortcut-set"), Some(given(id, &chords)));
             cx.input.asked_chord = None;
         }
     }

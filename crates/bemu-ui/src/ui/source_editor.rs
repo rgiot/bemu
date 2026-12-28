@@ -314,9 +314,9 @@ impl SourceEditor {
                 ui.separator();
                 ui.weak(format!("No colours: {why}"));
                 if missing && !matches!(download, cpclib_tools::State::Running(..)) {
-                    widgets::command_button(ui, target, bus, "cpclib-tools-download", "Download it");
+                    widgets::command_button(ui, target, bus, name!("cpclib-tools-download"), "Download it");
                 }
-                widgets::command_button(ui, target, bus, "assembler-language-server", "Choose cpclib-lsp…");
+                widgets::command_button(ui, target, bus, name!("assembler-language-server"), "Choose cpclib-lsp…");
                 if ui.button("Try again").on_hover_text("Start it again, or look for it on the PATH").clicked() {
                     self.server = Colours::Unasked;
                 }

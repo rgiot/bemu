@@ -116,18 +116,18 @@ impl MachineWindow {
                 };
                 ui.menu_button("Load", |ui| {
                     if ui.button("A file…").clicked() {
-                        bus.push_with("rom-load", Some(Arg::Text(format!("{slot}="))));
+                        bus.push_with(id!("rom-load"), Some(Arg::Text(format!("{slot}="))));
                     }
                     ui.separator();
                     ui.weak("Embedded");
                     for (name, what) in &embedded {
                         if ui.button(*what).on_hover_text(name).clicked() {
-                            bus.push_with("rom-load", Some(Arg::Text(format!("{slot}={name}"))));
+                            bus.push_with(id!("rom-load"), Some(Arg::Text(format!("{slot}={name}"))));
                         }
                     }
                 });
                 if rom.is_some() && ui.small_button("Remove").clicked() {
-                    bus.push_with("rom-remove", Some(Arg::Number(slot.into())));
+                    bus.push_with(id!("rom-remove"), Some(Arg::Number(slot.into())));
                 }
                 ui.end_row();
             }

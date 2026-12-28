@@ -112,14 +112,14 @@ impl ViewWindow for PerformanceWindow {
         ui.horizontal_wrapped(|ui| {
             ui.label("Precision:");
             for (id, name) in
-                [("machine-precision-auto", "auto"), ("machine-precision-ga", "ga"), ("machine-precision-nop", "nop")]
+                [(name!("machine-precision-auto"), "auto"), (name!("machine-precision-ga"), "ga"), (name!("machine-precision-nop"), "nop")]
             {
                 widgets::command_radio(ui, cx.target, cx.bus, id, name);
             }
         });
         ui.horizontal_wrapped(|ui| {
-            widgets::command_checkbox(ui, cx.target, cx.bus, "video-frame-skip-toggle", "Skip pictures when too slow");
-            widgets::command_checkbox(ui, cx.target, cx.bus, "video-crt-gpu-toggle", "GPU acceleration");
+            widgets::command_checkbox(ui, cx.target, cx.bus, name!("video-frame-skip-toggle"), "Skip pictures when too slow");
+            widgets::command_checkbox(ui, cx.target, cx.bus, name!("video-crt-gpu-toggle"), "GPU acceleration");
         });
         if !cx.target.debugger().is_some_and(|debugger| debugger.paused()) {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));

@@ -247,7 +247,7 @@ impl ScreenState {
     /// What the command `id` writes to a file.
     pub(crate) fn file(&self, id: &str) -> Option<Vec<u8>> {
         let (selection, bytes) = self.chosen()?;
-        if id == "screen-save-bytes" {
+        if id == name!("screen-save-bytes") {
             return Some(bytes);
         }
         let cell = u32::from(self.drawn.as_ref()?.cell);
@@ -273,7 +273,7 @@ impl ScreenState {
 /// Have the machine write `places` (the last first: a byte drawn on twice gets back its first value).
 fn send(bus: &mut CommandBus, places: impl DoubleEndedIterator<Item = Place>) {
     let text: Vec<String> = places.rev().map(|(bank, offset, byte)| format!("{bank}:{offset:04X}={byte:02X}")).collect();
-    bus.push_with("screen-write-bytes", Some(Arg::Text(text.join(" "))));
+    bus.push_with(id!("screen-write-bytes"), Some(Arg::Text(text.join(" "))));
 }
 
 /// Where the byte `column` of picture line `line` is: the CRTC's addressing (each character row
@@ -609,8 +609,8 @@ fn tools(
         let Some((selection, bytes)) = state.chosen() else {
             return;
         };
-        super::widgets::command_button(ui, target, bus, "screen-save-picture", "Save picture…");
-        super::widgets::command_button(ui, target, bus, "screen-save-bytes", "Save bytes…");
+        super::widgets::command_button(ui, target, bus, name!("screen-save-picture"), "Save picture…");
+        super::widgets::command_button(ui, target, bus, name!("screen-save-bytes"), "Save bytes…");
         if ui
             .button("Copy as db")
             .on_hover_text("Copy the bytes as lines of an assembler's source")
@@ -1081,8 +1081,8 @@ mod test {
             }),
             ..Default::default()
         };
-        assert_eq!(state.file("screen-save-bytes"), Some(vec![1, 2, 5, 6]));
-        let png = state.file("screen-save-picture").unwrap();
+        assert_eq!(state.file(name!("screen-save-bytes")), Some(vec![1, 2, 5, 6]));
+        let png = state.file(name!("screen-save-picture")).unwrap();
         let picture = image::load_from_memory(&png).unwrap().to_rgb8();
         assert_eq!((picture.width(), picture.height()), (16, 4));
     }

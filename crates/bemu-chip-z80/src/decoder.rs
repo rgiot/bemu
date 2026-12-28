@@ -543,8 +543,10 @@ fn indexed(opcode: u8, index: IndexRegister16, operands: &impl Operands) -> Opti
 
 /// DD CB d op / FD CB d op: the CB page on (IX+d). With z != 6 the
 /// undocumented forms also copy the result to r[z] - for rotations as a
-/// second argument, for RES/SET as the extra register of the token (BIT
-/// only reads).
+/// second argument, for RES/SET as the extra register of the token. BIT
+/// only reads: its seven undocumented encodings carry the register all the
+/// same, as cpclib's tables name them, so that each disassembles into a
+/// source that assembles back into its own bytes.
 fn indexed_cb(opcode: u8, index: IndexRegister16, operands: &impl Operands) -> Token {
     let (x, y, z, _, _) = fields(opcode);
     let displaced =
@@ -552,7 +554,8 @@ fn indexed_cb(opcode: u8, index: IndexRegister16, operands: &impl Operands) -> T
     let copy = register8(z);
     match x {
         0 => op(rot(y), Some(displaced), copy.map(DataAccess::Register8)),
-        1 => op(Mnemonic::Bit, Some(value(y as i32)), Some(displaced)),
+        // (the register only names the encoding)
+        1 => Token::OpCode(Mnemonic::Bit, Some(value(y as i32)), Some(displaced), copy),
         _ => Token::OpCode(
             [Mnemonic::Res, Mnemonic::Set][x as usize - 2],
             Some(value(y as i32)),

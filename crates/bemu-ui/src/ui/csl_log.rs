@@ -43,20 +43,20 @@ impl ViewWindow for CslLogWindow {
                 "No script is playing."
             });
             if running {
-                super::widgets::command_button(ui, target, bus, "csl-stop", "Stop");
+                super::widgets::command_button(ui, target, bus, name!("csl-stop"), "Stop");
             }
             if ui
                 .add_enabled(
-                    bemu_commands::commands::state("csl-log-save", target).enabled,
+                    bemu_commands::commands::state(id!("csl-log-save"), target).enabled,
                     egui::Button::new("Save…"),
                 )
                 .on_hover_text(super::widgets::with_chord(ui.ctx(), 
-                    "csl-log-save",
+                    name!("csl-log-save"),
                     "The log as text: time, instruction, screenshot file",
                 ))
                 .clicked()
             {
-                bus.push_id("csl-log-save");
+                bus.push_id(id!("csl-log-save"));
             }
         });
         let Some(log) = target.csl_log() else {

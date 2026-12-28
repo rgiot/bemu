@@ -107,9 +107,17 @@ fn write_ids(rows: &[Vec<String>]) {
     for (id, name) in ids.iter().zip(&variants) {
         let _ = writeln!(out, "            Id::{name} => {id:?},");
     }
-    out.push_str("        }\n    }\n}\n\n/// The [`Id`] of a command's name.\nmacro_rules! id {\n");
+    out.push_str(
+        "        }\n    }\n}\n\n/// The [`Id`](crate::commands::Id) of a command's name: a name no command has does not compile.\n#[macro_export]\nmacro_rules! id {\n",
+    );
     for (id, name) in ids.iter().zip(&variants) {
         let _ = writeln!(out, "    ({id:?}) => {{ $crate::commands::Id::{name} }};");
+    }
+    out.push_str(
+        "}\n\n/// A command's name as text, where text is what is asked (a pattern, a table, a key of the\n/// configuration): a name no command has does not compile.\n#[macro_export]\nmacro_rules! name {\n",
+    );
+    for id in &ids {
+        let _ = writeln!(out, "    ({id:?}) => {{ {id:?} }};");
     }
     out.push_str("}\n");
     let dest = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("commands_id.rs");

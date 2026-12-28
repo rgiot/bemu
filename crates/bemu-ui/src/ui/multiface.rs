@@ -9,7 +9,7 @@ use bemu_ext_multiface::{mirage::MirageImager, multiface::Multiface2, StopCard};
 /// Machine > Expansions > Stop buttons > Multiface II > Window.
 pub fn multiface(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
     #[cfg(feature = "ext-multiface")]
-    show::<Multiface2>(ui, mb, bus, ["expansion-multiface-toggle", "multiface-stop"], |card| {
+    show::<Multiface2>(ui, mb, bus, [name!("expansion-multiface-toggle"), name!("multiface-stop")], |card| {
         vec![
             ("Card", if card.is_visible() { "visible (&FEE8 / &FEEA work)" } else { "hidden" }),
             ("Paged in", if card.is_paged() { "yes: its ROM at &0000, its RAM at &2000" } else { "no" }),
@@ -22,7 +22,7 @@ pub fn multiface(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
 /// Machine > Expansions > Stop buttons > Mirage Imager > Window.
 pub fn imager(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
     #[cfg(feature = "ext-multiface")]
-    show::<MirageImager>(ui, mb, bus, ["expansion-imager-toggle", "imager-stop"], |card| {
+    show::<MirageImager>(ui, mb, bus, [name!("expansion-imager-toggle"), name!("imager-stop")], |card| {
         vec![("Its ROM", if card.is_paged() { "at &0000-&3FFF" } else { "paged out" })]
     });
     #[cfg(not(feature = "ext-multiface"))]
@@ -65,9 +65,9 @@ fn show<T: StopCard>(
         }
         let reset = ui
             .add(egui::Button::new("RESET").min_size(egui::vec2(72.0, 40.0)))
-            .on_hover_text(super::widgets::with_chord(ui.ctx(), "machine-reset-soft", "Reset the CPC and the card"));
+            .on_hover_text(super::widgets::with_chord(ui.ctx(), name!("machine-reset-soft"), "Reset the CPC and the card"));
         if reset.clicked() {
-            bus.push_id("machine-reset-soft");
+            bus.push_id(id!("machine-reset-soft"));
         }
     });
     let program = ("Program", if card.is_stopped() { "stopped" } else { "running" });

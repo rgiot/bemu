@@ -363,10 +363,10 @@ pub fn memory(
         // looks through
         let write = ui
             .add_enabled(window.paging.follow, egui::Button::new("Write"))
-            .on_hover_text(super::widgets::command_hover(ui.ctx(), "memory-poke"))
+            .on_hover_text(super::widgets::command_hover(ui.ctx(), name!("memory-poke")))
             .on_disabled_hover_text(POKE_ELSEWHERE);
         if write.clicked() || entered {
-            bus.push_with("memory-poke", Some(Arg::Text(window.poke.clone())));
+            bus.push_with(id!("memory-poke"), Some(Arg::Text(window.poke.clone())));
         }
     });
     window.below = ui.cursor().top() - under + ui.spacing().item_spacing.y;
@@ -729,7 +729,7 @@ pub fn disassembly(
             })
             .clicked()
         {
-            bus.push_with("breakpoint-toggle", Some(Arg::Number(i64::from(at))));
+            bus.push_with(id!("breakpoint-toggle"), Some(Arg::Number(i64::from(at))));
         }
         // (the address the menu was opened on, not this row's of this frame)
         let mut menu = |ui: &mut egui::Ui,
@@ -740,11 +740,11 @@ pub fn disassembly(
                 .debugger()
                 .is_some_and(|d| d.has_exec_breakpoint(at, mb));
             if ui.button("Run to here").clicked() {
-                bus.push_with("debug-run-to-address", Some(Arg::Number(i64::from(at))));
+                bus.push_with(id!("debug-run-to-address"), Some(Arg::Number(i64::from(at))));
                 ui.close();
             }
             if ui.button("Set the PC here").clicked() {
-                bus.push_with("debug-set-pc", Some(Arg::Number(i64::from(at))));
+                bus.push_with(id!("debug-set-pc"), Some(Arg::Number(i64::from(at))));
                 ui.close();
             }
             if ui
@@ -755,7 +755,7 @@ pub fn disassembly(
                 })
                 .clicked()
             {
-                bus.push_with("breakpoint-toggle", Some(Arg::Number(i64::from(at))));
+                bus.push_with(id!("breakpoint-toggle"), Some(Arg::Number(i64::from(at))));
                 ui.close();
             }
             if ui.button("Disassemble from here").clicked() {

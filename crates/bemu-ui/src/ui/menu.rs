@@ -216,7 +216,7 @@ fn item(
         // the recent discs of a drive, or the disc images of the archive its disc came from:
         // (what the entry shows, its argument, whether it is the disc in the drive)
         let drive = usize::from(spec.id.starts_with("drive-b"));
-        let opened_archive = spec.id == "open-archive-entry";
+        let opened_archive = spec.id == name!("open-archive-entry");
         let of_archive = spec.id.ends_with("insert-from-archive") || opened_archive;
         let entries: Vec<(String, String, bool)> = target
             .settings()

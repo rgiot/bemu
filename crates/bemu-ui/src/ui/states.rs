@@ -78,18 +78,18 @@ impl ViewWindow for StatesWindow {
                     egui::TextEdit::singleline(&mut self.name).hint_text("name of the state").desired_width(180.0),
                 );
                 let enter = widgets::submitted(&field);
-                let keep = ui.button("Keep the state").on_hover_text(widgets::command_hover(ui.ctx(), "state-keep"));
+                let keep = ui.button("Keep the state").on_hover_text(widgets::command_hover(ui.ctx(), name!("state-keep")));
                 if keep.clicked() || enter {
-                    bus.push_with("state-keep", Some(Arg::Text(std::mem::take(&mut self.name))));
+                    bus.push_with(id!("state-keep"), Some(Arg::Text(std::mem::take(&mut self.name))));
                     self.read_at = None;
                 }
                 widgets::filter_field(ui, &mut self.filter, "a part of a name")
             })
             .inner;
         ui.horizontal(|ui| {
-            widgets::command_checkbox(ui, target, bus, "input-record-start", "Record the inputs");
-            widgets::command_button(ui, target, bus, "input-replay", "Replay inputs…");
-            widgets::command_button(ui, target, bus, "input-replay-stop", "Stop the replay");
+            widgets::command_checkbox(ui, target, bus, name!("input-record-start"), "Record the inputs");
+            widgets::command_button(ui, target, bus, name!("input-replay"), "Replay inputs…");
+            widgets::command_button(ui, target, bus, name!("input-replay-stop"), "Stop the replay");
         });
         widgets::rule(ui);
         if self.states.is_empty() {
@@ -115,7 +115,7 @@ impl ViewWindow for StatesWindow {
                             None => ui.add_sized(size, egui::Button::new("No picture")),
                         };
                         if load.on_hover_text("Load it").clicked() {
-                            bus.push_with("snapshot-load", Some(Arg::Path(state.snapshot.clone())));
+                            bus.push_with(id!("snapshot-load"), Some(Arg::Path(state.snapshot.clone())));
                         }
                         ui.add(egui::Label::new(&state.name).truncate());
                         ui.horizontal(|ui| {
@@ -124,7 +124,7 @@ impl ViewWindow for StatesWindow {
                             let label = if asked { "Delete it?" } else { "Delete" };
                             if ui.small_button(label).clicked() {
                                 if asked {
-                                    bus.push_with("state-delete", Some(Arg::Text(state.name.clone())));
+                                    bus.push_with(id!("state-delete"), Some(Arg::Text(state.name.clone())));
                                     self.deleting = None;
                                     self.read_at = None;
                                 } else {

@@ -165,7 +165,7 @@ impl CompareWindow {
                     }
                 }
                 if ui.button("Snapshot file…").clicked() {
-                    bus.push_id(if index == 0 { "compare-file-a" } else { "compare-file-b" });
+                    bus.push_id(if index == 0 { name!("compare-file-a") } else { name!("compare-file-b") });
                     ui.close();
                 }
             });
@@ -450,17 +450,17 @@ fn picked_rows(
 /// to the byte picked.
 #[cfg(feature = "rewind")]
 fn who_wrote(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus, bank: usize, offset: usize, b_is_now: bool) {
-    let enabled = b_is_now && bemu_commands::commands::state("history-who-wrote", target).enabled;
+    let enabled = b_is_now && bemu_commands::commands::state(id!("history-who-wrote"), target).enabled;
     if ui
         .add_enabled(enabled, egui::Button::new("Who wrote it?"))
         .on_hover_text(super::widgets::with_chord(ui.ctx(), 
-            "history-who-wrote",
+            name!("history-who-wrote"),
             "Run back to the last write to this byte (the machine stops on the instruction after it)",
         ))
         .on_disabled_hover_text("B must be the machine now, its past kept")
         .clicked()
     {
-        bus.push_with("history-who-wrote", Some(bemu_commands::commands::Arg::Text(super::widgets::fmt::bank_address(bank, offset))));
+        bus.push_with(id!("history-who-wrote"), Some(bemu_commands::commands::Arg::Text(super::widgets::fmt::bank_address(bank, offset))));
     }
 }
 

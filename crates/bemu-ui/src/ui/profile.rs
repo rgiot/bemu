@@ -285,7 +285,7 @@ impl ViewWindow for ProfileWindow {
                 (Tab::Routines, "Routines", "Their time and their callers"),
                 (Tab::Instructions, "Instructions", "Those that take the most time"),
             ]);
-            widgets::command_button(ui, cx.target, cx.bus, "profile-reset", "Start again");
+            widgets::command_button(ui, cx.target, cx.bus, name!("profile-reset"), "Start again");
             if let Some(activity) = debugger.activity() {
                 ui.weak(format!("{:.2} s followed", activity.nops() as f64 / 1e6));
             }

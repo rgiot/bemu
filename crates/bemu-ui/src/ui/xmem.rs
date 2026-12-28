@@ -12,9 +12,9 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx) {
         .and_then(|port| port.device::<bemu_ext_xmem::xmem::XMem>())
     {
         for (id, text) in [
-            ("xmem-boot-toggle", "Boot from the X-MEM"),
-            ("xmem-free-toggle", "Flash can be written"),
-            ("xmem-hidden-toggle", "Hide its ROMs"),
+            (name!("xmem-boot-toggle"), "Boot from the X-MEM"),
+            (name!("xmem-free-toggle"), "Flash can be written"),
+            (name!("xmem-hidden-toggle"), "Hide its ROMs"),
         ] {
             let mut on = bemu_commands::commands::state(id, target).checked;
             if ui.checkbox(&mut on, text).clicked() {
@@ -28,7 +28,7 @@ pub fn show(ui: &mut egui::Ui, cx: &mut Cx) {
     let _ = target;
     if cfg!(feature = "ext-xmem") {
         if super::widgets::missing(ui, "No X-MEM", Some("Plug it")) {
-            bus.push_id("expansion-xmem-toggle");
+            bus.push_id(id!("expansion-xmem-toggle"));
         }
     } else {
         super::widgets::missing(ui, "This build has no X-MEM", None);
@@ -63,11 +63,11 @@ fn roms(ui: &mut egui::Ui, card: &bemu_ext_xmem::xmem::XMem, bus: &mut bemu_comm
                     _ => {}
                 }
                 if ui.small_button("Load…").on_hover_text("Choose a ROM file for this place").clicked() {
-                    bus.push_with("xmem-set-rom", Some(Arg::Text(format!("{place}="))));
+                    bus.push_with(id!("xmem-set-rom"), Some(Arg::Text(format!("{place}="))));
                 }
                 let erase = ui.add_enabled(!empty, egui::Button::new("Erase").small());
                 if erase.clicked() {
-                    bus.push_with("xmem-set-rom", Some(Arg::Text(format!("{place}=none"))));
+                    bus.push_with(id!("xmem-set-rom"), Some(Arg::Text(format!("{place}=none"))));
                 }
                 ui.end_row();
             }

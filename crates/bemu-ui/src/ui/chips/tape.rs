@@ -28,7 +28,7 @@ pub fn tape(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
         }
         None => {
             if crate::ui::widgets::missing(ui, "No tape in the deck", Some("Insert a tape…")) {
-                bus.push_id("tape-insert");
+                bus.push_id(id!("tape-insert"));
             }
         }
     }
@@ -37,13 +37,13 @@ pub fn tape(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
     ui.horizontal(|ui| {
         let has_tape = deck.is_some();
         for (key, id, enabled, down, hover) in [
-            (Key::Rewind, "tape-rewind", has_tape, false, "Rewind to the start"),
-            (Key::Play, "tape-play", has_tape && !playing, playing, "PLAY"),
-            (Key::Stop, "tape-stop", has_tape, false, "STOP: PLAY pops up"),
-            (Key::Eject, "tape-eject", has_tape, false, "Eject the tape"),
+            (Key::Rewind, name!("tape-rewind"), has_tape, false, "Rewind to the start"),
+            (Key::Play, name!("tape-play"), has_tape && !playing, playing, "PLAY"),
+            (Key::Stop, name!("tape-stop"), has_tape, false, "STOP: PLAY pops up"),
+            (Key::Eject, name!("tape-eject"), has_tape, false, "Eject the tape"),
             (
                 Key::Record,
-                if recording { "tape-record-stop" } else { "tape-record" },
+                if recording { name!("tape-record-stop") } else { name!("tape-record") },
                 true,
                 recording,
                 if recording {
@@ -97,7 +97,7 @@ pub fn tape(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
                 )
                 .changed()
             {
-                bus.push_id("tape-speaker-toggle");
+                bus.push_id(id!("tape-speaker-toggle"));
             }
         }
         CpcModel::Cpc664 | CpcModel::Cpc6128 => {
@@ -108,7 +108,7 @@ pub fn tape(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
 }
 
 fn seek(bus: &mut CommandBus, seconds: f64) {
-    bus.push_with("tape-seek", Some(Arg::Text(format!("{seconds:.3}"))));
+    bus.push_with(id!("tape-seek"), Some(Arg::Text(format!("{seconds:.3}"))));
 }
 
 /// The blocks of the tape, the one under the head lit; a click on one winds the tape to its start.

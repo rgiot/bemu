@@ -887,13 +887,13 @@ mod tests {
                 None => assert_eq!(with_chord(&ctx, spec.id, "Run"), "Run"),
             }
         }
-        assert_eq!(with_chord(&ctx, "debug-step-over", "Step"), "Step (F10)");
-        shortcuts.set("debug-step-over", commands::parse_chords("Emu+T").unwrap());
+        assert_eq!(with_chord(&ctx, name!("debug-step-over"), "Step"), "Step (F10)");
+        shortcuts.set(name!("debug-step-over"), commands::parse_chords("Emu+T").unwrap());
         let set = |ctx: &egui::Context, shortcuts: commands::Shortcuts| {
             ctx.data_mut(|data| data.insert_temp(egui::Id::unique(crate::ui::SHORTCUTS), shortcuts));
         };
         set(&ctx, shortcuts);
-        assert!(with_chord(&ctx, "debug-step-over", "Step").ends_with("+T)"));
+        assert!(with_chord(&ctx, name!("debug-step-over"), "Step").ends_with("+T)"));
         assert_eq!(command_hover(&ctx, "no-such-command"), "");
     }
 

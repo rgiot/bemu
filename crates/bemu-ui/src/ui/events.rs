@@ -140,7 +140,7 @@ impl ViewWindow for EventsWindow {
                 ui.checkbox(&mut self.reads, "Reads too");
                 ui.checkbox(&mut self.all, "All the frames kept")
                     .on_hover_text("Not only the last one, or the one the machine is stopped in");
-                widgets::command_checkbox(ui, cx.target, cx.bus, "overlay-toggle", "On the picture");
+                widgets::command_checkbox(ui, cx.target, cx.bus, name!("overlay-toggle"), "On the picture");
                 widgets::filter_field(ui, &mut self.filter, "chip, value, port or PC")
             })
             .inner;
@@ -198,7 +198,7 @@ impl ViewWindow for EventsWindow {
         });
         self.hovered = hovered;
         if let Some((line, nop)) = run_to.and_then(|event: Event| event.beam) {
-            cx.bus.push_with("debug-run-to-beam", Some(Arg::Text(format!("{line},{nop}"))));
+            cx.bus.push_with(id!("debug-run-to-beam"), Some(Arg::Text(format!("{line},{nop}"))));
         }
     }
 
