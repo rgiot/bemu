@@ -1003,6 +1003,28 @@ curl -s -X POST 'http://127.0.0.1:6128/api/basic?run=1' --data-binary @prog.bas
 curl -s -X POST http://127.0.0.1:6128/api/basic_bp -d '20,40'
 ```
 
+`/api/command` (an extension) runs the commands of the menus, the same way a click does: `GET` lists
+them with their place in the menus, what each is for and what it asks (`?q=crtc tape` keeps the ones
+that hold these words), `POST {"id", "arg"}` runs one, and `POST {"commands": [{"id", "arg"}, ...]}`
+several in order in one request, a whole machine for instance. The answer gives what each said; the
+first that fails ends the request (a 400 with the error and the results of the ones before it, which
+stay done). A command that asks something (a file of the computer bemu runs on, an address, a value)
+takes it as `arg`.
+
+Most commands act on the machine or the debugger and are done when the answer comes: the model, the
+CRTC, the memory, the drives, the tape, the ROMs, the expansions. The ones that are the host's (the
+speed, the sound, the display, a recording) are handed to it and run within a frame (`"handed":
+true`); what it says of them is in `GET`'s `notes`. The window takes any of them; without a window
+(`--console --debug-server`, `--mcp`) the speed and the recordings only, the others being refused.
+
+```sh
+curl -s 'http://127.0.0.1:6128/api/command?q=crtc'
+curl -s -X POST http://127.0.0.1:6128/api/command -d '{"id":"speed-max"}'
+curl -s -X POST http://127.0.0.1:6128/api/command -d '{"commands":[
+  {"id":"machine-platform-cpc464"},{"id":"machine-crtc-1"},{"id":"machine-ram-64"},
+  {"id":"drive-a-select-disc","arg":"game.dsk"},{"id":"machine-reset-hard"}]}'
+```
+
 `/api/record` (an extension) starts and stops what Audio > Record and Video > Record do, to a file
 of the computer bemu runs on: the sound (`wav`), the registers of the sound chip (`ym`), a video
 (`video`, through `ffmpeg` as `--record`) or screenshots now and then (`screenshots`, a folder, with
@@ -1169,7 +1191,7 @@ Its tools:
 | `screenshot` | the CPC's screen as a picture in the shape a monitor gives it, each line twice: the visible part (768x544), or the whole raster (`whole`, 1024x700) |
 | `state` | the Z80, the Gate Array, the CRTC, the sound chip and the emulator, as JSON |
 | `type_text` | a text typed on the CPC's keyboard |
-| `api` | any route of the debug API, by its method, path, query and body: its answer as it is (a recording of the sound or of a video is `/api/record`) |
+| `api` | any route of the debug API, by its method, path, query and body: its answer as it is (a recording of the sound or of a video is `/api/record`, any command of the menus `/api/command`) |
 | `api_doc` | the routes of the API, or one in detail with the types it names |
 
 It also gives two documents to read: the API as OpenAPI (`bemu://api/openapi.json`) and the

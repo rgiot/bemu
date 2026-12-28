@@ -84,7 +84,20 @@ pub enum CommandArg {
 /// API and the menus do the same thing the same way. The commands are above the debugger (they
 /// drive it), so they are given to it: see [`DebugServer::with_command_runner`].
 pub type CommandRunner =
-    fn(&mut DebugServer, &mut Motherboard, &str, Option<CommandArg>) -> Result<(), String>;
+    fn(&mut DebugServer, &mut Motherboard, &str, Option<CommandArg>) -> Result<Option<String>, CommandFailure>;
+
+/// Why a command of the menus did not run for the API.
+#[derive(Debug, PartialEq)]
+pub enum CommandFailure {
+    /// The debugger and the machine are not enough: it is a host's (its settings, its window,
+    /// its recorders). The host takes it when there is one ([`DebugServer::host_takes_commands`]).
+    Host,
+    /// It failed, or it is no command: why.
+    Failed(String),
+}
+
+/// What lists the commands of the menus for `GET /api/command`: given as the runner is.
+pub type CommandLister = fn() -> Vec<CommandInfo>;
 
 /// What assembles the instructions of the monitor's `a`: the address they go at and their text
 /// (`:` between two, the labels already replaced by their values); the bytes. The assembler is
@@ -212,6 +225,7 @@ const ROUTES: &[Route] = &[
     Route { path: "/api/monitor_complete", methods: &["POST"], summary: "what may be typed next on a line of the monitor: commands, keywords, registers, labels, files", extension: true },
     Route { path: "/api/history", methods: &["GET"], summary: "last executed instructions (?n=), bytes as fetched and as now", extension: false },
     Route { path: "/api/screenshot", methods: &["GET"], summary: "frame as PNG: crop=1 visible 768x272 | crop=0 whole 1024x350; live=1 the frame being drawn; full=0 over the previous one", extension: false },
+    Route { path: "/api/command", methods: &["GET", "POST"], summary: "the commands of the menus (?q= the ones that hold these words); POST {id, arg} runs one, {commands:[{id, arg}...]} several in order", extension: true },
     Route { path: "/api/record", methods: &["GET", "POST"], summary: "record the sound (wav), the sound chip's registers (ym), a video or a series of screenshots to a file of the host: what runs; POST {kind, on, path} starts or stops one", extension: true },
     Route { path: "/api/snapshot", methods: &["GET"], summary: "the machine's state as a version 3 .sna file (save it, load it back with /api/media)", extension: true },
     Route { path: "/api/media", methods: &["POST"], summary: "load a .sna/.dsk/.cdt/.wav/.voc/.cpr (by content) or .bin/.amsdos (?name=, ?drive=)", extension: false },
@@ -451,6 +465,9 @@ pub struct DebugServer {
     /// The commands of the menus, for the API's requests that run one (stepping, run to, the
     /// drives...); none: those requests fail.
     commands: Option<CommandRunner>,
+    command_list: Option<CommandLister>,
+    /// The commands the host runs itself when the debugger cannot ([`Self::host_takes_commands`]).
+    host_takes: Option<fn(&str) -> bool>,
     assembler: Option<LineAssembler>,
     /// The call of the monitor's tool just answered made the machine step (`POST /mcp`): its
     /// id and what it printed, for the answer to wait for the stop.
@@ -777,6 +794,8 @@ impl DebugServer {
         Self {
             requests,
             commands: None,
+            command_list: None,
+            host_takes: None,
             assembler: None,
             mcp_stepping: None,
             recordable: Vec::new(),
@@ -859,6 +878,12 @@ impl DebugServer {
     /// The commands of the menus the API's requests run (see [`CommandRunner`]).
     pub fn with_command_runner(mut self, runner: CommandRunner) -> Self {
         self.commands = Some(runner);
+        self
+    }
+
+    /// The commands of the menus `GET /api/command` lists (see [`CommandLister`]).
+    pub fn with_command_lister(mut self, lister: CommandLister) -> Self {
+        self.command_list = Some(lister);
         self
     }
 
@@ -2452,6 +2477,8 @@ impl DebugServer {
                 self.set_rewind(set.on);
                 Ok(reply(&self.rewind_state(motherboard)))
             }),
+            ("GET", "/api/command") => self.command_list(request),
+            ("POST", "/api/command") => self.command_request(request, motherboard),
             ("GET", "/api/record") => Ok(reply(&self.record_state())),
             ("POST", "/api/record") => self.record_request(request),
             ("POST", "/api/branch") => self.branch_request("history-branch-go", request, motherboard),
@@ -4219,10 +4246,87 @@ impl DebugServer {
         arg: Option<CommandArg>,
         motherboard: &mut Motherboard,
     ) -> Result<(), ApiError> {
+        self.run_command_told(id, arg, motherboard).map(|_| ())
+    }
+
+    /// The same, with what the command said. One the debugger cannot run (a host's: its speed,
+    /// its sound, its recorders) is handed to the host when it takes it: run at its next turn.
+    fn run_command_told(
+        &mut self,
+        id: &str,
+        arg: Option<CommandArg>,
+        motherboard: &mut Motherboard,
+    ) -> Result<CommandRan, ApiError> {
         let Some(runner) = self.commands else {
             return Err(ApiError::new(format!("{id}: the commands of the menus are not available")));
         };
-        runner(self, motherboard, id, arg).map_err(ApiError::new)
+        match runner(self, motherboard, id, arg.clone()) {
+            Ok(message) => Ok(CommandRan { id: id.to_owned(), message, handed: false }),
+            Err(CommandFailure::Host) if self.host_takes.is_some_and(|takes| takes(id)) => {
+                self.host_commands.push((id.to_owned(), arg));
+                Ok(CommandRan { id: id.to_owned(), message: None, handed: true })
+            }
+            Err(CommandFailure::Host) => Err(ApiError::new("not available here")),
+            Err(CommandFailure::Failed(why)) => Err(ApiError::new(why)),
+        }
+    }
+
+    /// `GET /api/command[?q=]`: the commands of the menus, the ones that hold `q`.
+    fn command_list(&self, request: &ApiRequest) -> ApiResult {
+        let query: CommandQuery = query_as(request)?;
+        let Some(lister) = self.command_list else {
+            return Err(ApiError::new("the commands of the menus are not available"));
+        };
+        let words: Vec<String> = query.q.unwrap_or_default().split_whitespace().map(str::to_lowercase).collect();
+        let commands = lister()
+            .into_iter()
+            .filter(|command| {
+                let text = format!("{} {} {}", command.id, command.menu.join(" "), command.aim).to_lowercase();
+                words.iter().all(|word| text.contains(word))
+            })
+            .collect();
+        Ok(reply(&CommandList { commands, host: self.host_takes.is_some(), notes: self.record_notes.iter().cloned().collect() }))
+    }
+
+    /// `POST /api/command`: one command, or several in order; the first that fails ends them.
+    fn command_request(&mut self, request: &ApiRequest, motherboard: &mut Motherboard) -> Result<ApiResponse, ApiError> {
+        // (not `body_as`: it looks for a field at any depth, and each command has an `id`)
+        let set: RunCommands = serde_json::from_value(parse_body(&request.text())?).map_err(|e| ApiError::new(e.to_string()))?;
+        let commands = match (set.id, set.commands) {
+            (Some(id), None) => vec![OneCommand { id, arg: set.arg }],
+            (None, Some(commands)) if set.arg.is_none() => commands,
+            _ => return Err(ApiError::new("either id (with its arg), or commands: a list of {id, arg}")),
+        };
+        let mut results = Vec::new();
+        for command in commands {
+            let arg = match command.arg {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(text)) => Ok(Some(CommandArg::Text(text))),
+                Some(Value::Number(number)) => match number.as_i64() {
+                    Some(number) => Ok(Some(CommandArg::Number(number))),
+                    None => Ok(Some(CommandArg::Text(number.to_string()))),
+                },
+                Some(_) => Err(ApiError::field("arg", "a text or a number")),
+            };
+            match arg.and_then(|arg| self.run_command_told(&command.id, arg, motherboard)) {
+                Ok(ran) => results.push(ran),
+                Err(refused) => {
+                    // (what ran before it stays run: it is told)
+                    let mut body = json!({ "error": format!("{}: {}", command.id, refused.error), "results": results });
+                    if let Some(field) = refused.field {
+                        body["field"] = json!(field);
+                    }
+                    return Ok(ApiResponse::json(400, body));
+                }
+            }
+        }
+        Ok(reply(&CommandResults { results }))
+    }
+
+    /// The host runs these commands itself (its speed, its sound, its recorders): the ones the
+    /// debugger cannot run are handed to it ([`Self::take_host_commands`]).
+    pub fn host_takes_commands(&mut self, takes: fn(&str) -> bool) {
+        self.host_takes = Some(takes);
     }
 }
 
@@ -4908,6 +5012,87 @@ pub struct BranchQuery {
     pub id: Int,
     /// Where on it to go, a T-state (POST only; default: its end).
     pub at: Option<Int>,
+}
+
+/// `GET /api/command`'s query.
+#[derive(serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct CommandQuery {
+    /// Only the commands whose name, menu or aim hold each of these words.
+    pub q: Option<String>,
+}
+
+/// A command of the menus.
+#[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct CommandInfo {
+    /// Its name: what `POST /api/command` runs.
+    pub id: String,
+    /// Where it is in the menus, its label last (none: a command with no item).
+    pub menu: Vec<String>,
+    /// `action`, `toggle` (on or off), `radio` (one of the choices of its submenu), `input` (it
+    /// asks an argument), `start_stop` (it runs until its `stop`) or `submenu` (filled as bemu
+    /// runs: the recent discs).
+    pub kind: String,
+    /// What it is for.
+    pub aim: String,
+    /// When it is available, and what it asks: its `arg`.
+    pub note: String,
+    /// The command that stops what it starts.
+    pub stop: Option<String>,
+}
+
+/// `GET /api/command`.
+#[derive(serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct CommandList {
+    pub commands: Vec<CommandInfo>,
+    /// A host takes the commands the debugger cannot run itself (not all of them, without a
+    /// window).
+    pub host: bool,
+    /// What the host said lately, the last last: of the commands handed to it, of its recordings.
+    pub notes: Vec<String>,
+}
+
+/// `POST /api/command`'s body: one command, or several.
+#[derive(serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RunCommands {
+    /// The command to run (`GET /api/command` lists them).
+    pub id: Option<String>,
+    /// What it asks: a text (a file of the computer bemu runs on, an address, a value) or a number.
+    pub arg: Option<Value>,
+    /// Instead of `id`: commands run in order. The first that fails ends them.
+    pub commands: Option<Vec<OneCommand>>,
+}
+
+/// A command and its argument.
+#[derive(serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct OneCommand {
+    pub id: String,
+    pub arg: Option<Value>,
+}
+
+/// `POST /api/command`: what each command did, in order.
+#[derive(serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct CommandResults {
+    pub results: Vec<CommandRan>,
+}
+
+/// A command run.
+#[derive(Debug, serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct CommandRan {
+    pub id: String,
+    /// What it said, if anything.
+    pub message: Option<String>,
+    /// It is the host's (its speed, its sound, its window): handed to it, run at its next turn,
+    /// within a frame. What it says of it is in `GET /api/command`'s notes.
+    pub handed: bool,
 }
 
 /// How many of the host's words on its recordings `GET /api/record` keeps.

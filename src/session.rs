@@ -1438,6 +1438,8 @@ pub fn run_window(
         core.recording.insert(Recording::Ym);
     }
     core.debugger.host_records(&RecordKind::ALL);
+    // (the window is a whole host: any command the debugger cannot run itself)
+    core.debugger.host_takes_commands(|_| true);
     let mut bus = CommandBus::default();
     // at full speed, the frames shown (at most 50 a second)
     let mut last_present = std::time::Instant::now();
@@ -1526,7 +1528,7 @@ pub fn run_window(
                 bus.push(command);
             }
         }
-        // what the API asked of the host (/api/record): the menus' own commands
+        // what the API asked of the host (/api/record, /api/command): the menus' own commands
         for (id, arg) in core.debugger.take_host_commands() {
             let command = match arg {
                 Some(CommandArg::Number(number)) => commands::Command::with_arg(&id, commands::Arg::Number(number)),
@@ -1560,6 +1562,14 @@ pub fn run_window(
         }
         let reports: Vec<_> = bus.take_reports().collect();
         unkept |= !reports.is_empty();
+        // what the commands said, for the API that handed some over (GET /api/command's notes)
+        for report in &reports {
+            match &report.result {
+                Ok(Some(message)) => core.debugger.record_note(message.clone()),
+                Ok(None) => {}
+                Err(e) => core.debugger.record_note(format!("{}: {e}", report.name())),
+            }
+        }
         #[cfg(feature = "gui")]
         let reports = match &mut window.gui {
             Some(gui) => {

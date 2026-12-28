@@ -780,3 +780,59 @@ fn sync_breakpoints_stop_on_an_unusual_vsync_or_hsync() {
     server.clear_breakpoints(&mut mb);
     assert!(!server.breaks_on_bad_hsync() && !mb.watches_syncs());
 }
+
+/// `/api/command`: the commands of the menus listed and run, one or several a request; the ones
+/// that are a host's are handed to it when there is one.
+#[test]
+fn the_commands_of_the_menus_are_listed_and_run() {
+    let mut server = server().with_command_lister(crate::commands::list_for_debugger);
+    let mut mb = machine();
+    let (status, list) = call(&mut server, &mut mb, "GET", "/api/command?q=crtc", "");
+    let ids: Vec<_> = list["commands"].as_array().unwrap().iter().map(|command| command["id"].as_str().unwrap()).collect();
+    assert_eq!(status, 200);
+    assert!(ids.contains(&"machine-crtc-1") && ids.contains(&"view-crtc") && !ids.contains(&"wav-start"), "{ids:?}");
+    let crtc1 = &list["commands"][ids.iter().position(|id| *id == "machine-crtc-1").unwrap()];
+    assert_eq!((&crtc1["kind"], &crtc1["menu"]), (&json!("radio"), &json!(["Machine", "CRTC", "CRTC 1A"])));
+    assert_eq!(list["host"], json!(false));
+    // what stops a recording is a command too
+    let (_, list) = call(&mut server, &mut mb, "GET", "/api/command?q=wav", "");
+    let ids: Vec<_> = list["commands"].as_array().unwrap().iter().map(|command| command["id"].as_str().unwrap()).collect();
+    assert!(ids.contains(&"wav-start") && ids.contains(&"wav-stop"), "{ids:?}");
+    let (_, all) = call(&mut server, &mut mb, "GET", "/api/command", "");
+    assert!(all["commands"].as_array().unwrap().len() > 400);
+
+    // one command: what it says is answered
+    let (status, reply) = call(&mut server, &mut mb, "POST", "/api/command", r#"{"id":"machine-crtc-1"}"#);
+    assert_eq!((status, &reply["results"]), (200, &json!([{ "id": "machine-crtc-1", "message": "CRTC 1A", "handed": false }])));
+    assert_eq!(mb.crtc_type().to_string(), "1A");
+    // several, in order: a whole machine in a request
+    let body = r#"{"commands":[{"id":"machine-crtc-0"},{"id":"machine-ram-256"},{"id":"debug-set-pc","arg":16384}]}"#;
+    let (status, reply) = call(&mut server, &mut mb, "POST", "/api/command", body);
+    assert_eq!((status, reply["results"].as_array().unwrap().len()), (200, 3), "{reply}");
+    assert_eq!((mb.crtc_type().to_string().as_str(), mb.cpu().reg16(Reg16::Pc).value()), ("0", 0x4000));
+    assert_eq!(reply["results"][1]["message"], json!("256K of RAM"));
+    // the first that fails ends them: the ones before it stay done, and are told
+    let body = r#"{"commands":[{"id":"machine-crtc-2"},{"id":"no-such-command"},{"id":"machine-crtc-1"}]}"#;
+    let (status, reply) = call(&mut server, &mut mb, "POST", "/api/command", body);
+    assert_eq!((status, reply["results"].as_array().unwrap().len()), (400, 1), "{reply}");
+    assert!(reply["error"].as_str().unwrap().starts_with("no-such-command: "), "{reply}");
+    assert_eq!(mb.crtc_type().to_string(), "2");
+    for body in [r#"{}"#, r#"{"id":"machine-crtc-1","commands":[]}"#, r#"{"id":"machine-crtc-1","arg":[1]}"#, r#"{"id":"machine-crtc-1","args":1}"#] {
+        assert_eq!(call(&mut server, &mut mb, "POST", "/api/command", body).0, 400, "{body}");
+    }
+    // a command that asks something, given nothing: the question is told
+    let (status, reply) = call(&mut server, &mut mb, "POST", "/api/command", r#"{"id":"debug-set-pc"}"#);
+    assert!(status == 400 && reply["error"].as_str().unwrap().ends_with(": missing"), "{reply}");
+
+    // the speed is a host's: refused with none, handed to the one there is
+    let (status, reply) = call(&mut server, &mut mb, "POST", "/api/command", r#"{"id":"speed-max"}"#);
+    assert_eq!((status, &reply["error"]), (400, &json!("speed-max: not available here")));
+    server.host_takes_commands(|id| id.starts_with("speed-"));
+    let (status, reply) = call(&mut server, &mut mb, "POST", "/api/command", r#"{"id":"speed-max"}"#);
+    assert_eq!((status, &reply["results"]), (200, &json!([{ "id": "speed-max", "message": null, "handed": true }])));
+    assert!(matches!(&server.take_host_commands()[..], [(id, None)] if id == "speed-max"));
+    // (not one this host takes)
+    assert_eq!(call(&mut server, &mut mb, "POST", "/api/command", r#"{"id":"audio-mute-toggle"}"#).0, 400);
+    let (_, list) = call(&mut server, &mut mb, "GET", "/api/command?q=speed-max", "");
+    assert_eq!(list["host"], json!(true));
+}

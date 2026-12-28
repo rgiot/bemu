@@ -234,6 +234,19 @@ fn typed_routes() -> ApiRouter<Shared> {
             "the machine's past kept", "Whether the past is kept, its checkpoints, the memory they take, how far back.";
         post_with "/api/rewind" (NoInput, DocJson<super::SetRewind>) -> axum::Json<super::RewindState>:
             "keep the machine's past, or forget it", "Keep a checkpoint at every frame and step (on), or forget them.";
+        get_with "/api/command" (DocQuery<super::CommandQuery>, NoInput) -> axum::Json<super::CommandList>:
+            "the commands of the menus", "Every command of the menus with its place there, what it is for and what it asks \
+             (q keeps the ones whose name, menu or aim hold each of its words: q=crtc, q=tape), and what the host said \
+             lately of the ones handed to it.";
+        post_with "/api/command" (NoInput, DocJson<super::RunCommands>) -> axum::Json<super::CommandResults>:
+            "run commands of the menus",
+            "Run a command of the menus as a click does ({id, arg}), or several in order in one request ({commands: [{id, \
+             arg}...]}): the machine's model, CRTC and memory, the drives and the tape, the ROMs and the expansions, the \
+             debugger. A command that asks something takes it as arg (a file of the computer bemu runs on, a value); \
+             with none it is refused, the question told. The first command that fails ends the request: a 400 with \
+             the error and the results of the ones before it, which stay done. A command that is the host's (the \
+             speed, the sound, the display, a recording) is handed to it and runs within a frame: with the window \
+             any of them, without one the speed and the recordings.";
         get_with "/api/record" (NoInput, NoInput) -> axum::Json<super::RecordState>:
             "what is recorded", "What this bemu can record to a file of its computer, what it records now, and what it said \
              of its recordings lately (a file written, a failure).";
