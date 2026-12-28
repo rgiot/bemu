@@ -604,6 +604,10 @@ pub struct DebugServer {
     pending_basic: Option<PendingBasic>,
     /// Names of addresses, for the breakpoints and the history.
     symbols: bemu_base::symbols::SymbolTable,
+    /// The comments on addresses and the operands kept as numbers.
+    notes: bemu_base::notes::Notes,
+    /// The project file: the names and the notes are written there each time they change.
+    project: Option<String>,
     /// See [`Self::name_firmware`].
     names_firmware: bool,
     /// The source lines of the program in memory.
@@ -880,6 +884,8 @@ impl DebugServer {
             basic_target: None,
             pending_basic: None,
             symbols: Default::default(),
+            notes: Default::default(),
+            project: None,
             names_firmware: true,
             source_lines: Default::default(),
             run_to: None,
@@ -2215,6 +2221,93 @@ impl DebugServer {
     /// The names known for addresses.
     pub fn symbols(&self) -> &bemu_base::symbols::SymbolTable {
         &self.symbols
+    }
+
+    /// The comments on addresses and the operands kept as numbers.
+    pub fn notes(&self) -> &bemu_base::notes::Notes {
+        &self.notes
+    }
+
+    /// The project file, when there is one (see [`Self::open_project`]).
+    pub fn project_file(&self) -> Option<&str> {
+        self.project.as_deref()
+    }
+
+    /// Name `address`, in place of the name it had (an empty name: it has none any more).
+    pub fn set_label(&mut self, address: u16, name: &str) -> Result<(), String> {
+        let name = name.trim().trim_start_matches('.').trim_end_matches(':');
+        if !name.is_empty() && !bemu_base::symbols::is_name(name) {
+            return Err(format!("{name}: a name is made of letters, digits, _ . @ and does not start with a digit"));
+        }
+        if let Some(old) = self.symbols.own_name_at(address).map(str::to_owned) {
+            self.symbols.remove(&old);
+        }
+        self.symbols.insert(name, address);
+        self.keep_project()
+    }
+
+    /// Comment `address` (an empty text: no comment any more).
+    pub fn set_comment(&mut self, address: u16, text: &str) -> Result<(), String> {
+        match self.notes.set_comment(address, text) {
+            true => self.keep_project(),
+            false => Ok(()),
+        }
+    }
+
+    /// The operand of the instruction at `address` is kept as a number, or named again.
+    pub fn set_operand_number(&mut self, address: u16, number: bool) -> Result<(), String> {
+        match self.notes.set_number(address, number) {
+            true => self.keep_project(),
+            false => Ok(()),
+        }
+    }
+
+    /// The names and the notes of a project file, as text (see [`bemu_base::notes`]).
+    pub fn project_text(&self) -> String {
+        self.notes.file_text(&self.symbols)
+    }
+
+    /// Add the names and the notes of a project file's text: how many of each.
+    pub fn add_project_text(&mut self, text: &str) -> (usize, usize) {
+        let (symbols, _) = bemu_base::symbols::SymbolTable::parse_file(text);
+        let notes = bemu_base::notes::Notes::parse_file(text);
+        self.symbols.extend(&symbols);
+        self.notes.extend(&notes);
+        (symbols.len(), notes.comments().count() + notes.numbers().count())
+    }
+
+    /// `file` is the project file from now on: its names and notes are added to those known
+    /// when it exists, and it is written each time a name or a note changes. What was read.
+    pub fn open_project(&mut self, file: &str) -> Result<String, String> {
+        let read = match std::fs::read_to_string(file) {
+            Ok(text) => {
+                let (names, notes) = self.add_project_text(&text);
+                format!("{file}: {names} name(s), {notes} note(s)")
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => format!("{file}: a new project"),
+            Err(error) => return Err(format!("{file}: {error}")),
+        };
+        self.project = Some(file.to_owned());
+        Ok(read)
+    }
+
+    /// Write the names and the notes to `file`, the project file from now on.
+    pub fn save_project_as(&mut self, file: &str) -> Result<(), String> {
+        self.project = Some(file.to_owned());
+        self.keep_project()
+    }
+
+    /// No project file any more: the names and the notes stay, written nowhere.
+    pub fn close_project(&mut self) {
+        self.project = None;
+    }
+
+    /// The project file follows the names and the notes.
+    fn keep_project(&self) -> Result<(), String> {
+        match &self.project {
+            Some(file) => std::fs::write(file, self.project_text()).map_err(|error| format!("{file}: {error}")),
+            None => Ok(()),
+        }
     }
 
     /// Every breakpoint gone: execution, memory / I/O, raster and BASIC ones.

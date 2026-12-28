@@ -368,6 +368,26 @@ name is taken wherever an address is asked (a breakpoint on `KM_WAIT_CHAR`). The
 program has put its code in the jumpblock's place. Debug > Code and memory > Name the firmware's entries
 turns them off.
 
+A program read in the debugger is written about as it is understood. A right click on a row of the
+disassembly names its address (Label…), writes a comment on it (Comment…), shown after the instruction,
+or keeps the operand of its instruction as a number (Operand as a number) where a label happens to have
+its value: a counter, a colour. The same are commands of Debug > Code and memory and of the monitor
+(`add_label`, `comment`, `number`). A comment is told by the monitor's disassembly, and is a line of a
+block saved as source.
+
+They are kept in a project file: Debug > Code and memory > Open project (or `--project FILE`) reads one,
+and from then on writes it each time a name, a comment or a number changes; a file that does not exist
+yet starts a project, Save project as writes one elsewhere, Close project stops writing it. The file is a
+symbol file to every other tool, basm included: the names as `name equ #4000`, the rest in its comments.
+
+```text
+; bemu project: the names, the comments (; comment ADDRESS text) and the operands kept as numbers (; number ADDRESS)
+start equ #4000
+wait equ #4002
+; comment #4002 wait for the frame flyback
+; number #4005
+```
+
 Debug > History > Keep the past (or the Keep the past switch of the debugger's windows) keeps a
 checkpoint of the machine at every frame and every step. It is off until turned on, by hand or
 by a configuration saved with it on (the `keepPast` key); while it is on, the status bar shows
@@ -1149,7 +1169,8 @@ lines typed are kept from one session to the next.
 | `radix [h\|d\|o\|b]` (`rad`) | the base of the numbers typed with nothing before them |
 | `load` (`l`), `bload` (`bl`), `save` (`s`), `bsave` (`bs`) | a file to memory and memory to a file, with an AMSDOS header (`load`, `save`) or without |
 | `dump`, `undump`, `attach`, `autostart`, `screenshot` (`scrsh`) | snapshots, any file File > Open takes, a screenshot |
-| `add_label` (`al`), `delete_label` (`dl`), `load_labels` (`ll`), `save_labels` (`sl`), `show_labels` (`shl`), `clear_labels` (`cl`) | labels: name an address, forget one, read and write a symbol file, list, forget all |
+| `add_label` (`al`), `delete_label` (`dl`), `load_labels` (`ll`), `save_labels` (`sl`), `show_labels` (`shl`), `clear_labels` (`cl`) | labels: name an address, forget one, read and write a symbol file (a project file, with the comments and the numbers), list, forget all |
+| `comment` (`com`) `<address> [text]`, `number` (`num`) `<address> [off]` | a comment on an address, told after its instruction (no text: forgotten); the operand of an instruction kept as a number, not named after a label (`off`: named again) |
 | `stopwatch` (`sw`), `cpuhistory` (`chis`), `io`, `bank` | the time run in NOPs, the last instructions, a chip's state, what each 16K reads and writes |
 | `reset`, `warp`, `keybuf`, `tapectrl`, `cartfreeze` | the reset button (`reset 1`: off and on), full speed, typing on the CPC, the cassette deck, the Multiface's button |
 | `print expression` (`p`), `convert number` (`~`) | a value; a number in every base |

@@ -1355,12 +1355,12 @@ Allow: GET
 
 # Symbols and the monitor
 
->>> POST /api/monitor al 4000 .start\nr\nm 4000 4007\nd 4000 4005\nnosuch
+>>> POST /api/monitor al 4000 .start\ncomment 4000 load the counter\nnumber 4002\nr\nm 4000 4007\nd 4000 4005\nnosuch
 200 application/json
 {
   "cmd_seq": 15,
   "error": "nosuch: no such command (help lists them)",
-  "output": "(Stop on exec 4002)\n.C:4002  3c           INC A              - AF:0909 BC:7f10 DE:0000 HL:1234 IX:0000 IY:0000 SP:ffff ----3--C\n  ADDR AF   BC   DE   HL   IX   IY   SP   AF'  BC'  DE'  HL'  I  R  IM IFF SZ5H3PNC\n.;4002 0909 7f10 0000 1234 0000 0000 ffff 0000 0000 0000 0000 00 04 0  00  ----3--C\n>C:4000  3e 07 3c 3c 18 fc 00 00                           >.<<....\n.start:\n.C:4000  3e 07        LD A, 0x7\n.C:4002  3c           INC A\n.C:4003  3c           INC A\n.C:4004  18 fc        JR 0xfffffffe ; start+2\n",
+  "output": "(Stop on exec 4002)\n.C:4002  3c           INC A              - AF:0909 BC:7f10 DE:0000 HL:1234 IX:0000 IY:0000 SP:ffff ----3--C\n  ADDR AF   BC   DE   HL   IX   IY   SP   AF'  BC'  DE'  HL'  I  R  IM IFF SZ5H3PNC\n.;4002 0909 7f10 0000 1234 0000 0000 ffff 0000 0000 0000 0000 00 04 0  00  ----3--C\n>C:4000  3e 07 3c 3c 18 fc 00 00                           >.<<....\n.start:\n.C:4000  3e 07        LD A, 0x7 ; load the counter\n.C:4002  3c           INC A\n.C:4003  3c           INC A\n.C:4004  18 fc        JR 0xfffffffe ; start+2\n",
   "prompt": "(C:$4002) ",
   "running": false
 }
@@ -4146,7 +4146,7 @@ Content-Disposition: attachment; filename="disc-a.dsk"
           "readOnlyHint": false,
           "title": "Monitor commands"
         },
-        "description": "Run lines of the machine-language monitor (the commands of VICE's, on the Z80 and the CPC) and get what they print. Main commands: `registers` (`r pc = 4000, a = 1` sets), `mem c000 c0ff`, `disass 4000`, `step [n]`, `next [n]`, `return`, `until <address>`, `goto [address]` (runs: the answer comes at once), `break <address> [if <condition>]`, `watch store|load <address>`, `trace`, `delete <n>`, `> <address> <bytes>`, `fill`, `hunt`, `a <address> <instructions>` (assembles), `load \"file\" 0 <address>`, `attach \"file\"` and `autostart \"file\"` (a disc, a snapshot, a cartridge, a tape), `add_label`, `show_labels`, `backtrace`, `io crtc|ga|psg|fdc|asic`, `bank`, `cpuhistory`, `stopwatch`, `keybuf <text>`, `reset`. `help` lists them all and `help <command>` describes one. Numbers are hexadecimal (`+10` decimal, `%1010` binary); an address is also a label or a register (`.pc`, `.hl`). The lines run in order until one runs the machine. A step is answered once made. After `goto`, call again with no line to learn what the run met (the traces, the checkpoint that stopped it); the answer ends with the prompt, and says when the machine still runs.",
+        "description": "Run lines of the machine-language monitor (the commands of VICE's, on the Z80 and the CPC) and get what they print. Main commands: `registers` (`r pc = 4000, a = 1` sets), `mem c000 c0ff`, `disass 4000`, `step [n]`, `next [n]`, `return`, `until <address>`, `goto [address]` (runs: the answer comes at once), `break <address> [if <condition>]`, `watch store|load <address>`, `trace`, `delete <n>`, `> <address> <bytes>`, `fill`, `hunt`, `a <address> <instructions>` (assembles), `load \"file\" 0 <address>`, `attach \"file\"` and `autostart \"file\"` (a disc, a snapshot, a cartridge, a tape), `add_label`, `show_labels`, `comment <address> <text>`, `backtrace`, `io crtc|ga|psg|fdc|asic`, `bank`, `cpuhistory`, `stopwatch`, `keybuf <text>`, `reset`. `help` lists them all and `help <command>` describes one. Numbers are hexadecimal (`+10` decimal, `%1010` binary); an address is also a label or a register (`.pc`, `.hl`). The lines run in order until one runs the machine. A step is answered once made. After `goto`, call again with no line to learn what the run met (the traces, the checkpoint that stopped it); the answer ends with the prompt, and says when the machine still runs.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {

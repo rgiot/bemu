@@ -182,8 +182,10 @@ const COMMANDS: &[Spec] = &[
     spec("keybuf", &[], "<text>", "Type a text on the CPC's keyboard (\\n: RETURN)."),
     spec("add_label", &["al"], "<address> <label>", "Name an address."),
     spec("delete_label", &["dl"], "<label>", "Forget a name."),
-    spec("load_labels", &["ll"], "\"<file>\"", "Read the names of a symbol file (name equ value...)."),
-    spec("save_labels", &["sl"], "\"<file>\"", "Write the names to a file."),
+    spec("comment", &["com"], "<address> [text]", "Comment an address (no text: forget its comment)."),
+    spec("number", &["num"], "<address> [off]", "Keep the operand of the instruction there as a number, not a label (off: name it again)."),
+    spec("load_labels", &["ll"], "\"<file>\"", "Read the names of a symbol file (name equ value...), the comments and numbers of a project file."),
+    spec("save_labels", &["sl"], "\"<file>\"", "Write the names, the comments and the numbers to a file (a symbol file to other tools)."),
     spec("show_labels", &["shl"], "[text]", "The names given; with a text, the ones that hold it, the firmware's too."),
     spec("clear_labels", &["cl"], "", "Forget every name."),
     spec("warp", &[], "[on|off|toggle]", "Full speed, or real time."),
@@ -265,6 +267,7 @@ fn taken(spec: &Spec, before: usize, conditioned: bool) -> Taken {
         ("warp", 0) => Taken::Words(&["off", "on", "toggle"]),
         ("stopwatch", 0) => Taken::Words(&["reset"]),
         ("radix", 0) => Taken::Words(&["b", "d", "h", "o"]),
+        ("number", 1) => Taken::Words(&["off", "on"]),
         ("delete_label", 0) => Taken::Label,
         (
             "load" | "bload" | "save" | "bsave" | "dump" | "undump" | "attach" | "autostart" | "screenshot" | "load_labels"
@@ -272,7 +275,7 @@ fn taken(spec: &Spec, before: usize, conditioned: bool) -> Taken {
             0,
         ) => Taken::File,
         ("load" | "bload" | "save" | "bsave", _) => Taken::Address,
-        ("goto" | "until" | "mem" | "i" | ">" | "fill" | "hunt" | "compare" | "move" | "disass", _) | ("add_label", 0) => {
+        ("goto" | "until" | "mem" | "i" | ">" | "fill" | "hunt" | "compare" | "move" | "disass", _) | ("add_label" | "comment" | "number", 0) => {
             Taken::Address
         }
         _ => Taken::Nothing,
@@ -684,8 +687,13 @@ impl DebugServer {
             bytes.join(" "),
             instruction.token
         );
-        if let Some(target) = instruction.target().and_then(|target| self.symbols.describe(target)) {
+        // (the operand kept as a number names no address)
+        let named = instruction.target().filter(|_| !self.notes.keeps_number(instruction.address));
+        if let Some(target) = named.and_then(|target| self.symbols.describe(target)) {
             let _ = write!(line, " ; {target}");
+        }
+        if let Some(comment) = self.notes.comment_at(instruction.address) {
+            let _ = write!(line, " ; {comment}");
         }
         match self.symbols.name_at(instruction.address) {
             Some(name) => format!(".{name}:\n{line}"),
@@ -1585,27 +1593,49 @@ impl DebugServer {
                 };
                 let address = self.monitor_address(address, motherboard)?;
                 self.symbols.insert(name.trim_start_matches('.'), address);
+                self.keep_project()?;
             }
             "delete_label" => {
                 let name = args.first().ok_or_else(wrong)?.trim_start_matches('.');
                 if !self.symbols.remove(name) {
                     return Err(format!("{name}: no such label"));
                 }
+                self.keep_project()?;
+            }
+            "comment" => {
+                let address = self.monitor_address(args.first().ok_or_else(wrong)?, motherboard)?;
+                // (the text as it was typed, after the address)
+                let text = rest.trim_start().split_once(char::is_whitespace).map_or("", |(_, text)| text);
+                self.set_comment(address, text)?;
+            }
+            "number" => {
+                let address = self.monitor_address(args.first().ok_or_else(wrong)?, motherboard)?;
+                let number = match args.get(1).copied() {
+                    None | Some("on") => true,
+                    Some("off") => false,
+                    Some(_) => return Err(wrong()),
+                };
+                self.set_operand_number(address, number)?;
             }
             "load_labels" => {
                 let name = quoted(args.first().ok_or_else(wrong)?)?;
                 let text = std::fs::read_to_string(name).map_err(|error| format!("{name}: {error}"))?;
-                let (table, ignored) = bemu_base::symbols::SymbolTable::parse_file(&text);
-                self.symbols.extend(&table);
-                let _ = writeln!(out, "{} label(s) read, {} line(s) not understood", table.len(), ignored.len());
+                let (_, ignored) = bemu_base::symbols::SymbolTable::parse_file(&text);
+                let (names, notes) = self.add_project_text(&text);
+                let _ = write!(out, "{names} label(s) read, {} line(s) not understood", ignored.len());
+                let _ = match notes {
+                    0 => writeln!(out),
+                    notes => writeln!(out, ", {notes} comment(s) and number(s)"),
+                };
+                self.keep_project()?;
             }
             "save_labels" => {
                 let name = quoted(args.first().ok_or_else(wrong)?)?;
-                let text: String = self
-                    .symbols
-                    .iter()
-                    .map(|(label, address)| format!("{label} equ #{address:04X}\n"))
-                    .collect();
+                // (a symbol file when there is no note: the names, a line each)
+                let text: String = match self.notes.is_empty() {
+                    true => self.symbols.iter().map(|(label, address)| format!("{label} equ #{address:04X}\n")).collect(),
+                    false => self.project_text(),
+                };
                 std::fs::write(name, text).map_err(|error| format!("{name}: {error}"))?;
             }
             "show_labels" => {
@@ -1631,7 +1661,10 @@ impl DebugServer {
                     let _ = writeln!(out, "No label.");
                 }
             }
-            "clear_labels" => self.symbols.clear(),
+            "clear_labels" => {
+                self.symbols.clear();
+                self.keep_project()?;
+            }
             "warp" => {
                 let command = match args.first().copied() {
                     Some("on") => "speed-max",
@@ -2263,6 +2296,43 @@ mod test {
         assert_eq!(typed(&mut server, &mut mb, "shl"), "$bb5a .txt_output\n");
         assert!(server.monitor("dl nothing", &mut mb).error.is_some());
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn comments_and_numbers_are_told_saved_and_read() {
+        let (mut server, mut mb) = machine();
+        // LD HL,&5000: LD A,7
+        typed(&mut server, &mut mb, "> 4000 21 00 50 3e 07\nal 5000 .table");
+        let listed = |server: &mut DebugServer, mb: &mut Motherboard| typed(server, mb, "d 4000 4000");
+        assert!(listed(&mut server, &mut mb).trim_end().ends_with("; table"), "{}", listed(&mut server, &mut mb));
+        typed(&mut server, &mut mb, "comment 4000 the  table of the sprites; 16 of them");
+        let said = listed(&mut server, &mut mb);
+        assert!(said.trim_end().ends_with("; table ; the table of the sprites; 16 of them"), "{said}");
+        // the operand is a number that happens to be the label's address: not named
+        typed(&mut server, &mut mb, "number 4000");
+        let said = listed(&mut server, &mut mb);
+        assert!(!said.contains("; table") && said.trim_end().ends_with("; the table of the sprites; 16 of them"), "{said}");
+        typed(&mut server, &mut mb, "num 4003\nnum 4003 off");
+        assert_eq!(server.notes().numbers().collect::<Vec<_>>(), [0x4000]);
+
+        // saved with the labels, in a file that is a symbol file too; read back by another
+        let file = std::env::temp_dir().join(format!("bemu-monitor-notes-{}.sym", std::process::id()));
+        let name = file.to_str().unwrap();
+        typed(&mut server, &mut mb, &format!("sl \"{name}\""));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("table equ #5000\n; comment #4000 the table of the sprites; 16 of them\n; number #4000\n"), "{text}");
+        let (mut other, mut other_mb) = machine();
+        let said = typed(&mut other, &mut other_mb, &format!("ll \"{name}\""));
+        assert_eq!(said, "1 label(s) read, 0 line(s) not understood, 2 comment(s) and number(s)\n");
+        assert_eq!((other.notes(), other.symbols().own_name_at(0x5000)), (server.notes(), Some("table")));
+        std::fs::remove_file(file).unwrap();
+
+        // forgotten
+        typed(&mut server, &mut mb, "com 4000\nnum 4000 off");
+        assert!(server.notes().is_empty());
+        assert!(listed(&mut server, &mut mb).trim_end().ends_with("; table"));
+        assert!(server.monitor("comment", &mut mb).error.is_some());
+        assert!(server.monitor("number 4000 maybe", &mut mb).error.is_some());
     }
 
     #[test]

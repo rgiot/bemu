@@ -82,9 +82,11 @@ fn source(
     mb: &Mb,
     block: Block,
     symbols: Option<&bemu_base::symbols::SymbolTable>,
+    notes: Option<&bemu_base::notes::Notes>,
     uses: Option<&dyn Fn(u16) -> Use>,
 ) -> String {
     use std::fmt::Write;
+    let comment = |pc: u16| notes.and_then(|notes| notes.comment_at(pc));
     let uses = uses.filter(|uses| (block.start..=block.end).any(|at| uses(at).run));
     let label = |pc: u16| {
         let named = symbols.and_then(|symbols| symbols.name_at(pc)).map(|name| name.to_string());
@@ -103,6 +105,10 @@ fn source(
         if let Some(name) = label(pc) {
             let _ = writeln!(text, "{name}");
         }
+        // the comment written on the address: a line of its own, above what it is about
+        if let Some(comment) = comment(pc) {
+            let _ = writeln!(text, "\t; {comment}");
+        }
         let db = |bytes: &[u8]| {
             format!("db {}", bytes.iter().map(|byte| format!("&{byte:02X}")).collect::<Vec<_>>().join(","))
         };
@@ -112,7 +118,7 @@ fn source(
             let (mut read, mut written) = (uses(pc).read, uses(pc).written);
             while bytes.len() < DATA_BYTES && at + (bytes.len() as u32) <= end {
                 let next = (at + bytes.len() as u32) as u16;
-                if uses(next).run || label(next).is_some() {
+                if uses(next).run || label(next).is_some() || comment(next).is_some() {
                     break;
                 }
                 bytes.push(mb.read_byte(next));
@@ -275,6 +281,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let default = format!("{:04X}-{:04X}.asm", block.start, block.end);
             let arg = arg!(command, "Save the block as a source", ArgKind::SaveFile(&["asm"], "memory.asm"));
             let symbols = target.debugger().map(|debugger| debugger.symbols());
+            let notes = target.debugger().map(|debugger| debugger.notes());
             // what the Access map window had the debugger follow, if it did (a build without a
             // debugger follows nothing)
             #[cfg(feature = "debug")]
@@ -289,7 +296,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             #[cfg(not(feature = "debug"))]
             let uses: Option<fn(u16) -> Use> = None;
             let uses = uses.as_ref().map(|uses| uses as &dyn Fn(u16) -> Use);
-            let text = source(target.motherboard(), block, symbols, uses);
+            let text = source(target.motherboard(), block, symbols, notes, uses);
             save(target, &arg, &default, text.into_bytes())
         }
         _ => Err(elsewhere()),
@@ -346,7 +353,7 @@ mod test {
         assert!(run(id!("memory-block-compare"), "&5000").is_ok());
         assert!(run(id!("memory-block-fill"), "??").is_err());
         assert!(run(id!("memory-block-copy"), "&FFFE").is_err());
-        let text = source(&host.0, host.1.block, None, None);
+        let text = source(&host.0, host.1.block, None, None, None);
         let lines: Vec<&str> = text.lines().map(|line| line.split(';').next().unwrap().trim()).collect();
         assert_eq!(lines[2], "org &4000");
         assert!(lines[3].to_ascii_lowercase().starts_with("ld a"), "{text}");
@@ -382,7 +389,7 @@ mod test {
             start,
             end: start + bytes.len() as u16 - 1,
         };
-        let text = source(&host.0, block, None, None);
+        let text = source(&host.0, block, None, None, None);
         // instructions wherever an assembler has a name for the bytes: bytes for the second
         // encodings only, and for the lone prefixes
         let code: Vec<&str> = text.lines().map(|line| line.split(';').next().unwrap().trim()).collect();
@@ -447,7 +454,7 @@ mod test {
         };
 
         // nothing known: the table is read as a CALL, and the XOR A is lost in what follows it
-        let blind = code(&source(&host.0, block, None, None));
+        let blind = code(&source(&host.0, block, None, None, None));
         assert!(blind.iter().any(|line| line.starts_with("call")), "{blind:?}");
 
         let uses = |at: u16| Use {
@@ -456,7 +463,7 @@ mod test {
             written: at == 0x400d,
             routine: at == 0x400e,
         };
-        let text = source(&host.0, block, None, Some(&uses));
+        let text = source(&host.0, block, None, None, Some(&uses));
         let lines = code(&text);
         assert!(!lines.iter().any(|line| line.starts_with("call")), "{text}");
         assert!(lines.contains(&"db &cd,&01,&02,&03,&04,&05,&06,&07".to_owned()), "{text}");
@@ -468,6 +475,6 @@ mod test {
 
         // followed, but the program never ran in the block: as with nothing known
         let elsewhere = |_: u16| Use { read: true, ..Use::default() };
-        assert_eq!(code(&source(&host.0, block, None, Some(&elsewhere))), blind);
+        assert_eq!(code(&source(&host.0, block, None, None, Some(&elsewhere))), blind);
     }
 }
