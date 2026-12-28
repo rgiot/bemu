@@ -167,7 +167,7 @@ zstd = "0.13"
 fatfs = { version = "0.3.6", default-features = false, features = ["std", "alloc"] }
 
 [features]
-default = ["native-dialogs", "audio", "databases", "ext-all", "os-all", "app-all", "gpu-window", "music", "assembler", "debug", "rewind", "drive-sounds", "keyboard-sounds"]
+default = ["native-dialogs", "audio", "databases", "ext-all", "os-all", "app-all", "gpu-window", "music", "assembler", "debug", "rewind", "drive-sounds", "keyboard-sounds", "update"]
 # The debugger: breakpoints, steps, history, counters, the debug API and its server (the `bemu`
 # program needs it). Left out of the Android app.
 debug = ["dep:bemu-debug-server", "bemu-commands/debug"]
@@ -226,6 +226,8 @@ keyboard-sounds = ["bemu-commands/keyboard-sounds"]
 # tools are downloaded the first time (not in a web page)
 music = ["bemu-commands/music"]
 # the Assembler window: a source assembled by basm, rasm, sjasmplus, vasm... into the machine
+# --update, Help > Update: bemu replaced by a newer one of its releases on GitHub
+update = ["bemu-commands/update"]
 assembler = ["bemu-commands/assembler", "bemu-ui?/assembler"]
 # the Orgams ROMs, embedded (inner://orgams...)
 app-orgams = ["bemu-base/app-orgams", "bemu-commands/app-orgams"]

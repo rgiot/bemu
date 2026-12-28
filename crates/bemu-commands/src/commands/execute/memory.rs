@@ -194,12 +194,8 @@ fn assembled_back(pc: u16, bytes: &[u8], written: &str) -> Option<String> {
             };
             named.then(|| written.to_owned())
         }
-        // BIT n,(IX+d) has eight encodings, which all do the same: the seven others are told
-        // by the register RES and SET copy into (basm takes it; nothing is copied)
-        [0xdd | 0xfd, 0xcb, _, opcode] if (0x40..=0x7f).contains(opcode) && opcode & 7 != 6 => {
-            let register = ["B", "C", "D", "E", "H", "L", "", "A"][usize::from(opcode & 7)];
-            Some(format!("{written}, {register}"))
-        }
+        // (BIT n,(IX+d) has eight encodings, which all do the same: the decoder writes the seven
+        // others with the register RES and SET copy into, which basm takes)
         // a prefix that changes nothing is not written by an assembler
         [0xdd | 0xfd, ..] if !written.contains("IX") && !written.contains("IY") => None,
         _ => Some(written.to_owned()),

@@ -560,5 +560,7 @@ Help,Keyboard shortcuts,,,help-shortcuts,,"The shortcuts of the commands, and th
 ,,,,shortcuts-reset,,Give every command its default shortcuts,,act,,
 Help,Debug API documentation,,,help-api-doc,,Open the debug server's documentation,Same as debug-server-open-doc,act,,
 Help,,,,,,,,sep,,
+Help,Update,To the last release,,help-update,,"Replace bemu by its last release on GitHub (the build of master while there is none), if this is not it","In the background; the next start is the new one. As --update",act,,,update
+Help,Update,To the last build of master,,help-update-latest,,"Replace bemu by the build of master's last commit, if this is not it","In the background; the next start is the new one. As --update latest",act,,,update
 Help,About,,,help-about,,"Version, authors, licence",,act,,
 Help,Third-party licences,,,help-licences,,"The licences of what bemu contains and is not its own: ROMs, libraries",,act,,

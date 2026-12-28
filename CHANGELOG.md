@@ -17,6 +17,7 @@ The first release. Until now there were only development builds.
   a profiler, a BASIC debugger, an HTTP debug API, an assembler, `bndbuild` projects, CSL scripts.
 - **Programs**: Linux x86-64, macOS ARM64, Windows x86-64 and ARM64, Android, a libretro core, and
   a WebAssembly library for web pages.
+- **Updates**: `--update` and Help > Update replace bemu by its last release.
 
 Some tests and demos still differ from a real CPC: see the README's
 [Accuracy](https://github.com/rgiot/bemu/blob/master/README.md#accuracy).

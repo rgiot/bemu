@@ -102,6 +102,16 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings.menu_visible = !settings.menu_visible;
             done()
         }
+        #[cfg(feature = "update")]
+        id!("help-update") | id!("help-update-latest") => {
+            use crate::update::Channel;
+            let channel = if id == id!("help-update") { Channel::Release } else { Channel::Latest };
+            if crate::update::start(channel) {
+                said("looking for a newer bemu: its end is told here")
+            } else {
+                said("an update runs already")
+            }
+        }
         _ => Err(elsewhere()),
     }
 }
@@ -136,6 +146,8 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
         id!("view-memory-new") => host_can(target, HostRequest::OpenAnother(View::Memory)),
         id!("view-disassembly-new") => host_can(target, HostRequest::OpenAnother(View::Disassembly)),
         id!("ui-menu-toggle") => toggle(settings.is_some_and(|s| s.menu_visible)),
+        #[cfg(feature = "update")]
+        id!("help-update") | id!("help-update-latest") => CommandState::enabled(!crate::update::running()),
         _ => return None,
     })
 }
