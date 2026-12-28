@@ -860,13 +860,14 @@ impl Gui {
     /// Show what the commands reported (their messages, their errors).
     pub fn report(&mut self, reports: impl Iterator<Item = Report>) {
         for report in reports {
+            let name = report.name();
             match report.result {
                 Ok(Some(message)) => self.notify(message, false),
                 Ok(None) => {}
                 Err(CommandError::Unsupported) => {
-                    self.notify(format!("{}: not available here", report.id), true)
+                    self.notify(format!("{name}: not available here"), true)
                 }
-                Err(error) => self.notify(format!("{}: {error}", report.id), true),
+                Err(error) => self.notify(format!("{name}: {error}"), true),
             }
         }
     }
@@ -1629,7 +1630,7 @@ mod tests {
         drag_out(&gui.ctx, file.clone(), Some(egui::pos2(500.0, 400.0)));
         frame(&mut gui, &target, &mut bus, 0.02);
         bus.run(&mut target);
-        let ran: Vec<&str> = bus.take_reports().map(|report| report.id).collect();
+        let ran: Vec<&str> = bus.take_reports().map(|report| report.name()).collect();
         assert_eq!(ran, [name!("load-file")]);
         // on the menu bar: nothing
         drag_out(&gui.ctx, file.clone(), Some(egui::pos2(500.0, 2.0)));

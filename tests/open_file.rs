@@ -2,6 +2,7 @@
 //! started), a cartridge (the machine becomes a CPC+), an AMSDOS file, a snapshot, an archive's
 //! best file, with the others one menu away; a web page is no file.
 
+use bemu::name;
 use std::io::Write;
 
 use bemu::amsdos_file::HEADER_SIZE;
@@ -85,7 +86,7 @@ impl Host {
     }
 
     fn open(&mut self, name: &str, data: Vec<u8>) -> Result<(), CommandError> {
-        Command::with_arg("file-open", Arg::Bytes { name: name.into(), data })?
+        Command::with_arg(name!("file-open"), Arg::Bytes { name: name.into(), data })?
             .execute(self)
             .map(drop)
     }
@@ -158,7 +159,7 @@ fn a_csl_script_opens_in_its_window_or_is_played_from_its_own_folder() {
     std::fs::write(&script, "csl_version 1.1\n").unwrap();
     // in its window, not played
     let mut host = Host::new("6128");
-    let open = || Command::with_arg("file-open", Arg::Path(script.clone())).unwrap();
+    let open = || Command::with_arg(name!("file-open"), Arg::Path(script.clone())).unwrap();
     open().execute(&mut host).unwrap();
     assert!(host.source == Some((View::Script, script.clone())));
     assert_eq!(host.csl_folder, None);
@@ -201,7 +202,7 @@ fn an_amsdos_file_is_run_or_only_loaded_by_the_autorun_setting() {
     host.run(1.0);
     assert!(host.marked(), "run");
     let mut host = Host::new("6128");
-    Command::new("autorun-toggle").unwrap().execute(&mut host).unwrap();
+    Command::new(name!("autorun-toggle")).unwrap().execute(&mut host).unwrap();
     host.open("GAME", amsdos()).unwrap();
     host.run(1.0);
     assert!(!host.marked(), "autorun off: only loaded");
@@ -244,7 +245,7 @@ fn an_archive_opens_its_best_file_and_keeps_the_others_one_menu_away() {
     assert_eq!(paths, ["discs/game.dsk", "cart/game.cpr"]);
     assert_eq!(hold.current, 0);
     // the cartridge, from the menu
-    Command::with_arg("open-archive-entry", Arg::Text("cart/game.cpr".into()))
+    Command::with_arg(name!("open-archive-entry"), Arg::Text("cart/game.cpr".into()))
         .unwrap()
         .execute(&mut host)
         .unwrap();

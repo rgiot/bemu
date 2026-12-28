@@ -1529,10 +1529,11 @@ pub fn run_window(
             None => reports,
         };
         for report in reports {
+            let name = report.name();
             match report.result {
                 Ok(Some(message)) => eprintln!("{message}"),
                 Ok(None) => {}
-                Err(e) => eprintln!("{}: {e}", report.id),
+                Err(e) => eprintln!("{name}: {e}"),
             }
         }
         window.apply(&mut core, reloader, args);
