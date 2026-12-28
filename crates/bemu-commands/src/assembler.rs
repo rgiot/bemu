@@ -137,6 +137,32 @@ pub fn assemble(source: &Source) -> Outcome {
     Outcome { program, said }
 }
 
+/// The instructions of the monitor's `a` (`:` between two) assembled by basm for `address`:
+/// their bytes (see `DebugServer::with_assembler`).
+pub fn assemble_at(address: u16, instructions: &str) -> Result<Vec<u8>, String> {
+    let text = format!(" org &{address:04X}\n {instructions}\n");
+    let source = Source { text, flavour: "basm".into(), address: Some(address), ..Default::default() };
+    // (basm's parser needs more stack than the thread of a window or of a test has)
+    let made = std::thread::Builder::new()
+        .name("assembler".into())
+        .stack_size(STACK)
+        .spawn(move || assemble(&source))
+        .map_err(|error| error.to_string())?
+        .join()
+        .map_err(|_| "the assembler stopped on an error of its own")?;
+    made.program.map(|program| program.bytes).map_err(|error| {
+        // basm's reasons, without its picture of a file nobody has
+        let reasons: Vec<&str> = made
+            .said
+            .iter()
+            .map(|said| said.text.trim())
+            .filter_map(|text| text.strip_prefix("error:"))
+            .map(str::trim)
+            .collect();
+        if reasons.is_empty() { error } else { reasons.join(". ") }
+    })
+}
+
 /// The name the source is given to the assembler under.
 fn file_name(source: &Source) -> String {
     source
@@ -285,6 +311,16 @@ mod test {
         assert!(assemble(&elsewhere).program.unwrap_err().contains("ORG"));
         elsewhere.address = Some(0x1234);
         assert_eq!(assemble(&elsewhere).program.unwrap().address, 0x1234);
+    }
+
+    #[test]
+    fn the_instructions_of_the_monitor_are_assembled_where_they_go() {
+        assert_eq!(assemble_at(0x4003, "ld a,65 : call &BB5A : jr &4000"), Ok(vec![0x3e, 65, 0xcd, 0x5a, 0xbb, 0x18, 0xf6]));
+        assert_eq!(assemble_at(0xc000, "ret"), Ok(vec![0xc9]));
+        let wrong = assemble_at(0x4000, "ld a,nowhere").unwrap_err();
+        assert!(wrong.contains("nowhere") && !wrong.contains("bemu-asm"), "{wrong}");
+        let wrong = assemble_at(0x4000, "lda 1").unwrap_err();
+        assert!(wrong.contains("lda") && !wrong.contains("bemu-asm"), "{wrong}");
     }
 
     #[test]

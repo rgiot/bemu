@@ -85,6 +85,11 @@ pub enum CommandArg {
 pub type CommandRunner =
     fn(&mut DebugServer, &mut Motherboard, &str, Option<CommandArg>) -> Result<(), String>;
 
+/// What assembles the instructions of the monitor's `a`: the address they go at and their text
+/// (`:` between two, the labels already replaced by their values); the bytes. The assembler is
+/// above the debugger, as the commands are: see [`DebugServer::with_assembler`].
+pub type LineAssembler = fn(u16, &str) -> Result<Vec<u8>, String>;
+
 /// T-states in one emulated microsecond (AMSpiriT's "ticks" are NOPs).
 const T_STATES_PER_NOP: usize = 4;
 /// A typed key is held 2 frames then released 2 frames (40ms each).
@@ -444,6 +449,7 @@ pub struct DebugServer {
     /// The commands of the menus, for the API's requests that run one (stepping, run to, the
     /// drives...); none: those requests fail.
     commands: Option<CommandRunner>,
+    assembler: Option<LineAssembler>,
     paused: bool,
     /// The monitor's own state (`POST /api/monitor`, the terminal's).
     monitor: monitor::MonitorState,
@@ -733,6 +739,7 @@ impl DebugServer {
         Self {
             requests,
             commands: None,
+            assembler: None,
             paused: false,
             monitor: Default::default(),
             cmd_seq: 0,
@@ -809,6 +816,12 @@ impl DebugServer {
     /// The commands of the menus the API's requests run (see [`CommandRunner`]).
     pub fn with_command_runner(mut self, runner: CommandRunner) -> Self {
         self.commands = Some(runner);
+        self
+    }
+
+    /// The assembler of the monitor's `a` (see [`LineAssembler`]): without one, it has none.
+    pub fn with_assembler(mut self, assembler: LineAssembler) -> Self {
+        self.assembler = Some(assembler);
         self
     }
 
@@ -921,6 +934,8 @@ impl DebugServer {
             }
             let _ = reply.send(response);
         }
+        // (a stop that no instruction ended: the lines of a command file that waited for it)
+        self.monitor_run_waiting(motherboard);
         self.monitor_answer_waiting(motherboard, false);
         // Paused: nothing will run after the commands, they are applied.
         if self.paused && !self.stepping {
@@ -1205,6 +1220,8 @@ impl DebugServer {
         if self.paused {
             self.monitor_console_stop(motherboard);
         }
+        // the lines its checkpoints were given, and those of a command file that waited
+        self.monitor_run_waiting(motherboard);
         self.fetched = Some((pc, instruction_bytes(motherboard, pc)));
         self.fetched_at = motherboard.t_state_counter().value();
         self.report_pause();
@@ -1375,6 +1392,10 @@ impl DebugServer {
                 self.events.publish("watch", &event);
             }
             RunMode::Count => {}
+        }
+        // (the line the monitor gave it: run once this instruction is over)
+        if let (Some(command), RunMode::Stop | RunMode::Watch) = (&brk.command, brk.run) {
+            self.monitor_note_command(command);
         }
     }
 

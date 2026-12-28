@@ -259,19 +259,24 @@ impl Default for Prompt {
 #[cfg(not(target_arch = "wasm32"))]
 impl Prompt {
     /// The line typed after `prompt`, Tab completing it with `completions`: an empty one is the
-    /// line before again (`help` at first). `None`: no more lines (Ctrl+C, Ctrl+D, the end of
-    /// what is piped in).
-    pub fn line(&mut self, prompt: &str, completions: Completions) -> Option<String> {
+    /// line before again (`help` at first), unless the lines are wanted `as_typed` (the empty one
+    /// says something then, and the line before is not for it to repeat). `None`: no more lines
+    /// (Ctrl+C, Ctrl+D, the end of what is piped in).
+    pub fn line(&mut self, prompt: &str, completions: Completions, as_typed: bool) -> Option<String> {
         self.editor.set_helper(Some(Completed(completions)));
         match self.editor.readline(prompt) {
             Ok(line) => {
                 // (a line piped in may keep the end of line a terminal does not give)
                 let line = line.trim().to_owned();
-                if line.is_empty() {
+                if line.is_empty() && !as_typed {
                     return Some(self.last.clone().unwrap_or_else(|| "help".to_owned()));
                 }
-                self.editor.add_history_entry(line.as_str());
-                self.last = Some(line.clone());
+                if !line.is_empty() {
+                    self.editor.add_history_entry(line.as_str());
+                }
+                if !as_typed {
+                    self.last = Some(line.clone());
+                }
                 Some(line)
             }
             Err(ReadlineError::Interrupted | ReadlineError::Eof) => None,

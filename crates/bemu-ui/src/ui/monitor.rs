@@ -64,8 +64,10 @@ impl MonitorWindow {
     fn run(&mut self, cx: &mut Cx) {
         let typed = std::mem::take(&mut self.line);
         let typed = typed.trim();
+        // (after `a` the lines are instructions, and an empty one ends them)
+        let assembling = cx.target.debugger().is_some_and(|debugger| debugger.monitor_assembling().is_some());
         let line = match typed {
-            "" => self.past.last().cloned().unwrap_or_else(|| "help".to_owned()),
+            "" if !assembling => self.past.last().cloned().unwrap_or_else(|| "help".to_owned()),
             typed => typed.to_owned(),
         };
         if !typed.is_empty() && self.past.last() != Some(&line) {
@@ -228,20 +230,20 @@ mod test {
         symbols.insert("stop", 0x4010);
         debugger.add_symbols(&symbols);
         let mut window = MonitorWindow::default();
-        let mut tab = |window: &mut MonitorWindow, line: &str, cursor: usize| {
+        let tab = |window: &mut MonitorWindow, line: &str, cursor: usize| {
             window.line = line.to_owned();
             window.cursor = None;
             window.complete(&debugger, cursor);
             (window.line.clone(), window.cursor, window.choices.clone())
         };
         // the only thing it can be: typed whole, the cursor after it
-        assert_eq!(tab(&mut window, "dis", 3), ("disass ".to_owned(), Some(7), Vec::new()));
+        assert_eq!(tab(&mut window, "mov", 3), ("move ".to_owned(), Some(5), Vec::new()));
         assert_eq!(tab(&mut window, "z", 1), ("step ".to_owned(), Some(5), Vec::new()));
         // several: as far as they agree, and their list
         let (line, cursor, choices) = tab(&mut window, "goto s", 6);
         assert_eq!((line.as_str(), cursor, choices.len()), ("goto st", Some(7), 2));
         let (line, cursor, choices) = tab(&mut window, "re", 2);
-        assert_eq!((line.as_str(), cursor, choices.len()), ("re", None, 3));
+        assert_eq!((line.as_str(), cursor, choices.len()), ("re", None, 4));
         // in the middle of a line: what follows the cursor stays
         assert_eq!(tab(&mut window, "mem .p 4010", 6), ("mem .pc 4010".to_owned(), Some(7), Vec::new()));
         // nothing it can be: left as it is

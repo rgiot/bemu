@@ -776,7 +776,11 @@ pub fn run_for_debugger(
 #[cfg(feature = "debug")]
 /// A debugger with the commands of the menus for its API: what every frontend makes.
 pub fn debugger() -> DebugServer {
-    DebugServer::offline().with_command_runner(run_for_debugger)
+    let debugger = DebugServer::offline().with_command_runner(run_for_debugger);
+    // (the monitor's `a`)
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    let debugger = debugger.with_assembler(crate::assembler::assemble_at);
+    debugger
 }
 
 /// The commands' receiver for the API: the machine and the debugger, no window.
@@ -808,6 +812,22 @@ impl CommandTarget for ServerTarget<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The monitor's `a` has the assembler of the desktop program, with the labels of the
+    /// debugger; a line run from the menus (`monitor-run`) is one of its lines.
+    #[cfg(all(feature = "debug", feature = "assembler", not(target_arch = "wasm32")))]
+    #[test]
+    fn the_monitor_assembles_with_basm() {
+        let mut motherboard = bemu_core::motherboard::MotherboardBuilder::default().build();
+        let mut debugger = debugger();
+        debugger.pause();
+        let answer = debugger.monitor("al 4000 .start\nal bb5a .print\na 4000 ld a,65 : call print\njr start\n\nm 4000 4006", &mut motherboard);
+        assert_eq!(answer.error, None);
+        assert!(answer.output.contains("cd 5a bb     CALL 0xbb5a ; print") && answer.output.contains("; start"), "{}", answer.output);
+        assert!(answer.output.contains(">C:4000  3e 41 cd 5a bb 18 f9 "), "{}", answer.output);
+        let answer = debugger.monitor("a 4000 ld a,nowhere", &mut motherboard);
+        assert_eq!((answer.error.as_deref(), answer.prompt.as_str()), (Some("Unknown symbol: nowhere"), "(C:$0000) "));
+    }
 
     #[test]
     fn the_registry_is_the_specification() {
