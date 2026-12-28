@@ -646,7 +646,7 @@ pub struct Args {
 }
 
 /// The options that set a preference kept from one run to the next, and its key (the `Config`
-/// column of `doc/menu-ui.csv`).
+/// column of `crates/bemu-commands/menu-ui.csv`).
 const PREFERENCES: &[(&str, &str)] = &[
     ("display", "rendering"),
     ("curvature", "curvature"),

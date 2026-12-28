@@ -6,25 +6,26 @@ name = "bemu-chips"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The chips of a CPC and of a CPC+: the Z80, the CRTCs, the Gate Array and the ASIC, the PSG, the PPI, the FDC, the memory and its paging (PAL, RAM expansions), the expansion port (the keyboard and the joysticks are in bemu-input)."
+repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base" }
+bemu-base = { workspace = true }
 # the Z80, re-exported as `bemu_chips::z80`
-bemu-chip-z80 = { path = "../bemu-chip-z80" }
-bemu-input = { path = "../bemu-input" }
-bemu-media = { path = "../bemu-media" }
-delegate = "0.13"
-ym2149 = "0.9.1"
+bemu-chip-z80 = { workspace = true }
+bemu-input = { workspace = true }
+bemu-media = { workspace = true }
+delegate = { workspace = true }
+ym2149 = { workspace = true }
 # the chips' state, saved in a snapshot's BEMU chunk and in the rewind checkpoints
-serde = { version = "1", features = ["derive"] }
-postcard = { version = "1", default-features = false, features = ["use-std"] }
+serde = { workspace = true, features = ["derive"] }
+postcard = { workspace = true, features = ["use-std"] }
 # the CPC+ cartridges
-cpclib-disc = { version = "0.12.1", default-features = false }
+cpclib-disc = { workspace = true }
 
 # the Gate Array's inks
-cpclib = { version = "0.12.1", default-features = false }
+cpclib = { workspace = true }
 
 [dev-dependencies]
 # the fixtures of the Gate Array's conformance tests are gzipped
-flate2 = "1"
+flate2 = { workspace = true }

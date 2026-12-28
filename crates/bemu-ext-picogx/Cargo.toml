@@ -4,9 +4,10 @@ name = "bemu-ext-picogx"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The PicoGX: a CPC+ cartridge filled from a micro SD card by its Raspberry Pi Pico."
+repository.workspace = true
 
 [dependencies]
-bemu-chips = { path = "../bemu-chips" }
-bemu-media = { path = "../bemu-media" }
-ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs", "proxy-from-env"] }
+bemu-chips = { workspace = true }
+bemu-media = { workspace = true }
+ureq = { workspace = true, features = ["tls", "native-certs", "proxy-from-env"] }

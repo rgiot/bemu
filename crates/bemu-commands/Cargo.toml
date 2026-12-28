@@ -6,64 +6,65 @@ name = "bemu-commands"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. What drives the machine: the commands of the menus and of the debug API (and the host's settings they change), the CSL scripts, the frame loop and its pacing, the machine a frontend drives, the screenshots and the sound exported."
+repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base" }
-bemu-input = { path = "../bemu-input" }
-bemu-media = { path = "../bemu-media" }
-bemu-chips = { path = "../bemu-chips" }
-bemu-core = { path = "../bemu-core" }
-bemu-basic = { path = "../bemu-basic" }
-bemu-firmware = { path = "../bemu-firmware" }
-bemu-snapshot = { path = "../bemu-snapshot" }
+bemu-base = { workspace = true }
+bemu-input = { workspace = true }
+bemu-media = { workspace = true }
+bemu-chips = { workspace = true }
+bemu-core = { workspace = true }
+bemu-basic = { workspace = true }
+bemu-firmware = { workspace = true }
+bemu-snapshot = { workspace = true }
 # the breakpoints' types (a snapshot's)
-bemu-debug = { path = "../bemu-debug" }
+bemu-debug = { workspace = true }
 # the debugger (the `debug` feature), its past kept (`rewind`)
-bemu-debug-server = { path = "../bemu-debug-server", default-features = false, optional = true }
-bemu-display = { path = "../bemu-display" }
-bemu-ext-dmp2000 = { path = "../bemu-ext-dmp2000" }
-bemu-ext-m4 = { path = "../bemu-ext-m4", optional = true }
-bemu-ext-albireo = { path = "../bemu-ext-albireo", optional = true }
-bemu-ext-nova = { path = "../bemu-ext-nova", optional = true }
-bemu-ext-multiface = { path = "../bemu-ext-multiface", optional = true }
-bemu-ext-booster = { path = "../bemu-ext-booster", optional = true }
-bemu-ext-dandanator = { path = "../bemu-ext-dandanator", optional = true }
-bemu-ext-c4cpc = { path = "../bemu-ext-c4cpc", optional = true }
-bemu-ext-gotek = { path = "../bemu-ext-gotek", optional = true }
-bemu-ext-xmem = { path = "../bemu-ext-xmem", optional = true }
-bemu-ext-picogx = { path = "../bemu-ext-picogx", optional = true }
-bemu-ext-willy = { path = "../bemu-ext-willy", optional = true }
-cpclib = { version = "0.12.1", default-features = false }
-cpclib-csl = { version = "0.12.1" }
-cpclib-disc = { version = "0.12.1", default-features = false }
-image = "0.23.14"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+bemu-debug-server = { workspace = true, optional = true }
+bemu-display = { workspace = true }
+bemu-ext-dmp2000 = { workspace = true }
+bemu-ext-m4 = { workspace = true, optional = true }
+bemu-ext-albireo = { workspace = true, optional = true }
+bemu-ext-nova = { workspace = true, optional = true }
+bemu-ext-multiface = { workspace = true, optional = true }
+bemu-ext-booster = { workspace = true, optional = true }
+bemu-ext-dandanator = { workspace = true, optional = true }
+bemu-ext-c4cpc = { workspace = true, optional = true }
+bemu-ext-gotek = { workspace = true, optional = true }
+bemu-ext-xmem = { workspace = true, optional = true }
+bemu-ext-picogx = { workspace = true, optional = true }
+bemu-ext-willy = { workspace = true, optional = true }
+cpclib = { workspace = true }
+cpclib-csl = { workspace = true }
+cpclib-disc = { workspace = true }
+image = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 # the archives of SymbOS's installation (os-symbos), and the one with cpclib-lsp (assembler)
-zip = { version = "2", default-features = false, features = ["deflate"], optional = true }
+zip = { workspace = true, features = ["deflate"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # SymbOS's installation on a mass storage, downloaded from symbos.de (os-symbos), and cpclib's
 # tools (assembler)
-ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs", "proxy-from-env"], optional = true }
+ureq = { workspace = true, features = ["tls", "native-certs", "proxy-from-env"], optional = true }
 # lossless WebP, still or animated (the CSL screenshots), through libwebp
-webp-animation = "0.10"
+webp-animation = { workspace = true }
 # songs (Arkos Tracker, CHIPNSFX, YM) made into a player program, as cpclib-vscode plays them
 # (music), and the assemblers it drives (assembler)
-cpclib-bndbuild = { version = "0.12.1", default-features = false, features = ["fap", "vasm"], optional = true }
+cpclib-bndbuild = { workspace = true, features = ["fap", "vasm"], optional = true }
 # the trait its runners are driven by
-cpclib-runner = { version = "0.12.1", default-features = false, optional = true }
-camino = { version = "1", optional = true }
+cpclib-runner = { workspace = true, optional = true }
+camino = { workspace = true, optional = true }
 # the digests of the tools downloaded
-sha2 = { version = "0.10", optional = true }
-flate2 = { version = "1", optional = true }
-tar = { version = "0.4", default-features = false, optional = true }
+sha2 = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
+tar = { workspace = true, optional = true }
 # the program that runs replaced by the one downloaded (update)
-self-replace = { version = "1.5", optional = true }
+self-replace = { workspace = true, optional = true }
 
 [dev-dependencies]
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { workspace = true, features = ["deflate"] }
 
 [features]
 default = ["debug", "rewind"]

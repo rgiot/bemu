@@ -91,7 +91,7 @@ impl Config {
     }
 
     /// The preferences the configuration sets (their keys: the `Config` column of
-    /// `doc/menu-ui.csv`), over those the page kept.
+    /// `crates/bemu-commands/menu-ui.csv`), over those the page kept.
     pub fn preferences_given(&self) -> Vec<&'static str> {
         [
             (self.display.is_some(), "rendering"),

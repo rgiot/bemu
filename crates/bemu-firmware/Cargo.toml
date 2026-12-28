@@ -5,14 +5,15 @@ name = "bemu-firmware"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. What the CPC's firmware and AMSDOS make of files: the AMSDOS files (their header, BASIC or binary, where they load and run) and the media a host file is opened as, by its content."
+repository.workspace = true
 
 [dependencies]
-bemu-media = { path = "../bemu-media" }
-bemu-core = { path = "../bemu-core" }
-bemu-basic = { path = "../bemu-basic" }
+bemu-media = { workspace = true }
+bemu-core = { workspace = true }
+bemu-basic = { workspace = true }
 # the LHA-packed YM songs
-delharc = "0.6"
+delharc = { workspace = true }
 
 [dev-dependencies]
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { workspace = true, features = ["deflate"] }

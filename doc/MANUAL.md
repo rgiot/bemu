@@ -252,7 +252,7 @@ machine has no such switch. The deck of a 664 or a 6128 is external, so nothing 
 ## Menus and command palette
 
 The window (the default, with the winit frontend) has a menu bar with every command of the
-emulator, from `doc/menu-ui.csv` (the menu specification, compiled into the binary by
+emulator, from `crates/bemu-commands/menu-ui.csv` (the menu specification, compiled into the binary by
 `build.rs`): media, debugger, machine, sound, video, tools. Right Alt+P opens the command
 palette: type a few letters of a command (`crtc 1`, `flip b`, `snapshot`), Enter runs it. A
 command that needs something asks it (an address, a value, a file in the system's own file dialog: a system without one, or a build without the `native-dialogs` feature, has a small file browser instead). Files dropped on the window open as File > Open file does. A source opens in its window of the Code menu: `.asm`, `.z80`, `.a80`, `.s` and `.i` in Assembler, `.yml`, `.yaml`, `.bnd` and `.build` in Build, `.csl` in CSL script (File > Load CSL plays it at once), `.bas` and `.asc` listings in BASIC program, put in memory in place of the program there. Each file has a tab of its own in its window, as many as wanted (the BASIC program has none: the CPC's memory has one program). A `.txt` is typed on the CPC keyboard. A file with an AMSDOS header is a CPC's, whatever its extension: a tokenised `.bas` is loaded, and run if File > Autorun says so. A source with changes not saved is never replaced without a question.
@@ -336,7 +336,7 @@ Each debugger window is as large as its content until it is resized by hand. If 
 wrong size, run with `BEMU_FIT_DEBUG=1`: each window prints what its content measured, the size
 it asked for, and when it took a size as the user's.
 
-Each row of `doc/menu-ui.csv` is a menu item: its menu path, its id (`area-verb`, the name the
+Each row of `crates/bemu-commands/menu-ui.csv` is a menu item: its menu path, its id (`area-verb`, the name the
 palette, CSL, the configurations and the web API use), its type (`act`, `tog`, `rad`, `inp`,
 `ss` start/stop, `sub`, or `sep` for a line in the menu), its aim and note (the tooltips: the note
 also says why an item is greyed) and its shortcuts by default (`Emu`: right Alt), a chord being

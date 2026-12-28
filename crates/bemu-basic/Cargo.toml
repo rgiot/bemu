@@ -5,21 +5,22 @@ name = "bemu-basic"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. BASIC: the BASIC program in memory (listed, loaded, tokenised), the keys typed into the CPC (the typist) and the commands that start a disc or a tape by themselves (autorun)."
+repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base" }
-bemu-input = { path = "../bemu-input" }
-bemu-media = { path = "../bemu-media" }
-bemu-chips = { path = "../bemu-chips" }
-bemu-core = { path = "../bemu-core" }
+bemu-base = { workspace = true }
+bemu-input = { workspace = true }
+bemu-media = { workspace = true }
+bemu-chips = { workspace = true }
+bemu-core = { workspace = true }
 # the BASIC debugger's types (shared with the debug API)
-bemu-api = { package = "cpclib-bemu-api", version = "0.12.1" }
-bemu-ext-m4 = { path = "../bemu-ext-m4", optional = true }
+bemu-api = { workspace = true }
+bemu-ext-m4 = { workspace = true, optional = true }
 # the CSL key_output syntax of the typed text
-cpclib-csl = { version = "0.12.1" }
+cpclib-csl = { workspace = true }
 # the BASIC tokens
-cpclib = { version = "0.12.1", default-features = false }
+cpclib = { workspace = true }
 
 
 [features]

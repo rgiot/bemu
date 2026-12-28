@@ -5,17 +5,18 @@ name = "bemu-rewind"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. Going back in time: the machine saved at every frame (and every debugger step), and put back where it was at any T-state by running it again from the checkpoint before."
+repository.workspace = true
 
 [dependencies]
-bemu-chips = { path = "../bemu-chips" }
-bemu-core = { path = "../bemu-core" }
-bemu-media = { path = "../bemu-media" }
+bemu-chips = { workspace = true }
+bemu-core = { workspace = true }
+bemu-media = { workspace = true }
 # the RAM banks kept, as their differences with the previous ones (pure Rust: the web build too)
 # its faster code (some unsafe inside), the decoding still bounds-checked: only bytes packed here
 # are decoded. 10 to 20% faster packing, a frame's difference unpacked twice as fast.
-lz4_flex = { version = "0.11", default-features = false, features = ["std", "checked-decode"] }
+lz4_flex = { workspace = true, features = ["std", "checked-decode"] }
 
 [dev-dependencies]
-bemu-ext-dandanator = { path = "../bemu-ext-dandanator" }
-bemu-input = { path = "../bemu-input" }
+bemu-ext-dandanator = { workspace = true }
+bemu-input = { workspace = true }

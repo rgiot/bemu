@@ -129,7 +129,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist/doc
-          cp "target/dist/${{ matrix.executable }}" README.md NOTICE.md LICENSE-MIT LICENSE-APACHE LICENSE-GPL-3.0 third_party/licenses.json dist/
+          cp "target/dist/${{ matrix.executable }}" README.md NOTICE.md LICENSE-MIT LICENSE-APACHE LICENSE-GPL-3.0 crates/bemu-ui/licenses.json dist/
           cp doc/MANUAL.md dist/doc/
       - name: Archive Unix distribution
         if: runner.os != 'Windows'
@@ -254,7 +254,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          cp "target/release/${{ matrix.library }}" bemu_libretro.info ../../NOTICE.md ../../LICENSE-MIT ../../LICENSE-APACHE ../../LICENSE-GPL-3.0 ../../third_party/licenses.json dist/
+          cp "target/release/${{ matrix.library }}" bemu_libretro.info ../../NOTICE.md ../../LICENSE-MIT ../../LICENSE-APACHE ../../LICENSE-GPL-3.0 ../../crates/bemu-ui/licenses.json dist/
       - name: Archive Unix distribution
         if: runner.os != 'Windows'
         run: tar -czf "bemu-libretro-${{ matrix.name }}.tar.gz" -C dist .
@@ -311,7 +311,7 @@ jobs:
         run: |
           mkdir -p dist
           cp -R bemu-web/pkg bemu-web/demo dist/
-          cp bemu-web/README.md NOTICE.md LICENSE-MIT LICENSE-APACHE third_party/licenses.json dist/
+          cp bemu-web/README.md NOTICE.md LICENSE-MIT LICENSE-APACHE crates/bemu-ui/licenses.json dist/
       - uses: actions/upload-artifact@v4
         with:
           name: bemu-web
@@ -373,7 +373,7 @@ jobs:
         if: steps.newest.outputs.publish == 'true'
         uses: actions/deploy-pages@v4
 
-  # third_party/licenses.json (Help > Third-party licences, NOTICE.md) lists what the builds link:
+  # crates/bemu-ui/licenses.json (Help > Third-party licences, NOTICE.md) lists what the builds link:
   # it must follow the dependencies (tools/licenses.py writes it)
   licenses:
     name: Third-party licences
@@ -393,6 +393,33 @@ jobs:
       # the firmware's names shown by the debuggers come from cpclib-asm's files
       - name: Check the firmware's names
         run: python3 tools/firmware_names.py --check
+
+  # bemu's crates as crates.io would get them: each is built from its package alone, as
+  # `cargo install bemu` builds them. Nothing is published (tools/publish.py does, for a release).
+  # A crate that reads a file outside its folder, or needs one that is not published, fails here.
+  crates:
+    name: crates.io packages
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      # nothing kept from the runs before: to cargo a packaged crate is one of a registry, which
+      # never changes, and it would take what it unpacked and compiled of an earlier run for a
+      # crate of the same version
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libasound2-dev libudev-dev libx11-dev libxkbcommon-dev libwayland-dev
+      - name: The crates, in the order to publish them
+        run: python3 tools/publish.py
+      - name: Build each crate from its package
+        run: |
+          cargo package --workspace 2>&1 | tee package.log
+          # a program whose source is not in the package's `include`
+          if grep "ignoring \(binary\|library\)" package.log; then exit 1; fi
+
 
   android:
     name: Android (bemu-droid)
@@ -638,7 +665,7 @@ jobs:
   # after everything above succeeded.
   release:
     name: Publish release
-    needs: [desktop, desktop-tests, libretro, web, licenses, android, android-smoke, cpclib-debugger]
+    needs: [desktop, desktop-tests, libretro, web, licenses, crates, android, android-smoke, cpclib-debugger]
     runs-on: ubuntu-24.04
     if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
     permissions:

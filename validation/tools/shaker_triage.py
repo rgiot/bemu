@@ -50,7 +50,7 @@ def witnessed(row):
 def main():
     results, cpcse, crtc = sys.argv[1], sys.argv[2], sys.argv[3]
     top = int(sys.argv[4]) if len(sys.argv) > 4 else 30
-    manifest = json.loads((REPO / "validation" / "Shaker_CSL" / "shakerland_manifest.json").read_text())
+    manifest = json.loads((REPO / "crates" / "bemu-commands" / "shakerland_manifest.json").read_text())
     hexes = {f"{t['id']}_{s['subTest']}": s["hex"].upper().zfill(4) for t in manifest["tests"] for s in t["subtests"]}
     best = {}
     for f in sorted(glob.glob(f"{results}/*_CRTC{crtc}_*.png")):

@@ -1,5 +1,5 @@
 //! The keyboard shortcuts: a chord of the emulator's modifier (right Alt, a key the CPC has
-//! not) and a key, the commands they run (`doc/menu-ui.csv`, changed in the Keyboard shortcuts
+//! not) and a key, the commands they run (`crates/bemu-commands/menu-ui.csv`, changed in the Keyboard shortcuts
 //! window), and what a host does with a key pressed. See `doc/SHORTCUTS.md`.
 
 use std::collections::BTreeMap;

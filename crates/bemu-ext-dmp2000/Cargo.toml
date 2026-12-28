@@ -4,11 +4,12 @@ name = "bemu-ext-dmp2000"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The Amstrad DMP2000 printer, on the printer port: its pages as pictures."
+repository.workspace = true
 
 [dependencies]
 # its state in the snapshots and the rewind
-serde = { version = "1", features = ["derive"] }
-bemu-base = { path = "../bemu-base" }
-bemu-chips = { path = "../bemu-chips" }
-image = "0.23.14"
+serde = { workspace = true, features = ["derive"] }
+bemu-base = { workspace = true }
+bemu-chips = { workspace = true }
+image = { workspace = true }

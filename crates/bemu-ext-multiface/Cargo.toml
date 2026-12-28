@@ -4,10 +4,11 @@ name = "bemu-ext-multiface"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. Romantic Robot's Multiface II, the Mirage Imager and Hackit, on the expansion port."
+repository.workspace = true
 
 [dependencies]
 # its state in the snapshots and the rewind
-serde = { version = "1", features = ["derive"] }
-bemu-base = { path = "../bemu-base" }
-bemu-chips = { path = "../bemu-chips" }
+serde = { workspace = true, features = ["derive"] }
+bemu-base = { workspace = true }
+bemu-chips = { workspace = true }

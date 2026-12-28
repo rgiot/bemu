@@ -1,5 +1,5 @@
 //! Help > Third-party licences: what this build contains and is not bemu's own (the ROMs, the
-//! libraries), each with its licence's text, from `third_party/licenses.json` (written by
+//! libraries), each with its licence's text, from `crates/bemu-ui/licenses.json` (written by
 //! `tools/licenses.py`, see NOTICE.md).
 //!
 //! The inventory is embedded gzipped (build.rs), and decompressed when the program starts
@@ -28,11 +28,19 @@ pub(crate) const BUILD_LICENCE: &str =
 #[cfg(target_arch = "wasm32")]
 pub(crate) const BUILD_LICENCE: &str = "Licence: MIT or Apache-2.0.";
 
-/// The GPL's text, the licence of the desktop executables.
-#[cfg(not(target_arch = "wasm32"))]
-const GPL: Option<&str> = Some(include_str!("../../../../LICENSE-GPL-3.0"));
-#[cfg(target_arch = "wasm32")]
-const GPL: Option<&str> = None;
+/// Whether this program is under the GPL: the desktop executables, which link HxC.
+const GPL: bool = cfg!(not(target_arch = "wasm32"));
+
+/// The GPL's text, the licence of the desktop executables: the one the inventory holds for the
+/// HxC floppy library, which makes them so (`None` in a page, which does not link it).
+fn gpl() -> Option<&'static str> {
+    if !GPL {
+        return None;
+    }
+    let inventory = inventory();
+    let hxc = inventory.components.iter().find(|component| component.license == "GPL-3.0-only")?;
+    inventory.texts.get(&hxc.texts.first()?.text).map(String::as_str)
+}
 
 const SOURCE: &str = "https://github.com/rgiot/bemu";
 
@@ -76,7 +84,7 @@ pub(crate) fn inventory() -> &'static Inventory {
         let mut json = Vec::new();
         std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(INVENTORY_GZ), &mut json)
             .expect("the embedded licences");
-        serde_json::from_slice(&json).expect("third_party/licenses.json")
+        serde_json::from_slice(&json).expect("crates/bemu-ui/licenses.json")
     })
 }
 
@@ -134,7 +142,7 @@ impl ViewWindow for Licences {
             ui.hyperlink(SOURCE);
         });
         ui.label("What follows is in this program and is not bemu's own: each keeps its owners' licence.");
-        if GPL.is_some() {
+        if GPL {
             ui.label("Because of the ROMs' terms and part of HxC, this program must be given away, not sold.");
         }
         let mut filter = String::new();
@@ -146,7 +154,7 @@ impl ViewWindow for Licences {
         let mut any = false;
         let inventory = inventory();
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            if let Some(gpl) = GPL {
+            if let Some(gpl) = gpl() {
                 egui::CollapsingHeader::new("This program: GNU General Public License, version 3")
                     .id_salt("licence-gpl")
                     .show(ui, |ui| {
@@ -214,6 +222,10 @@ mod tests {
         assert!(listed.iter().any(|c| c.kind == "rom" && c.name.contains("Amstrad")));
         if BUILD == "desktop" {
             assert!(listed.iter().any(|c| c.name == "hxcfe-sys" && c.license == "GPL-3.0-only"));
+            // the licence of the program itself, shown first: the whole text
+            let gpl = gpl().expect("the GPL's text");
+            assert!(gpl.contains("GNU GENERAL PUBLIC LICENSE") && gpl.contains("Version 3, 29 June 2007"));
+            assert!(gpl.len() > 30_000, "{} bytes", gpl.len());
         }
         // bemu's and cpclib's own are not third-party
         assert!(!listed.iter().any(|c| c.name.starts_with("cpclib") || c.name == "bemu"));

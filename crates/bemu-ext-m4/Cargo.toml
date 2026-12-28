@@ -4,24 +4,25 @@ name = "bemu-ext-m4"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The M4 board: its SD card a host folder, its ROM embedded, its WiFi on the host's network."
+repository.workspace = true
 
 [dependencies]
 # its state in the snapshots and the rewind
-serde = { version = "1", features = ["derive"] }
-bemu-base = { path = "../bemu-base", features = ["ext-m4"] }
-bemu-chips = { path = "../bemu-chips" }
-bemu-media = { path = "../bemu-media" }
-cpclib-disc = { version = "0.12.1", default-features = false }
+serde = { workspace = true, features = ["derive"] }
+bemu-base = { workspace = true, features = ["ext-m4"] }
+bemu-chips = { workspace = true }
+bemu-media = { workspace = true }
+cpclib-disc = { workspace = true }
 # the WiFi: plain HTTP as the board, and HTTPS when a site redirects to it
-ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs", "proxy-from-env"], optional = true }
+ureq = { workspace = true, features = ["tls", "native-certs", "proxy-from-env"], optional = true }
 
 # the snapshots' memory dumps (|SNA)
-cpclib = { version = "0.12.1", default-features = false }
+cpclib = { workspace = true }
 
 # a page's clock: std's panics in a browser
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-time = "1"
+web-time = { workspace = true }
 
 [features]
 # the WiFi (|HTTPGET, sockets, DNS) on the host's network

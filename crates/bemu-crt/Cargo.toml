@@ -4,7 +4,9 @@
 name = "bemu-crt"
 version.workspace = true
 edition = "2021"
-publish = false
+license = "MIT OR Apache-2.0"
+description = "Part of bemu, an emulator of the Amstrad CPC. The CRT model of bemu, written once: its parameters, and (feature kernels) the CubeCL kernels that render it on a GPU (wgpu: Vulkan, Metal, DX12, a page's WebGPU) or on CubeCL's CPU backend."
+repository.workspace = true
 
 [features]
 default = []
@@ -13,19 +15,19 @@ default = []
 kernels = ["dep:cubecl", "dep:cubecl-runtime", "dep:bytemuck"]
 
 [dependencies]
-image = "0.23.14"
-bytemuck = { version = "1", optional = true, features = ["derive"] }
-cubecl = { version = "=0.11.4", optional = true, default-features = false, features = ["std", "wgpu"] }
-cubecl-runtime = { version = "=0.11.4", optional = true }
+image = { workspace = true }
+bytemuck = { workspace = true, features = ["derive"], optional = true }
+cubecl = { workspace = true, features = ["std", "wgpu"], optional = true }
+cubecl-runtime = { workspace = true, optional = true }
 
 # CubeCL's CPU backend (the CRT of the recordings and screenshots without a GPU) links a prebuilt LLVM
 # that tracel publishes for these targets only; keep this in step with `cubecl_cpu_backend` of build.rs (and of bemu's build.rs).
 # Its build script downloads the bundle (about 45-60 MB, 330 MB installed).
 [target.'cfg(any(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")), all(target_os = "macos", target_arch = "aarch64"), all(target_os = "windows", target_arch = "x86_64")))'.dependencies]
-cubecl = { version = "=0.11.4", optional = true, default-features = false, features = ["std", "wgpu", "cpu"] }
+cubecl = { workspace = true, features = ["std", "wgpu", "cpu"], optional = true }
 
 [dev-dependencies]
-pollster = "0.4"
+pollster = { workspace = true }
 
 [[example]]
 name = "checks"

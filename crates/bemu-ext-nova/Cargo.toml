@@ -4,14 +4,15 @@ name = "bemu-ext-nova"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The Nova: NVRAM and a clock, on the expansion port."
+repository.workspace = true
 
 [dependencies]
 # its state in the snapshots and the rewind
-serde = { version = "1", features = ["derive"] }
-bemu-base = { path = "../bemu-base" }
-bemu-chips = { path = "../bemu-chips" }
+serde = { workspace = true, features = ["derive"] }
+bemu-base = { workspace = true }
+bemu-chips = { workspace = true }
 
 # a page's clock: std's panics in a browser
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-time = "1"
+web-time = { workspace = true }

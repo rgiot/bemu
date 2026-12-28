@@ -5,27 +5,27 @@ name = "bemu-base"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. What every part of the emulator shares: the chips' pins, bit helpers, counters, the CPC models, the ROMs embedded in the executable, the symbols, the audio mixing."
+repository.workspace = true
 
 [dependencies]
-num = "0.4.0"
+num = { workspace = true }
 # the chips' state, saved in a snapshot's BEMU chunk and in the rewind checkpoints
-serde = { version = "1", features = ["derive"] }
-# the embedded ROMs are packed (build.rs) and unpacked when first used
-lz4_flex = { version = "0.11", default-features = false, features = ["std", "checked-decode"] }
+serde = { workspace = true, features = ["derive"] }
+# the embedded ROMs: the only crate that carries them
+bemu-roms = { workspace = true }
+# the source lines of a snapshot's SRCL chunk are packed (source_lines.rs)
+lz4_flex = { workspace = true, features = ["std", "checked-decode"] }
 
 # the time zone of the computer (calendar.rs)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
-
-[build-dependencies]
-lz4_flex = { version = "0.11", default-features = false, features = ["std"] }
+chrono = { workspace = true, features = ["clock"] }
 
 [features]
 # the embedded ROMs of the extensions
-ext-m4 = []
-ext-m4-wifi = ["ext-m4"]
-os-unidos = []
-os-symbos = []
-app-orgams = []
-app-hxc = []
+ext-m4 = ["bemu-roms/ext-m4"]
+ext-m4-wifi = ["ext-m4", "bemu-roms/ext-m4-wifi"]
+os-unidos = ["bemu-roms/os-unidos"]
+os-symbos = ["bemu-roms/os-symbos"]
+app-orgams = ["bemu-roms/app-orgams"]
+app-hxc = ["bemu-roms/app-hxc"]

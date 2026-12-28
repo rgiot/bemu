@@ -5,28 +5,29 @@ name = "bemu-core"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The machine: the motherboard that wires the chips and the extensions together, the monitor that shows its picture, its state, and the host's input (keyboard, joysticks)."
+repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base" }
-bemu-input = { path = "../bemu-input" }
-bemu-media = { path = "../bemu-media" }
-bemu-chips = { path = "../bemu-chips" }
-bemu-ext-dmp2000 = { path = "../bemu-ext-dmp2000" }
-bemu-ext-mice = { path = "../bemu-ext-mice" }
-bemu-ext-playcity = { path = "../bemu-ext-playcity", optional = true }
-bemu-ext-digiblaster = { path = "../bemu-ext-digiblaster", optional = true }
-bemu-ext-speech = { path = "../bemu-ext-speech", optional = true }
-bemu-ext-willy = { path = "../bemu-ext-willy", optional = true }
+bemu-base = { workspace = true }
+bemu-input = { workspace = true }
+bemu-media = { workspace = true }
+bemu-chips = { workspace = true }
+bemu-ext-dmp2000 = { workspace = true }
+bemu-ext-mice = { workspace = true }
+bemu-ext-playcity = { workspace = true, optional = true }
+bemu-ext-digiblaster = { workspace = true, optional = true }
+bemu-ext-speech = { workspace = true, optional = true }
+bemu-ext-willy = { workspace = true, optional = true }
 # the types of the debug API (the machine's state as it describes it)
-bemu-api = { package = "cpclib-bemu-api", version = "0.12.1" }
-image = "0.23.14"
-serde_json = "1"
+bemu-api = { workspace = true }
+image = { workspace = true }
+serde_json = { workspace = true }
 # the machine's state (a snapshot's BEMU chunk, the rewind checkpoints)
-serde = { version = "1", features = ["derive"] }
-postcard = { version = "1", default-features = false, features = ["use-std"] }
-smallvec = "1.6.1"
-delegate = "0.13"
+serde = { workspace = true, features = ["derive"] }
+postcard = { workspace = true, features = ["use-std"] }
+smallvec = { workspace = true }
+delegate = { workspace = true }
 
 [features]
 # the extensions the motherboard wires itself (the others plug into its ports)

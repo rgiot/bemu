@@ -31,13 +31,13 @@ Software (`xml_disk/packer/lzw.c`) whose licence forbids revenue-bearing use.
 ## What is not bemu's
 
 Everything bemu's binaries contain and is not its author's, with its licence text, is listed in
-[third_party/licenses.json](third_party/licenses.json). The desktop window and the web page show it
+[crates/bemu-ui/licenses.json](crates/bemu-ui/licenses.json). The desktop window and the web page show it
 in Help > Third-party licences, and the Android app in Settings > Licences.
 `tools/licenses.py` writes that file from Cargo's dependency graph (the crates linked into each
 build) and from [third_party/extra.json](third_party/extra.json) (what Cargo does not know). The CI
 checks that it is up to date.
 
-### The ROMs in `roms/`
+### The ROMs in `crates/bemu-roms/roms/`
 
 They are embedded in the executable (`inner://NAME`, `--list-roms`) so that one file runs
 everything. Each stays its authors' property, under its own terms, and is distributed unmodified, except the
@@ -94,7 +94,7 @@ the next. The code that plays it is bemu's own. A build without the `drive-sound
   - LLVM's libc++ (Apache-2.0 WITH LLVM-exception);
   - AndroidX, Jetpack Compose, the Kotlin standard library and kotlinx.coroutines (Apache-2.0).
 - The other dependencies are under permissive licences (MIT, Apache-2.0, BSD, ISC, Zlib...). All are
-  in `third_party/licenses.json`.
+  in `crates/bemu-ui/licenses.json`.
 
 bemu's builds leave out the following parts of cpclib, because some of their licences forbid commercial
 use or are not stated. bemu uses cpclib without their features (`Cargo.toml`).

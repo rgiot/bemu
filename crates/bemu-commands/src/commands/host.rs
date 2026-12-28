@@ -704,7 +704,7 @@ views! {
 /// What a [`View`] is: everything the menus, the interface and the hosts need to know of it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewInfo {
-    /// The command that opens it (`doc/menu-ui.csv`).
+    /// The command that opens it (`crates/bemu-commands/menu-ui.csv`).
     pub command: &'static str,
     /// Its title ("" for the palette, which is no window).
     pub title: &'static str,

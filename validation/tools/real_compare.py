@@ -76,7 +76,7 @@ def score(warped, photo):
 
 
 WORK = os.environ.get("SHAKER_WORK", os.path.expanduser("~/shaker_work"))
-MANIFEST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Shaker_CSL", "shakerland_manifest.json")
+MANIFEST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "crates", "bemu-commands", "shakerland_manifest.json")
 
 
 def screens():

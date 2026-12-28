@@ -4,10 +4,11 @@ name = "bemu-ext-digiblaster"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The Digiblaster (an 8-bit DAC on the printer port) and the AmDrum (another, on the expansion port)."
+repository.workspace = true
 
 [dependencies]
 # its state in the snapshots and the rewind
-serde = { version = "1", features = ["derive"] }
-bemu-base = { path = "../bemu-base" }
-bemu-chips = { path = "../bemu-chips" }
+serde = { workspace = true, features = ["derive"] }
+bemu-base = { workspace = true }
+bemu-chips = { workspace = true }

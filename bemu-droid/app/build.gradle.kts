@@ -108,8 +108,8 @@ val cargoBuild by tasks.registering(Exec::class) {
 // named .gzip (the Android build would unpack a .gz asset into the APK),
 // decompressed when the app starts (Licences.kt).
 val compressLicences by tasks.registering {
-    description = "Gzips third_party/licenses.json"
-    val source = rootProject.file("../third_party/licenses.json")
+    description = "Gzips crates/bemu-ui/licenses.json"
+    val source = rootProject.file("../crates/bemu-ui/licenses.json")
     val target = layout.buildDirectory.file("licences/licenses.json.gzip")
     inputs.file(source)
     outputs.file(target)

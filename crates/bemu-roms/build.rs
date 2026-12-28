@@ -1,10 +1,10 @@
-//! Packs the ROMs of `roms/` (lz4) into `$OUT_DIR/NAME.lz4`, for `src/roms.rs` to embed: the
+//! Packs the ROMs of `roms/` (lz4) into `$OUT_DIR/NAME.lz4`, for `src/lib.rs` to embed: the
 //! executable carries them packed and unpacks one when it is first used.
 
 use std::path::PathBuf;
 
 fn main() {
-    let roms = PathBuf::from("../../roms");
+    let roms = PathBuf::from("roms");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
     println!("cargo:rerun-if-changed={}", roms.display());
     for entry in std::fs::read_dir(&roms).expect("roms/") {

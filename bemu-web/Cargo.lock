@@ -613,6 +613,7 @@ dependencies = [
 name = "bemu-base"
 version = "1.0.0-rc1"
 dependencies = [
+ "bemu-roms",
  "chrono",
  "lz4_flex",
  "num",
@@ -921,6 +922,13 @@ dependencies = [
  "bemu-chips",
  "bemu-core",
  "bemu-media",
+ "lz4_flex",
+]
+
+[[package]]
+name = "bemu-roms"
+version = "1.0.0-rc1"
+dependencies = [
  "lz4_flex",
 ]
 

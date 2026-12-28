@@ -4,8 +4,9 @@ name = "bemu-ext-c4cpc"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The C4CPC: a CPC+ cartridge whose memory is filled from a micro SD card."
+repository.workspace = true
 
 [dependencies]
-bemu-chips = { path = "../bemu-chips" }
-bemu-media = { path = "../bemu-media" }
+bemu-chips = { workspace = true }
+bemu-media = { workspace = true }
