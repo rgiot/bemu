@@ -52,6 +52,8 @@
 - M4 board, with Wi-Fi
 - Multiface II, Mirage Imager and Hackit (with your dump of its ROM)
 - Vortex RAM card (SP 64 to SP 512, in a 464 or a 664), with BOS 1.0 and 2.1
+- Links between CPCs on the printer port: Virtual Net 96 (Wizcat's network, the device and its wire) and the
+  crossed cable (D0 on BUSY: Power Tetris, Rubik's Race)
 - MultiPlay (two more joysticks, or mice)
 - Nova, on this computer's time
 - PlayCity

@@ -1,0 +1,14 @@
+# Links between CPCs on their printer ports: Wizcat's Virtual Net 96 and the crossed cable.
+[package]
+name = "bemu-ext-link"
+version.workspace = true
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Part of bemu, an emulator of the Amstrad CPC. Links between CPCs on their printer ports, to play together: Wizcat's Virtual Net 96 and the crossed cable."
+repository.workspace = true
+
+[dependencies]
+# its state in the snapshots and the rewind
+serde = { workspace = true, features = ["derive"] }
+bemu-base = { workspace = true }
+bemu-chips = { workspace = true }
