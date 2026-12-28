@@ -974,8 +974,9 @@ another computer:
   writes the machine's memory. The link is not encrypted; over a network that is not yours, go
   through an SSH tunnel (`ssh -L 6128:127.0.0.1:6128 host`) and keep the default address.
 - `--debug-files FOLDER` is where the server's callers may read and write files of this
-  computer through the monitor's commands (`load`, `save`, `record`, `playback`, `dump`...) and
-  the recordings: the folder bemu is started in unless said, `any` for no limit. What is typed
+  computer through the monitor's commands (`load`, `save`, `record`, `playback`, `dump`...):
+  the folder bemu is started in unless said, `any` for no limit. (The API's own routes that
+  name a file, a recording's or a snapshot's, write where they are told.) What is typed
   in the terminal or in the Monitor window is not a caller's: it goes anywhere you do.
 
 ```sh

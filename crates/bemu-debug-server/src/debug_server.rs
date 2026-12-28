@@ -3478,7 +3478,6 @@ impl DebugServer {
                 let path = set.path.filter(|path| !path.trim().is_empty()).ok_or_else(|| {
                     ApiError::field("path", "the file to write (a folder for the screenshots), on the computer bemu runs on")
                 })?;
-                self.remote_file(&path).map_err(|why| ApiError::field("path", why))?;
                 let mut text = path.clone();
                 if set.kind == RecordKind::Screenshots {
                     // (the command's text is "FOLDER every N": words)

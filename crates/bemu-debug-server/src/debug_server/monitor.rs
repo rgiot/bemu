@@ -1053,11 +1053,6 @@ impl DebugServer {
         self.monitor.files = files;
     }
 
-    /// Whether a request may name the file `name`; why not otherwise.
-    pub(super) fn remote_file(&self, name: &str) -> Result<(), String> {
-        self.monitor.files.allows(name)
-    }
-
     /// The file a line names between double quotes, for `used`: one the line may name (those
     /// of a request stay in their folder), and for reading a real file of a size that is read.
     fn monitor_file<'w>(&self, word: &'w str, used: FileUse) -> Result<&'w str, String> {
