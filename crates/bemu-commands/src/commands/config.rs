@@ -251,7 +251,7 @@ struct StopCard {
     rom_mut: fn(&mut super::DeviceFiles) -> &mut Rom,
 }
 
-const STOP_CARDS: [StopCard; 2] = [
+const STOP_CARDS: [StopCard; 3] = [
     StopCard {
         toggle: name!("expansion-multiface-toggle"),
         select: name!("multiface-select-rom"),
@@ -265,6 +265,14 @@ const STOP_CARDS: [StopCard; 2] = [
         key: "imagerRom",
         rom_ref: |files| &files.mirage_imager,
         rom_mut: |files| &mut files.mirage_imager,
+    },
+    // (no stop button, but a ROM bemu comes with and another one maybe, kept the same way)
+    StopCard {
+        toggle: name!("expansion-vortex-toggle"),
+        select: name!("vortex-select-rom"),
+        key: "vortexRom",
+        rom_ref: |files| &files.vortex_rom,
+        rom_mut: |files| &mut files.vortex_rom,
     },
 ];
 

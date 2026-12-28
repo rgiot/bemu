@@ -414,6 +414,11 @@ pub struct DeviceFiles {
     pub mirage_imager: Option<(String, Arc<[u8]>)>,
     /// Hackit's: bemu comes with none.
     pub hackit: Option<(String, Arc<[u8]>)>,
+    /// Vortex's RAM card: another ROM than the BOS bemu comes with, the first BOS (1.0) of those
+    /// in place of the last, and its RAM in K.
+    pub vortex_rom: Option<(String, Arc<[u8]>)>,
+    pub vortex_first_bos: bool,
+    pub vortex_kb: usize,
     /// The cartridge of the Play2CPC, a file.
     pub play2cpc: Option<String>,
     /// The upper ROMs fitted by name (Machine > ROMs: a file, or `inner://NAME`), by slot: what
@@ -488,6 +493,9 @@ impl Default for DeviceFiles {
             multiface: None,
             mirage_imager: None,
             hackit: None,
+            vortex_rom: None,
+            vortex_first_bos: false,
+            vortex_kb: 512,
             play2cpc: None,
             roms: Default::default(),
         }

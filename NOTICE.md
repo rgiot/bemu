@@ -54,12 +54,13 @@ CPC+ system cartridges, five bytes of which start BASIC without their menu.
 | `dmp2000` | The EPROM of the Amstrad DMP2000 printer (its characters; the Spanish version, dumped by the CPC community and published on CPCWiki's DMP2000 page) | Amstrad |
 | `multiface2` | The Multiface II's 8K ROM, its 1986 version | Romantic Robot |
 | `mirageimager` | The Mirage Imager's 8K ROM. No permission was found. | Mirage Microcomputers |
+| `bos21`, `bos21_664`, `bos10` | BOS 2.1 (1987, for the CPC 464 and for the 664) and BOS 1.0 (1985), the ROM of Vortex's RAM expansions SP 64 to SP 512 (the images published on CPCWiki's page of the card). No permission was found. | vortex Computersysteme GmbH |
 | `sp0256-al2` | The 2K of allophones inside the SP0256-AL2, the speech chip of the SSA-1 and of dk'tronics' synthesiser. No permission was found. | General Instrument (now Microchip Technology) |
 | `rulezcharge` | RulezCharge 0.9b3m4 for the M4 | CPCrulez (<https://cpcrulez.fr>); its licence is unknown. |
 | `symbos-a`, `symbos-b`, `symbos-c`, `symbos-d`, `symbos-plus.cpr` | SymbOS 4.0 for the CPC: its four ROMs, from the preview "4.0 (improved)" of 4 March 2025 (<https://www.symbos.org/store/get.php?file=14>, `symbos-d` padded to 16K with zeros), and its CPC Plus cartridge, from `SymbOS-CPC40-ROM.zip` of <http://www.symbos.de/download/20250131-V40/symbos-cpc40.zip>. Its applications for a mass storage are not here: bemu downloads them from the same site when they are asked for. | Prodatron / SymbiosiS (<http://www.symbos.org>) |
 
 Anyone who owns one of these and does not want it here can ask for its removal. Each sits behind
-a Cargo feature (`os-unidos`, `os-symbos`, `app-orgams`, `app-hxc`, `ext-m4`, `ext-m4-wifi`, `ext-multiface`, `ext-speech`), so a build can also leave it out.
+a Cargo feature (`os-unidos`, `os-symbos`, `app-orgams`, `app-hxc`, `ext-m4`, `ext-m4-wifi`, `ext-multiface`, `ext-speech`, `ext-vortex`), so a build can also leave it out.
 
 ### The disc drive's sounds
 

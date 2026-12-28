@@ -1,5 +1,6 @@
 ; What a CPC+ reads in the ASIC's register page where no register is. See README.md.
 ; A cartridge without any firmware: make_cartridge.py builds it.
+; With WRITES defined (plusholes2.asm), also where a write to the page goes.
 	org &8000
 	; the cartridge's page 0 is at &0000: everything goes to the RAM first
 	di
@@ -28,6 +29,11 @@ start
 	; the RAM below the page: 00 01 02... 0F
 	ld hl,&5000 : call fill
 	ld hl,&7800 : call fill
+	ifdef WRITES
+	ld hl,&7810 : call fill
+	ld hl,&5010 : call fill
+	ld hl,&4100 : call fill
+	endif
 
 	ld hl,unlock : ld b,&bc : ld e,17
 .u	ld a,(hl) : inc hl : out (c),a : dec e : jr nz,.u
@@ -41,7 +47,19 @@ start
 	ld bc,&7f8a : out (c),c
 	call reads
 	ld bc,&7f8e : out (c),c
+	ifdef WRITES
+	; the page still mapped, both ROMs off: E0 E1... EF written where the RAM has 00 01... 0F
+	ld hl,&7810 : call put
+	ld hl,&5010 : call put
+	ld hl,&4100 : call put			; where a register is: the pixels of a sprite
+	ld hl,&7810 : call by_a			; read through the page, after the write
+	endif
 	ld bc,&7fa0 : out (c),c			; the page away
+	ifdef WRITES
+	ld hl,&7810 : call by_a			; the RAM below, the page away
+	ld hl,&5010 : call by_a
+	ld hl,&4100 : call by_a
+	endif
 
 	ld hl,messages
 	ld iy,results
@@ -50,6 +68,10 @@ start
 	call four
 	call say
 	call four
+	ifdef WRITES
+	call say
+	call four
+	endif
 	call say
 .end	jr .end
 
@@ -126,6 +148,15 @@ fill
 .f	ld (hl),a : inc hl : inc a : djnz .f
 	ret
 
+	ifdef WRITES
+; E0 E1... EF written from HL on, by LD (HL),A.
+put
+	ld b,16
+	ld a,&e0
+.p	ld (hl),a : inc hl : inc a : djnz .p
+	ret
+	endif
+
 hide_sprites
 	ld hl,&6004 : ld de,8 : ld b,16
 .s	ld (hl),0 : add hl,de : djnz .s
@@ -156,7 +187,11 @@ inks	db &00,&44,&01,&4b,&10,&44		; pen 0 and border blue, pen 1 white
 crtc	db 63,40,46,&8e,38,0,25,30,0,7,0,0,&30,0
 unlock	db &ff,0,&ff,&77,&b3,&51,&a8,&d4,&62,&39,&9c,&46,&2b,&15,&8a,&cd,&ee
 messages
+	ifdef WRITES
+	db "PLUSHOLES 2 - READS AND WRITES OF THE ASIC PAGE",0
+	else
 	db "PLUSHOLES - READS OF THE ASIC PAGE",0
+	endif
 	db "BOTH ROMS OFF",0
 	db "LDI (7800) SPRITE",0
 	db "LDI (7800) RAM",0
@@ -167,6 +202,13 @@ messages
 	db "LDI (7800) RAM",0
 	db "LD A,(HL) 7800",0
 	db "LD A,(HL) 5000",0
+	ifdef WRITES
+	db "WRITES OF E0-EF, THE PAGE MAPPED, BOTH ROMS OFF",0
+	db "WR 7810 RD MAPPED",0
+	db "WR 7810 RAM AFTER",0
+	db "WR 5010 RAM AFTER",0
+	db "WR 4100 RAM AFTER",0
+	endif
 	db "DONE",0
 	include "font.asm"
 end_code

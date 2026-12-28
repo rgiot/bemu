@@ -27,6 +27,7 @@ chrono = { workspace = true, features = ["clock"] }
 # the embedded ROMs of the extensions
 ext-m4 = ["bemu-roms/ext-m4"]
 ext-m4-wifi = ["ext-m4", "bemu-roms/ext-m4-wifi"]
+ext-vortex = ["bemu-roms/ext-vortex"]
 os-unidos = ["bemu-roms/os-unidos"]
 os-symbos = ["bemu-roms/os-symbos"]
 app-orgams = ["bemu-roms/app-orgams"]

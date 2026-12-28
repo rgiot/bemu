@@ -55,6 +55,57 @@ pub fn hackit(files: &DeviceFiles) -> Result<bemu_ext_multiface::hackit::Hackit,
     bemu_ext_multiface::hackit::Hackit::new(rom)
 }
 
+/// Vortex's RAM card as the settings have it: its RAM, and the ROM chosen, else the BOS of `model`
+/// bemu comes with.
+#[cfg(feature = "ext-vortex")]
+pub fn vortex(
+    files: &DeviceFiles,
+    model: bemu_base::model::CpcModel,
+) -> Result<bemu_ext_vortex::vortex::VortexRam, String> {
+    use bemu_ext_vortex::vortex::{Bos, Size, VortexRam};
+    let size = Size::of_kb(files.vortex_kb)
+        .ok_or_else(|| format!("no Vortex RAM card of {}K: 64, 128, 256, 320 or 512", files.vortex_kb))?;
+    match &files.vortex_rom {
+        Some((_, rom)) => VortexRam::new(size, Some(rom)),
+        // (BOS 1.0 was written for the 464's firmware)
+        None if files.vortex_first_bos && model != bemu_base::model::CpcModel::Cpc464 => {
+            Err(format!("BOS 1.0 is for the CPC 464, not the {}: BOS 2.1", model.name()))
+        }
+        None if files.vortex_first_bos => Ok(VortexRam::with_bundled_rom(size, Bos::V10)),
+        None => Ok(VortexRam::with_bundled_rom(size, Bos::of(model))),
+    }
+}
+
+/// Vortex's RAM card fitted in the machine (in place of the one there), which starts again: BOS
+/// counts the card's RAM when the CPC starts. Refused by a machine it does not fit, and beside a
+/// memory expansion banked as a 6128's: that one answers the bytes the card keeps of the Gate
+/// Array's.
+#[cfg(feature = "ext-vortex")]
+pub fn fit_vortex(mb: &mut Motherboard, files: &DeviceFiles) -> Result<String, String> {
+    use bemu_ext_vortex::vortex::VortexRam;
+    let card = vortex(files, mb.model())?;
+    bemu_chips::expansion_port::ExpansionDevice::fits(&card, mb.model(), mb.crtc_type())?;
+    if mb.total_ram_kb() > 64 {
+        return Err(format!(
+            "the Vortex RAM card does not go with a memory expansion ({}K): Machine > Memory expansion > None first",
+            mb.total_ram_kb()
+        ));
+    }
+    let said = format!(
+        "the Vortex SP {} is fitted, with {}",
+        card.size().kb(),
+        match &files.vortex_rom {
+            Some((name, _)) => name.as_str(),
+            None if files.vortex_first_bos => "BOS 1.0",
+            None => "BOS 2.1",
+        }
+    );
+    mb.unplug_expansion::<VortexRam>();
+    mb.try_plug_expansion(Box::new(card))?;
+    mb.restart();
+    Ok(said)
+}
+
 /// The Play2CPC: with the cartridge of its file, or none.
 #[cfg(feature = "ext-play2cpc")]
 pub fn play2cpc(files: &DeviceFiles) -> Result<bemu_core::sound_cards::Play2Cpc, String> {
@@ -495,6 +546,15 @@ pub const CARDS: &[Card] = &[
             fit(mb, stop_card::<bemu_ext_multiface::mirage::MirageImager>(&files.mirage_imager)?);
             Ok("the Mirage Imager is plugged (Machine > Expansions has its stop button)".to_owned())
         }),
+        kept: None,
+    },
+    Card {
+        name: "Vortex RAM",
+        flag: "--vortex",
+        feature: "vortex",
+        toggle: id!("expansion-vortex-toggle"),
+        unplug: id!("expansion-vortex-toggle"),
+        plug: built!("ext-vortex", fit_vortex),
         kept: None,
     },
     Card {

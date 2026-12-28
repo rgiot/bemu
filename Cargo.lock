@@ -689,6 +689,7 @@ dependencies = [
  "bemu-ext-multiface",
  "bemu-ext-nova",
  "bemu-ext-picogx",
+ "bemu-ext-vortex",
  "bemu-ext-willy",
  "bemu-ext-xmem",
  "bemu-firmware",
@@ -805,6 +806,7 @@ dependencies = [
  "bemu-ext-multiface",
  "bemu-ext-nova",
  "bemu-ext-picogx",
+ "bemu-ext-vortex",
  "bemu-ext-willy",
  "bemu-ext-xmem",
  "bemu-firmware",
@@ -1056,6 +1058,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bemu-ext-vortex"
+version = "1.0.0-rc1"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "serde",
+]
+
+[[package]]
 name = "bemu-ext-willy"
 version = "1.0.0-rc1"
 dependencies = [
@@ -1162,6 +1173,7 @@ dependencies = [
  "bemu-ext-multiface",
  "bemu-ext-nova",
  "bemu-ext-picogx",
+ "bemu-ext-vortex",
  "bemu-ext-willy",
  "bemu-ext-xmem",
  "bemu-input",

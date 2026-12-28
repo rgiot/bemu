@@ -548,6 +548,16 @@ pub struct Args {
     #[arg(long, value_name = "FILE.rom", help_heading = EXPANSIONS)]
     pub hackit: Option<String>,
 
+    /// Vortex's RAM card fitted inside a CPC 464 or 664 (--model 464): an SP 512, or the one with KB
+    /// of RAM (64, 128, 256, 320, 512), and its BOS ROM (upper ROM 6): |ID, |BOS, |BANK, |XM...
+    #[arg(long, value_name = "KB", num_args = 0..=1, default_missing_value = "512", value_parser = parse_vortex_ram, help_heading = EXPANSIONS)]
+    pub vortex: Option<usize>,
+
+    /// The ROM of --vortex: 2.1 (BOS 2.1, the default: the 464's or the 664's), 1.0 (BOS 1.0, for
+    /// the 464) or FILE.rom, a 16K dump.
+    #[arg(long, value_name = "ROM", requires = "vortex", help_heading = EXPANSIONS)]
+    pub vortex_rom: Option<String>,
+
     /// A Play2CPC (FM sound, 512K of V-ROM, an NMI at any line). With a cartridge in it (.cpr, or .xpr:
     /// one a program can write, in memory), the CPC boots on it.
     #[arg(long, value_name = "CARTRIDGE", num_args = 0..=1, default_missing_value = "", help_heading = EXPANSIONS)]
@@ -846,6 +856,7 @@ impl Args {
             "--multiface2" => self.multiface2.is_some(),
             "--mirage-imager" => self.mirage_imager.is_some(),
             "--play2cpc" => self.play2cpc.is_some(),
+            "--vortex" => self.vortex.is_some(),
             "--booster" => self.booster,
             "--miniboster" => self.miniboster,
             "--willy-opl3" => self.willy_opl3().is_some(),
@@ -892,6 +903,12 @@ impl Args {
         devices.multiface = own_rom("--multiface2", &args.multiface2)?;
         devices.mirage_imager = own_rom("--mirage-imager", &args.mirage_imager)?;
         devices.hackit = own_rom("--hackit", &args.hackit)?;
+        devices.vortex_kb = args.vortex.unwrap_or(devices.vortex_kb);
+        match args.vortex_rom.as_deref() {
+            None | Some("2.1") => {}
+            Some("1.0") => devices.vortex_first_bos = true,
+            Some(_) => devices.vortex_rom = own_rom("--vortex-rom", &args.vortex_rom)?,
+        }
         #[cfg(feature = "ext-willy")]
         {
             use bemu::willy::{parse_base, S2P_BASE};
@@ -1050,6 +1067,12 @@ fn parse_ram(value: &str) -> Result<usize, String> {
     } else {
         Err("64, 128, ... 576 (KB)".to_owned())
     }
+}
+
+/// The RAM of one of Vortex's cards.
+fn parse_vortex_ram(value: &str) -> Result<usize, String> {
+    let sizes = [64, 128, 256, 320, 512];
+    value.parse().ok().filter(|kb| sizes.contains(kb)).ok_or_else(|| "64, 128, 256, 320 or 512 (KB)".to_owned())
 }
 
 fn parse_charset(value: &str) -> Result<u8, String> {

@@ -282,6 +282,14 @@ pub trait ExpansionDevice: Any {
     /// The CPC's /RESET.
     fn reset(&mut self) {}
 
+    /// Whether the card can be fitted in a `model` with a CRTC of `crtc`, and why not. A card of
+    /// the expansion port goes on any machine; one that is fitted inside the computer only goes in
+    /// those it was made for. The board keeps out a card that does not fit, and takes it out when
+    /// the machine becomes one it does not fit (`Board::try_plug_expansion` in `bemu_core`).
+    fn fits(&self, _model: bemu_base::model::CpcModel, _crtc: crate::crtc::CrtcType) -> Result<(), String> {
+        Ok(())
+    }
+
     /// The card draws so much current that the Z80 sees the Gate Array's INT later (by
     /// [`LOADED_INTERRUPT_DELAY_TICKS`]): an M4 board does (CLAUDESTRAD's measures, with and
     /// without one). Not a delay per card: a bus loaded once or twice is late the same way.
@@ -583,6 +591,14 @@ impl ExpansionPort {
         let devices = std::mem::take(&mut self.devices);
         self.load_interrupt_wire();
         devices
+    }
+
+    /// Take off the port the cards `misfit` tells of (the cards after them move up the chain).
+    pub fn unplug_where(&mut self, misfit: impl Fn(&dyn ExpansionDevice) -> bool) -> Vec<Box<dyn ExpansionDevice>> {
+        let (out, kept) = std::mem::take(&mut self.devices).into_iter().partition(|device| misfit(device.as_ref()));
+        self.devices = kept;
+        self.load_interrupt_wire();
+        out
     }
 
     /// Whether a card of the kind of `card` is plugged.

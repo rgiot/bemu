@@ -28,5 +28,27 @@ then with the lower ROM on (as Kevin's tests), and prints them:
 bemu shows the RAM on every line (`bemu.png`). ACE-DL gives changing bytes, &B0-&BE, on every line
 (`acedl.png`), and still draws BarBar's balls; why was not found.
 
-`make_cartridge.py` builds the cartridge from `plusholes.asm` (with bndbuild's basm); `plusholes.csl`
-runs it in bemu.
+## PLUSHOLES 2: where a write to the page goes
+
+Are the reads and the writes of the page mapped alike? `plusholes2.cpr` is the same cartridge with
+a third block. The RAM at &7810, &5010 and &4100 holds 00 01 02... 0F; with the page mapped and
+both ROMs off, E0 E1... EF is written to the three places by `LD (HL),A`: two holes, and the pixels
+of a sprite (hidden), where a register is.
+
+| Line | What it shows |
+|---|---|
+| `WR 7810 RD MAPPED` | the hole at &7810 read by `LD A,(HL)` after the write, the page still mapped |
+| `WR 7810 RAM AFTER` | the RAM at &7810, once the page is away |
+| `WR 5010 RAM AFTER` | the same at &5010 |
+| `WR 4100 RAM AFTER` | the RAM below a sprite's pixels, once the page is away |
+
+| | 00 01 02... 0F | E0 E1 E2... EF | 7E 7E 7E... |
+|---|---|---|---|
+| `WR 7810 RD MAPPED` | a read sees the RAM, which the write did not reach | reads and writes both go to the RAM below | the last byte of the bus |
+| `... RAM AFTER` | the write did not reach the RAM | the write went to the RAM below | (not expected) |
+
+bemu keeps the RAM as it was on the four lines (`bemu2.png`): a read of a hole sees the RAM below,
+a write to the page never reaches it. It was not run in ACE-DL.
+
+`make_cartridge.py` builds both cartridges from `plusholes.asm` (with bndbuild's basm;
+`plusholes2.asm` only turns the writes on); `plusholes.csl` and `plusholes2.csl` run them in bemu.

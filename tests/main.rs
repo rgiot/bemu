@@ -89,6 +89,7 @@ mod tape_record;
 mod tape_speaker;
 mod timing;
 mod unidos;
+mod vortex;
 mod vsync;
 mod vsynctst_probe;
 mod wcw_probe;

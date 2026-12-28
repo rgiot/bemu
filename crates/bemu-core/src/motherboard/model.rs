@@ -34,6 +34,7 @@ impl<V: VideoChips> Board<V> {
         if !model.is_plus() {
             self.cartridge_device = None;
         }
+        self.unplug_misfit_expansions();
     }
 
     /// The CRTC the machine has as a `model`: CRTC 3 on a CPC+, the one it had before on a CPC
@@ -71,6 +72,7 @@ impl<V: VideoChips> Board<V> {
         self.check_crtc(crtc_type)?;
         self.host_changed();
         self.replace_crtc(crtc_type);
+        self.unplug_misfit_expansions();
         Ok(())
     }
 

@@ -236,6 +236,54 @@ fn hackit_is_plugged_with_a_rom_and_has_a_switch() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Vortex's RAM card is offered on a 464 and a 664 only; its size and its BOS are kept, and a
+/// change of either fits the card anew; the machine made a 6128 loses it.
+#[cfg(feature = "ext-vortex")]
+#[test]
+fn the_vortex_card_is_fitted_in_a_464_with_its_size_and_its_bos() {
+    use bemu::vortex::{Size, VortexRam};
+    let mut host = Host::new();
+    assert_eq!(host.motherboard.model(), CpcModel::Cpc6128);
+    assert!(!state(name!("expansion-vortex-toggle"), &host).enabled, "not in a 6128");
+    assert!(host.run(name!("expansion-vortex-toggle")).is_err());
+    assert!(!host.motherboard.has_expansion::<VortexRam>());
+
+    host.motherboard.change_model(CpcModel::Cpc464);
+    assert!(state(name!("expansion-vortex-toggle"), &host).enabled);
+    assert!(state(name!("vortex-ram-512"), &host).checked && state(name!("vortex-rom-bos21"), &host).checked);
+    host.run(name!("vortex-ram-256")).unwrap();
+    assert!(!host.motherboard.has_expansion::<VortexRam>(), "a size chosen fits nothing");
+    host.run(name!("expansion-vortex-toggle")).unwrap();
+    let size = |host: &Host| host.motherboard.expansion_port().and_then(|port| port.device::<VortexRam>()).map(VortexRam::size);
+    assert_eq!(size(&host), Some(Size::Sp256));
+    assert!(state(name!("expansion-vortex-toggle"), &host).checked && state(name!("vortex-ram-256"), &host).checked);
+    host.run(name!("vortex-ram-64")).unwrap();
+    assert_eq!(size(&host), Some(Size::Sp64), "the card fitted is changed");
+    host.run(name!("vortex-rom-bos10")).unwrap();
+    assert!(state(name!("vortex-rom-bos10"), &host).checked);
+    common::run_us(&mut host.motherboard, 4_000_000);
+    assert!(common::screen_lines(&host.motherboard).join("\n").contains("vortex"), "BOS 1.0 shows its card");
+
+    // the settings keep the card, its size and its BOS: another machine is made the same
+    let kept = commands::config::save(&mut host);
+    let mut other = Host::new();
+    let notes = commands::config::load(&mut other, &kept).unwrap();
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!((other.motherboard.model(), size(&other)), (CpcModel::Cpc464, Some(Size::Sp64)));
+    assert!(state(name!("vortex-rom-bos10"), &other).checked);
+
+    host.motherboard.change_model(CpcModel::Cpc6128);
+    assert!(!host.motherboard.has_expansion::<VortexRam>());
+    assert!(!state(name!("expansion-vortex-toggle"), &host).checked);
+    host.motherboard.change_model(CpcModel::Cpc664);
+    assert!(host.run(name!("expansion-vortex-toggle")).is_err(), "BOS 1.0 is the 464's");
+    host.run(name!("vortex-rom-bos21")).unwrap();
+    host.run(name!("expansion-vortex-toggle")).unwrap();
+    assert_eq!(size(&host), Some(Size::Sp64));
+    host.run(name!("expansion-vortex-toggle")).unwrap();
+    assert!(!host.motherboard.has_expansion::<VortexRam>(), "taken out");
+}
+
 /// The cards with a stop button come with their ROM: plugged without asking a file, the button works.
 #[cfg(feature = "ext-multiface")]
 #[test]

@@ -194,6 +194,22 @@ fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
             let card = port?.device::<bemu_ext_multiface::mirage::MirageImager>()?;
             Some(vec![("Paged in", on(card.is_paged()).into()), ("Program stopped", on(card.is_stopped()).into())])
         }
+        #[cfg(feature = "ext-vortex")]
+        "Vortex RAM" => {
+            let card = port?.device::<bemu_ext_vortex::vortex::VortexRam>()?;
+            let used = card.ram().iter().filter(|byte| **byte != 0).count();
+            let seen = match card.mapped_half() {
+                None => "the CPC's own".to_owned(),
+                Some(upper) => {
+                    format!("block {} at {}", card.block(), if upper { "&8000-&FFFF" } else { "&0000-&7FFF" })
+                }
+            };
+            Some(vec![
+                ("RAM", format!("{}K, {} not 0", card.size().kb(), widgets::fmt::plural(used, "byte"))),
+                ("In the memory", seen),
+                ("BOS ROM", on(card.has_rom()).into()),
+            ])
+        }
         #[cfg(feature = "ext-multiface")]
         "Hackit" => {
             let card = port?.device::<bemu_ext_multiface::hackit::Hackit>()?;
@@ -308,9 +324,9 @@ mod test {
         let names: Vec<&str> = cards().map(|(_, name, _)| name).collect();
         for name in ["Printer", "PlayCity", "C4CPC", "PicoGX", "Multiface II", "Kempston mouse", "M4", "Booster",
             "Dandanator", "Willy", "Nova", "Albireo", "Digiblaster", "AmDrum", "X-MEM", "X-MASS", "MultiPlay",
-            "SSA-1", "DK'Tronics speech", "Techni-Musique speech", "Play2CPC", "Mirage Imager", "Hackit"] {
+            "SSA-1", "DK'Tronics speech", "Techni-Musique speech", "Play2CPC", "Mirage Imager", "Hackit", "Vortex RAM"] {
             assert!(names.contains(&name), "{name}");
         }
-        assert!(names.len() == 23, "a card with no facts: {names:?}");
+        assert!(names.len() == 24, "a card with no facts: {names:?}");
     }
 }

@@ -167,6 +167,16 @@ pub static ORGASS: PackedRom = rom!("orgass.rom");
 #[cfg(feature = "app-hxc")]
 pub static HXC: PackedRom = rom!("hxc.rom");
 
+/// BOS 2.1 (1987), the ROM of Vortex's RAM expansions, for the CPC 464.
+#[cfg(feature = "ext-vortex")]
+pub static BOS21: PackedRom = rom!("bos21.rom");
+/// BOS 2.1 for the CPC 664.
+#[cfg(feature = "ext-vortex")]
+pub static BOS21_664: PackedRom = rom!("bos21_664.rom");
+/// BOS 1.0 (1985), for the CPC 464.
+#[cfg(feature = "ext-vortex")]
+pub static BOS10: PackedRom = rom!("bos10.rom");
+
 /// The name of the HxC manager's ROM.
 pub const HXC_ROM: &str = "inner://hxc";
 
@@ -246,6 +256,12 @@ pub fn embedded_roms() -> Vec<Embedded> {
     ]);
     #[cfg(feature = "app-hxc")]
     roms.push(("hxc", &HXC, "HxC manager 5.1, the discs of a Gotek's USB key (|HXC)"));
+    #[cfg(feature = "ext-vortex")]
+    roms.extend([
+        ("bos21", &BOS21, "BOS 2.1, the ROM of Vortex's RAM card for the CPC 464 (--vortex)"),
+        ("bos21_664", &BOS21_664, "BOS 2.1, the ROM of Vortex's RAM card for the CPC 664 (--vortex)"),
+        ("bos10", &BOS10, "BOS 1.0, the first ROM of Vortex's RAM card, for the CPC 464 (--vortex)"),
+    ]);
     roms
 }
 
@@ -267,7 +283,8 @@ pub fn embedded(name: &str) -> Option<&'static RomImage> {
 pub fn upper_roms() -> impl Iterator<Item = (String, &'static str)> {
     embedded_roms()
         .into_iter()
-        .filter(|(name, _, _)| !name.starts_with("os") && *name != "dmp2000")
+        // (BOS is the ROM of a card, which drives it: not one for a slot)
+        .filter(|(name, _, _)| !name.starts_with("os") && !name.starts_with("bos") && *name != "dmp2000")
         .map(|(name, _, what)| (format!("{SCHEME}{name}"), what))
 }
 
