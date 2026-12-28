@@ -42,7 +42,7 @@ mod api_doc;
 mod http;
 mod mcp;
 mod monitor;
-pub use monitor::{MonitorAnswer, MonitorCompleter, MonitorCompletion, MonitorLine, MonitorLineKind};
+pub use monitor::{Files, MonitorAnswer, MonitorCompleter, MonitorCompletion, MonitorLine, MonitorLineKind};
 #[cfg(not(target_arch = "wasm32"))]
 pub use http::Access;
 
@@ -3478,6 +3478,7 @@ impl DebugServer {
                 let path = set.path.filter(|path| !path.trim().is_empty()).ok_or_else(|| {
                     ApiError::field("path", "the file to write (a folder for the screenshots), on the computer bemu runs on")
                 })?;
+                self.remote_file(&path).map_err(|why| ApiError::field("path", why))?;
                 let mut text = path.clone();
                 if set.kind == RecordKind::Screenshots {
                     // (the command's text is "FOLDER every N": words)
@@ -4575,6 +4576,9 @@ impl DebugServer {
         let Some(runner) = self.commands else {
             return Err(ApiError::new(format!("{id}: the commands of the menus are not available")));
         };
+        if id == "exit" && self.in_tool_call() {
+            return Err(ApiError::new("exit: not through this tool (the emulator is its user's to close)"));
+        }
         match runner(self, motherboard, id, arg.clone()) {
             Ok(message) => Ok(CommandRan { id: id.to_owned(), message, handed: false }),
             Err(CommandFailure::Host) if self.hand_to_host(id, arg) => {
@@ -5824,9 +5828,9 @@ fn lift_fields(value: &Value) -> Value {
 
 fn parse_int(text: &str) -> Option<i64> {
     let text = text.trim();
-    match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-        Some(hex) => i64::from_str_radix(hex, 16).ok(),
-        None => text.parse().ok(),
+    match text.strip_prefix('-') {
+        Some(positive) => bemu_base::numbers::parse(positive).map(|value| -i64::from(value)),
+        None => bemu_base::numbers::parse(text).map(i64::from),
     }
 }
 

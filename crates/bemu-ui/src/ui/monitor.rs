@@ -20,6 +20,9 @@ pub(super) struct MonitorWindow {
     line: String,
     /// The lines run, the last one last, and the one the Up and Down keys brought back.
     past: Vec<String>,
+    /// The lines of `past` that are an earlier session's: the arrows bring them back, an empty
+    /// Enter does not run one again.
+    before: usize,
     at: Option<usize>,
     /// The console's lines before this one are not shown (Clear).
     cleared: u64,
@@ -67,10 +70,10 @@ impl MonitorWindow {
         // (after `a` the lines are instructions, and an empty one ends them)
         let assembling = cx.target.debugger().is_some_and(|debugger| debugger.monitor_assembling().is_some());
         let line = match typed {
-            "" if !assembling => self.past.last().cloned().unwrap_or_else(|| "help".to_owned()),
+            "" if !assembling => self.past[self.before.min(self.past.len())..].last().cloned().unwrap_or_else(|| "help".to_owned()),
             typed => typed.to_owned(),
         };
-        if !typed.is_empty() && self.past.last() != Some(&line) {
+        if !typed.is_empty() && (self.past.len() <= self.before || self.past.last() != Some(&line)) {
             self.past.push(line.clone());
         }
         (self.at, self.cursor) = (None, None);
@@ -194,6 +197,7 @@ impl ViewWindow for MonitorWindow {
     fn load(&mut self, saved: &serde_json::Value) {
         let past = saved["past"].as_array().into_iter().flatten();
         self.past = past.filter_map(|line| line.as_str().map(str::to_owned)).collect();
+        self.before = self.past.len();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {

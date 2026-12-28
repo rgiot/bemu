@@ -149,7 +149,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let text = arg.text();
             let address = match text.trim().strip_prefix(['B', 'b']).and_then(|rest| rest.split_once(':')) {
                 Some((bank, offset)) => {
-                    let parse = |hex: &str| u16::from_str_radix(hex.trim().trim_start_matches(['&', '#']), 16).ok();
+                    let parse = |hex: &str| bemu_base::numbers::parse_in(hex, 16).and_then(|value| u16::try_from(value).ok());
                     match (parse(bank), parse(offset)) {
                         (Some(bank), Some(offset)) if offset < 0x4000 => {
                             bemu_chips::memory::PhysicalAddress::Ram { bank, offset }

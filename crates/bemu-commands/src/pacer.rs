@@ -58,6 +58,11 @@ pub trait Env {
     }
     /// The machine is told why it gives up the detail of its picture, or that it does not.
     fn set_fallback(&mut self, _fallback: bemu_core::motherboard::Fallback) {}
+    /// Whether the machine stopped (a breakpoint, the debugger): no frame is asked of it then,
+    /// whatever the refresh or the sound still owes.
+    fn stopped(&self) -> bool {
+        false
+    }
 }
 
 /// The sound feed: what the worklet last reported, and what was sent since.
@@ -313,7 +318,7 @@ impl Pacer {
         let frames = ((target - self.audio_buffered(now)) * 1000.0 / FRAME_MS).ceil().clamp(0.0, 4.0) as u32;
         let start = env.now();
         let mut completed = 0;
-        while completed < frames && (completed == 0 || env.now() - start < REALTIME_BUDGET_MS) {
+        while completed < frames && !env.stopped() && (completed == 0 || env.now() - start < REALTIME_BUDGET_MS) {
             completed += self.run_to_a_picture(env, frames - completed)?;
         }
         Ok(())
@@ -396,7 +401,7 @@ impl Pacer {
                 self.hidden_run = 0;
             }
             self.run_frame(env, unseen)?;
-            if !unseen {
+            if !unseen || env.stopped() {
                 return Ok(frames);
             }
         }
@@ -405,6 +410,9 @@ impl Pacer {
     /// A frame emulated, not drawn; its sound queued at real time, dropped otherwise. `unseen`: no
     /// picture is made.
     fn run_frame<E: Env>(&mut self, env: &mut E, unseen: bool) -> Result<(), String> {
+        if env.stopped() {
+            return Ok(());
+        }
         // the auto precision: faster than a CPC, or behind real time for a while, the machine
         // gives up the detail of its picture
         let behind = self.behind(env) > 0;
@@ -551,21 +559,23 @@ impl Pacer {
         if self.speed == f64::INFINITY {
             // full speed: frames without picture for most of the refresh, then one shown
             let start = env.now();
-            while env.now() - start < budget {
+            while env.now() - start < budget && !env.stopped() {
                 self.run_frame(env, true)?;
             }
-            self.run_frame(env, false)?;
+            if !env.stopped() {
+                self.run_frame(env, false)?;
+            }
             return self.draw(env);
         }
         if self.speed != 1.0 {
             // n times real time, by the browser's clock
             self.owed = (self.owed + elapsed * self.speed).min(4.0 * self.speed * FRAME_MS);
             let start = env.now();
-            while self.owed >= 2.0 * FRAME_MS && env.now() - start < budget {
+            while self.owed >= 2.0 * FRAME_MS && env.now() - start < budget && !env.stopped() {
                 self.run_frame(env, true)?;
                 self.owed -= FRAME_MS;
             }
-            if self.owed >= FRAME_MS {
+            if self.owed >= FRAME_MS && !env.stopped() {
                 self.run_frame(env, false)?;
                 self.owed -= FRAME_MS;
             }
@@ -594,7 +604,7 @@ impl Pacer {
         let frames = self.frames_due(env);
         let start = env.now();
         let mut completed = 0;
-        while completed < frames && (completed == 0 || env.now() - start < REALTIME_BUDGET_MS) {
+        while completed < frames && !env.stopped() && (completed == 0 || env.now() - start < REALTIME_BUDGET_MS) {
             completed += self.run_to_a_picture(env, frames - completed)?;
         }
         if self.audio.is_none() {
@@ -667,11 +677,13 @@ mod test {
         pending_audio: usize,
         /// What a picture takes to draw (ms).
         draw_cost: f64,
+        /// The frame at which the machine stops (a breakpoint).
+        stops_at: Option<u32>,
     }
 
     impl Fake {
         fn new(cost: f64) -> Self {
-            Fake { now: 0.0, cost, audio: 0, frames: 0, unseen: 0, draws: 0, pending_audio: 0, draw_cost: 0.0 }
+            Fake { now: 0.0, cost, audio: 0, frames: 0, unseen: 0, draws: 0, pending_audio: 0, draw_cost: 0.0, stops_at: None }
         }
     }
 
@@ -693,6 +705,37 @@ mod test {
             self.draws += 1;
             self.now += self.draw_cost;
             Ok(())
+        }
+        fn stopped(&self) -> bool {
+            self.stops_at.is_some_and(|at| self.frames >= at)
+        }
+    }
+
+    /// A machine the debugger stopped is asked no frame more, at any speed, and the refresh
+    /// does not wait its share of time for one.
+    #[test]
+    fn a_stopped_machine_runs_no_frame_more() {
+        for (speed, sound) in [(1.0, false), (1.0, true), (3.0, false), (f64::INFINITY, false)] {
+            let (mut p, mut env) = (Pacer::new(), Fake::new(1.0));
+            if sound {
+                env.audio = 960 * 2;
+                p.attach_audio(&mut env, 48_000.0);
+            }
+            p.set_speed(&mut env, speed);
+            p.start();
+            env.stops_at = Some(7);
+            for refresh in 0..50 {
+                let time = f64::from(refresh) * 100.0;
+                let before = env.now.max(time);
+                tick(&mut p, &mut env, time);
+                if sound {
+                    p.audio_report(&mut env, 0.0, true, 0.0, 0.0).unwrap();
+                }
+                if env.frames == 7 && before >= 700.0 {
+                    assert!(env.now - before < 1.0, "speed {speed}: a refresh of a stopped machine took {} ms", env.now - before);
+                }
+            }
+            assert_eq!(env.frames, 7, "speed {speed}, sound {sound}");
         }
     }
 

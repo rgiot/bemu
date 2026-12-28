@@ -262,8 +262,10 @@ command that needs something asks it (an address, a value, a file in the system'
 this system is downloaded, checked against the digest the release announces, and its program
 takes the place of the one that runs. `--update` (or `--update release`) takes the last release,
 the build of master while there is none; `--update latest` takes the build of master's last
-commit. A program that is that release already is left alone (a bemu built at home does not
-know its commit: it is always replaced). Help > Update does the same from the window, in the
+commit. A release candidate is not a release: it is taken from its page, by hand. An archive
+the release announces no digest for is left out. A program that is that release already is
+left alone, and so is a bemu built at home (it does not know its commit) whose version is not
+older than the release's; master's build always replaces such a one. Help > Update does the same from the window, in the
 background: the next start is the new one. The other files of the archive (the manual, the
 licences) are not replaced, and there is no build to take for a system the releases have none
 for (Linux on ARM, an Intel Mac).
@@ -971,6 +973,10 @@ another computer:
   `?token=TOKEN`. Give one whenever the server is reached from elsewhere: the API reads and
   writes the machine's memory. The link is not encrypted; over a network that is not yours, go
   through an SSH tunnel (`ssh -L 6128:127.0.0.1:6128 host`) and keep the default address.
+- `--debug-files FOLDER` is where the server's callers may read and write files of this
+  computer through the monitor's commands (`load`, `save`, `record`, `playback`, `dump`...) and
+  the recordings: the folder bemu is started in unless said, `any` for no limit. What is typed
+  in the terminal or in the Monitor window is not a caller's: it goes anywhere you do.
 
 ```sh
 bemu --debug-server --debug-bind 0.0.0.0 --debug-token s3cret
@@ -1196,8 +1202,9 @@ given to it, the Messages window: `monitor-run step 3`) and opens the window on 
 What to know when coming from VICE:
 
 - Numbers are hexadecimal, as in VICE: `+100` is decimal, `%1010` binary, and `$`, `&`, `#` and
-  `0x` are accepted in front of a hexadecimal one. `radix d` (`o`, `b`, `h`) changes what a number
-  with nothing in front of it is, an address too (`m $c000` then); what the monitor prints stays
+  `0x` are accepted in front of a hexadecimal one (the numbers are read by cpclib's parser,
+  the assembler's, as everywhere in bemu: `@17` is octal, `_` may separate digits).
+  `radix d` (`o`, `b`, `h`) changes what a number with nothing in front of it is, an address too (`m $c000` then); what the monitor prints stays
   hexadecimal. An address is also a label (`start`, `.start`,
   `start+3`; the firmware's names too once it is up: `bk TXT_OUTPUT`) or a register (`.pc`, `.sp`,
   `.hl+2`).

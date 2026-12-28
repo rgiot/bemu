@@ -36,10 +36,12 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 /// `input` ends, `output` is closed or the emulation is gone.
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn serve(requests: &Sender<(ApiRequest, Sender<ApiResponse>)>, input: impl std::io::BufRead, mut output: impl std::io::Write) {
-    for line in input.lines() {
+    for line in input.split(b'\n') {
+        // (the end of the stream, not a line that is no text: that one is answered as wrong)
         let Ok(line) = line else {
             return;
         };
+        let line = String::from_utf8_lossy(&line).trim_end_matches('\r').to_owned();
         if line.trim().is_empty() {
             continue;
         }
@@ -322,7 +324,12 @@ impl DebugServer {
             "initialize" => Ok(self.mcp_initialize(&params)),
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({ "tools": tools() })),
-            "tools/call" => self.mcp_call(&id, &params, motherboard, monitor),
+            "tools/call" => {
+                self.set_tool_call(true);
+                let answer = self.mcp_call(&id, &params, motherboard, monitor);
+                self.set_tool_call(false);
+                answer
+            }
             "resources/list" => Ok(json!({
                 "resources": RESOURCES
                     .iter()
@@ -374,6 +381,8 @@ impl DebugServer {
                     Some(_) => return Err((INVALID_PARAMS, "lines: a text, one command a line".to_owned())),
                 };
                 let answer = self.monitor_asked(&lines, motherboard);
+                // (a call is whole: the instructions of an `a` it left open end with it)
+                self.monitor_end_assembling();
                 // a step is answered once made (see `poll_with`)
                 if self.monitor_resumed() && answer.error.is_none() {
                     self.mcp_stepping = Some((id.clone(), answer.output.clone()));
@@ -417,12 +426,13 @@ impl DebugServer {
     }
 
     /// `resources/read`.
-    fn mcp_read(&mut self, params: &Value, motherboard: &mut Motherboard) -> Result<Value, Refused> {
+    fn mcp_read(&mut self, params: &Value, _motherboard: &mut Motherboard) -> Result<Value, Refused> {
         let uri = params.get("uri").and_then(Value::as_str).ok_or((INVALID_PARAMS, "uri: the resource to read".to_owned()))?;
         let (_, _, _, kind) = RESOURCES.iter().find(|(known, ..)| *known == uri).ok_or((RESOURCE_NOT_FOUND, format!("{uri}: no such resource")))?;
         let text = match uri {
             "bemu://api/openapi.json" => api_doc::openapi().to_string(),
-            _ => self.monitor("help", motherboard).output,
+            // (not a line given to the monitor: it may be taking instructions, or recording)
+            _ => self.monitor_help_text(),
         };
         Ok(json!({ "contents": [{ "uri": uri, "mimeType": kind, "text": text }] }))
     }

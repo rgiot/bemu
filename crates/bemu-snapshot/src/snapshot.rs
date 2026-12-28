@@ -639,18 +639,9 @@ fn breakpoints_of_chunk(code: &str, data: &[u8], breakpoints: &mut SnapshotBreak
     }
 }
 
-/// Parse a number written by an assembler: decimal, or 0x/#/& hexadecimal.
+/// An address written by an assembler (see [`bemu_base::numbers`]).
 fn parse_number(text: &str) -> Option<u16> {
-    let text = text.trim();
-    let hex = text
-        .strip_prefix("0x")
-        .or_else(|| text.strip_prefix("0X"))
-        .or_else(|| text.strip_prefix('#'))
-        .or_else(|| text.strip_prefix('&'));
-    match hex {
-        Some(digits) => u16::from_str_radix(digits, 16).ok(),
-        None => text.parse().ok(),
-    }
+    bemu_base::numbers::parse(text).and_then(|value| u16::try_from(value).ok())
 }
 
 /// REMU: text entries separated by ';' - "brk <address> <bank>",

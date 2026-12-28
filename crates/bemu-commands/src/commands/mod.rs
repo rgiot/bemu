@@ -239,24 +239,19 @@ impl Arg {
         }
     }
 
-    /// The argument as a number (decimal, `&`/`#`/`$`/`0x` hexadecimal).
+    /// The argument as a number, written as [`bemu_base::numbers`] reads them (`-` before it for
+    /// a negative one).
     pub fn number(&self) -> Result<i64, CommandError> {
         match self {
             Arg::Number(n) => Ok(*n),
             other => {
                 let text = other.text();
                 let t = text.trim();
-                let hex = t
-                    .strip_prefix('&')
-                    .or_else(|| t.strip_prefix('#'))
-                    .or_else(|| t.strip_prefix('$'))
-                    .or_else(|| t.strip_prefix("0x"))
-                    .or_else(|| t.strip_prefix("0X"));
-                match hex {
-                    Some(hex) => i64::from_str_radix(hex, 16),
-                    None => t.parse(),
-                }
-                .map_err(|_| CommandError::Invalid(format!("{t}: not a number")))
+                let value = match t.strip_prefix('-') {
+                    Some(positive) => bemu_base::numbers::parse(positive).map(|value| -i64::from(value)),
+                    None => bemu_base::numbers::parse(t).map(i64::from),
+                };
+                value.ok_or_else(|| CommandError::Invalid(format!("{t}: not a number")))
             }
         }
     }
@@ -671,8 +666,12 @@ impl CommandBus {
         }
         // the update asked from the menus ran in the background: how it ended
         #[cfg(feature = "update")]
-        if let Some(result) = crate::update::take_finished() {
-            self.reports.push_back(Report { id: Some(id!("help-update")), result: result.map(Some).map_err(CommandError::Failed) });
+        if let Some((channel, result)) = crate::update::take_finished() {
+            let id = match channel {
+                crate::update::Channel::Release => id!("help-update"),
+                crate::update::Channel::Latest => id!("help-update-latest"),
+            };
+            self.reports.push_back(Report { id: Some(id), result: result.map(Some).map_err(CommandError::Failed) });
         }
         while let Some(command) = self.queue.pop_front() {
             let command_id = command.id;

@@ -424,6 +424,7 @@ fn main() {
                 None => {
                     let mut debugger = bemu::commands::debugger();
                     debugger.set_access(args.debug_access());
+                    debugger.set_remote_files(args.debug_files());
                     prime_debugger(&mut debugger, &breakpoints, args.project.as_deref(), &mut motherboard);
                     Err(debugger)
                 }
@@ -1113,6 +1114,7 @@ fn start_debug_server(
         }
     }
     let mut server = bemu::commands::debugger();
+    server.set_remote_files(args.debug_files());
     if args.mcp_on_standard_streams() {
         // the assistant that started bemu speaks on its standard input and listens to its
         // standard output; when it is gone (the input ends), so is bemu
@@ -1129,8 +1131,8 @@ fn start_debug_server(
         return Some(server);
     }
     let access = args.debug_access();
-    if !access.bind.is_loopback() && access.token.is_none() {
-        eprintln!("debug server: anyone who reaches {} can drive this machine (--debug-token asks for a token)", access.bind);
+    for warning in access.warnings() {
+        eprintln!("debug server: {warning}");
     }
     server.set_access(access);
     match server.listen(args.debug_port()).map(|()| server) {
