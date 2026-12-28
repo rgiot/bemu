@@ -136,7 +136,7 @@ fn tools() -> Value {
             "api",
             "Debug API request",
             "Call a route of the HTTP debug API (`api_doc` lists them): pause and resume (`POST /api/config` \
-             `{\"pause\":1}`), RAM, breakpoints with counters, the beam and raster breakpoints, the BASIC program \
+             `{\"paused\":true}`), RAM, breakpoints with counters, the beam and raster breakpoints, the BASIC program \
              and its debugger, the past of the machine (rewind, step back), the chips' states. The answer is the \
              route's: JSON or text as it is, a picture as a picture.",
             json!({
