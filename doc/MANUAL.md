@@ -1025,6 +1025,24 @@ curl -s -X POST http://127.0.0.1:6128/api/command -d '{"commands":[
   {"id":"drive-a-select-disc","arg":"game.dsk"},{"id":"machine-reset-hard"}]}'
 ```
 
+Two routes are forms, for settings that go together: read with `GET`, and with `POST` several fields
+set in one request, in an order that suits them, with a `reset` (`"soft"` or `"hard"`) at the end. The
+fields are checked first: none is set when one is wrong. A field that already has the value given is
+left alone, so a form read and sent back changes nothing.
+
+- `/api/machine`: `model`, `ga`, `crtc`, `ram` (in K, or `"default"` for the model's own),
+  `disc_interface`, `language`, `brand`, `precision`. `GET` also gives what each can be (`choices`).
+- `/api/expansions`: each expansion card by name (`m4`, `playcity`, `multiface`...), `true` when
+  plugged. A card that keeps a file (its ROM, its folder) is the host's to plug, as above: `said`
+  tells it was handed over. The files themselves are commands (`m4-select-folder`,
+  `multiface-select-rom`...), for `/api/command`.
+
+```sh
+curl -s http://127.0.0.1:6128/api/machine
+curl -s -X POST http://127.0.0.1:6128/api/machine -d '{"model":"cpc464","crtc":"1","ram":64,"reset":"hard"}'
+curl -s -X POST http://127.0.0.1:6128/api/expansions -d '{"playcity":true,"m4":false,"reset":"hard"}'
+```
+
 `/api/record` (an extension) starts and stops what Audio > Record and Video > Record do, to a file
 of the computer bemu runs on: the sound (`wav`), the registers of the sound chip (`ym`), a video
 (`video`, through `ffmpeg` as `--record`) or screenshots now and then (`screenshots`, a folder, with
@@ -1191,7 +1209,7 @@ Its tools:
 | `screenshot` | the CPC's screen as a picture in the shape a monitor gives it, each line twice: the visible part (768x544), or the whole raster (`whole`, 1024x700) |
 | `state` | the Z80, the Gate Array, the CRTC, the sound chip and the emulator, as JSON |
 | `type_text` | a text typed on the CPC's keyboard |
-| `api` | any route of the debug API, by its method, path, query and body: its answer as it is (a recording of the sound or of a video is `/api/record`, any command of the menus `/api/command`) |
+| `api` | any route of the debug API, by its method, path, query and body: its answer as it is (a recording of the sound or of a video is `/api/record`, any command of the menus `/api/command`, the machine as a whole `/api/machine`) |
 | `api_doc` | the routes of the API, or one in detail with the types it names |
 
 It also gives two documents to read: the API as OpenAPI (`bemu://api/openapi.json`) and the

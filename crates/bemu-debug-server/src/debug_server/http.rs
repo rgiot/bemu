@@ -234,6 +234,23 @@ fn typed_routes() -> ApiRouter<Shared> {
             "the machine's past kept", "Whether the past is kept, its checkpoints, the memory they take, how far back.";
         post_with "/api/rewind" (NoInput, DocJson<super::SetRewind>) -> axum::Json<super::RewindState>:
             "keep the machine's past, or forget it", "Keep a checkpoint at every frame and step (on), or forget them.";
+        get_with "/api/machine" (NoInput, NoInput) -> axum::Json<super::MachineState>:
+            "the machine as a whole", "The model, the Gate Array, the CRTC, the memory, the disc interface, the firmware's \
+             language and brand, the precision of the emulation, with what each can be (choices).";
+        post_with "/api/machine" (NoInput, DocJson<super::MachineForm>) -> axum::Json<super::MachineState>:
+            "set several of the machine's settings together",
+            "One request for what Machine's submenus do one by one: the fields given are checked first (none is set when \
+             one is wrong), set in an order that suits them (the model first, which brings its own chips and memory), \
+             then the machine is reset if reset says so. A field that already has the value given is left alone. The \
+             answer is the machine as it then is, with what the changes said.";
+        get_with "/api/expansions" (NoInput, NoInput) -> axum::Json<super::ExpansionsState>:
+            "the expansion cards", "Each expansion card bemu has, plugged or not.";
+        post_with "/api/expansions" (NoInput, DocJson<std::collections::BTreeMap<String, serde_json::Value>>) -> axum::Json<super::ExpansionsState>:
+            "plug and unplug several expansion cards together",
+            "The cards named are plugged (true) or unplugged (false) in one request, {\"m4\": true, \"playcity\": false, \
+             \"reset\": \"hard\"}: the names are checked first, then each card that is not as asked is changed, then the \
+             machine is reset if reset says so. The files a card needs (its ROM, its folder) are commands of their \
+             own: POST /api/command.";
         get_with "/api/command" (DocQuery<super::CommandQuery>, NoInput) -> axum::Json<super::CommandList>:
             "the commands of the menus", "Every command of the menus with its place there, what it is for and what it asks \
              (q keeps the ones whose name, menu or aim hold each of its words: q=crtc, q=tape), and what the host said \

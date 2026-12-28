@@ -1246,10 +1246,20 @@ struct ServerRecordings<'f> {
     settings: bemu::commands::HostSettings,
 }
 
-/// The commands the debug server without a window runs as a host: its speed, its recordings.
-/// The others the debugger cannot run itself need the window (the sound, the display).
+/// The commands the debug server without a window runs as a host: its speed, its recordings,
+/// and the cards and ROM sets that keep their files in a host's settings. The others the
+/// debugger cannot run itself need the window (the sound, the display, the keyboard).
 fn server_takes(id: &str) -> bool {
-    id.starts_with("speed-") || RecordKind::of_command(id).is_some()
+    if id.starts_with("speed-") || RecordKind::of_command(id).is_some() {
+        return true;
+    }
+    let of_a_card = bemu::commands::spec(id).is_some_and(|spec| {
+        matches!(
+            spec.path,
+            ["Machine", "Expansions" | "ROMs", ..] | ["File", "Albireo" | "M4" | "Cartridge" | "C4CPC" | "PicoGX" | "Dandanator", ..]
+        )
+    });
+    of_a_card && !id.starts_with("view-") && !id.ends_with("-window")
 }
 
 /// The commands' receiver of the debug server without a window: the machine, the debugger, and
@@ -1795,6 +1805,7 @@ mod tests {
         };
         server.host_takes_commands(server_takes);
         assert!(server_takes("speed-max") && server_takes("video-stop") && !server_takes("audio-mute-toggle"));
+        assert!(server_takes("expansion-multiface-toggle") && server_takes("m4-select-folder") && !server_takes("view-expansions"));
         let mut run = |server: &mut DebugServer, motherboard: &mut Motherboard, id: &str| {
             let body = format!(r#"{{"id":"{id}"}}"#).into_bytes();
             let request = bemu::debug_server::ApiRequest { method: "POST".into(), path: "/api/command".into(), query: Vec::new(), body };

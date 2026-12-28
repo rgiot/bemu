@@ -47,6 +47,8 @@ pub(super) const EXAMPLES: &[Example] = &[
     example("POST", "/api/step", "mode=over", ""),
     example("POST", "/api/rewind", "", r#"{"on":true}"#),
     example("POST", "/api/step_back", "grain=line", ""),
+    example("POST", "/api/machine", "", r#"{"model":"cpc464","crtc":"1","ram":"64","reset":"hard"}"#),
+    example("POST", "/api/expansions", "", r#"{"playcity":true,"reset":"hard"}"#),
     example("GET", "/api/command", "q=crtc", ""),
     example("POST", "/api/command", "", r#"{"id":"machine-crtc-1"}"#),
     example("POST", "/api/command", "", r#"{"commands":[{"id":"machine-platform-cpc464"},{"id":"machine-ram-64"},{"id":"machine-reset-hard"}]}"#),

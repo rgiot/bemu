@@ -25,6 +25,10 @@ include!(concat!(env!("OUT_DIR"), "/commands_id.rs"));
 pub mod cards;
 pub mod config;
 mod execute;
+#[cfg(feature = "debug")]
+mod forms;
+#[cfg(feature = "debug")]
+pub use forms::form_for_debugger;
 pub(crate) use execute::crtc_choice;
 mod host;
 pub mod palette;
@@ -806,7 +810,7 @@ pub fn list_for_debugger() -> Vec<crate::debugger::CommandInfo> {
 #[cfg(feature = "debug")]
 /// A debugger with the commands of the menus for its API: what every frontend makes.
 pub fn debugger() -> DebugServer {
-    let debugger = DebugServer::offline().with_command_runner(run_for_debugger).with_command_lister(list_for_debugger);
+    let debugger = DebugServer::offline().with_command_runner(run_for_debugger).with_command_lister(list_for_debugger).with_forms(form_for_debugger);
     // (the monitor's `a`)
     #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
     let debugger = debugger.with_assembler(crate::assembler::assemble_at);

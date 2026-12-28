@@ -836,3 +836,65 @@ fn the_commands_of_the_menus_are_listed_and_run() {
     let (_, list) = call(&mut server, &mut mb, "GET", "/api/command?q=speed-max", "");
     assert_eq!(list["host"], json!(true));
 }
+
+/// `/api/machine` and `/api/expansions`: settings that go together read and set in one request,
+/// checked before any is changed, by the commands of the menus.
+#[test]
+fn a_form_sets_what_goes_together_in_one_request() {
+    let mut server = server().with_forms(crate::commands::form_for_debugger);
+    let mut mb = machine();
+    let (status, form) = call(&mut server, &mut mb, "GET", "/api/machine", "");
+    assert_eq!(status, 200);
+    assert_eq!((&form["model"], &form["crtc"], &form["ram"], &form["said"]), (&json!("cpc6128"), &json!("0"), &json!("128"), &json!([])));
+    assert_eq!(form["choices"]["crtc"], json!(["0", "1", "1b", "2", "3", "4"]));
+
+    let (status, form) = call(&mut server, &mut mb, "POST", "/api/machine", r#"{"ram":256,"crtc":"1","model":"cpc464","reset":"hard"}"#);
+    assert_eq!(status, 200, "{form}");
+    // the model first, whatever the order of the request
+    assert_eq!(form["said"], json!(["464", "CRTC 1A", "256K of RAM"]));
+    assert_eq!((&form["model"], &form["crtc"], &form["ram"]), (&json!("cpc464"), &json!("1"), &json!("256")));
+    assert_eq!((mb.crtc_type().to_string().as_str(), mb.total_ram_kb()), ("1A", 256));
+    // sent back as read, nothing is changed; the model's own memory is asked as `default`
+    let mut back = form.clone();
+    for field in ["choices", "said"] {
+        back.as_object_mut().unwrap().remove(field);
+    }
+    let (_, form) = call(&mut server, &mut mb, "POST", "/api/machine", &back.to_string());
+    assert_eq!(form["said"], json!([]));
+    let (_, form) = call(&mut server, &mut mb, "POST", "/api/machine", r#"{"ram":"default"}"#);
+    assert_eq!((&form["ram"], mb.total_ram_kb()), (&json!("64"), 64));
+    // one field wrong: none is set
+    for (body, field) in [
+        (r#"{"model":"cpc6128","crtc":"9"}"#, "crtc"),
+        (r#"{"model":"cpc6128","cpu":"z80"}"#, "cpu"),
+        (r#"{"model":"cpc6128","reset":"warm"}"#, "reset"),
+        (r#"{"model":["cpc6128"]}"#, "model"),
+    ] {
+        let (status, reply) = call(&mut server, &mut mb, "POST", "/api/machine", body);
+        assert_eq!((status, reply["field"].as_str()), (400, Some(field)), "{body}: {reply}");
+    }
+    assert_eq!(call(&mut server, &mut mb, "GET", "/api/machine", "").1["model"], json!("cpc464"));
+
+    // the cards: plugged and unplugged together
+    let (_, cards) = call(&mut server, &mut mb, "GET", "/api/expansions", "");
+    assert_eq!((&cards["cards"]["playcity"], &cards["cards"]["digiblaster"]), (&json!(false), &json!(false)));
+    let (status, cards) = call(&mut server, &mut mb, "POST", "/api/expansions", r#"{"playcity":true,"digiblaster":true}"#);
+    assert_eq!((status, &cards["cards"]["playcity"], &cards["cards"]["digiblaster"]), (200, &json!(true), &json!(true)), "{cards}");
+    let (_, cards) = call(&mut server, &mut mb, "POST", "/api/expansions", r#"{"playcity":true,"digiblaster":false}"#);
+    assert_eq!((&cards["cards"]["playcity"], &cards["cards"]["digiblaster"]), (&json!(true), &json!(false)));
+    for (body, field) in [(r#"{"playcity":false,"nosuch":true}"#, "nosuch"), (r#"{"playcity":"yes"}"#, "playcity")] {
+        let (status, reply) = call(&mut server, &mut mb, "POST", "/api/expansions", body);
+        assert_eq!((status, reply["field"].as_str()), (400, Some(field)), "{body}: {reply}");
+    }
+    assert_eq!(call(&mut server, &mut mb, "GET", "/api/expansions", "").1["cards"]["playcity"], json!(true));
+
+    // a card that keeps a file is a host's: refused with none; handed over to one, and what
+    // follows it in the form goes after it, in order
+    let (status, reply) = call(&mut server, &mut mb, "POST", "/api/expansions", r#"{"multiface":true}"#);
+    assert_eq!((status, reply["field"].as_str()), (400, Some("multiface")), "{reply}");
+    server.host_takes_commands(|id| id.starts_with("expansion-"));
+    let (status, reply) = call(&mut server, &mut mb, "POST", "/api/expansions", r#"{"multiface":true,"reset":"hard"}"#);
+    assert_eq!((status, reply["said"].as_array().unwrap().len()), (200, 2), "{reply}");
+    let handed: Vec<_> = server.take_host_commands().into_iter().map(|(id, _)| id).collect();
+    assert_eq!(handed, ["expansion-multiface-toggle", "machine-reset-hard"]);
+}

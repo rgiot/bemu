@@ -96,6 +96,18 @@ pub enum CommandFailure {
     Failed(String),
 }
 
+/// What reads (`None`) or sets a form of the API, a set of settings that go together
+/// (`/api/machine`, `/api/expansions`): its name, the fields to set; the form as it then is. The
+/// forms are made of commands of the menus, so they are given as the runner is.
+pub type FormRunner = fn(&mut DebugServer, &mut Motherboard, &str, Option<&Value>) -> Result<Value, FormRefusal>;
+
+/// Why a form was not set: the field that is wrong, if it is one's fault.
+#[derive(Debug, PartialEq)]
+pub struct FormRefusal {
+    pub field: Option<String>,
+    pub error: String,
+}
+
 /// What lists the commands of the menus for `GET /api/command`: given as the runner is.
 pub type CommandLister = fn() -> Vec<CommandInfo>;
 
@@ -225,6 +237,8 @@ const ROUTES: &[Route] = &[
     Route { path: "/api/monitor_complete", methods: &["POST"], summary: "what may be typed next on a line of the monitor: commands, keywords, registers, labels, files", extension: true },
     Route { path: "/api/history", methods: &["GET"], summary: "last executed instructions (?n=), bytes as fetched and as now", extension: false },
     Route { path: "/api/screenshot", methods: &["GET"], summary: "frame as PNG: crop=1 visible 768x272 | crop=0 whole 1024x350; live=1 the frame being drawn; full=0 over the previous one", extension: false },
+    Route { path: "/api/machine", methods: &["GET", "POST"], summary: "the machine as a whole: model, CRTC, Gate Array, RAM, disc interface, language, brand, precision; POST sets several together, with a reset", extension: true },
+    Route { path: "/api/expansions", methods: &["GET", "POST"], summary: "the expansion cards plugged; POST plugs and unplugs several together, with a reset", extension: true },
     Route { path: "/api/command", methods: &["GET", "POST"], summary: "the commands of the menus (?q= the ones that hold these words); POST {id, arg} runs one, {commands:[{id, arg}...]} several in order", extension: true },
     Route { path: "/api/record", methods: &["GET", "POST"], summary: "record the sound (wav), the sound chip's registers (ym), a video or a series of screenshots to a file of the host: what runs; POST {kind, on, path} starts or stops one", extension: true },
     Route { path: "/api/snapshot", methods: &["GET"], summary: "the machine's state as a version 3 .sna file (save it, load it back with /api/media)", extension: true },
@@ -466,6 +480,7 @@ pub struct DebugServer {
     /// drives...); none: those requests fail.
     commands: Option<CommandRunner>,
     command_list: Option<CommandLister>,
+    forms: Option<FormRunner>,
     /// The commands the host runs itself when the debugger cannot ([`Self::host_takes_commands`]).
     host_takes: Option<fn(&str) -> bool>,
     assembler: Option<LineAssembler>,
@@ -795,6 +810,7 @@ impl DebugServer {
             requests,
             commands: None,
             command_list: None,
+            forms: None,
             host_takes: None,
             assembler: None,
             mcp_stepping: None,
@@ -878,6 +894,12 @@ impl DebugServer {
     /// The commands of the menus the API's requests run (see [`CommandRunner`]).
     pub fn with_command_runner(mut self, runner: CommandRunner) -> Self {
         self.commands = Some(runner);
+        self
+    }
+
+    /// The forms of the API (see [`FormRunner`]).
+    pub fn with_forms(mut self, forms: FormRunner) -> Self {
+        self.forms = Some(forms);
         self
     }
 
@@ -2477,6 +2499,8 @@ impl DebugServer {
                 self.set_rewind(set.on);
                 Ok(reply(&self.rewind_state(motherboard)))
             }),
+            ("GET" | "POST", "/api/machine") => self.form_request("machine", request, motherboard),
+            ("GET" | "POST", "/api/expansions") => self.form_request("expansions", request, motherboard),
             ("GET", "/api/command") => self.command_list(request),
             ("POST", "/api/command") => self.command_request(request, motherboard),
             ("GET", "/api/record") => Ok(reply(&self.record_state())),
@@ -4262,12 +4286,26 @@ impl DebugServer {
         };
         match runner(self, motherboard, id, arg.clone()) {
             Ok(message) => Ok(CommandRan { id: id.to_owned(), message, handed: false }),
-            Err(CommandFailure::Host) if self.host_takes.is_some_and(|takes| takes(id)) => {
-                self.host_commands.push((id.to_owned(), arg));
+            Err(CommandFailure::Host) if self.hand_to_host(id, arg) => {
                 Ok(CommandRan { id: id.to_owned(), message: None, handed: true })
             }
             Err(CommandFailure::Host) => Err(ApiError::new("not available here")),
             Err(CommandFailure::Failed(why)) => Err(ApiError::new(why)),
+        }
+    }
+
+    /// `GET` (the form read) or `POST` (some of its fields set, together) `/api/machine` and
+    /// `/api/expansions`.
+    fn form_request(&mut self, name: &str, request: &ApiRequest, motherboard: &mut Motherboard) -> ApiResult {
+        let Some(forms) = self.forms else {
+            return Err(ApiError::new("the commands of the menus are not available"));
+        };
+        // (not `body_as`: the fields are the form's, known where it is made)
+        let set = if request.method == "POST" { Some(parse_body(&request.text())?) } else { None };
+        match forms(self, motherboard, name, set.as_ref()) {
+            Ok(form) => Ok(reply(&form)),
+            Err(FormRefusal { field: Some(field), error }) => Err(ApiError::field(&field, error)),
+            Err(FormRefusal { field: None, error }) => Err(ApiError::new(error)),
         }
     }
 
@@ -4321,6 +4359,25 @@ impl DebugServer {
             }
         }
         Ok(reply(&CommandResults { results }))
+    }
+
+    /// Hand a command the debugger cannot run to the host: `false` when none takes it.
+    pub fn hand_to_host(&mut self, id: &str, arg: Option<CommandArg>) -> bool {
+        let taken = self.host_takes.is_some_and(|takes| takes(id));
+        if taken {
+            self.host_commands.push((id.to_owned(), arg));
+        }
+        taken
+    }
+
+    /// Hand a command to the host when it already has some to run, whoever could run it: what
+    /// comes after a command handed over is done after it. `false`: the host has nothing to do.
+    pub fn hand_to_host_after(&mut self, id: &str, arg: Option<CommandArg>) -> bool {
+        let waiting = !self.host_commands.is_empty();
+        if waiting {
+            self.host_commands.push((id.to_owned(), arg));
+        }
+        waiting
     }
 
     /// The host runs these commands itself (its speed, its sound, its recorders): the ones the
@@ -5012,6 +5069,55 @@ pub struct BranchQuery {
     pub id: Int,
     /// Where on it to go, a T-state (POST only; default: its end).
     pub at: Option<Int>,
+}
+
+/// `POST /api/machine`'s body: the fields to change, together. A value is one of the form's
+/// `choices` for its field.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct MachineForm {
+    /// The model: `cpc464`, `cpc664`, `cpc6128`, `cpc464plus`, `cpc6128plus`, `gx4000`.
+    pub model: Option<String>,
+    /// The Gate Array of a CPC: `40007`, `40010`.
+    pub ga: Option<String>,
+    /// The CRTC: `0`, `1` (the 1A), `1b`, `2`, `3`, `4`.
+    pub crtc: Option<String>,
+    /// The memory in K (`64`, `128`, ... `4160`); `POST` also takes `default`: the model's.
+    pub ram: Option<String>,
+    /// The disc interface: `default` (the model's), `ddi1`, `none`.
+    pub disc_interface: Option<String>,
+    /// The firmware's language: `en`, `fr`, `es`, `dk`.
+    pub language: Option<String>,
+    /// The brand the firmware shows: `amstrad`, `schneider`...
+    pub brand: Option<String>,
+    /// How finely the machine is stepped: `auto`, `ga`, `nop`.
+    pub precision: Option<String>,
+    /// `POST`: once the fields are set, press the reset button (`soft`) or switch off and on (`hard`).
+    pub reset: Option<String>,
+}
+
+/// `GET` and `POST /api/machine`: the machine as it is.
+#[derive(serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct MachineState {
+    #[serde(flatten)]
+    pub form: MachineForm,
+    /// What each field can be.
+    pub choices: std::collections::BTreeMap<String, Vec<String>>,
+    /// `POST`: what the changes said, in the order they were made.
+    pub said: Vec<String>,
+}
+
+/// `GET` and `POST /api/expansions`: each expansion card, plugged or not.
+#[derive(serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct ExpansionsState {
+    /// The cards by name (`m4`, `playcity`, `multiface`...): `true` when plugged. `POST` takes
+    /// the same names at the top of its body, with `reset` (`soft` or `hard`). A card that keeps
+    /// a file (its ROM, its folder) is the host's to plug: done within a frame, as `said` tells.
+    pub cards: std::collections::BTreeMap<String, bool>,
+    /// `POST`: what the changes said, in the order they were made.
+    pub said: Vec<String>,
 }
 
 /// `GET /api/command`'s query.
