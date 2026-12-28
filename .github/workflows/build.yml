@@ -129,7 +129,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist/doc
-          cp "target/dist/${{ matrix.executable }}" README.md NOTICE.md LICENSE-MIT LICENSE-APACHE LICENSE-GPL-3.0 third_party/licenses.json dist/
+          cp "target/dist/${{ matrix.executable }}" README.md NOTICE.md LICENSE-MIT LICENSE-APACHE LICENSE-GPL-3.0 crates/bemu-ui/licenses.json dist/
           cp doc/MANUAL.md dist/doc/
       - name: Archive Unix distribution
         if: runner.os != 'Windows'
@@ -254,7 +254,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          cp "target/release/${{ matrix.library }}" bemu_libretro.info ../../NOTICE.md ../../LICENSE-MIT ../../LICENSE-APACHE ../../LICENSE-GPL-3.0 ../../third_party/licenses.json dist/
+          cp "target/release/${{ matrix.library }}" bemu_libretro.info ../../NOTICE.md ../../LICENSE-MIT ../../LICENSE-APACHE ../../LICENSE-GPL-3.0 ../../crates/bemu-ui/licenses.json dist/
       - name: Archive Unix distribution
         if: runner.os != 'Windows'
         run: tar -czf "bemu-libretro-${{ matrix.name }}.tar.gz" -C dist .
@@ -311,7 +311,7 @@ jobs:
         run: |
           mkdir -p dist
           cp -R bemu-web/pkg bemu-web/demo dist/
-          cp bemu-web/README.md NOTICE.md LICENSE-MIT LICENSE-APACHE third_party/licenses.json dist/
+          cp bemu-web/README.md NOTICE.md LICENSE-MIT LICENSE-APACHE crates/bemu-ui/licenses.json dist/
       - uses: actions/upload-artifact@v4
         with:
           name: bemu-web
@@ -373,7 +373,7 @@ jobs:
         if: steps.newest.outputs.publish == 'true'
         uses: actions/deploy-pages@v4
 
-  # third_party/licenses.json (Help > Third-party licences, NOTICE.md) lists what the builds link:
+  # crates/bemu-ui/licenses.json (Help > Third-party licences, NOTICE.md) lists what the builds link:
   # it must follow the dependencies (tools/licenses.py writes it)
   licenses:
     name: Third-party licences

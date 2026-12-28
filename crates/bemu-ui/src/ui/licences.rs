@@ -1,5 +1,5 @@
 //! Help > Third-party licences: what this build contains and is not bemu's own (the ROMs, the
-//! libraries), each with its licence's text, from `third_party/licenses.json` (written by
+//! libraries), each with its licence's text, from `crates/bemu-ui/licenses.json` (written by
 //! `tools/licenses.py`, see NOTICE.md).
 //!
 //! The inventory is embedded gzipped (build.rs), and decompressed when the program starts
@@ -76,7 +76,7 @@ pub(crate) fn inventory() -> &'static Inventory {
         let mut json = Vec::new();
         std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(INVENTORY_GZ), &mut json)
             .expect("the embedded licences");
-        serde_json::from_slice(&json).expect("third_party/licenses.json")
+        serde_json::from_slice(&json).expect("crates/bemu-ui/licenses.json")
     })
 }
 

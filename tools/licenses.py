@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The inventory of what bemu's binaries contain and is not bemu's own, with the licence texts.
 
-    tools/licenses.py            writes third_party/licenses.json
-    tools/licenses.py --check    fails when third_party/licenses.json is not what it would write
+    tools/licenses.py            writes crates/bemu-ui/licenses.json
+    tools/licenses.py --check    fails when crates/bemu-ui/licenses.json is not what it would write
 
 The Help > Third-party licences window (src/ui/licences.rs) and the Android app's Licences screen
 read that file. It lists, for each build (desktop, web, android):
@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "third_party" / "licenses.json"
+OUT = ROOT / "crates" / "bemu-ui" / "licenses.json"
 EXTRA = ROOT / "third_party" / "extra.json"
 SPDX = ROOT / "third_party" / "spdx"
 
@@ -212,9 +212,9 @@ def main():
     text = json.dumps(data, indent=1, ensure_ascii=False, sort_keys=False) + "\n"
     if "--check" in sys.argv:
         if not OUT.exists() or OUT.read_text(encoding="utf-8") != text:
-            print("third_party/licenses.json is out of date: run tools/licenses.py", file=sys.stderr)
+            print("crates/bemu-ui/licenses.json is out of date: run tools/licenses.py", file=sys.stderr)
             sys.exit(1)
-        print(f"third_party/licenses.json is up to date ({len(data['components'])} components)")
+        print(f"crates/bemu-ui/licenses.json is up to date ({len(data['components'])} components)")
         return
     OUT.write_text(text, encoding="utf-8")
     print(f"wrote {OUT.relative_to(ROOT)}: {len(data['components'])} components, {len(data['texts'])} texts")

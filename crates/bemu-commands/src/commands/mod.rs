@@ -3,7 +3,7 @@
 //!
 //! The Command pattern, the Rust way:
 //!
-//! * [`CommandSpec`] - the registry, generated from `doc/menu-ui.csv` (the menu specification)
+//! * [`CommandSpec`] - the registry, generated from `crates/bemu-commands/menu-ui.csv` (the menu specification)
 //!   by `build.rs`: an id (`machine-crtc-1`), its place in the menus, its kind (action, toggle,
 //!   radio, input...), its shortcut and what it does.
 //! * [`Command`] - the command object: an id and its argument. It is what a menu item, the
@@ -70,7 +70,7 @@ pub enum Kind {
     Submenu,
 }
 
-/// A command of the registry (one row of `doc/menu-ui.csv`).
+/// A command of the registry (one row of `crates/bemu-commands/menu-ui.csv`).
 #[derive(Debug)]
 pub struct CommandSpec {
     /// The command's name, `area-verb`, as the palette matches it.
@@ -89,7 +89,7 @@ pub struct CommandSpec {
 }
 
 /// What a key of the saved configuration is of (its prefix in the `Config` column of
-/// `doc/menu-ui.csv`).
+/// `crates/bemu-commands/menu-ui.csv`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Scope {
     /// The machine (`machine.key`): kept with the session, as its media are, and in a
@@ -102,7 +102,7 @@ pub(crate) enum Scope {
     Host,
 }
 
-/// A radio group of the saved configuration (the `Config` column of `doc/menu-ui.csv`).
+/// A radio group of the saved configuration (the `Config` column of `crates/bemu-commands/menu-ui.csv`).
 #[derive(Debug)]
 pub(crate) struct ConfigGroup {
     /// Its key in the JSON.
@@ -865,7 +865,7 @@ mod tests {
 
     #[test]
     fn the_registry_is_the_specification() {
-        let csv = include_str!("../../../../doc/menu-ui.csv");
+        let csv = include_str!("../../menu-ui.csv");
         // every command of the specification is registered, once
         let rows = csv
             .lines()
@@ -909,7 +909,7 @@ mod tests {
         ];
         let stops: Vec<&str> = COMMANDS.iter().filter_map(|spec| spec.stop_id).collect();
         // a command of the specification this build leaves out (its feature off) keeps its arm
-        let specification = include_str!("../../../../doc/menu-ui.csv");
+        let specification = include_str!("../../menu-ui.csv");
         // (an action of a drive is named without its drive)
         let specified = |id: &str| {
             specification.contains(&format!(",{id},")) || specification.contains(&format!(",drive-a-{id},"))
@@ -933,7 +933,7 @@ mod tests {
         }
         assert!(
             orphans.is_empty(),
-            "arms for commands that are not in doc/menu-ui.csv: {orphans:?}"
+            "arms for commands that are not in crates/bemu-commands/menu-ui.csv: {orphans:?}"
         );
     }
 

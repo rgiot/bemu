@@ -1206,7 +1206,7 @@ mod tests {
     }
 
     /// The guard of "every parameter of the menus is kept": a radio item or a switch added to
-    /// `doc/menu-ui.csv` has a `Config` key, is kept with its card, or is listed as not kept
+    /// `crates/bemu-commands/menu-ui.csv` has a `Config` key, is kept with its card, or is listed as not kept
     /// with the reason why.
     #[test]
     fn every_choice_of_the_menus_is_kept_or_said_not_to_be() {
@@ -1215,7 +1215,7 @@ mod tests {
             let listed = DEVICE_ITEMS.contains(&spec.id) || NOT_KEPT.iter().any(|(id, _)| *id == spec.id);
             assert!(
                 has_key(spec.id) || listed,
-                "{}: no Config in doc/menu-ui.csv (and neither a card's item nor in NOT_KEPT)",
+                "{}: no Config in crates/bemu-commands/menu-ui.csv (and neither a card's item nor in NOT_KEPT)",
                 spec.id
             );
             assert!(!(has_key(spec.id) && listed), "{}: kept, and listed as not", spec.id);

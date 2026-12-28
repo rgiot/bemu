@@ -11,7 +11,7 @@ Conventions:
 
 ## 1. bemu before
 
-What bemu had when the survey was made; section 5 is what it has now. From `doc/menu-ui.csv` (column "Shortcut"):
+What bemu had when the survey was made; section 5 is what it has now. From `crates/bemu-commands/menu-ui.csv` (column "Shortcut"):
 
 | Key | Command | Function |
 |-----|---------|----------|

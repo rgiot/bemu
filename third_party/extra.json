@@ -1,5 +1,5 @@
 {
- "_comment": "The parts of bemu's binaries Cargo does not know of, for tools/licenses.py (which writes third_party/licenses.json).",
+ "_comment": "The parts of bemu's binaries Cargo does not know of, for tools/licenses.py (which writes crates/bemu-ui/licenses.json).",
  "components": [
   {
    "kind": "rom",

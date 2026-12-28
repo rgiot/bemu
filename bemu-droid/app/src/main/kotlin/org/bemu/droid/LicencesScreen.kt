@@ -33,7 +33,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import org.json.JSONObject
 
-/** A component of the app that is not bemu's own (third_party/licenses.json, written by tools/licenses.py). */
+/** A component of the app that is not bemu's own (crates/bemu-ui/licenses.json, written by tools/licenses.py). */
 data class Component(
     val kind: String,
     val name: String,
