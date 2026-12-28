@@ -8,11 +8,10 @@
 //!         [--debug-server [--debug-port N] [--debug-paused]]
 //! ```
 //!
-//! With `--console` (and no `--screenshot`/`--record`/`--debug-server`), drops into the existing
-//! interactive monitor (`bemu::debug::Monitor`) once everything is loaded: `h` at its
-//! `>>` prompt lists its commands (`run`/`next`/`step`/`continue`,
-//! breakpoints, `info z`/`info crtc`/`info ga`, `disassemble`...) - a real
-//! debugger, for stepping through what a piece of software actually does.
+//! With `--console` (and no `--screenshot`/`--record`/`--debug-server`), drops into the
+//! interactive monitor once everything is loaded: the commands of VICE's monitor (`help` at
+//! its prompt lists them: `m`, `d`, `r`, `z`, `n`, `break`, `watch`, `hunt`...), on the
+//! debugger the window and the debug server use.
 //!
 //! With `--screenshot <dir>`, runs headless instead: plays for `--seconds`
 //! (default 30) real-time seconds of emulated time, saving a screenshot to
@@ -56,7 +55,6 @@
 //! registers (see `bemu::snapshot`); apply it after `--dsk` if the
 //! software expects a particular disc already in the drive.
 
-use bemu::debug::{Monitor, MonitorContext};
 use bemu::debug_server::DebugServer;
 use bemu::disc_image::load_disc_file;
 use bemu::display::DisplayFilter;
@@ -444,23 +442,10 @@ fn main() {
             args.keyboard_sounds,
         ),
         None => {
-            let mut handle = |_motherboard: &mut bemu::motherboard::Motherboard| false;
-            let mut ctx = MonitorContext::new(Box::new(&mut handle));
-            ctx.add_symbols(&breakpoints.symbols);
-            for breakpoint in &breakpoints.exec {
-                eprintln!(
-                    "breakpoint at {:#06x} (from the snapshot's {} chunk)",
-                    breakpoint.address, breakpoint.chunk
-                );
-                ctx.add_breakpoint(bemu::debug::BreakPoint::Address(breakpoint.address));
-            }
-            if !breakpoints.advanced.is_empty() {
-                eprintln!(
-                    "{} advanced (memory/IO/watch) breakpoint(s) need --debug-server",
-                    breakpoints.advanced.len()
-                );
-            }
-            Monitor::cli_monitoring(&mut motherboard, &mut ctx);
+            // the debugger of the window and of the API, driven from the terminal
+            let mut debugger = bemu::commands::debugger();
+            prime_debugger(&mut debugger, &breakpoints, &mut motherboard);
+            run_monitor(&mut motherboard, &mut debugger);
         }
     }
     finish_sound_export(&mut motherboard);
@@ -1103,6 +1088,45 @@ fn start_debug_server(
             eprintln!("{e}");
             std::process::exit(1)
         }
+    }
+}
+
+/// The monitor in the terminal (`--console`): the commands of VICE's monitor (see
+/// `bemu::debug_server`'s `monitor`), typed at a prompt while the machine is stopped. A command
+/// that makes it run gives the prompt back when it stops: a checkpoint, the end of a step, or
+/// Ctrl+C. It runs as fast as the host can, with no picture shown.
+fn run_monitor(motherboard: &mut Motherboard, debugger: &mut DebugServer) {
+    let stop = std::sync::atomic::Ordering::Relaxed;
+    ctrlc::set_handler(move || STOP.store(true, stop)).ok();
+    let mut monitor = exact_monitor();
+    let mut prompt = bemu::debug::Prompt::default();
+    debugger.set_paused(true);
+    print!("{}", debugger.monitor_stop(motherboard));
+    while !debugger.quit_requested() {
+        let Some(line) = prompt.line(&debugger.monitor_prompt(motherboard)) else {
+            break;
+        };
+        let answer = debugger.monitor(&line, motherboard);
+        print!("{}", answer.output);
+        if let Some(error) = &answer.error {
+            eprintln!("{error}");
+        }
+        if !answer.running {
+            continue;
+        }
+        STOP.store(false, stop);
+        while !debugger.paused() && !debugger.quit_requested() {
+            if stop_requested() {
+                debugger.set_paused(true);
+                break;
+            }
+            let turn = bemu::frame::turn(debugger, motherboard, &mut *monitor);
+            turn.notices.iter().for_each(|notice| eprintln!("{notice}"));
+            poll_sound_export(motherboard);
+            bemu::frame::run_frame(motherboard, &mut *monitor, Some(debugger), None, 2 * FRAME_T_STATES);
+        }
+        STOP.store(false, stop);
+        print!("{}", debugger.monitor_stop(motherboard));
     }
 }
 

@@ -40,6 +40,8 @@
 mod api_doc;
 #[cfg(not(target_arch = "wasm32"))]
 mod http;
+mod monitor;
+pub use monitor::MonitorAnswer;
 #[cfg(not(target_arch = "wasm32"))]
 pub use http::Access;
 
@@ -200,6 +202,7 @@ const ROUTES: &[Route] = &[
     Route { path: "/api/events", methods: &["GET"], summary: "Server-Sent Events: frame, z80_bp, basic_bp, basic_error, pause, reset, watch (?topics=)", extension: false },
     Route { path: "/api/breakpoints", methods: &["GET", "POST", "DELETE"], summary: "advanced breakpoints: list, add (JSON or REMU acebreak text), remove (?index=)", extension: true },
     Route { path: "/api/quit", methods: &["POST"], summary: "leave the emulator", extension: false },
+    Route { path: "/api/monitor", methods: &["POST"], summary: "run lines of monitor commands (VICE's: m, d, r, z, break...), their text answered", extension: true },
     Route { path: "/api/history", methods: &["GET"], summary: "last executed instructions (?n=), bytes as fetched and as now", extension: false },
     Route { path: "/api/screenshot", methods: &["GET"], summary: "frame as PNG: crop=1 visible 768x272 | crop=0 whole 1024x350; live=1 the frame being drawn; full=0 over the previous one", extension: false },
     Route { path: "/api/snapshot", methods: &["GET"], summary: "the machine's state as a version 3 .sna file (save it, load it back with /api/media)", extension: true },
@@ -441,6 +444,8 @@ pub struct DebugServer {
     /// drives...); none: those requests fail.
     commands: Option<CommandRunner>,
     paused: bool,
+    /// The monitor's own state (`POST /api/monitor`, the terminal's).
+    monitor: monitor::MonitorState,
     /// Last `cmd_seq` given, and the last one applied.
     cmd_seq: u64,
     applied_cmd_seq: u64,
@@ -722,6 +727,7 @@ impl DebugServer {
             requests,
             commands: None,
             paused: false,
+            monitor: Default::default(),
             cmd_seq: 0,
             applied_cmd_seq: 0,
             unapplied: false,
@@ -847,6 +853,7 @@ impl DebugServer {
         self.paused = paused;
         if paused {
             self.cancel_run_targets();
+            self.monitor_cancel();
         }
         self.report_pause();
     }
@@ -899,8 +906,13 @@ impl DebugServer {
     pub fn poll_with(&mut self, motherboard: &mut Motherboard, monitor: Option<&dyn AnyMonitor>) {
         while let Ok((request, reply)) = self.requests.try_recv() {
             let response = self.handle_with(&request, motherboard, monitor);
+            if request.path == "/api/monitor" {
+                self.monitor_send(reply, response, motherboard);
+                continue;
+            }
             let _ = reply.send(response);
         }
+        self.monitor_answer_waiting(motherboard, false);
         // Paused: nothing will run after the commands, they are applied.
         if self.paused && !self.stepping {
             self.mark_applied();
@@ -1170,6 +1182,10 @@ impl DebugServer {
                 self.stop(motherboard, StopInfo::of("run_to_beam"));
             }
         }
+        // (a `step` or a `next` of the monitor with a count: the next one)
+        if self.paused {
+            self.monitor_repeat(motherboard);
+        }
         self.fetched = Some((pc, instruction_bytes(motherboard, pc)));
         self.fetched_at = motherboard.t_state_counter().value();
         self.report_pause();
@@ -1336,6 +1352,7 @@ impl DebugServer {
                     access,
                     counters: self.counters_map(),
                 };
+                self.monitor_note_trace(motherboard, index, &event.kind, event.access.as_ref());
                 self.events.publish("watch", &event);
             }
             RunMode::Count => {}
@@ -1360,6 +1377,7 @@ impl DebugServer {
 
     fn stop(&mut self, motherboard: &Motherboard, info: StopInfo) {
         self.paused = true;
+        self.monitor_note_stop(motherboard, &info);
         if matches!(stop_reason(info.kind), StopReason::Breakpoint | StopReason::Raster) {
             self.mark_stop(motherboard);
         }
@@ -2331,6 +2349,7 @@ impl DebugServer {
             // through `handle` directly.
             ("GET", "/api/events") => Err(ApiError::new("events are streamed by the HTTP server")),
             ("POST", "/api/keytype") => self.keytype(request, motherboard.keyboard_layout()),
+            ("POST", "/api/monitor") => self.monitor_request(request, motherboard),
             ("POST", "/api/autorun") => self.autorun_request(motherboard),
             ("GET", "/api/doc") => doc(request),
             ("POST", "/api/quit") => self

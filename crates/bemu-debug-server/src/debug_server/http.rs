@@ -275,6 +275,13 @@ fn typed_routes() -> ApiRouter<Shared> {
             "What --autorun does, for a machine already up: powered off and on, then the disc in drive A's program \
              (its menu or loader, else its biggest file), else the tape's, typed once BASIC waits for a key. \
              400 when there is nothing to run.";
+        post_with "/api/monitor" (NoInput, TextBody) -> axum::Json<super::MonitorAnswer>:
+            "run lines of monitor commands",
+            "The body: lines of the monitor's commands, VICE's (help lists them: m, d, r, z, n, break, watch, hunt...), run one \
+             after the other until one makes the machine run or is wrong. A command that reaches a place (a step, return, \
+             until) is answered once the machine has stopped, with what it ran and where it is; after 2 s, as running. What a \
+             free run (g, x) met, the lines of its traces and the checkpoint that stopped it, heads the next answer: an \
+             empty body asks for that alone.";
         post_with "/api/quit" (NoInput, NoInput) -> axum::Json<CommandAck>:
             "leave the emulator", "Leave the emulator.";
         get_with "/api/history" (DocQuery<HistoryQuery>, NoInput) -> axum::Json<Vec<HistoryEntry>>:

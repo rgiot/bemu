@@ -1,0 +1,1661 @@
+//! The monitor: a line of text in, text out, with the commands of
+//! [VICE's monitor](https://vice-emu.sourceforge.io/vice_12.html), their names and their short
+//! forms, for a Z80 and a CPC. The terminal (`--console`) and `POST /api/monitor` run the same
+//! lines; a command does what the menus and the rest of the API do, through them where they can.
+//!
+//! As in VICE: a number is hexadecimal unless it says otherwise (`+10` decimal, `%1010` binary;
+//! `$`, `&`, `#` and `0x` are accepted before hexadecimal digits), a label is written `.name`
+//! (`name` alone where it cannot be read as a number), a register `.pc`, `.hl`... The conditions
+//! of the checkpoints and `print` are in the language of bemu's breakpoints ([`Condition`]),
+//! where a number is decimal unless written `&12` or `#12`.
+//!
+//! Not VICE's: its disk drives as memory spaces, the PETSCII displays, the user port. A
+//! checkpoint's number is the one the Breakpoints window and `/api/breakpoints` give it.
+
+use std::fmt::Write as _;
+
+use bemu_core::motherboard::disassemble_bytes;
+
+use super::*;
+
+/// What `POST /api/monitor` answers.
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct MonitorAnswer {
+    /// What the commands printed.
+    pub output: String,
+    /// What was wrong with a line: the lines before it ran, those after it did not.
+    pub error: Option<String>,
+    /// The machine runs: a command resumed it and it has not stopped since.
+    pub running: bool,
+    /// The monitor's prompt: where the program counter is.
+    pub prompt: String,
+    pub cmd_seq: u64,
+}
+
+/// A step asked several times over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Repeat {
+    Step,
+    Next,
+}
+
+/// What the monitor keeps from a line to the next.
+#[derive(Default)]
+pub(super) struct MonitorState {
+    /// Where `mem`, `i` and `disass` go on from when they are given no address.
+    dot: Option<u16>,
+    /// The T-states at the last `stopwatch reset`.
+    stopwatch: usize,
+    /// The steps still to make, of a `step` or a `next` with a count.
+    repeat: Option<(Repeat, u32)>,
+    /// What the machine printed while it ran: each instruction of a counted step.
+    log: String,
+    /// Why the machine stopped last.
+    stopped: Option<String>,
+    /// A command of this request made the machine run: its answer may wait for the stop.
+    resumed: bool,
+    /// A request whose answer waits for the machine to stop: what it printed so far, and since
+    /// when it waits.
+    waiting: Option<(Sender<ApiResponse>, String, Instant)>,
+}
+
+/// How long the answer of `POST /api/monitor` waits for a machine that runs to stop (the server
+/// gives a request up after 5 s).
+const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// A command: its name, its short forms, what it takes and what it does.
+struct Spec {
+    name: &'static str,
+    short: &'static [&'static str],
+    takes: &'static str,
+    about: &'static str,
+}
+
+const fn spec(name: &'static str, short: &'static [&'static str], takes: &'static str, about: &'static str) -> Spec {
+    Spec {
+        name,
+        short,
+        takes,
+        about,
+    }
+}
+
+const COMMANDS: &[Spec] = &[
+    spec("help", &["?"], "[<command>]", "The commands, or one in detail."),
+    spec("print", &["p"], "<expression>", "The value of an expression (bemu's condition language: HL, peek(HL), A + &10)."),
+    spec("~", &[], "<number>", "A number in hexadecimal, decimal, octal and binary."),
+    spec("exit", &["x"], "", "Leave the monitor: the machine runs."),
+    spec("quit", &["q"], "", "Leave the emulator."),
+    spec("goto", &["g"], "[<address>]", "Run from an address, or from where the machine is."),
+    spec("step", &["z"], "[<count>]", "Run one instruction (or count), entering the calls."),
+    spec("next", &["n"], "[<count>]", "Run one instruction (or count), a CALL, an RST or a block loop as a whole."),
+    spec("return", &["ret"], "", "Run until the current routine returns."),
+    spec("until", &["un"], "[<address>]", "Run to an address, once; with none, list the checkpoints."),
+    spec("registers", &["r"], "[<register> = <number> [, <register> = <number>]*]", "The Z80's registers, or set some (pc sp ix iy af bc de hl af' bc' de' hl', a f b c d e h l i r, iff1 iff2 im)."),
+    spec("reset", &[], "[0|1]", "Reset the machine: 0 the reset button (the default), 1 off and on."),
+    spec("stopwatch", &["sw"], "[reset]", "The time run since the last `stopwatch reset`, in NOPs (microseconds) and T-states."),
+    spec("cpuhistory", &["chis"], "[<count>]", "The last instructions run (10 hexadecimal, 16, by default); the first look starts keeping them."),
+    spec("io", &[], "[crtc|ga|psg|fdc|asic]", "The state of a chip."),
+    spec("bank", &[], "", "What each 16K of the Z80's memory reads and writes."),
+    spec("mem", &["m"], "[<address> [<address>]]", "Memory in hexadecimal and as text."),
+    spec("i", &[], "[<address> [<address>]]", "Memory as text."),
+    spec(">", &[], "[<address>] <data_list>", "Write bytes (numbers, \"texts\") at an address."),
+    spec("fill", &["f"], "<address> <address> <data_list>", "Fill a range with bytes, repeated."),
+    spec("hunt", &["h"], "<address> <address> <data_list>", "Look for bytes in a range (xx: any byte)."),
+    spec("compare", &["c"], "<address> <address> <address>", "Compare a range with the memory at another address."),
+    spec("move", &["t"], "<address> <address> <address>", "Copy a range to another address (they may overlap)."),
+    spec("disass", &["d"], "[<address> [<address>]]", "Disassemble."),
+    spec("break", &["bk"], "[load|store|exec|in|out] [<address> [<address>]] [if <condition>]", "Stop when an address is run (the default), read, written, or a port read or written; with nothing, list the checkpoints."),
+    spec("watch", &["w"], "[load|store|in|out] [<address> [<address>]] [if <condition>]", "Stop when an address is read or written (both by default)."),
+    spec("trace", &["tr"], "[load|store|exec|in|out] [<address> [<address>]] [if <condition>]", "Tell when an address is run (the default), read or written, without stopping."),
+    spec("delete", &["del"], "[<checknum>]", "Remove a checkpoint, or all of them."),
+    spec("condition", &["cond"], "<checknum> if <condition>", "Give a checkpoint a condition."),
+    spec("ignore", &[], "<checknum> [<count>]", "Have a checkpoint let its next crossings (1 by default) pass."),
+    spec("load", &["l"], "\"<file>\" [0] [<address>]", "Put a file in memory: where its AMSDOS header says, or at an address."),
+    spec("bload", &["bl"], "\"<file>\" [0] <address>", "Put a file in memory at an address, whole (no header looked for)."),
+    spec("save", &["s"], "\"<file>\" [0] <address> <address>", "Write a range to a file, with an AMSDOS header."),
+    spec("bsave", &["bs"], "\"<file>\" [0] <address> <address>", "Write a range to a file, with no header."),
+    spec("dump", &[], "\"<file>\"", "Save the machine's state in a snapshot (SNA)."),
+    spec("undump", &[], "\"<file>\"", "Load a snapshot."),
+    spec("attach", &[], "\"<file>\"", "Open a disc, a tape, a cartridge, a snapshot or a program, as File > Open does."),
+    spec("autostart", &[], "\"<file>\"", "Open a file and start what it holds."),
+    spec("screenshot", &["scrsh"], "\"<file>\"", "Save the last frame as a PNG."),
+    spec("keybuf", &[], "<text>", "Type a text on the CPC's keyboard (\\n: RETURN)."),
+    spec("add_label", &["al"], "<address> <label>", "Name an address."),
+    spec("delete_label", &["dl"], "<label>", "Forget a name."),
+    spec("load_labels", &["ll"], "\"<file>\"", "Read the names of a symbol file (name equ value...)."),
+    spec("save_labels", &["sl"], "\"<file>\"", "Write the names to a file."),
+    spec("show_labels", &["shl"], "[text]", "The names given; with a text, the ones that hold it, the firmware's too."),
+    spec("clear_labels", &["cl"], "", "Forget every name."),
+    spec("warp", &[], "[on|off|toggle]", "Full speed, or real time."),
+    spec("cartfreeze", &[], "", "Press the Multiface's stop button."),
+    spec("tapectrl", &[], "<command>", "The cassette deck: 0 stop, 1 play, 3 rewind."),
+];
+
+/// The command named `word`, by its name or a short form.
+fn command_named(word: &str) -> Option<&'static Spec> {
+    COMMANDS
+        .iter()
+        .find(|spec| spec.name == word || spec.short.contains(&word))
+}
+
+/// What a line that ran leaves the machine doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Flow {
+    /// As it was.
+    Stay,
+    /// Running until something stops it: the lines after this one are not run.
+    Run,
+    /// Running to a place it is about to reach (a step, the end of a routine, an address): the
+    /// lines after this one are not run, and the answer waits for it.
+    Reach,
+}
+
+/// The words of a line: split at spaces and commas, a text in double quotes kept whole (with
+/// its quotes).
+fn words(text: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    let mut rest = text.trim_start();
+    while !rest.is_empty() {
+        let end = match rest.strip_prefix('"') {
+            Some(inside) => inside.find('"').map_or(rest.len(), |end| end + 2),
+            None => rest
+                .find(|c: char| c.is_whitespace() || c == ',')
+                .unwrap_or(rest.len()),
+        };
+        if end > 0 {
+            words.push(&rest[..end]);
+        }
+        rest = rest[end..].trim_start_matches(|c: char| c.is_whitespace() || c == ',');
+    }
+    words
+}
+
+/// A number as VICE writes them: hexadecimal unless `+` (decimal) or `%` (binary) leads it.
+fn number(text: &str) -> Option<u32> {
+    if let Some(decimal) = text.strip_prefix('+') {
+        return decimal.parse().ok();
+    }
+    if let Some(binary) = text.strip_prefix('%') {
+        return u32::from_str_radix(binary, 2).ok();
+    }
+    let digits = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .or_else(|| text.strip_prefix(['$', '&', '#']))
+        .unwrap_or(text);
+    u32::from_str_radix(digits, 16).ok()
+}
+
+/// The text between the double quotes of `word` (a file's name).
+fn quoted(word: &str) -> Result<&str, String> {
+    word.strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .ok_or_else(|| format!("{word}: a name is written in double quotes"))
+}
+
+/// A list of bytes: numbers (one byte up to FF, two above, low byte first) and "texts". `xx` is
+/// any byte, where `wildcards` are taken.
+fn data_list(words: &[&str], wildcards: bool) -> Result<Vec<Option<u8>>, String> {
+    let mut data = Vec::new();
+    for word in words {
+        if let Some(text) = word.strip_prefix('"') {
+            let text = text.strip_suffix('"').unwrap_or(text);
+            data.extend(text.bytes().map(Some));
+        } else if wildcards && word.eq_ignore_ascii_case("xx") {
+            data.push(None);
+        } else {
+            match number(word) {
+                Some(byte @ 0..=0xff) => data.push(Some(byte as u8)),
+                Some(word @ 0x100..=0xffff) => {
+                    data.push(Some(word as u8));
+                    data.push(Some((word >> 8) as u8));
+                }
+                _ => return Err(format!("{word}: not a byte, a word or a \"text\"")),
+            }
+        }
+    }
+    if data.is_empty() {
+        return Err("no data given".to_owned());
+    }
+    Ok(data)
+}
+
+/// A byte as a character of a text display.
+fn shown(byte: u8) -> char {
+    if (0x20..0x7f).contains(&byte) {
+        byte as char
+    } else {
+        '.'
+    }
+}
+
+/// An AMSDOS header for a binary file `name` of `length` bytes loaded at `load`.
+fn amsdos_header(name: &str, load: u16, length: u16) -> [u8; 128] {
+    let mut header = [0u8; 128];
+    let file = std::path::Path::new(name);
+    let part = |part: Option<&std::ffi::OsStr>| {
+        part.and_then(|part| part.to_str())
+            .unwrap_or("")
+            .to_ascii_uppercase()
+    };
+    let (stem, extension) = (part(file.file_stem()), part(file.extension()));
+    header[1..12].fill(b' ');
+    for (to, from) in header[1..9].iter_mut().zip(stem.bytes()) {
+        *to = from;
+    }
+    for (to, from) in header[9..12].iter_mut().zip(extension.bytes()) {
+        *to = from;
+    }
+    // a binary file
+    header[18] = 2;
+    header[21..23].copy_from_slice(&load.to_le_bytes());
+    header[24..26].copy_from_slice(&length.to_le_bytes());
+    header[26..28].copy_from_slice(&load.to_le_bytes());
+    header[64..66].copy_from_slice(&length.to_le_bytes());
+    let sum: u16 = header[..67].iter().map(|byte| u16::from(*byte)).sum();
+    header[67..69].copy_from_slice(&sum.to_le_bytes());
+    header
+}
+
+impl DebugServer {
+    /// Run the `lines` of monitor commands, one after the other, until one makes the machine
+    /// run or is wrong (a line that starts with `;` is a comment).
+    pub fn monitor(&mut self, lines: &str, motherboard: &mut Motherboard) -> MonitorAnswer {
+        let mut answer = MonitorAnswer::default();
+        self.monitor.resumed = false;
+        // the names are otherwise looked at once a frame: none has ended on a machine started paused
+        self.sync_firmware_names(motherboard);
+        for line in lines.lines().map(str::trim) {
+            if line.starts_with(';') {
+                continue;
+            }
+            match self.monitor_line(line, motherboard, &mut answer.output) {
+                Ok(Flow::Stay) => {}
+                Ok(Flow::Run) => break,
+                Ok(Flow::Reach) => {
+                    self.monitor.resumed = true;
+                    break;
+                }
+                Err(error) => {
+                    answer.error = Some(error);
+                    break;
+                }
+            }
+        }
+        answer.running = !self.paused;
+        answer.prompt = self.monitor_prompt(motherboard);
+        answer.cmd_seq = self.cmd_seq;
+        answer
+    }
+
+    /// The monitor's prompt: `(C:$4000) `, the program counter.
+    pub fn monitor_prompt(&self, motherboard: &Motherboard) -> String {
+        format!("(C:${:04x}) ", motherboard.pc())
+    }
+
+    /// What the machine did since the monitor made it run, once it has stopped: the instructions
+    /// of a counted step, why it stopped, the registers and the instruction it is at.
+    pub fn monitor_stop(&mut self, motherboard: &Motherboard) -> String {
+        let mut text = std::mem::take(&mut self.monitor.log);
+        if let Some(why) = self.monitor.stopped.take() {
+            let _ = writeln!(text, "{why}");
+        }
+        text.push_str(&self.monitor_place(motherboard));
+        self.monitor.dot = None;
+        text
+    }
+
+    /// The instruction the machine is at, with the registers.
+    fn monitor_place(&self, motherboard: &Motherboard) -> String {
+        let registers = z80_registers(motherboard);
+        format!(
+            "{} - AF:{:02x}{:02x} BC:{:02x}{:02x} DE:{:02x}{:02x} HL:{:02x}{:02x} IX:{:04x} IY:{:04x} SP:{:04x} {}\n",
+            beside(&self.monitor_instruction(motherboard, motherboard.pc()).0),
+            registers.A,
+            registers.F,
+            registers.B,
+            registers.C,
+            registers.D,
+            registers.E,
+            registers.H,
+            registers.L,
+            registers.IX,
+            registers.IY,
+            registers.SP,
+            flags(registers.F),
+        )
+    }
+
+    /// The instruction at `address` as a line of a listing, and its length.
+    fn monitor_instruction(&self, motherboard: &Motherboard, address: u16) -> (String, u16) {
+        let instruction = motherboard.disassemble_instruction_at(address);
+        (self.monitor_listed(&instruction), instruction.len() as u16)
+    }
+
+    /// `.C:4000  21 00 c0     LD HL,...`, under the label of its address if it has one, with the
+    /// label of the address it names.
+    fn monitor_listed(&self, instruction: &bemu_chips::z80::DisassembledInstruction) -> String {
+        let bytes: Vec<String> = instruction
+            .memory
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let mut line = format!(
+            ".C:{:04x}  {:<12} {}",
+            instruction.address,
+            bytes.join(" "),
+            instruction.token
+        );
+        if let Some(target) = instruction.target().and_then(|target| self.symbols.describe(target)) {
+            let _ = write!(line, " ; {target}");
+        }
+        match self.symbols.name_at(instruction.address) {
+            Some(name) => format!(".{name}:\n{line}"),
+            None => line,
+        }
+    }
+
+    /// A stop of the machine, for the monitor to tell: why, as VICE does (`#3 (Stop on exec
+    /// 4000)`).
+    pub(super) fn monitor_note_stop(&mut self, motherboard: &Motherboard, info: &StopInfo) {
+        let pc = motherboard.pc();
+        let what = match (info.kind, &info.access) {
+            (kind, Some(access)) => accessed(kind, access),
+            ("step" | "run_to" | "step_out", None) => {
+                self.monitor.stopped = None;
+                return;
+            }
+            (kind, None) => format!("{kind} {pc:04x}"),
+        };
+        self.monitor.stopped = Some(match info.index {
+            Some(index) if info.kind != "raster" => format!("#{index} (Stop on {what})"),
+            _ => format!("(Stop on {what})"),
+        });
+    }
+
+    /// A checkpoint that tells and does not stop was crossed: told as VICE does (`#2 (Trace
+    /// exec 4000)`).
+    pub(super) fn monitor_note_trace(&mut self, motherboard: &Motherboard, index: usize, kind: &str, access: Option<&EventAccess>) {
+        // (only for a monitor that will read it: a machine left to run for hours fills nothing)
+        if self.monitor.log.len() > 64 * 1024 {
+            return;
+        }
+        let what = match access {
+            Some(access) => accessed(kind, access),
+            None => format!("{kind} {:04x}", motherboard.pc()),
+        };
+        let _ = writeln!(self.monitor.log, "#{index} (Trace {what})");
+    }
+
+    /// The machine stopped at the end of a step: the next one of a counted `step` or `next`, if
+    /// there is one left and nothing else stopped the machine.
+    pub(super) fn monitor_repeat(&mut self, motherboard: &Motherboard) {
+        let Some((repeat, left)) = self.monitor.repeat else {
+            return;
+        };
+        if self.monitor.stopped.is_some() || left == 0 {
+            self.monitor.repeat = None;
+            return;
+        }
+        let line = self.monitor_instruction(motherboard, motherboard.pc()).0;
+        let _ = writeln!(self.monitor.log, "{line}");
+        self.monitor.repeat = Some((repeat, left - 1));
+        match repeat {
+            Repeat::Step => self.step(),
+            Repeat::Next => self.step_over(motherboard),
+        }
+    }
+
+    /// The instruction the history takes as the next to run is the one the machine is at: after
+    /// the monitor moved the program counter, or (`start`) when it starts keeping the history.
+    fn monitor_history_from_here(&mut self, motherboard: &Motherboard, start: bool) {
+        if start || self.fetched.is_some() {
+            let pc = motherboard.pc();
+            self.fetched = Some((pc, instruction_bytes(motherboard, pc)));
+            self.fetched_at = motherboard.t_state_counter().value();
+        }
+    }
+
+    /// A pause asked from outside ends a counted step.
+    pub(super) fn monitor_cancel(&mut self) {
+        // (the step it had just asked for is not to be made either)
+        if self.monitor.repeat.take().is_some() {
+            self.stepping = false;
+        }
+    }
+
+    /// `POST /api/monitor`.
+    pub(super) fn monitor_request(&mut self, request: &ApiRequest, motherboard: &mut Motherboard) -> ApiResult {
+        // what happened since the last answer on a machine the monitor left to run comes first:
+        // the lines of its traces, and why and where it stopped if it has (an empty request asks
+        // for nothing else)
+        let stopped = self.paused && !self.stepping && self.monitor.repeat.is_none();
+        let news = if stopped && (self.monitor.stopped.is_some() || !self.monitor.log.is_empty()) {
+            self.monitor_stop(motherboard)
+        } else {
+            std::mem::take(&mut self.monitor.log)
+        };
+        let mut answer = self.monitor(&request.text(), motherboard);
+        answer.output.insert_str(0, &news);
+        Ok(reply(&answer))
+    }
+
+    /// The answer to a `POST /api/monitor` just handled: sent now, or kept until the machine
+    /// its commands made run has stopped (the instructions stepped and the place reached are
+    /// then part of it).
+    pub(super) fn monitor_send(&mut self, reply: Sender<ApiResponse>, response: ApiResponse, motherboard: &Motherboard) {
+        // one waits at a time: the one before is answered as it stands
+        self.monitor_answer_waiting(motherboard, true);
+        if !std::mem::take(&mut self.monitor.resumed) || response.status != 200 {
+            let _ = reply.send(response);
+            return;
+        }
+        let output = serde_json::from_slice::<Value>(&response.body)
+            .ok()
+            .and_then(|answer| answer["output"].as_str().map(str::to_owned))
+            .unwrap_or_default();
+        self.monitor.waiting = Some((reply, output, Instant::now()));
+    }
+
+    /// Answer the request that waits for the machine to stop, once it has, or after
+    /// [`ANSWER_WAIT`] (`now`: at once) as a machine that runs.
+    pub(super) fn monitor_answer_waiting(&mut self, motherboard: &Motherboard, now: bool) {
+        let stopped = self.paused && !self.stepping && self.monitor.repeat.is_none();
+        let late = self
+            .monitor
+            .waiting
+            .as_ref()
+            .is_some_and(|(_, _, since)| since.elapsed() > ANSWER_WAIT);
+        if !(stopped || late || now) {
+            return;
+        }
+        let Some((reply, mut output, _)) = self.monitor.waiting.take() else {
+            return;
+        };
+        if stopped {
+            output.push_str(&self.monitor_stop(motherboard));
+        } else {
+            output.push_str(&std::mem::take(&mut self.monitor.log));
+        }
+        let answer = MonitorAnswer {
+            output,
+            error: None,
+            running: !stopped,
+            prompt: self.monitor_prompt(motherboard),
+            cmd_seq: self.cmd_seq,
+        };
+        let _ = reply.send(super::reply(&answer));
+    }
+
+    /// One line of the monitor: what it prints goes to `out`.
+    fn monitor_line(&mut self, line: &str, motherboard: &mut Motherboard, out: &mut String) -> Result<Flow, String> {
+        // `>c000 1 2` and `~ff`: the command is the sign
+        let (word, rest) = match line.chars().next() {
+            Some(sign @ ('>' | '~')) => (&line[..sign.len_utf8()], &line[sign.len_utf8()..]),
+            _ => line.split_once(char::is_whitespace).unwrap_or((line, "")),
+        };
+        let word = word.to_ascii_lowercase();
+        let rest = rest.trim();
+        if word.is_empty() {
+            return Ok(Flow::Stay);
+        }
+        let spec = command_named(&word).ok_or_else(|| format!("{word}: no such command (help lists them)"))?;
+        let args = words(rest);
+        let wrong = || format!("{} {}", spec.name, spec.takes);
+        match spec.name {
+            "help" => self.monitor_help(args.first().copied(), out)?,
+            "print" => {
+                let expression = Condition::parse(rest)?;
+                let value = expression_value(motherboard, &expression);
+                let _ = writeln!(out, "{value} (${value:x})");
+            }
+            "~" => {
+                let value = args.first().and_then(|word| number(word)).ok_or_else(wrong)?;
+                let _ = writeln!(out, "${value:x} +{value} 0{value:o} %{value:b}");
+            }
+            "exit" => {
+                self.set_paused(false);
+                return Ok(Flow::Run);
+            }
+            "quit" => {
+                if self.run_command("exit", None, motherboard).is_err() {
+                    self.request_quit();
+                }
+            }
+            "goto" => {
+                if let Some(word) = args.first() {
+                    let address = self.monitor_address(word, motherboard)?;
+                    self.run_command("debug-set-pc", Some(CommandArg::Number(i64::from(address))), motherboard)
+                        .map_err(|error| error.error)?;
+                    self.monitor_history_from_here(motherboard, false);
+                }
+                self.set_paused(false);
+                return Ok(Flow::Run);
+            }
+            "step" | "next" => {
+                let count = match args.first() {
+                    Some(word) => number(word).filter(|count| *count > 0).ok_or_else(wrong)?,
+                    None => 1,
+                };
+                let repeat = if spec.name == "step" { Repeat::Step } else { Repeat::Next };
+                self.monitor.repeat = (count > 1).then_some((repeat, count - 1));
+                self.monitor.stopped = None;
+                match repeat {
+                    Repeat::Step => self.step(),
+                    Repeat::Next => self.step_over(motherboard),
+                }
+                return Ok(Flow::Reach);
+            }
+            "return" => {
+                self.monitor.stopped = None;
+                self.step_out(motherboard);
+                return Ok(Flow::Reach);
+            }
+            "until" => match args.first() {
+                Some(word) => {
+                    let address = self.monitor_address(word, motherboard)?;
+                    self.monitor.stopped = None;
+                    self.run_to(address);
+                    return Ok(Flow::Reach);
+                }
+                None => self.monitor_checkpoints(out),
+            },
+            "registers" => self.monitor_registers(rest, motherboard, out)?,
+            "reset" => {
+                let command = match args.first().copied() {
+                    None | Some("0") => "machine-reset-soft",
+                    Some("1") => "machine-reset-hard",
+                    Some(_) => return Err(wrong()),
+                };
+                self.run_command(command, None, motherboard).map_err(|error| error.error)?;
+            }
+            "stopwatch" => {
+                let now = motherboard.t_state_counter().value();
+                match args.first().copied() {
+                    None => {}
+                    Some("reset") => self.monitor.stopwatch = now,
+                    Some(_) => return Err(wrong()),
+                }
+                let run = now.saturating_sub(self.monitor.stopwatch);
+                let _ = writeln!(out, "{} NOPs ({run} T-states)", run / T_STATES_PER_NOP);
+            }
+            "cpuhistory" => {
+                let count = match args.first() {
+                    Some(word) => number(word).ok_or_else(wrong)? as usize,
+                    None => 16,
+                };
+                let all: Vec<RanInstruction> = self.history_entries().collect();
+                if all.is_empty() {
+                    let _ = writeln!(out, "No instruction kept yet.");
+                }
+                // (kept only while something asks for it: the monitor does from its first look)
+                if !self.records_history() {
+                    self.set_recording_history(true);
+                    self.monitor_history_from_here(motherboard, true);
+                    let _ = writeln!(out, "The instructions run are kept from now on (Debug > History > Record the history).");
+                }
+                for ran in &all[all.len().saturating_sub(count)..] {
+                    let instruction = disassemble_bytes(ran.pc, &ran.bytes);
+                    let line = self.monitor_listed(&instruction);
+                    let _ = writeln!(out, "{} - {} NOPs", beside(&line), ran.start / T_STATES_PER_NOP);
+                }
+            }
+            "io" => match args.first().copied() {
+                Some(chip @ ("crtc" | "ga" | "psg" | "fdc" | "asic")) => {
+                    plain(&self.inspect(chip, motherboard), 0, out);
+                }
+                _ => return Err(wrong()),
+            },
+            "bank" => {
+                let paging = bemu_debug::paging::Paging::from_api(&bemu_api::Paging::default(), motherboard);
+                let map = memmap_state(motherboard, &paging);
+                for region in &map.regions {
+                    let _ = writeln!(
+                        out,
+                        "{:04x}-{:04x}  reads {:<8} {}  writes RAM bank {}",
+                        region.base,
+                        region.base + 0x3fff,
+                        region.source.as_deref().unwrap_or("?"),
+                        if region.rom { "(ROM)" } else { "(RAM)" },
+                        region.write_bank,
+                    );
+                }
+                let _ = writeln!(out, "MMR:{:02x} RMR:{:02x}", map.mmr, map.rmr);
+            }
+            "mem" | "i" => {
+                let (from, to) = self.monitor_span(&args, if spec.name == "mem" { 0x80 } else { 0x100 }, motherboard)?;
+                let width: u32 = if spec.name == "mem" { 16 } else { 32 };
+                let mut at = from;
+                while at <= to {
+                    let row: Vec<u8> = (at..=to.min(at + width - 1))
+                        .map(|address| motherboard.read_byte(address as u16))
+                        .collect();
+                    let text: String = row.iter().map(|byte| shown(*byte)).collect();
+                    if spec.name == "mem" {
+                        let hex: Vec<String> = row.iter().map(|byte| format!("{byte:02x}")).collect();
+                        let _ = writeln!(out, ">C:{:04x}  {:<47}   {text}", at as u16, hex.join(" "));
+                    } else {
+                        let _ = writeln!(out, ">C:{:04x}  {text}", at as u16);
+                    }
+                    at += width;
+                }
+                self.monitor.dot = Some((to + 1) as u16);
+            }
+            ">" => {
+                // the address may be left out: the bytes go where the last display stopped
+                let (address, data) = match args.split_first() {
+                    Some((first, data)) if !data.is_empty() && !first.starts_with('"') => {
+                        (self.monitor_address(first, motherboard)?, data)
+                    }
+                    _ => (self.monitor.dot.unwrap_or_else(|| motherboard.pc()), &args[..]),
+                };
+                let data = data_list(data, false)?;
+                for (i, byte) in data.iter().enumerate() {
+                    self.monitor_write(motherboard, address.wrapping_add(i as u16), byte.unwrap_or(0))?;
+                }
+                self.monitor.dot = Some(address.wrapping_add(data.len() as u16));
+                self.monitor_wrote();
+            }
+            "fill" => {
+                let [from, to, data @ ..] = &args[..] else {
+                    return Err(wrong());
+                };
+                let (from, to) = self.monitor_range(from, to, motherboard)?;
+                let data = data_list(data, false)?;
+                for (address, byte) in (from..=to).zip(data.iter().cycle()) {
+                    self.monitor_write(motherboard, address as u16, byte.unwrap_or(0))?;
+                }
+                self.monitor_wrote();
+            }
+            "hunt" => {
+                let [from, to, data @ ..] = &args[..] else {
+                    return Err(wrong());
+                };
+                let (from, to) = self.monitor_range(from, to, motherboard)?;
+                let data = data_list(data, true)?;
+                let mut found = 0;
+                for start in from..=to {
+                    if start + data.len() as u32 - 1 > to {
+                        break;
+                    }
+                    let matches = data.iter().enumerate().all(|(i, wanted)| {
+                        wanted.is_none_or(|byte| motherboard.read_byte((start + i as u32) as u16) == byte)
+                    });
+                    if matches {
+                        found += 1;
+                        if found <= 256 {
+                            let _ = writeln!(out, "{start:04x}");
+                        }
+                    }
+                }
+                if found > 256 {
+                    let _ = writeln!(out, "... {found} places in all");
+                } else if found == 0 {
+                    let _ = writeln!(out, "Not found");
+                }
+            }
+            "compare" | "move" => {
+                let [from, to, target] = &args[..] else {
+                    return Err(wrong());
+                };
+                let (from, to) = self.monitor_range(from, to, motherboard)?;
+                let target = self.monitor_address(target, motherboard)?;
+                let source: Vec<u8> = (from..=to).map(|address| motherboard.read_byte(address as u16)).collect();
+                if spec.name == "move" {
+                    for (i, byte) in source.iter().enumerate() {
+                        self.monitor_write(motherboard, target.wrapping_add(i as u16), *byte)?;
+                    }
+                    self.monitor_wrote();
+                } else {
+                    let mut differ = 0;
+                    for (i, byte) in source.iter().enumerate() {
+                        let there = target.wrapping_add(i as u16);
+                        let other = motherboard.read_byte(there);
+                        if other != *byte {
+                            differ += 1;
+                            if differ <= 256 {
+                                let _ = writeln!(out, "${:04x} ${there:04x}: {byte:02x} {other:02x}", from as usize + i);
+                            }
+                        }
+                    }
+                    if differ > 256 {
+                        let _ = writeln!(out, "... {differ} bytes differ in all");
+                    } else if differ == 0 {
+                        let _ = writeln!(out, "The same");
+                    }
+                }
+            }
+            "disass" => {
+                let (mut at, end) = match &args[..] {
+                    [] => (self.monitor.dot.unwrap_or_else(|| motherboard.pc()), None),
+                    [from] => (self.monitor_address(from, motherboard)?, None),
+                    [from, to] => {
+                        let (from, to) = self.monitor_range(from, to, motherboard)?;
+                        (from as u16, Some(to))
+                    }
+                    _ => return Err(wrong()),
+                };
+                let mut listed = 0;
+                loop {
+                    let (line, length) = self.monitor_instruction(motherboard, at);
+                    let _ = writeln!(out, "{line}");
+                    listed += 1;
+                    let next = u32::from(at) + u32::from(length);
+                    at = at.wrapping_add(length);
+                    let done = match end {
+                        Some(end) => next > end,
+                        None => listed >= 16,
+                    };
+                    if done || next > 0xffff {
+                        break;
+                    }
+                }
+                self.monitor.dot = Some(at);
+            }
+            "break" | "watch" | "trace" => self.monitor_checkpoint(spec.name, rest, motherboard, out)?,
+            "delete" => {
+                match args.first() {
+                    Some(word) => {
+                        let index = self.monitor_checknum(word)?;
+                        self.advanced.remove(index);
+                    }
+                    None => self.clear_breakpoints(motherboard),
+                }
+                motherboard.watch_bus(self.watches_bus());
+                self.command();
+            }
+            "condition" => {
+                let (first, condition) = rest.split_once(char::is_whitespace).ok_or_else(wrong)?;
+                let index = self.monitor_checknum(first)?;
+                let condition = condition.trim().strip_prefix("if").ok_or_else(wrong)?;
+                self.advanced[index].condition = Some(Condition::parse(condition.trim())?);
+                self.command();
+            }
+            "ignore" => {
+                let index = self.monitor_checknum(args.first().ok_or_else(wrong)?)?;
+                let count = match args.get(1) {
+                    Some(word) => u64::from(number(word).ok_or_else(wrong)?),
+                    None => 1,
+                };
+                // (from now: the crossings counted so far are not among them)
+                let brk = &mut self.advanced[index];
+                brk.after = brk.hits + count;
+                self.command();
+            }
+            "load" | "bload" => {
+                let (name, rest) = args.split_first().ok_or_else(wrong)?;
+                let name = quoted(name)?;
+                // VICE's device: 0 is the host's files, the only one there is here
+                let rest = match rest.split_first() {
+                    Some((&"0", rest)) if !rest.is_empty() || spec.name == "load" => rest,
+                    _ => rest,
+                };
+                let at = match rest.first() {
+                    Some(word) => Some(self.monitor_address(word, motherboard)?),
+                    None => None,
+                };
+                let bytes = std::fs::read(name).map_err(|error| format!("{name}: {error}"))?;
+                let (load, data) = if spec.name == "bload" {
+                    (at.ok_or_else(wrong)?, &bytes[..])
+                } else {
+                    match (parse_binary(name, &bytes), at) {
+                        (Ok(binary), at) => (at.unwrap_or(binary.load), binary.data),
+                        (Err(_), Some(at)) => (at, &bytes[..]),
+                        (Err(error), None) => return Err(error),
+                    }
+                };
+                if data.is_empty() {
+                    return Err(format!("{name}: an empty file"));
+                }
+                for (i, byte) in data.iter().enumerate() {
+                    self.monitor_write(motherboard, load.wrapping_add(i as u16), *byte)?;
+                }
+                self.monitor_wrote();
+                let _ = writeln!(out, "Loading {name} from {load:04x} to {:04x} ({:x} bytes)", load.wrapping_add(data.len() as u16 - 1), data.len());
+            }
+            "save" | "bsave" => {
+                let (name, rest) = args.split_first().ok_or_else(wrong)?;
+                let name = quoted(name)?;
+                let (from, to) = match rest {
+                    [from, to] | ["0", from, to] => self.monitor_range(from, to, motherboard)?,
+                    _ => return Err(wrong()),
+                };
+                let data: Vec<u8> = (from..=to).map(|address| motherboard.read_byte(address as u16)).collect();
+                let mut file = Vec::new();
+                if spec.name == "save" {
+                    file.extend_from_slice(&amsdos_header(name, from as u16, data.len() as u16));
+                }
+                file.extend_from_slice(&data);
+                std::fs::write(name, file).map_err(|error| format!("{name}: {error}"))?;
+                let _ = writeln!(out, "Saving {name} from {from:04x} to {to:04x} ({:x} bytes)", data.len());
+            }
+            "dump" | "undump" | "attach" | "autostart" | "screenshot" => {
+                let name = quoted(args.first().ok_or_else(wrong)?)?;
+                let command = match spec.name {
+                    "dump" => "snapshot-save",
+                    "undump" => "snapshot-load",
+                    "screenshot" => "screenshot-save",
+                    _ => "file-open",
+                };
+                let ran = self.run_command(command, Some(CommandArg::Text(name.to_owned())), motherboard);
+                match (ran, &self.last_frame) {
+                    (Ok(_), _) => {}
+                    // a host with no window has no such command: the frame the API's screenshot gives
+                    (Err(_), Some(frame)) if spec.name == "screenshot" => {
+                        frame.save_with_format(name, image::ImageFormat::Png).map_err(|error| format!("{name}: {error}"))?;
+                    }
+                    (Err(_), None) if spec.name == "screenshot" => {
+                        return Err("no frame yet: the machine has not drawn one since it was started".to_owned());
+                    }
+                    (Err(error), _) => return Err(error.error),
+                }
+                if spec.name == "autostart" {
+                    self.autorun_request(motherboard).map_err(|error| error.error)?;
+                }
+            }
+            "keybuf" => {
+                let text = rest.strip_prefix('"').map_or(rest, |text| text.strip_suffix('"').unwrap_or(text));
+                let text = text.replace("\\n", "\n").replace("\\r", "\n");
+                self.type_text(&text, motherboard.keyboard_layout())?;
+            }
+            "add_label" => {
+                let [address, name] = &args[..] else {
+                    return Err(wrong());
+                };
+                let address = self.monitor_address(address, motherboard)?;
+                self.symbols.insert(name.trim_start_matches('.'), address);
+            }
+            "delete_label" => {
+                let name = args.first().ok_or_else(wrong)?.trim_start_matches('.');
+                if !self.symbols.remove(name) {
+                    return Err(format!("{name}: no such label"));
+                }
+            }
+            "load_labels" => {
+                let name = quoted(args.first().ok_or_else(wrong)?)?;
+                let text = std::fs::read_to_string(name).map_err(|error| format!("{name}: {error}"))?;
+                let (table, ignored) = bemu_base::symbols::SymbolTable::parse_file(&text);
+                self.symbols.extend(&table);
+                let _ = writeln!(out, "{} label(s) read, {} line(s) not understood", table.len(), ignored.len());
+            }
+            "save_labels" => {
+                let name = quoted(args.first().ok_or_else(wrong)?)?;
+                let text: String = self
+                    .symbols
+                    .iter()
+                    .map(|(label, address)| format!("{label} equ #{address:04X}\n"))
+                    .collect();
+                std::fs::write(name, text).map_err(|error| format!("{name}: {error}"))?;
+            }
+            "show_labels" => {
+                let mut labels: Vec<(u16, &str)> = self.symbols.iter().map(|(label, address)| (address, label)).collect();
+                labels.sort();
+                // with a text: the names that hold it, whatever the case
+                let wanted = args.first().map(|text| text.to_lowercase());
+                let before = out.len();
+                for (address, label) in labels {
+                    if wanted.as_ref().is_none_or(|text| label.to_lowercase().contains(text)) {
+                        let _ = writeln!(out, "${address:04x} .{label}");
+                    }
+                }
+                // the firmware's names are only searched: a few hundred nobody asked to see
+                if let (Some(text), Some(firmware)) = (&wanted, self.symbols.firmware()) {
+                    for (label, address) in firmware.iter() {
+                        if label.to_lowercase().contains(text) {
+                            let _ = writeln!(out, "${address:04x} .{label} (firmware)");
+                        }
+                    }
+                }
+                if out.len() == before {
+                    let _ = writeln!(out, "No label.");
+                }
+            }
+            "clear_labels" => self.symbols.clear(),
+            "warp" => {
+                let command = match args.first().copied() {
+                    Some("on") => "speed-max",
+                    Some("off") => "speed-normal",
+                    Some("toggle") => "speed-max-toggle",
+                    _ => return Err(wrong()),
+                };
+                self.run_command(command, None, motherboard).map_err(|error| error.error)?;
+            }
+            "cartfreeze" => self
+                .run_command("multiface-stop", None, motherboard)
+                .map_err(|error| error.error)?,
+            "tapectrl" => {
+                let command = match args.first().copied() {
+                    Some("0") => "tape-stop",
+                    Some("1") => "tape-play",
+                    Some("3") => "tape-rewind",
+                    _ => return Err(wrong()),
+                };
+                self.run_command(command, None, motherboard).map_err(|error| error.error)?;
+            }
+            name => unreachable!("{name} is in the table and has no code"),
+        }
+        Ok(Flow::Stay)
+    }
+
+    fn monitor_help(&self, about: Option<&str>, out: &mut String) -> Result<(), String> {
+        match about {
+            Some(word) => {
+                let spec = command_named(&word.to_ascii_lowercase()).ok_or_else(|| format!("{word}: no such command"))?;
+                let _ = writeln!(out, "{} {}", spec.name, spec.takes);
+                if !spec.short.is_empty() {
+                    let _ = writeln!(out, "Short: {}", spec.short.join(", "));
+                }
+                let _ = writeln!(out, "{}", spec.about);
+            }
+            None => {
+                for spec in COMMANDS {
+                    let short = match spec.short {
+                        [] => String::new(),
+                        short => format!(" ({})", short.join(", ")),
+                    };
+                    let _ = writeln!(out, "{:<22} {}", format!("{}{short}", spec.name), spec.about);
+                }
+                let _ = writeln!(out, "Numbers are hexadecimal (+10 decimal, %1010 binary); a label is .name, a register .pc, .hl...");
+            }
+        }
+        Ok(())
+    }
+
+    /// An address: a number, `.label` or a label, a register (`.pc`, `.hl`), or one of them plus
+    /// or minus a number (`.sp+6`, `start-1`: hexadecimal as the monitor's other numbers).
+    fn monitor_address(&self, word: &str, motherboard: &Motherboard) -> Result<u16, String> {
+        let wrong = || format!("{word}: not an address (a number up to FFFF, a label, a register as .pc, or one of them + a number)");
+        let one = |word: &str| -> Option<u16> {
+            let Some(name) = word.strip_prefix('.') else {
+                return match number(word) {
+                    Some(address) => u16::try_from(address).ok(),
+                    None => self.symbols.address_of(word),
+                };
+            };
+            let registers = z80_registers(motherboard);
+            let pair = |high: u8, low: u8| u16::from(high) << 8 | u16::from(low);
+            match name.to_ascii_lowercase().as_str() {
+                "pc" => Some(registers.PC),
+                "sp" => Some(registers.SP),
+                "ix" => Some(registers.IX),
+                "iy" => Some(registers.IY),
+                "af" => Some(pair(registers.A, registers.F)),
+                "bc" => Some(pair(registers.B, registers.C)),
+                "de" => Some(pair(registers.D, registers.E)),
+                "hl" => Some(pair(registers.H, registers.L)),
+                _ => self.symbols.address_of(name),
+            }
+        };
+        if let Some(address) = one(word) {
+            return Ok(address);
+        }
+        // the sign is looked for from the end and not at the start: `+100` is a decimal number
+        let split = word.rfind(['+', '-']).filter(|&at| at > 0).ok_or_else(wrong)?;
+        let base = one(&word[..split]).ok_or_else(wrong)?;
+        let offset = number(&word[split + 1..]).and_then(|offset| u16::try_from(offset).ok()).ok_or_else(wrong)?;
+        Ok(if word.as_bytes()[split] == b'+' { base.wrapping_add(offset) } else { base.wrapping_sub(offset) })
+    }
+
+    /// A range of addresses, both ends in it.
+    fn monitor_range(&self, from: &str, to: &str, motherboard: &Motherboard) -> Result<(u32, u32), String> {
+        let from = self.monitor_address(from, motherboard)?;
+        let to = self.monitor_address(to, motherboard)?;
+        if to < from {
+            return Err(format!("{to:04x} is before {from:04x}"));
+        }
+        Ok((u32::from(from), u32::from(to)))
+    }
+
+    /// What a display shows: the range given, or `length` bytes from the address given, or from
+    /// where the last display stopped (the program counter at first). It ends at FFFF at most.
+    fn monitor_span(&self, args: &[&str], length: u32, motherboard: &Motherboard) -> Result<(u32, u32), String> {
+        match args {
+            [from, to] => self.monitor_range(from, to, motherboard),
+            [] | [_] => {
+                let from = match args.first() {
+                    Some(word) => self.monitor_address(word, motherboard)?,
+                    None => self.monitor.dot.unwrap_or_else(|| motherboard.pc()),
+                };
+                let from = u32::from(from);
+                Ok((from, (from + length - 1).min(0xffff)))
+            }
+            _ => Err("an address, or two".to_owned()),
+        }
+    }
+
+    /// Write a byte where the Z80 would write it now.
+    fn monitor_write(&self, motherboard: &mut Motherboard, address: u16, byte: u8) -> Result<(), String> {
+        let through = bemu_debug::paging::Paging::from_api(&bemu_api::Paging::default(), motherboard);
+        let (bank, offset) = through.write_location(motherboard, address);
+        if motherboard.write_bank_byte(bank, offset, byte) {
+            Ok(())
+        } else {
+            Err(format!("{address:04x}: no RAM there"))
+        }
+    }
+
+    /// The memory was written: told as a write of the API is.
+    fn monitor_wrote(&mut self) {
+        self.ram_seq += 1;
+        self.command();
+    }
+
+    /// `registers`: shown, or set (`pc = 4000, hl = c000`).
+    fn monitor_registers(&mut self, rest: &str, motherboard: &mut Motherboard, out: &mut String) -> Result<(), String> {
+        if !rest.is_empty() {
+            let mut set = serde_json::Map::new();
+            for assignment in rest.split(',') {
+                let (name, value) = assignment
+                    .split_once('=')
+                    .ok_or_else(|| format!("{}: a register is set as pc = 4000", assignment.trim()))?;
+                let name = name.trim().trim_start_matches('.').to_ascii_uppercase().replace('\'', "2");
+                let value = number(value.trim()).ok_or_else(|| format!("{}: not a number", value.trim()))?;
+                set.insert(name, json!(value));
+            }
+            let set: SetZ80 = serde_json::from_value(Value::Object(set))
+                .map_err(|error| format!("not a register: {error}"))?;
+            self.apply_z80(&set, motherboard).map_err(|error| error.error)?;
+            self.monitor_history_from_here(motherboard, false);
+            return Ok(());
+        }
+        let r = z80_registers(motherboard);
+        let _ = writeln!(out, "  ADDR AF   BC   DE   HL   IX   IY   SP   AF'  BC'  DE'  HL'  I  R  IM IFF SZ5H3PNC");
+        let _ = writeln!(
+            out,
+            ".;{:04x} {:02x}{:02x} {:02x}{:02x} {:02x}{:02x} {:02x}{:02x} {:04x} {:04x} {:04x} {:02x}{:02x} {:02x}{:02x} {:02x}{:02x} {:02x}{:02x} {:02x} {:02x} {}  {}{}  {}",
+            r.PC, r.A, r.F, r.B, r.C, r.D, r.E, r.H, r.L, r.IX, r.IY, r.SP,
+            r.A2, r.F2, r.B2, r.C2, r.D2, r.E2, r.H2, r.L2, r.I, r.R, r.IM, r.IFF1, r.IFF2,
+            flags(r.F),
+        );
+        Ok(())
+    }
+
+    /// The index of the checkpoint numbered `word`.
+    fn monitor_checknum(&self, word: &str) -> Result<usize, String> {
+        number(word.trim_start_matches('#'))
+            .map(|index| index as usize)
+            .filter(|index| *index < self.advanced.len())
+            .ok_or_else(|| format!("{word}: no such checkpoint (break lists them)"))
+    }
+
+    /// `break`, `watch`, `trace`: a checkpoint set, or with nothing given the list of them.
+    fn monitor_checkpoint(&mut self, command: &str, rest: &str, motherboard: &mut Motherboard, out: &mut String) -> Result<(), String> {
+        // the condition is the rest of the line, in its own language
+        let (places, condition) = match rest.split_once(" if ").or_else(|| rest.strip_prefix("if ").map(|c| ("", c))) {
+            Some((places, condition)) => (places, Some(Condition::parse(condition.trim())?)),
+            None => (rest, None),
+        };
+        let mut args = &words(places)[..];
+        let operation = match args.first().map(|word| word.to_ascii_lowercase()) {
+            Some(word) if matches!(word.as_str(), "load" | "store" | "exec" | "in" | "out") => {
+                args = &args[1..];
+                Some(word)
+            }
+            _ => None,
+        };
+        if args.is_empty() {
+            if operation.is_some() || condition.is_some() {
+                return Err(format!("{command}: no address given"));
+            }
+            self.monitor_checkpoints(out);
+            return Ok(());
+        }
+        let (from, to) = match args {
+            [at] => {
+                let at = u32::from(self.monitor_address(at, motherboard)?);
+                (at, at)
+            }
+            [from, to] => self.monitor_range(from, to, motherboard)?,
+            _ => return Err(format!("{command}: an address, or two")),
+        };
+        let (kind, access) = match (operation.as_deref(), command) {
+            (Some("exec"), "watch") => return Err("watch: load or store (break stops on exec)".to_owned()),
+            (Some("exec"), _) | (None, "break" | "trace") => (BreakpointKind::Exec, BreakpointAccess::ReadWrite),
+            (Some("load"), _) => (BreakpointKind::Memory, BreakpointAccess::Read),
+            (Some("store"), _) => (BreakpointKind::Memory, BreakpointAccess::Write),
+            (Some("in"), _) => (BreakpointKind::Io, BreakpointAccess::Read),
+            (Some("out"), _) => (BreakpointKind::Io, BreakpointAccess::Write),
+            _ => (BreakpointKind::Memory, BreakpointAccess::ReadWrite),
+        };
+        let brk = AdvancedBreakpoint {
+            kind,
+            access,
+            run: if command == "trace" { RunMode::Watch } else { RunMode::Stop },
+            size: (to - from + 1).min(0xffff) as u16,
+            condition,
+            ..AdvancedBreakpoint::exec(from as u16)
+        };
+        self.add_advanced_breakpoint(brk, motherboard);
+        self.command();
+        let index = self.advanced.len() - 1;
+        let _ = writeln!(out, "{}", self.monitor_checkpoint_line(index));
+        Ok(())
+    }
+
+    /// `#2: Stop on store c000-ffff if A = 0 (3 crossings)`.
+    fn monitor_checkpoint_line(&self, index: usize) -> String {
+        let brk = &self.advanced[index];
+        let what = match (brk.kind, brk.access) {
+            (BreakpointKind::Exec, _) => "exec",
+            (BreakpointKind::Memory, BreakpointAccess::Read) => "load",
+            (BreakpointKind::Memory, BreakpointAccess::Write) => "store",
+            (BreakpointKind::Memory, BreakpointAccess::ReadWrite) => "load store",
+            (BreakpointKind::Io, BreakpointAccess::Read) => "in",
+            (BreakpointKind::Io, BreakpointAccess::Write) => "out",
+            (BreakpointKind::Io, BreakpointAccess::ReadWrite) => "in out",
+        };
+        let does = match brk.run {
+            RunMode::Stop => "Stop on",
+            RunMode::Watch => "Trace",
+            RunMode::Count => "Count",
+        };
+        let mut line = format!("#{index}: {does} {what} {:04x}", brk.address);
+        if brk.size > 1 {
+            let _ = write!(line, "-{:04x}", brk.address.wrapping_add(brk.size - 1));
+        }
+        if brk.mask != 0xffff {
+            let _ = write!(line, " mask {:04x}", brk.mask);
+        }
+        if let Some(condition) = &brk.condition {
+            let _ = write!(line, " if {}", condition.source());
+        }
+        if let Some(name) = &brk.name {
+            let _ = write!(line, " \"{name}\"");
+        }
+        let _ = write!(line, " ({} crossing(s)", brk.hits);
+        if brk.after > brk.hits {
+            let _ = write!(line, ", the next {} ignored", brk.after - brk.hits);
+        }
+        line.push(')');
+        line
+    }
+
+    /// The checkpoints: the numbered ones, then the plain execution breakpoints set elsewhere.
+    fn monitor_checkpoints(&self, out: &mut String) {
+        for index in 0..self.advanced.len() {
+            let _ = writeln!(out, "{}", self.monitor_checkpoint_line(index));
+        }
+        let mut plain: Vec<String> = self.exec_breakpoints.iter().map(|location| location_name(*location)).collect();
+        plain.sort();
+        for location in &plain {
+            let _ = writeln!(out, "Stop on exec {location} (no number: set by the Breakpoints window or /api/z80_bp)");
+        }
+        if self.advanced.is_empty() && plain.is_empty() {
+            let _ = writeln!(out, "No checkpoint");
+        }
+    }
+}
+
+/// An access that crossed a checkpoint, as the monitor names them: `store c000, value 02`.
+/// A listed instruction made as wide as the others, for what is told beside it: its last line,
+/// when the label of its address is above it.
+fn beside(listed: &str) -> String {
+    let (above, line) = listed.rsplit_once('\n').map_or(("", listed), |(above, line)| (above, line));
+    let above = if above.is_empty() { String::new() } else { format!("{above}\n") };
+    format!("{above}{line:<40}")
+}
+
+/// A chip's state as lines of text: a name and its value, the numbers in hexadecimal as
+/// everywhere in the monitor, what is nested under its name.
+fn plain(value: &Value, depth: usize, out: &mut String) {
+    fn scalar(value: &Value) -> Option<String> {
+        match value {
+            Value::Null => Some("-".to_owned()),
+            Value::Bool(set) => Some(if *set { "yes" } else { "no" }.to_owned()),
+            Value::Number(number) => Some(match number.as_u64() {
+                Some(whole) if whole < 0x100 => format!("{whole:02x}"),
+                Some(whole) => format!("{whole:04x}"),
+                None => number.to_string(),
+            }),
+            Value::String(text) => Some(text.clone()),
+            Value::Array(items) => {
+                let items: Option<Vec<String>> = items.iter().map(scalar).collect();
+                items.map(|items| items.join(" "))
+            }
+            Value::Object(_) => None,
+        }
+    }
+    let pad = "  ".repeat(depth);
+    match value {
+        Value::Object(fields) => {
+            for (name, field) in fields {
+                match scalar(field) {
+                    Some(text) => {
+                        let _ = writeln!(out, "{pad}{name}: {text}");
+                    }
+                    None => {
+                        let _ = writeln!(out, "{pad}{name}:");
+                        plain(field, depth + 1, out);
+                    }
+                }
+            }
+        }
+        Value::Array(items) => {
+            for (at, item) in items.iter().enumerate() {
+                let _ = writeln!(out, "{pad}{at}:");
+                plain(item, depth + 1, out);
+            }
+        }
+        other => {
+            let _ = writeln!(out, "{pad}{}", scalar(other).unwrap_or_default());
+        }
+    }
+}
+
+fn accessed(kind: &str, access: &EventAccess) -> String {
+    let operation = match (kind, access.access_type.as_str()) {
+        ("io", "read") => "in",
+        ("io", _) => "out",
+        (_, "read") => "load",
+        _ => "store",
+    };
+    let address = access.addr.trim_start_matches("0x").to_ascii_lowercase();
+    format!("{operation} {address}, value {:02x}", access.value)
+}
+
+/// The Z80's flags, a letter for each one set: `SZ5H3PNC`.
+fn flags(f: u8) -> String {
+    "SZ5H3PNC"
+        .chars()
+        .enumerate()
+        .map(|(i, name)| if f & (0x80 >> i) != 0 { name } else { '-' })
+        .collect()
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use bemu_core::motherboard::MotherboardBuilder;
+
+    fn machine() -> (DebugServer, Motherboard) {
+        let motherboard = MotherboardBuilder::default()
+            .disable_lower_rom()
+            .disable_upper_rom()
+            .build();
+        let mut server = DebugServer::with_requests(mpsc::channel().1);
+        server.pause();
+        (server, motherboard)
+    }
+
+    /// The lines run, with no error: what they printed.
+    fn typed(server: &mut DebugServer, motherboard: &mut Motherboard, lines: &str) -> String {
+        let answer = server.monitor(lines, motherboard);
+        assert_eq!(answer.error, None, "{lines}");
+        answer.output
+    }
+
+    /// The machine run until the debugger stops it.
+    fn run(server: &mut DebugServer, motherboard: &mut Motherboard) {
+        for _ in 0..100_000 {
+            if server.paused() {
+                return;
+            }
+            motherboard.execute_next_opcode_no_video();
+            server.after_instruction(motherboard);
+        }
+        panic!("the machine did not stop");
+    }
+
+    #[test]
+    fn numbers_are_hexadecimal_unless_they_say_otherwise() {
+        assert_eq!(number("10"), Some(0x10));
+        assert_eq!(number("$c000"), Some(0xc000));
+        assert_eq!(number("&BB5A"), Some(0xbb5a));
+        assert_eq!(number("0x1f"), Some(0x1f));
+        assert_eq!(number("+10"), Some(10));
+        assert_eq!(number("%1010"), Some(10));
+        assert_eq!(number("loop"), None);
+    }
+
+    #[test]
+    fn a_line_is_split_at_spaces_and_commas_but_not_in_a_text() {
+        assert_eq!(words(r#"4000, 21 "a b,c"  ff"#), ["4000", "21", "\"a b,c\"", "ff"]);
+        assert_eq!(words(""), [""; 0]);
+    }
+
+    #[test]
+    fn memory_is_written_shown_filled_found_compared_and_moved() {
+        let (mut server, mut mb) = machine();
+        typed(&mut server, &mut mb, "f 4000 400f 00\n> 4000 21 00 c0 \"AB\" 1234");
+        let shown = typed(&mut server, &mut mb, "m 4000 400f");
+        assert_eq!(
+            shown,
+            ">C:4000  21 00 c0 41 42 34 12 00 00 00 00 00 00 00 00 00   !..AB4..........\n"
+        );
+        assert_eq!(typed(&mut server, &mut mb, "i 4000 4007"), ">C:4000  !..AB4..\n");
+        // with no address, a display goes on where the last one stopped, and so does a write
+        assert!(typed(&mut server, &mut mb, "m").starts_with(">C:4008  "));
+        typed(&mut server, &mut mb, "m 5000 500f\n> \"Z\"");
+        assert_eq!(mb.read_byte(0x5010), b'Z');
+
+        typed(&mut server, &mut mb, "f 5000 5007 aa 55");
+        assert_eq!(typed(&mut server, &mut mb, "h 4000 5fff 55 aa"), "5001\n5003\n5005\n");
+        assert_eq!(typed(&mut server, &mut mb, "h 4000 4fff 21 xx c0"), "4000\n");
+        assert_eq!(typed(&mut server, &mut mb, "h 4000 4fff 99"), "Not found\n");
+        assert_eq!(typed(&mut server, &mut mb, "c 5000 5003 5004"), "The same\n");
+        typed(&mut server, &mut mb, "t 5000 5003 6001");
+        assert_eq!(
+            typed(&mut server, &mut mb, "c 5000 5001 6000"),
+            "$5000 $6000: aa 00\n$5001 $6001: 55 aa\n"
+        );
+    }
+
+    #[test]
+    fn code_is_disassembled_under_its_labels() {
+        let (mut server, mut mb) = machine();
+        typed(&mut server, &mut mb, "> 4000 21 00 c0 c9\nal 4003 .done");
+        let listing = typed(&mut server, &mut mb, "d 4000 4003");
+        let lines: Vec<&str> = listing.lines().collect();
+        assert_eq!(lines.len(), 3, "{listing}");
+        assert!(lines[0].starts_with(".C:4000  21 00 c0     "), "{listing}");
+        assert_eq!(lines[1], ".done:");
+        assert!(lines[2].starts_with(".C:4003  c9  "), "{listing}");
+        // by its label, 16 instructions, then the 16 after them
+        assert_eq!(typed(&mut server, &mut mb, "d .done").lines().count(), 17);
+        assert!(typed(&mut server, &mut mb, "d").starts_with(".C:4013  "));
+        // the instructions run are kept from the first time they are asked for
+        assert!(typed(&mut server, &mut mb, "chis").starts_with("No instruction kept yet.\nThe instructions run are kept"));
+        typed(&mut server, &mut mb, "r pc = 4000\nz");
+        run(&mut server, &mut mb);
+        server.monitor_stop(&mb);
+        let ran = typed(&mut server, &mut mb, "chis");
+        assert!(ran.starts_with(".C:4000  21 00 c0     ") && ran.lines().count() == 1, "{ran}");
+        // where the machine stops: the registers in the same column, under a label or not
+        typed(&mut server, &mut mb, "r pc = 4000");
+        let plain = server.monitor_stop(&mb);
+        typed(&mut server, &mut mb, "r pc = 4003");
+        let labelled = server.monitor_stop(&mb);
+        let (above, line) = labelled.split_once('\n').unwrap();
+        assert_eq!(above, ".done:");
+        assert_eq!(line.find(" - AF:"), plain.find(" - AF:"), "{plain}{labelled}");
+        assert_eq!(plain.find(" - AF:"), Some(40));
+    }
+
+    #[test]
+    fn registers_are_shown_and_set() {
+        let (mut server, mut mb) = machine();
+        typed(&mut server, &mut mb, "r pc = 4000, hl = c123, af' = 1234, a = ff");
+        assert_eq!(mb.pc(), 0x4000);
+        let shown = typed(&mut server, &mut mb, "r");
+        let values = shown.lines().nth(1).unwrap();
+        assert!(values.starts_with(".;4000 ff"), "{shown}");
+        assert!(values.contains(" c123 "), "{shown}");
+        assert!(values.contains(" 1234 "), "{shown}");
+        assert_eq!(typed(&mut server, &mut mb, "p HL"), "49443 ($c123)\n");
+        assert_eq!(typed(&mut server, &mut mb, "~ ff"), "$ff +255 0377 %11111111\n");
+        assert_eq!(server.monitor_prompt(&mb), "(C:$4000) ");
+        let wrong = server.monitor("r xy = 1", &mut mb);
+        assert!(wrong.error.is_some());
+    }
+
+    #[test]
+    fn steps_run_one_instruction_or_several_and_tell_where_they_are() {
+        let (mut server, mut mb) = machine();
+        // LD A,1: INC A: INC A: INC A: RET
+        typed(&mut server, &mut mb, "> 4000 3e 01 3c 3c 3c c9\nr pc = 4000");
+        let answer = server.monitor("z", &mut mb);
+        assert!(answer.running, "the step is to be run");
+        run(&mut server, &mut mb);
+        let place = server.monitor_stop(&mb);
+        assert!(place.starts_with(".C:4002  3c "), "{place}");
+        assert!(place.contains(" - AF:01"), "{place}");
+
+        typed(&mut server, &mut mb, "z 3");
+        run(&mut server, &mut mb);
+        let ran = server.monitor_stop(&mb);
+        let lines: Vec<&str> = ran.lines().collect();
+        assert_eq!(lines.len(), 3, "the two instructions on the way, then the place: {ran}");
+        assert!(lines[0].starts_with(".C:4003  "), "{ran}");
+        assert!(lines[2].starts_with(".C:4005  c9 "), "{ran}");
+        assert!(lines[2].contains(" - AF:04"), "{ran}");
+    }
+
+    #[test]
+    fn next_runs_a_call_as_a_whole_and_return_leaves_the_routine() {
+        let (mut server, mut mb) = machine();
+        // CALL 4010: NOP ... 4010: NOP: RET
+        typed(&mut server, &mut mb, "> 4000 cd 10 40 00\n> 4010 00 c9\nr pc = 4000, sp = 8000");
+        typed(&mut server, &mut mb, "n");
+        run(&mut server, &mut mb);
+        assert_eq!(mb.pc(), 0x4003);
+        typed(&mut server, &mut mb, "r pc = 4000\nz");
+        run(&mut server, &mut mb);
+        assert_eq!(mb.pc(), 0x4010, "a step enters the call");
+        typed(&mut server, &mut mb, "ret");
+        run(&mut server, &mut mb);
+        assert_eq!(mb.pc(), 0x4003);
+    }
+
+    #[test]
+    fn checkpoints_stop_trace_are_listed_and_removed() {
+        let (mut server, mut mb) = machine();
+        // LD A,1: LD (C000),A: INC A: JR 4002
+        typed(&mut server, &mut mb, "> 4000 3e 01 32 00 c0 3c 18 fa\nr pc = 4000");
+        assert_eq!(typed(&mut server, &mut mb, "bk 4005"), "#0: Stop on exec 4005 (0 crossing(s))\n");
+        assert_eq!(
+            typed(&mut server, &mut mb, "tr store c000 c0ff if A = 2"),
+            "#1: Trace store c000-c0ff if A = 2 (0 crossing(s))\n"
+        );
+        let answer = server.monitor("g", &mut mb);
+        assert!(answer.running && answer.error.is_none());
+        run(&mut server, &mut mb);
+        let stop = server.monitor_stop(&mb);
+        assert!(stop.starts_with("#0 (Stop on exec 4005)\n.C:4005  3c "), "{stop}");
+
+        // around again: the write is traced the second time (A is 2), and told with the stop
+        typed(&mut server, &mut mb, "g");
+        run(&mut server, &mut mb);
+        let stop = server.monitor_stop(&mb);
+        assert!(stop.starts_with("#1 (Trace store c000, value 02)\n#0 (Stop on exec 4005)\n"), "{stop}");
+
+        // the next two crossings of #0 pass
+        typed(&mut server, &mut mb, "ignore 0 2\ncond 1 if A = 99\nw store c000");
+        let listed = typed(&mut server, &mut mb, "bk");
+        assert_eq!(
+            listed,
+            "#0: Stop on exec 4005 (2 crossing(s), the next 2 ignored)\n\
+             #1: Trace store c000-c0ff if A = 99 (1 crossing(s))\n\
+             #2: Stop on store c000 (0 crossing(s))\n"
+        );
+        typed(&mut server, &mut mb, "g");
+        run(&mut server, &mut mb);
+        let stop = server.monitor_stop(&mb);
+        assert!(stop.starts_with("#2 (Stop on store c000, value 03)\n"), "{stop}");
+
+        typed(&mut server, &mut mb, "del 2\ndel 0");
+        assert_eq!(typed(&mut server, &mut mb, "bk").lines().count(), 1);
+        typed(&mut server, &mut mb, "del");
+        assert_eq!(typed(&mut server, &mut mb, "bk"), "No checkpoint\n");
+        assert!(server.monitor("del 0", &mut mb).error.is_some());
+
+        // until: once
+        typed(&mut server, &mut mb, "un 4006");
+        run(&mut server, &mut mb);
+        assert_eq!(mb.pc(), 0x4006);
+        assert_eq!(typed(&mut server, &mut mb, "un"), "No checkpoint\n");
+    }
+
+    #[test]
+    fn a_pause_asked_from_outside_ends_a_counted_step() {
+        let (mut server, mut mb) = machine();
+        typed(&mut server, &mut mb, "r pc = 4000\nz 50");
+        mb.execute_next_opcode_no_video();
+        server.after_instruction(&mut mb);
+        assert!(!server.paused(), "49 steps to go");
+        server.set_paused(true);
+        typed(&mut server, &mut mb, "x");
+        for _ in 0..10 {
+            mb.execute_next_opcode_no_video();
+            server.after_instruction(&mut mb);
+        }
+        assert!(!server.paused(), "the machine runs: the steps were given up");
+    }
+
+    #[test]
+    fn files_are_saved_and_loaded_with_and_without_a_header() {
+        let (mut server, mut mb) = machine();
+        let folder = std::env::temp_dir().join(format!("bemu-monitor-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (with, without) = (folder.join("prog.bin"), folder.join("raw.bin"));
+        let (with, without) = (with.to_str().unwrap(), without.to_str().unwrap());
+        typed(&mut server, &mut mb, "f 4000 400f 12 34");
+        let said = typed(&mut server, &mut mb, &format!("s \"{with}\" 0 4000 400f\nbs \"{without}\" 4000 400f"));
+        assert!(said.contains("from 4000 to 400f (10 bytes)"), "{said}");
+        assert_eq!(std::fs::read(with).unwrap().len(), 128 + 16);
+        assert_eq!(std::fs::read(without).unwrap(), [0x12, 0x34].repeat(8));
+
+        // the header says where the file goes; without one, the address has to be given
+        typed(&mut server, &mut mb, "f 4000 400f 00");
+        let said = typed(&mut server, &mut mb, &format!("l \"{with}\""));
+        assert!(said.contains("from 4000 to 400f (10 bytes)"), "{said}");
+        assert_eq!(mb.read_byte(0x400f), 0x34);
+        typed(&mut server, &mut mb, &format!("l \"{with}\" 0 5000\nbl \"{without}\" 6000"));
+        assert_eq!((mb.read_byte(0x5000), mb.read_byte(0x600f)), (0x12, 0x34));
+        assert!(server.monitor(&format!("bl \"{without}\""), &mut mb).error.is_some());
+        assert!(server.monitor("l \"/no/such/file\"", &mut mb).error.is_some());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn labels_are_added_listed_saved_read_and_forgotten() {
+        let (mut server, mut mb) = machine();
+        typed(&mut server, &mut mb, "al 4000 .start\nal bb5a txt_output");
+        assert_eq!(typed(&mut server, &mut mb, "shl"), "$4000 .start\n$bb5a .txt_output\n");
+        assert_eq!(typed(&mut server, &mut mb, "shl STAR"), "$4000 .start\n");
+        // a label is an address wherever one is taken
+        typed(&mut server, &mut mb, "> .start 11\n> start+1 22\n> .start+10 33\nr hl = 4021\n> .hl-1 44");
+        assert_eq!((mb.read_byte(0x4000), mb.read_byte(0x4001)), (0x11, 0x22));
+        // what is added is hexadecimal, as the monitor's other numbers
+        assert_eq!((mb.read_byte(0x4010), mb.read_byte(0x4020)), (0x33, 0x44));
+        let file = std::env::temp_dir().join(format!("bemu-monitor-{}.sym", std::process::id()));
+        let name = file.to_str().unwrap();
+        typed(&mut server, &mut mb, &format!("sl \"{name}\"\ncl"));
+        assert_eq!(typed(&mut server, &mut mb, "shl"), "No label.\n");
+        let said = typed(&mut server, &mut mb, &format!("ll \"{name}\"\ndl .start"));
+        assert_eq!(said, "2 label(s) read, 0 line(s) not understood\n");
+        assert_eq!(typed(&mut server, &mut mb, "shl"), "$bb5a .txt_output\n");
+        assert!(server.monitor("dl nothing", &mut mb).error.is_some());
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn what_is_wrong_is_told_and_ends_the_lines() {
+        let (mut server, mut mb) = machine();
+        let answer = server.monitor("> 4000 11\nnosuch 1\n> 4000 22", &mut mb);
+        assert_eq!(answer.error.as_deref(), Some("nosuch: no such command (help lists them)"));
+        assert_eq!(mb.read_byte(0x4000), 0x11, "the line after the wrong one is not run");
+        for wrong in ["m 12345", "m 5000 4000", "f 4000", "> 4000 zz", "bk load", "z 0", "io", "s \"x\" 1"] {
+            assert!(server.monitor(wrong, &mut mb).error.is_some(), "{wrong}");
+        }
+        // a comment and an empty line are no error
+        assert_eq!(typed(&mut server, &mut mb, "; nothing\n\n"), "");
+    }
+
+    #[test]
+    fn every_command_of_the_help_has_its_code() {
+        let (mut server, mut mb) = machine();
+        let help = typed(&mut server, &mut mb, "help");
+        for spec in COMMANDS {
+            assert!(help.contains(spec.name), "{}", spec.name);
+            for name in std::iter::once(&spec.name).chain(spec.short) {
+                assert_eq!(command_named(name).map(|found| found.name), Some(spec.name), "{name} names another");
+                // (with nothing given: it runs or says what it takes, and does not panic)
+                let _ = server.monitor(name, &mut mb);
+            }
+            let about = typed(&mut server, &mut mb, &format!("help {}", spec.name));
+            assert!(about.starts_with(spec.name), "{about}");
+        }
+    }
+
+    #[test]
+    fn the_stopwatch_counts_the_nops_run() {
+        let (mut server, mut mb) = machine();
+        // four NOPs
+        typed(&mut server, &mut mb, "> 4000 00 00 00 00\nr pc = 4000\nsw reset\nz 4");
+        run(&mut server, &mut mb);
+        assert_eq!(typed(&mut server, &mut mb, "sw"), "4 NOPs (16 T-states)\n");
+    }
+
+    #[test]
+    fn the_header_written_is_one_amsdos_reads() {
+        let header = amsdos_header("/tmp/my prog.bin", 0x4000, 0x1234);
+        let mut file = header.to_vec();
+        file.resize(128 + 0x1234, 0);
+        let binary = parse_binary("prog.bin", &file).unwrap();
+        assert_eq!((binary.load, binary.data.len(), binary.entry), (0x4000, 0x1234, Some(0x4000)));
+        assert_eq!(&header[1..12], b"MY PROG BIN");
+    }
+
+    /// `POST /api/monitor` from a client: the answer to a step waits for the machine to have
+    /// made it.
+    #[test]
+    fn the_api_answers_a_step_once_it_is_made() {
+        let (requests, received) = mpsc::channel();
+        let mut server = DebugServer::with_requests(received);
+        server.pause();
+        let mut mb = MotherboardBuilder::default().disable_lower_rom().disable_upper_rom().build();
+        let ask = |body: &str| {
+            let (reply, answer) = mpsc::channel();
+            let request = ApiRequest {
+                method: "POST".to_owned(),
+                path: "/api/monitor".to_owned(),
+                query: Vec::new(),
+                body: body.as_bytes().to_vec(),
+            };
+            requests.send((request, reply)).unwrap();
+            answer
+        };
+        let json = |response: ApiResponse| serde_json::from_slice::<Value>(&response.body).unwrap();
+
+        let answer = ask("> 4000 3e 07 c9\nr pc = 4000\nm 4000 4002");
+        server.poll(&mut mb);
+        let said = json(answer.try_recv().expect("answered at once"));
+        assert_eq!(said["running"], false);
+        assert_eq!(said["prompt"], "(C:$4000) ");
+        assert!(said["output"].as_str().unwrap().starts_with(">C:4000  3e 07 c9"), "{said}");
+
+        let answer = ask("p 1 + 1\nz");
+        server.poll(&mut mb);
+        assert!(answer.try_recv().is_err(), "the step is not made yet");
+        run(&mut server, &mut mb);
+        server.poll(&mut mb);
+        let said = json(answer.try_recv().expect("answered once stopped"));
+        assert_eq!(said["running"], false);
+        assert_eq!(said["prompt"], "(C:$4002) ");
+        let output = said["output"].as_str().unwrap();
+        assert!(output.starts_with("2 ($2)\n.C:4002  c9 "), "{output}");
+        assert!(output.contains(" - AF:07"), "{output}");
+
+        // a machine left to run is told as running, at once
+        let answer = ask("x");
+        server.poll(&mut mb);
+        assert_eq!(json(answer.try_recv().expect("answered at once"))["running"], true);
+
+        let answer = ask("nosuch");
+        server.poll(&mut mb);
+        let said = json(answer.try_recv().unwrap());
+        assert_eq!(said["error"], "nosuch: no such command (help lists them)");
+
+        // what a free run met is told with the next answer: a trace, the stop and its place
+        server.set_paused(true);
+        let answer = ask("> 4000 3e 07 32 00 c0 00 00 c9\nr pc = 4000\ntr store c000\nbk 4006\ng");
+        server.poll(&mut mb);
+        assert_eq!(json(answer.try_recv().expect("answered at once"))["running"], true);
+        run(&mut server, &mut mb);
+        let answer = ask("p 2 + 2");
+        server.poll(&mut mb);
+        let said = json(answer.try_recv().unwrap());
+        let output = said["output"].as_str().unwrap();
+        let lines: Vec<&str> = output.lines().collect();
+        assert_eq!(lines[0], "#0 (Trace store c000, value 07)", "{output}");
+        assert_eq!(lines[1], "#1 (Stop on exec 4006)", "{output}");
+        assert!(lines[2].starts_with(".C:4006  00 "), "{output}");
+        assert_eq!(lines[3], "4 ($4)", "{output}");
+        // once
+        let answer = ask("");
+        server.poll(&mut mb);
+        assert_eq!(json(answer.try_recv().unwrap())["output"], "");
+    }
+}
