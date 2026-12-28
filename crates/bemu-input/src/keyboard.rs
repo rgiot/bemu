@@ -478,6 +478,38 @@ mod test {
     }
 
     #[test]
+    fn every_key_has_a_name_of_its_own() {
+        let names: Vec<String> = all_keys().iter().map(|key| key.name()).collect();
+        for (key, name) in all_keys().iter().zip(&names) {
+            assert_eq!(CpcKey::named(name), Some(*key), "{name}");
+            assert_eq!(names.iter().filter(|other| *other == name).count(), 1, "{name}");
+        }
+        assert_eq!(CpcKey::A.name(), "a");
+        assert_eq!(CpcKey::Digit0.name(), "digit0");
+        assert_eq!(CpcKey::CursorUp.name(), "cursor_up");
+        assert_eq!(CpcKey::Joy0Fire1.name(), "joy0_fire1");
+        assert_eq!(CpcKey::KeypadEnter.name(), "keypad_enter");
+        // however it is written, and the names some know better
+        for (written, key) in [
+            ("CursorUp", CpcKey::CursorUp),
+            ("cursor-up", CpcKey::CursorUp),
+            ("up", CpcKey::CursorUp),
+            ("7", CpcKey::Digit7),
+            ("f7", CpcKey::Keypad7),
+            ("F", CpcKey::F),
+            ("enter", CpcKey::Return),
+            ("ESCAPE", CpcKey::Esc),
+            ("ctrl", CpcKey::Control),
+            ("Joy1 Fire2", CpcKey::Joy1Fire2),
+        ] {
+            assert_eq!(CpcKey::named(written), Some(key), "{written}");
+        }
+        for unknown in ["", "nosuch", "f10", "77", "joy2_up"] {
+            assert_eq!(CpcKey::named(unknown), None, "{unknown}");
+        }
+    }
+
+    #[test]
     fn unwired_lines_read_as_nothing_pressed() {
         assert_eq!(KeyboardMatrix::default().line(12), 0xff);
     }
@@ -645,6 +677,46 @@ pub(crate) const ALL_KEYS: &[CpcKey] = {
 /// Every key of the matrix, the joysticks' included.
 pub fn all_keys() -> &'static [CpcKey] {
     ALL_KEYS
+}
+
+impl CpcKey {
+    /// The key's name for a program that drives the machine: its own in lower case, its words
+    /// apart (`a`, `digit0`, `cursor_up`, `keypad_enter`, `joy0_fire1`).
+    pub fn name(self) -> String {
+        let own = format!("{self:?}");
+        let mut name = String::with_capacity(own.len() + 2);
+        let mut before: Option<char> = None;
+        for c in own.chars() {
+            // a word starts at a capital, or at a letter after a digit (Joy0Fire1)
+            let starts = c.is_ascii_uppercase() || before.is_some_and(|b| b.is_ascii_digit() && c.is_ascii_alphabetic());
+            if starts && before.is_some() {
+                name.push('_');
+            }
+            name.push(c.to_ascii_lowercase());
+            before = Some(c);
+        }
+        name
+    }
+
+    /// The key called `name`: its [`Self::name`] however it is written (`CursorUp`, `cursor-up`,
+    /// `cursor up`), a digit for the key of the top row, and the names some know better
+    /// (`enter`, `escape`, `ctrl`, `delete`, `f0`-`f9` for the keypad's digits).
+    pub fn named(name: &str) -> Option<Self> {
+        let plain = |text: &str| text.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect::<String>();
+        let asked = plain(name);
+        let asked = match asked.as_str() {
+            "enter" => "return".to_owned(),
+            "escape" => "esc".to_owned(),
+            "ctrl" => "control".to_owned(),
+            "delete" => "del".to_owned(),
+            "caps" => "capslock".to_owned(),
+            "up" | "down" | "left" | "right" => format!("cursor{asked}"),
+            digit if digit.len() == 1 && digit.as_bytes()[0].is_ascii_digit() => format!("digit{digit}"),
+            function if function.len() == 2 && function.starts_with('f') && function.as_bytes()[1].is_ascii_digit() => format!("keypad{}", &function[1..]),
+            _ => asked,
+        };
+        ALL_KEYS.iter().copied().find(|key| plain(&format!("{key:?}")) == asked)
+    }
 }
 
 /// The key at `line * 8 + bit` of the matrix (the firmware's key number).

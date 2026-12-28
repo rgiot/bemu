@@ -898,3 +898,135 @@ fn a_form_sets_what_goes_together_in_one_request() {
     let handed: Vec<_> = server.take_host_commands().into_iter().map(|(id, _)| id).collect();
     assert_eq!(handed, ["expansion-multiface-toggle", "machine-reset-hard"]);
 }
+
+/// `/api/keys`: keys and joystick switches held down until told otherwise, whatever lets them
+/// go meanwhile (the host's keyboard, applied at each of its frames), or for some frames.
+#[test]
+fn keys_are_held_at_the_api_s_word() {
+    use bemu_input::keyboard::{all_keys, CpcKey};
+    let (mut server, mut mb) = (server(), machine());
+    let is_down = |mb: &Motherboard, key: CpcKey| mb.keyboard().is_pressed(key);
+    let (status, keys) = call(&mut server, &mut mb, "GET", "/api/keys", "");
+    assert_eq!((status, keys["keys"].as_array().unwrap().len(), keys["matrix"].as_array().unwrap().len()), (200, all_keys().len(), 10));
+    assert_eq!((&keys["held"], &keys["down"]), (&json!([]), &json!([])));
+
+    let (status, keys) = call(&mut server, &mut mb, "POST", "/api/keys", r#"{"down":["A","joy0_fire1"]}"#);
+    assert_eq!((status, &keys["held"]), (200, &json!([{ "key": "a", "frames": null }, { "key": "joy0_fire1", "frames": null }])), "{keys}");
+    assert_eq!(keys["down"], json!(["a", "joy0_fire1"]));
+    assert!(keys.get("keys").is_none(), "the names are GET's");
+    assert!(is_down(&mb, CpcKey::A) && is_down(&mb, CpcKey::Joy0Fire1));
+    // the host's keyboard lets every key go at its frame: they are down again at the turn
+    mb.keyboard_mut().release_all();
+    server.poll(&mut mb);
+    assert!(is_down(&mb, CpcKey::A) && is_down(&mb, CpcKey::Joy0Fire1));
+
+    // one let go, the other stays
+    let (_, keys) = call(&mut server, &mut mb, "POST", "/api/keys", r#"{"up":["a"]}"#);
+    assert_eq!(keys["held"], json!([{ "key": "joy0_fire1", "frames": null }]));
+    assert!(!is_down(&mb, CpcKey::A) && is_down(&mb, CpcKey::Joy0Fire1));
+
+    // for two frames: let go by itself
+    let (_, keys) = call(&mut server, &mut mb, "POST", "/api/keys", r#"{"down":["space"],"frames":2}"#);
+    assert_eq!(keys["held"][1], json!({ "key": "space", "frames": 2 }));
+    const FRAME: usize = 312 * 64 * 4;
+    let start = mb.t_state_counter().value();
+    while mb.t_state_counter().value() < start + FRAME {
+        mb.execute_next_opcode_no_video();
+    }
+    server.poll(&mut mb);
+    assert!(is_down(&mb, CpcKey::Space));
+    assert_eq!(call(&mut server, &mut mb, "GET", "/api/keys", "").1["held"][1]["frames"], json!(1));
+    while mb.t_state_counter().value() < start + 2 * FRAME {
+        mb.execute_next_opcode_no_video();
+    }
+    server.poll(&mut mb);
+    assert!(!is_down(&mb, CpcKey::Space) && is_down(&mb, CpcKey::Joy0Fire1));
+    assert_eq!(call(&mut server, &mut mb, "GET", "/api/keys", "").1["held"], json!([{ "key": "joy0_fire1", "frames": null }]));
+
+    // a wrong name: nothing of the request is pressed
+    for (body, field) in [
+        (r#"{"down":["b","nosuch"]}"#, Some("down")),
+        (r#"{"held":["b"],"up":["joy9"]}"#, Some("up")),
+        (r#"{"frames":3}"#, None),
+        (r#"{"up":["b"],"frames":3}"#, Some("frames")),
+        (r#"{"down":["b"],"frames":0}"#, Some("frames")),
+        (r#"{"down":"b"}"#, Some("down")),
+        (r#"{}"#, None),
+    ] {
+        let (status, reply) = call(&mut server, &mut mb, "POST", "/api/keys", body);
+        assert_eq!((status, reply["field"].as_str()), (400, field), "{body}: {reply}");
+        assert!(!is_down(&mb, CpcKey::B) && is_down(&mb, CpcKey::Joy0Fire1), "{body}");
+    }
+
+    // all the keys held given at once, then none
+    let (_, keys) = call(&mut server, &mut mb, "POST", "/api/keys", r#"{"held":["shift","2"]}"#);
+    assert_eq!(keys["down"], json!(["digit2", "shift"]));
+    assert!(!is_down(&mb, CpcKey::Joy0Fire1));
+    let (_, keys) = call(&mut server, &mut mb, "POST", "/api/keys", r#"{"held":[]}"#);
+    assert_eq!((&keys["held"], &keys["down"], &keys["matrix"][2]), (&json!([]), &json!([]), &json!("ff")));
+    mb.keyboard_mut().release_all();
+    server.poll(&mut mb);
+    assert_eq!(mb.keyboard().lines(), [0xff; 10]);
+}
+
+/// `/api/disc`: a blank disc put in a drive, read back as a DSK, exchanged with the other
+/// drive's, taken out.
+#[test]
+fn the_disc_of_a_drive_is_read_back_and_taken_out() {
+    use bemu_chips::fdc::FdcDrive;
+    let (mut server, mut mb) = (server(), machine());
+    let image = |server: &mut DebugServer, mb: &mut Motherboard, drive: &str| {
+        let request = ApiRequest { method: "GET".into(), path: "/api/disc".into(), query: vec![("drive".into(), drive.into())], body: Vec::new() };
+        server.handle(&request, mb)
+    };
+    // an empty drive has no disc to give, nor to take out
+    assert_eq!(image(&mut server, &mut mb, "0").status, 400);
+    let (status, reply) = call(&mut server, &mut mb, "DELETE", "/api/disc?drive=0", "");
+    assert_eq!((status, reply["field"].as_str()), (400, Some("drive")), "{reply}");
+
+    let (status, fdc) = call(&mut server, &mut mb, "POST", "/api/disc?drive=1&new=data", "");
+    assert_eq!((status, &fdc["drives"][0]["disc"], fdc["drives"][1]["disc"]["format"].as_str()), (200, &Value::Null, Some("Data")), "{fdc}");
+    // the CPC's writes are in what is read back
+    mb.fdc_mut().edit_image(FdcDrive::B, |disc| disc.write_sector_bytes(0, 0, 0, 0, 0, &[0x1a; 16])).expect("a disc").unwrap();
+    let read = image(&mut server, &mut mb, "1");
+    assert_eq!((read.status, read.content_type), (200, "application/octet-stream"));
+    assert!(read.body.starts_with(b"EXTENDED") && read.headers.iter().any(|(name, value)| name == "Content-Disposition" && value.contains("disc-b.dsk")));
+    let disc = bemu_media::disc_image::load_dsk(&read.body).unwrap();
+    assert_eq!(disc.to_bytes(), mb.fdc().image(FdcDrive::B).unwrap().to_bytes());
+
+    // exchanged with drive A's (none), then given back to the machine as any disc image
+    let (status, fdc) = call(&mut server, &mut mb, "POST", "/api/disc?swap=1", "");
+    assert_eq!((status, fdc["drives"][0]["disc"]["format"].as_str(), &fdc["drives"][1]["disc"]), (200, Some("Data"), &Value::Null), "{fdc}");
+    let request = ApiRequest { method: "POST".into(), path: "/api/media".into(), query: vec![("drive".into(), "1".into())], body: read.body.clone() };
+    assert_eq!(server.handle(&request, &mut mb).status, 200);
+    assert_eq!(image(&mut server, &mut mb, "1").body, read.body);
+
+    let (status, fdc) = call(&mut server, &mut mb, "DELETE", "/api/disc?drive=0", "");
+    assert_eq!((status, &fdc["drives"][0]["disc"]), (200, &Value::Null), "{fdc}");
+    assert!(!mb.fdc().has_disk(FdcDrive::A) && mb.fdc().has_disk(FdcDrive::B));
+
+    for (method, path) in [
+        ("POST", "/api/disc?drive=0"),
+        ("POST", "/api/disc?drive=0&new=system"),
+        ("POST", "/api/disc?drive=0&new=data&swap=1"),
+        ("POST", "/api/disc?drive=2&new=data"),
+        ("DELETE", "/api/disc?drive=1&swap=1"),
+        ("GET", "/api/disc?drive=1&new=data"),
+    ] {
+        let (status, reply) = call(&mut server, &mut mb, method, path, "");
+        assert_eq!(status, 400, "{method} {path}: {reply}");
+    }
+    assert!(!mb.fdc().has_disk(FdcDrive::A) && mb.fdc().has_disk(FdcDrive::B));
+}
+
+/// `/api/branch`: a branch that is not in the past kept is refused, not answered as done.
+#[cfg(feature = "rewind")]
+#[test]
+fn a_branch_that_is_not_is_refused() {
+    let (mut server, mut mb) = (server(), machine());
+    call(&mut server, &mut mb, "POST", "/api/rewind", r#"{"on":true}"#);
+    for method in ["POST", "DELETE"] {
+        let (status, reply) = call(&mut server, &mut mb, method, "/api/branch?id=99", "");
+        assert_eq!((status, reply["field"].as_str()), (400, Some("id")), "{method}: {reply}");
+    }
+}
