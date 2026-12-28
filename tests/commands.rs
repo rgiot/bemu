@@ -969,6 +969,99 @@ fn a_block_saved_as_a_source_assembles_back() {
     check(&mut host, 0xb900, 0xbaff, "code where the program ran");
 }
 
+/// Debug > History > Trace the bus: each instruction of the history then has the memory it read
+/// and wrote and its I/O (a CALL: its return address pushed), which Save the history… writes.
+#[test]
+fn the_history_keeps_what_each_instruction_did_on_the_bus() {
+    use bemu::motherboard::BusAccessKind;
+    let file = std::env::temp_dir().join(format!("bemu-bus-{}.jsonl", std::process::id()));
+    let mut host = Host::new();
+    host.debugger.frame_completed(&host.motherboard);
+    if !state("history-record-toggle", &host).checked {
+        host.run("history-record-toggle").unwrap();
+    }
+    host.run_with("history-set-size", Arg::Text("20000".into())).unwrap();
+    let run = |host: &mut Host, instructions: usize| {
+        for _ in 0..instructions {
+            host.motherboard.execute_next_opcode_no_video();
+            host.debugger.after_instruction(&mut host.motherboard);
+        }
+    };
+    // not asked: the instructions alone
+    assert!(!state("history-bus-toggle", &host).checked);
+    run(&mut host, 2_000);
+    assert_eq!(host.debugger.history_bus().count(), host.debugger.history_entries().count());
+    assert!(host.debugger.history_bus().all(<[_]>::is_empty));
+    let before = host.debugger.history_entries().count();
+    assert!(before > 1_000);
+
+    host.run("history-bus-toggle").unwrap();
+    assert!(state("history-bus-toggle", &host).checked);
+    run(&mut host, 10_000);
+    let entries: Vec<_> = host.debugger.history_entries().collect();
+    let bus: Vec<Vec<_>> = host.debugger.history_bus().map(<[_]>::to_vec).collect();
+    assert_eq!(entries.len(), bus.len());
+    assert!(bus[..before].iter().all(Vec::is_empty), "those run before stay without");
+    // every CALL nn pushed the address after it, high byte first (an interrupt taken once it
+    // ended is in its record too: the board tells its acknowledge as an input)
+    let mut calls = 0;
+    for (entry, accesses) in entries.iter().zip(&bus).skip(before) {
+        let own = accesses.iter().take_while(|access| access.kind != BusAccessKind::IoRead);
+        let writes: Vec<_> = own.filter(|access| access.kind == BusAccessKind::MemoryWrite).collect();
+        if entry.bytes[0] == 0xcd {
+            let back = entry.pc.wrapping_add(3);
+            assert_eq!(writes.len(), 2, "{entry:?} {accesses:?}");
+            assert_eq!([writes[0].value, writes[1].value], back.to_be_bytes(), "{entry:?}");
+            assert_eq!(writes[1].address, writes[0].address.wrapping_sub(1));
+            calls += 1;
+        }
+    }
+    assert!(calls > 10, "{calls} calls");
+    let kinds = |kind| bus.iter().flatten().filter(|access| access.kind == kind).count();
+    assert!(kinds(BusAccessKind::MemoryRead) > 100 && kinds(BusAccessKind::IoWrite) > 0, "the firmware reads and sets its chips");
+
+    // in the file
+    host.run_with("history-save", Arg::Path(file.clone())).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    let _ = std::fs::remove_file(&file);
+    let lines: Vec<serde_json::Value> = text.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(lines.len(), entries.len());
+    let told = |kind: &str| {
+        lines.iter().flat_map(|line| line["bus"].as_array().unwrap()).filter(|access| access["kind"] == kind).count()
+    };
+    assert_eq!(told("write"), kinds(BusAccessKind::MemoryWrite));
+    assert_eq!(told("out"), kinds(BusAccessKind::IoWrite));
+    // an input is the instruction's or an interrupt taken after it
+    assert_eq!(told("in") + told("interrupt"), kinds(BusAccessKind::IoRead));
+    assert!(told("interrupt") > 0, "an interrupt was taken");
+    for line in &lines {
+        let instruction = line["instruction"].as_str().unwrap().to_ascii_uppercase();
+        let reads_port = instruction.starts_with("IN ") || ["INI", "IND", "INIR", "INDR"].contains(&instruction.as_str());
+        let inputs = line["bus"].as_array().unwrap().iter().filter(|access| access["kind"] == "in").count();
+        // (none for those run before the bus was traced)
+        assert!(inputs <= usize::from(reads_port), "{line}");
+    }
+    // (the bytes after an opcode, read as data, are not told)
+    assert!(told("read") < kinds(BusAccessKind::MemoryRead) && told("read") > 0);
+
+    // off again: the next ones without
+    host.run("history-bus-toggle").unwrap();
+    run(&mut host, 100);
+    let last: Vec<_> = host.debugger.history_bus().collect();
+    assert!(last[last.len() - 100..].iter().all(|accesses| accesses.is_empty()));
+
+    // asked again, it outlives a reset and a power cycle: the new run is traced from its start
+    host.run("history-bus-toggle").unwrap();
+    for reset in ["machine-reset-soft", "machine-reset-hard"] {
+        host.run(reset).unwrap();
+        assert!(state("history-bus-toggle", &host).checked, "{reset}");
+        run(&mut host, 3_000);
+        assert_eq!(host.debugger.history_bus().count(), host.debugger.history_entries().count(), "{reset}");
+        let traced = host.debugger.history_bus().filter(|accesses| !accesses.is_empty()).count();
+        assert!(traced > 1_000, "{reset}: {traced} instructions with their accesses");
+    }
+}
+
 /// Debug > History > Save the history…: nothing to save until instructions are kept, then a
 /// file whose kind follows its extension, an instruction a line, the oldest first.
 #[test]

@@ -460,6 +460,17 @@ its address. The file's extension chooses its kind: `.csv`, `.jsonl` (a JSON obj
 with the T-states too, anything else a listing. The history holds at most the size set by Set
 history size… (100000 at most): a longer trace is not kept.
 
+Debug > History > Trace the bus (the Bus box of the window) keeps, for each instruction run from
+then on, what it did on the bus: the bytes it read (`r &C000=3E`) and wrote (`w &4000=12 (00)`,
+the byte replaced between brackets), and its I/O (`in &F500=7E`, `out &7F00=8C`), in their order.
+The bytes of the instruction itself are not told again. `int` marks an interrupt taken once the
+instruction ended: the two writes after it push the address it comes back to. The window shows
+them at the end of each row, and Save the history… writes them: after the instruction in a
+listing, in a `bus` column of the `.csv`, as a `bus` list in the `.jsonl` (`kind`, `address`,
+`value`, and `replaced` for a write; an interrupt has its `kind` alone). The instructions run
+before it was asked have none. The bus traced, the history is kept as with Record the history,
+and the machine runs slower: it is off until asked.
+
 The bar's tooltip shows the picture at that time: the frames shown are kept small as they were
 drawn (192 × 136, a pixel picked from each block, so the CPC's colours stay exact, rasters, split
 screens and CRTC tricks included: nothing is drawn again), ten a second in the last 10 seconds,

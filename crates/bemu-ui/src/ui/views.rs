@@ -1230,17 +1230,37 @@ fn history(
                 .and_then(|i| i.cost)
         })
         .sum();
+    // what each instruction did on the bus, where it was traced (by when it started)
+    let traced: std::collections::HashMap<usize, &[bemu_core::motherboard::BusAccess]> = history
+        .iter()
+        .zip(debugger.history_bus())
+        .filter(|(_, accesses)| !accesses.is_empty())
+        .map(|(entry, accesses)| (entry.start, accesses))
+        .collect();
     let mut recording = debugger.records_history();
-    if ui
-        .checkbox(&mut recording, "Record")
-        .on_hover_text(widgets::with_chord(ui.ctx(), 
-            name!("history-record-toggle"),
-            "Keep the instructions run even with no breakpoint (Debug > History > Record the history)",
-        ))
-        .changed()
-    {
-        bus.push_id(id!("history-record-toggle"));
-    }
+    let mut tracing = debugger.traces_bus();
+    ui.horizontal(|ui| {
+        if ui
+            .checkbox(&mut recording, "Record")
+            .on_hover_text(widgets::with_chord(ui.ctx(), 
+                name!("history-record-toggle"),
+                "Keep the instructions run even with no breakpoint (Debug > History > Record the history)",
+            ))
+            .changed()
+        {
+            bus.push_id(id!("history-record-toggle"));
+        }
+        if ui
+            .checkbox(&mut tracing, "Bus")
+            .on_hover_text(widgets::with_chord(ui.ctx(), 
+                name!("history-bus-toggle"),
+                "Keep what each instruction reads (r), writes (w, and the byte replaced) and its I/O (in, out); int: an interrupt taken after it. Slower (Debug > History > Trace the bus)",
+            ))
+            .changed()
+        {
+            bus.push_id(id!("history-bus-toggle"));
+        }
+    });
     ui.label(format!(
         "The last {} instructions, the newest at the bottom: {total} NOPs (Debug > History > Set history size){}",
         history.len(),
@@ -1292,6 +1312,14 @@ fn history(
         }
         ui.weak(egui::RichText::new(cost).monospace())
             .on_hover_text("NOPs");
+        if let Some(accesses) = traced.get(&entry.start) {
+            let length = decoded.first().map_or(1, |i| i.bytes.len());
+            let told: Vec<String> = bemu_commands::bus_trace::of(entry.pc, &entry.bytes[..length.clamp(1, 4)], accesses)
+                .into_iter()
+                .map(|(what, access)| what.text(access))
+                .collect();
+            ui.weak(egui::RichText::new(told.join("  ")).monospace());
+        }
         ui.end_row();
     };
     // at least 20 rows tall when there are more: the window sizes to it

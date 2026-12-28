@@ -526,6 +526,8 @@ fn dump_past(dir: &std::path::Path, size: [f32; 2]) {
     mb.write_byte(0x4000, 0);
     debugger.set_recording_history(true);
     debugger.set_history_size(30_000);
+    // (with what each instruction did on the bus)
+    debugger.set_tracing_bus(true, &mut mb);
     for _ in 0..20 {
         debugger.set_paused(false);
         run_frame(&mut mb, &mut monitor, Some(&mut debugger), None, bemu_commands::frame::FRAME_T_STATES * 2);

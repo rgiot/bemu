@@ -149,6 +149,7 @@ history-record-toggle,,added,
 breakpoint-bad-vsync-toggle,new,added,ACE
 breakpoint-bad-hsync-toggle,new,added,ACE
 history-set-size,POST /api/config history_size,added,
+history-bus-toggle,new,new,cpcxray
 history-save,/api/history,new,cpcxray
 basic-export,GET /api/basic_export,added,
 basic-step,POST /api/basic_step,added,

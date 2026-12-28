@@ -481,6 +481,12 @@ pub struct DebugServer {
     /// The instructions of the future a step back left (the machine runs them again when it
     /// replays): as the history, the nearest first. A run that does something else forgets them.
     future: VecDeque<RanInstruction>,
+    /// What each instruction of the history did on the bus (its data reads and writes, its
+    /// I/O), while [`Self::set_tracing_bus`] is on; nothing for the others. As long as the
+    /// history.
+    history_bus: VecDeque<Box<[BusAccess]>>,
+    /// Keep what each instruction of the history does on the bus.
+    tracing_bus: bool,
     /// The machine's past, kept while Debug > History > Keep the past is on: a checkpoint each time the machine
     /// runs again ([`Self::before_running`]).
     rewind: Option<crate::rewind::Timeline>,
@@ -743,6 +749,8 @@ impl DebugServer {
             last_stop: None,
             quit: false,
             history: VecDeque::new(),
+            history_bus: VecDeque::new(),
+            tracing_bus: false,
             history_at: VecDeque::new(),
             future: VecDeque::new(),
             rewind: None,
@@ -926,6 +934,7 @@ impl DebugServer {
     fn watches_bus(&self) -> bool {
         self.assignments.is_some()
             || self.follows_activity
+            || self.tracing_bus
             || self.advanced.iter().any(|b| b.kind != BreakpointKind::Exec)
     }
 
@@ -1075,6 +1084,7 @@ impl DebugServer {
             if self.history.len() >= self.history_size {
                 self.history.pop_front();
                 self.history_at.pop_front();
+                self.history_bus.pop_front();
             }
             self.history.push_back(executed);
             self.history_at
@@ -1082,6 +1092,10 @@ impl DebugServer {
         }
         // Data accesses of the instruction just executed.
         let accesses = motherboard.take_bus_accesses();
+        if executed.is_some() {
+            let kept: &[BusAccess] = if self.tracing_bus { &accesses } else { &[] };
+            self.history_bus.push_back(kept.into());
+        }
         if self.assignments.is_some() {
             let at_statement = basic_program::at_statement(motherboard);
             self.follow_assignments(motherboard, &accesses, at_statement);
@@ -1899,6 +1913,7 @@ impl DebugServer {
         // (they are the future now, as long as the run kept goes on from here)
         while let Some(&(start, end)) = self.history_at.back().filter(|&&(start, _)| start >= now) {
             self.history_at.pop_back();
+            self.history_bus.pop_back();
             let (pc, bytes) = self.history.pop_back().expect("as long as history_at");
             if self.future.len() >= self.history_size {
                 self.future.pop_back();
@@ -1954,6 +1969,7 @@ impl DebugServer {
         self.history_size = size.clamp(1, 100_000);
         self.history.clear();
         self.history_at.clear();
+        self.history_bus.clear();
         self.future.clear();
     }
 
@@ -1972,6 +1988,25 @@ impl DebugServer {
             .iter()
             .zip(&self.history_at)
             .map(|(&(pc, bytes), &(start, end))| RanInstruction { pc, bytes, start, end })
+    }
+
+    /// What each instruction of the history did on the bus, oldest first, as
+    /// [`Self::history_entries`]: its data reads and writes and its I/O, in their order. Empty
+    /// for those run while the bus was not traced. The bytes after an opcode are read as data.
+    pub fn history_bus(&self) -> impl Iterator<Item = &[BusAccess]> + '_ {
+        self.history_bus.iter().map(|accesses| &**accesses)
+    }
+
+    /// Keep (or not) what each instruction of the history does on the bus: every instruction
+    /// is then followed ([`Self::is_active`], so the history is kept even when not recorded)
+    /// and runs with its accesses logged, which is slower.
+    pub fn set_tracing_bus(&mut self, on: bool, motherboard: &mut Motherboard) {
+        self.tracing_bus = on;
+        motherboard.watch_bus(self.watches_bus());
+    }
+
+    pub fn traces_bus(&self) -> bool {
+        self.tracing_bus
     }
 
     /// The instructions of the future a step back left, the nearest first: a run replaying it
@@ -2011,6 +2046,7 @@ impl DebugServer {
         // a new run: the instructions and the past before it are of another
         self.history.clear();
         self.history_at.clear();
+        self.history_bus.clear();
         self.future.clear();
         if let Some(timeline) = &mut self.rewind {
             timeline.clear();
@@ -2039,7 +2075,8 @@ impl DebugServer {
         self.basic_statement_breakpoints.clear();
         self.break_on_bad_vsync = false;
         self.break_on_bad_hsync = false;
-        motherboard.watch_bus(false);
+        // (the bus is still watched for what is not a breakpoint: the Access map, a trace)
+        motherboard.watch_bus(self.watches_bus());
         motherboard.watch_syncs(false);
         self.command();
     }
@@ -2064,6 +2101,8 @@ impl DebugServer {
             || self.basic_target.is_some()
             || !self.counters.is_empty()
             || self.recording_history
+            // the accesses the board logs are taken after each instruction, or pile up unread
+            || self.tracing_bus
             || self.assignments.is_some()
             || self.follows_activity
             // a run in the past replays: the checkpoints it reaches are restored between two
