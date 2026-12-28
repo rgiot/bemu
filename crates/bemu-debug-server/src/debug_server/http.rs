@@ -310,6 +310,17 @@ fn typed_routes() -> ApiRouter<Shared> {
             "remove an advanced breakpoint, or all", "Remove one advanced breakpoint (the others are renumbered), or all of them.";
         post_with "/api/keytype" (NoInput, DocJson<KeyType>) -> axum::Json<CommandAck>:
             "type text on the CPC keyboard", "Type text on the CPC keyboard, a key at a time (\\r or \\n is RETURN).";
+        get_with "/api/keys" (NoInput, NoInput) -> axum::Json<super::KeysState>:
+            "the keys held down, the keyboard as the machine scans it",
+            "The keys and joystick switches held down at the API's word (held), every key down in the machine now \
+             (down), the ten lines of the keyboard (matrix) and the name of every key (keys).";
+        post_with "/api/keys" (NoInput, DocJson<super::SetKeys>) -> axum::Json<super::KeysState>:
+            "hold keys and joystick switches down, let them go",
+            "down holds keys with the ones held already, up lets keys go, held gives all the keys held ([] lets all go). \
+             They stay down until told otherwise, whatever the host's keyboard does, or with frames for that many \
+             frames of the machine (a key struck, a joystick pushed for a while, in one request). The joysticks' \
+             switches are keys: joy0_up, joy0_fire1, joy1_left... The names are checked first: nothing is pressed \
+             when one is wrong. /api/keytype types a text instead.";
         post_with "/api/autorun" (NoInput, NoInput) -> axum::Json<AutorunStarted>:
             "start the disc or tape inserted",
             "What --autorun does, for a machine already up: powered off and on, then the disc in drive A's program \
@@ -365,6 +376,20 @@ fn typed_routes() -> ApiRouter<Shared> {
             "set a drive up, turn its disc over",
             "A 3\" drive (one head: the side read is the side put up), a double-sided 3.5\" one or a Gotek; turn the disc \
              of a 3\" drive over. Answers the FDC.";
+        get_with "/api/disc" (DocQuery<super::DiscQuery>, NoInput) -> Binary:
+            "the disc of a drive as a .dsk",
+            "The disc of the drive as the machine has it now, with what the CPC wrote on it, as an extended DSK: to keep \
+             what a program saved, without a file of the computer bemu runs on. POST it to /api/media to put it back. \
+             400 when the drive is empty.";
+        post_with "/api/disc" (DocQuery<super::DiscQuery>, NoInput) -> axum::Json<Fdc>:
+            "a blank disc in a drive, or the two drives' discs exchanged",
+            "new=data puts a blank disc of the data format in the drive, with no file (the one there is saved first when \
+             it has one); swap=1 exchanges the discs of drives A and B. A disc image is inserted with /api/media. \
+             Answers the FDC.";
+        delete_with "/api/disc" (DocQuery<super::DiscQuery>, NoInput) -> axum::Json<Fdc>:
+            "take the disc out of a drive",
+            "The disc of the drive is taken out (saved first when it has a file and was written to). 400 when the drive \
+             is empty. Answers the FDC.";
         get_with "/api/beam" (DocQuery<BeamQuery>, NoInput) -> axum::Json<BeamPosition>:
             "the beam's position", "Where the beam is, in the 1024x350 raster and in NOPs. 400 without a monitor.";
         get_with "/api/raster_bp" (NoInput, NoInput) -> axum::Json<RasterBreakpoints>:

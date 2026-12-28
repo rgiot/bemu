@@ -723,6 +723,15 @@ impl TryFrom<&AnyDisc> for DiscImage {
     }
 }
 
+impl DiscImage {
+    /// A blank disc in the data format (one side, 40 tracks of 9 sectors, 178K).
+    pub fn blank_data() -> Self {
+        let mut bytes = Vec::new();
+        cpclib_disc::builder::single_head_data_dsk().to_buffer(&mut bytes);
+        Self::from_bytes(&bytes).expect("the blank disc of the builder is a DSK")
+    }
+}
+
 /// Load a standard or extended DSK image.
 pub fn load_dsk(buffer: &[u8]) -> Result<DiscImage, String> {
     DiscImage::from_bytes(buffer)

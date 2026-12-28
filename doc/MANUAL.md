@@ -1043,6 +1043,34 @@ curl -s -X POST http://127.0.0.1:6128/api/machine -d '{"model":"cpc464","crtc":"
 curl -s -X POST http://127.0.0.1:6128/api/expansions -d '{"playcity":true,"m4":false,"reset":"hard"}'
 ```
 
+`/api/keys` (an extension) holds keys and joystick switches down, where `/api/keytype` types a text:
+what a program that plays needs. `POST {"down": [...]}` holds keys with the ones held already,
+`{"up": [...]}` lets some go, `{"held": [...]}` gives all the keys held (`[]` lets all go). They stay
+down until told otherwise, whatever the keyboard of the computer does; with `"frames": N` they are let
+go by themselves after N frames of the machine (50 a second), so a key is struck or a joystick pushed
+for a while in one request. A key has the name `GET` gives it (`a`, `digit1`, `space`, `shift`,
+`cursor_up`, `keypad_enter`), however it is written, and the joysticks' switches are keys too
+(`joy0_up`, `joy0_fire1`, `joy1_left`...). `GET` also tells every key down in the machine (`down`) and
+the ten lines of the keyboard as it is scanned (`matrix`).
+
+```sh
+curl -s -X POST http://127.0.0.1:6128/api/keys -d '{"down":["joy0_right","joy0_fire1"],"frames":25}'
+curl -s -X POST http://127.0.0.1:6128/api/keys -d '{"down":["shift"]}'   # until {"up":["shift"]}
+curl -s -X POST http://127.0.0.1:6128/api/keys -d '{"held":[]}'
+```
+
+`/api/disc` (an extension) is the disc of a drive (`?drive=0` or `1`). `GET` gives its image as the
+machine has it now, with what the CPC wrote on it, as an extended DSK: what a program saved is read
+back without a file of the computer bemu runs on. `DELETE` takes the disc out, `POST ?new=data` puts
+a blank one in (with no file), `POST ?swap=1` exchanges the discs of the two drives. A disc image is
+inserted with `/api/media`.
+
+```sh
+curl -s -X POST 'http://127.0.0.1:6128/api/disc?drive=1&new=data'
+curl -s 'http://127.0.0.1:6128/api/disc?drive=1' -o saved.dsk
+curl -s -X DELETE 'http://127.0.0.1:6128/api/disc?drive=1'
+```
+
 `/api/record` (an extension) starts and stops what Audio > Record and Video > Record do, to a file
 of the computer bemu runs on: the sound (`wav`), the registers of the sound chip (`ym`), a video
 (`video`, through `ffmpeg` as `--record`) or screenshots now and then (`screenshots`, a folder, with
@@ -1209,7 +1237,7 @@ Its tools:
 | `screenshot` | the CPC's screen as a picture in the shape a monitor gives it, each line twice: the visible part (768x544), or the whole raster (`whole`, 1024x700) |
 | `state` | the Z80, the Gate Array, the CRTC, the sound chip and the emulator, as JSON |
 | `type_text` | a text typed on the CPC's keyboard |
-| `api` | any route of the debug API, by its method, path, query and body: its answer as it is (a recording of the sound or of a video is `/api/record`, any command of the menus `/api/command`, the machine as a whole `/api/machine`) |
+| `api` | any route of the debug API, by its method, path, query and body: its answer as it is (a recording of the sound or of a video is `/api/record`, keys held down `/api/keys`, the disc of a drive read back `/api/disc`, any command of the menus `/api/command`, the machine as a whole `/api/machine`) |
 | `api_doc` | the routes of the API, or one in detail with the types it names |
 
 It also gives two documents to read: the API as OpenAPI (`bemu://api/openapi.json`) and the

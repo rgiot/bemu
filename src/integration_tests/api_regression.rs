@@ -20,7 +20,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::debug_server::{ApiRequest, ApiResponse, Beam, DebugServer, RecordKind, BASIC_BOOT_T_STATES};
+use crate::debug_server::{ApiRequest, ApiResponse, DebugServer, RecordKind, BASIC_BOOT_T_STATES};
 use crate::motherboard::{Motherboard, MotherboardBuilder};
 
 /// Values that are not the same from a run to the next, or from a release to the next (`bytes`:
@@ -197,8 +197,6 @@ impl Stage {
             }
         }
         crate::frame::turn(&mut self.server, &mut self.motherboard, &mut self.monitor);
-        // (as the window does when the machine is stopped)
-        self.server.set_beam(Beam::of(&self.monitor));
     }
 }
 
