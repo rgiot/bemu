@@ -573,7 +573,9 @@ Disassembly window. The same window has the block of memory of Debug > Memory bl
 the known symbols as labels. The source assembles back into the bytes of the block: a relative
 jump is written with the address it goes to, a DD or FD prefix that changes nothing as its
 byte before the instruction, and an instruction an assembler would make other bytes of (a
-second encoding, an undocumented one without a name) as its bytes, what it does in a comment. A block is read as the CPU reads it, ROMs
+second encoding, an undocumented one without a name) as its bytes, what it does in a comment.
+The seven other encodings of `BIT n,(IX+d)` are told by a register after it, as basm takes
+them (`BIT 0, (IX+5), B`): nothing is copied into it. A block is read as the CPU reads it, ROMs
 included, and written in the RAM.
 
 The Access map and profile window (Debug > Code and memory) shows what the program does with the

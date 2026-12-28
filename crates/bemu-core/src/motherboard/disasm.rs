@@ -41,6 +41,17 @@ pub fn disassemble_bytes(address: u16, bytes: &[u8]) -> DisassembledInstruction 
     disassemble_from(address, || bytes.next().unwrap_or(0))
 }
 
+/// A DD or FD before another prefix (`bytes`: both): the processor forgets it and goes on
+/// from the second, which is the start of the next instruction. Four T-states of nothing.
+fn lone_prefix(address: u16, mut bytes: SmallVec<[u8; 4]>) -> DisassembledInstruction {
+    bytes.truncate(1);
+    DisassembledInstruction {
+        token: bemu_chips::z80::decoder::with_operands(OpcodePrefix::None, 0x00, [0, 0]),
+        memory: bytes,
+        address,
+    }
+}
+
 /// The instruction at `address`, whose bytes `read` gives one after the other.
 pub fn disassemble_from(address: u16, mut read: impl FnMut() -> u8) -> DisassembledInstruction {
     {
@@ -72,6 +83,8 @@ pub fn disassemble_from(address: u16, mut read: impl FnMut() -> u8) -> Disassemb
                 OpcodePrefix::Dd => {
                     if ir == 0xcb {
                         current_prefix = OpcodePrefix::DdCb
+                    } else if matches!(ir, 0xdd | 0xed | 0xfd) {
+                        return lone_prefix(address, instruction_bytes);
                     } else {
                         break;
                     }
@@ -80,6 +93,8 @@ pub fn disassemble_from(address: u16, mut read: impl FnMut() -> u8) -> Disassemb
                 OpcodePrefix::Fd => {
                     if ir == 0xcb {
                         current_prefix = OpcodePrefix::FdCb
+                    } else if matches!(ir, 0xdd | 0xed | 0xfd) {
+                        return lone_prefix(address, instruction_bytes);
                     } else {
                         break;
                     }
