@@ -19,7 +19,7 @@ bemu-ext-digiblaster = { path = "../bemu-ext-digiblaster", optional = true }
 bemu-ext-speech = { path = "../bemu-ext-speech", optional = true }
 bemu-ext-willy = { path = "../bemu-ext-willy", optional = true }
 # the types of the debug API (the machine's state as it describes it)
-bemu-api = { package = "cpclib-bemu-api", path = "../../../rust.cpcdemotools/cpclib-bemu-api" }
+bemu-api = { package = "cpclib-bemu-api", version = "0.12.1" }
 image = "0.23.14"
 serde_json = "1"
 # the machine's state (a snapshot's BEMU chunk, the rewind checkpoints)

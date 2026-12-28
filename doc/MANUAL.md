@@ -11,8 +11,8 @@ package and demo; `bemu-android` contains the Android app, bemu-droid (its relea
 APKs). Extract the Unix tarballs to preserve executable permissions. Artifacts expire according
 to the repository's Actions retention policy.
 
-The builds use the current default branch of `cpcsdk/rust.cpclib` as the sibling
-`rust.cpcdemotools` checkout. See [NOTICE.md](../NOTICE.md) for the bundled ROMs and library licences.
+The builds take cpclib (`cpcsdk/rust.cpclib`) from crates.io, at the version of the lock files.
+See [NOTICE.md](../NOTICE.md) for the bundled ROMs and library licences.
 The web demo must be served over HTTP, as described in [bemu-web/README.md](../bemu-web/README.md). The Android
 app, bemu-droid, is described in [bemu-droid/README.md](../bemu-droid/README.md). `bemu-libretro` is a libretro core (RetroArch...): `cd crates/bemu-libretro && cargo build --release`, then `retroarch -L target/release/libbemu_libretro.dylib game.dsk`; its options are the model, the CRTC, the language and the autorun.
 

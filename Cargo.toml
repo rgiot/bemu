@@ -39,9 +39,9 @@ swc_malloc = "2"
 # the catalogue of Demozoo.org (cpclib-amstrad-database), over HTTPS: these features of the ureq it uses
 ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs", "proxy-from-env"], optional = true }
 num = "0.4.0"
-cpclib-macros = {path = "../rust.cpcdemotools/cpclib-macros"}
-cpclib-disc = {path = "../rust.cpcdemotools/cpclib-disc", default-features = false}
-cpclib-csl = {path = "../rust.cpcdemotools/cpclib-csl"}
+cpclib-macros = {version = "0.12.1"}
+cpclib-disc = {version = "0.12.1", default-features = false}
+cpclib-csl = {version = "0.12.1"}
 serde_json = "1"
 image = "0.23.14"
 bemu-base = { path = "crates/bemu-base" }
@@ -81,8 +81,8 @@ egui = { version = "0.38.1", optional = true, features = ["default_fonts"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # without their default features: those link cpclib-crunchers' compressors, which bemu does not use
 # and some of which have licences it cannot take (Exomizer's is non-commercial; see NOTICE.md)
-cpclib = {path = "../rust.cpcdemotools/cpclib", default-features = false}
-cpclib-asm = {path = "../rust.cpcdemotools/cpclib-asm", default-features = false, features = ["colored_errors", "hfe"]}
+cpclib = {version = "0.12.1", default-features = false}
+cpclib-asm = {version = "0.12.1", default-features = false, features = ["colored_errors", "hfe"]}
 clap = { version = "4.5", features = ["derive", "wrap_help"] }
 # HFE disc images, read and written by the HxC floppy library (a C library: desktop only)
 hxcfe = "0.3.5"
@@ -115,22 +115,12 @@ foreign-types = { version = "0.5", optional = true }
 
 # A web page (see bemu-web/): no terminal, sockets, threads or native windows; the CRT on WebGPU.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-cpclib = {path = "../rust.cpcdemotools/cpclib", default-features = false}
-cpclib-asm = {path = "../rust.cpcdemotools/cpclib-asm", default-features = false}
+cpclib = {version = "0.12.1", default-features = false}
+cpclib-asm = {version = "0.12.1", default-features = false}
 wgpu = { version = "30", optional = true, default-features = false, features = ["wgsl", "webgpu"] }
 getrandom = { version = "0.2", features = ["js"] }
 # getrandom 0.3 also needs `getrandom_backend="wasm_js"`, see .cargo/config.toml
 getrandom-03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
-
-[patch.crates-io]
-cpclib = {path = "../rust.cpcdemotools/cpclib/"}
-cpclib-asm = {path = "../rust.cpcdemotools/cpclib-asm/"}
-cpclib-basic = {path = "../rust.cpcdemotools/cpclib-basic/"}
-cpclib-disc = {path = "../rust.cpcdemotools/cpclib-disc/"}
-cpclib-macros = {path = "../rust.cpcdemotools/cpclib-macros/"}
-cpclib-sna = {path = "../rust.cpcdemotools/cpclib-sna/"}#
-cpclib-tokens = {path = "../rust.cpcdemotools/cpclib-tokens/"}
-cpclib-z80emu = {path = "../rust.cpcdemotools/cpclib-z80emu/"}
 
 [profile.test]
 # The tests run the emulator for whole frames, seconds of a CPC: unoptimised they took half an
@@ -159,7 +149,7 @@ codegen-units = 1
 
 [dev-dependencies]
 # reads the text of a CPC screen (tests/claudestrad.rs)
-cpclib-ocr = { path = "../rust.cpcdemotools/cpclib-ocr" }
+cpclib-ocr = { version = "0.12.1" }
 # tests/timing.rs
 itertools = "0.10.0"
 zstd = "0.13"

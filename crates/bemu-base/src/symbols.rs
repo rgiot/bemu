@@ -7,8 +7,10 @@ use std::sync::LazyLock;
 
 use crate::model::CpcModel;
 
+/// The names and the addresses of the firmware's entries, taken from cpclib-asm's
+/// `assets/firmware` by `tools/firmware_names.py` (the CI checks that they follow it).
 mod firmware {
-    include!(concat!(env!("OUT_DIR"), "/firmware_names.rs"));
+    include!("firmware_names.rs");
 }
 
 /// How far after a firmware entry an address is still named after it: an entry of the jumpblock

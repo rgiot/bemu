@@ -18,9 +18,8 @@ the GPL-3.0 accepts.
 
 Their corresponding source is:
 - this repository, at the release's tag;
-- [cpcsdk/rust.cpclib](https://github.com/cpcsdk/rust.cpclib) at the commit the release was built
-  from: `SOURCE.txt`, in each archive, and the release's page name it;
-- the crates at the versions of `Cargo.lock`, `bemu-web/Cargo.lock`, `bemu-droid/rust/Cargo.lock` and `crates/bemu-libretro/Cargo.lock`.
+- the crates, [cpclib](https://github.com/cpcsdk/rust.cpclib)'s among them (`SOURCE.txt`, in each
+  archive, and the release's page name its version), at the versions of `Cargo.lock`, `bemu-web/Cargo.lock`, `bemu-droid/rust/Cargo.lock` and `crates/bemu-libretro/Cargo.lock`.
 
 The web package does not contain HxC: it is MIT / Apache-2.0 plus the third-party components it
 lists.

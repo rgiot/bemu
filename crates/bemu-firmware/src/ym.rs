@@ -614,7 +614,8 @@ mod tests {
         assert!(YmSong::parse(b"YM9!rest").is_err());
     }
 
-    /// The songs of cpclib-bndbuild's tests (next to bemu, as for the build).
+    /// The songs of cpclib-bndbuild's tests, in a checkout of cpclib next to bemu when there is one
+    /// (the CI has one).
     #[test]
     fn the_songs_of_cpclib_are_read() {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../rust.cpcdemotools/cpclib-bndbuild/tests/ay_players/ym");

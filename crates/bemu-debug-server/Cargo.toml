@@ -19,8 +19,8 @@ bemu-snapshot = { path = "../bemu-snapshot" }
 # going back in time (Debug > Step back): the `rewind` feature
 bemu-rewind = { path = "../bemu-rewind", optional = true }
 # the debug API's documents (shared with cpclib-dap, a client)
-bemu-api = { package = "cpclib-bemu-api", path = "../../../rust.cpcdemotools/cpclib-bemu-api" }
-cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false }
+bemu-api = { package = "cpclib-bemu-api", version = "0.12.1" }
+cpclib = { version = "0.12.1", default-features = false }
 image = "0.23.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -47,4 +47,4 @@ rewind = ["dep:bemu-rewind"]
 
 [dev-dependencies]
 # a disc built for the autorun test
-cpclib-disc = { path = "../../../rust.cpcdemotools/cpclib-disc", default-features = false }
+cpclib-disc = { version = "0.12.1", default-features = false }
