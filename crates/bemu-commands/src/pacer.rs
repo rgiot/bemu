@@ -250,6 +250,11 @@ impl Pacer {
         self.outgoing.clear();
     }
 
+    /// Whether a sound feed is attached.
+    pub fn has_audio(&self) -> bool {
+        self.audio.is_some()
+    }
+
     pub fn detach_audio(&mut self) {
         self.audio = None;
         self.outgoing.clear();

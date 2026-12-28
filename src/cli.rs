@@ -385,6 +385,11 @@ pub struct Args {
     #[arg(long, help_heading = DISPLAY)]
     pub show_keys: bool,
 
+    /// Experimental: the window's frames are paced as the web page's are (the pacer both then
+    /// share), in the place of the window's own timing. To compare the two; not the default.
+    #[arg(long, help_heading = DISPLAY)]
+    pub pacer: bool,
+
     /// The window without its menu bar (Tools > Show menu bar, or the command palette,
     /// right Alt+P, shows it again).
     #[arg(long, help_heading = DISPLAY)]
