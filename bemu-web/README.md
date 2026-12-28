@@ -35,7 +35,6 @@ bemu-web/build.sh                                       # gives bemu-web/pkg
 - `bemu-web/pkg` is the library: copy it next to your page, or publish it (it has a `package.json`).
 - Binaryen's `wasm-opt` is required on the `PATH` (or set `WASM_OPT` to its executable). The
   build uses release optimization, whole-program LTO and `wasm-opt -O3` for speed.
-- Like the desktop build, it needs cpclib next to the repository (`../rust.cpcdemotools`).
 
 `build.sh` checks (`bemu-web/tests/check-externref-table.mjs`) that `wasm-opt` kept wasm-bindgen's externref
 table intact. If the module fails at startup with `WebAssembly.Table.set(): ... function-typed object

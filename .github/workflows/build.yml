@@ -17,13 +17,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # What every job below builds: one commit of cpclib for the whole run. A v* tag takes the one of
-  # cpclib.commit, so that it can be built again; the other runs take cpclib's last one.
+  # What the run is made of. cpclib comes from crates.io, at the version of the lock files. Two
+  # jobs still read its repository (the files of its tests, its debug adapter): a v* tag takes the
+  # tag of that version there, so that it can be run again; the other runs take its last commit.
   source:
     name: Versions
     runs-on: ubuntu-24.04
     outputs:
-      cpclib: ${{ steps.cpclib.outputs.commit }}
+      cpclib: ${{ steps.cpclib.outputs.ref }}
     env:
       TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
     steps:
@@ -32,22 +33,25 @@ jobs:
           persist-credentials: false
       - name: One version everywhere, and the tag's
         run: python3 tools/version.py --check ${TAG:+"$TAG"}
-      - name: cpclib's commit
+      - name: cpclib's version
         id: cpclib
         run: |
+          # the one of the lock files (the step above checked that they hold a single one)
+          version=$(python3 tools/version.py --cpclib)
           if [ -n "$TAG" ]; then
-            commit=$(cat cpclib.commit)
+            ref="v$version"
+            git ls-remote --exit-code https://github.com/cpcsdk/rust.cpclib "refs/tags/$ref"
           else
-            commit=$(git ls-remote https://github.com/cpcsdk/rust.cpclib refs/heads/master | cut -f1)
+            ref=$(git ls-remote https://github.com/cpcsdk/rust.cpclib refs/heads/master | cut -f1)
+            [[ "$ref" =~ ^[0-9a-f]{40}$ ]]
           fi
-          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
           mkdir -p source notes
           {
             echo "bemu $(python3 tools/version.py) was built from:"
             echo
             echo "- https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA"
-            echo "- https://github.com/cpcsdk/rust.cpclib/tree/$commit"
+            echo "- cpclib $version of crates.io (https://github.com/cpcsdk/rust.cpclib/tree/v$version)"
           } | tee source/SOURCE.txt
       - name: The release's notes
         run: |
@@ -101,16 +105,9 @@ jobs:
         with:
           path: bemu
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: cpcsdk/rust.cpclib
-          ref: ${{ needs.source.outputs.cpclib }}
-          path: rust.cpcdemotools
-          submodules: recursive
-          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-      # the dependencies built by the last runs kept (crates.io's: bemu's and cpclib's own crates
-      # are built again)
+      # the dependencies built by the last runs kept (crates.io's, cpclib among them: bemu's own
+      # crates are built again)
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: bemu
@@ -168,12 +165,13 @@ jobs:
         with:
           path: bemu
           persist-credentials: false
+      # the files of cpclib's tests that bemu's read (a cartridge, songs): the build takes
+      # cpclib from crates.io and does not need this checkout
       - uses: actions/checkout@v4
         with:
           repository: cpcsdk/rust.cpclib
           ref: ${{ needs.source.outputs.cpclib }}
           path: rust.cpcdemotools
-          submodules: recursive
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -227,13 +225,6 @@ jobs:
         with:
           path: bemu
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: cpcsdk/rust.cpclib
-          ref: ${{ needs.source.outputs.cpclib }}
-          path: rust.cpcdemotools
-          submodules: recursive
-          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -244,7 +235,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libclang-dev
-      # without --locked: bemu-libretro's lock file follows cpclib's master, which moves on its own.
+      # without --locked: a dependency added to one of bemu's crates is not always written in
+      # bemu-libretro's lock file too.
       # The tests in the test profile (26 s of tests): with --release, a second whole fat-LTO build
       # besides the core's.
       - name: Test
@@ -283,13 +275,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: bemu
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: cpcsdk/rust.cpclib
-          ref: ${{ needs.source.outputs.cpclib }}
-          path: rust.cpcdemotools
-          submodules: recursive
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -399,16 +384,12 @@ jobs:
         with:
           path: bemu
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: cpcsdk/rust.cpclib
-          ref: ${{ needs.source.outputs.cpclib }}
-          path: rust.cpcdemotools
-          submodules: recursive
-          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - name: Check the inventory
         run: python3 tools/licenses.py --check
+      # the firmware's names shown by the debuggers come from cpclib-asm's files
+      - name: Check the firmware's names
+        run: python3 tools/firmware_names.py --check
 
   android:
     name: Android (bemu-droid)
@@ -436,13 +417,6 @@ jobs:
             echo "::error::Set all Android signing secrets before publishing: see bemu-droid/README.md"
             exit 1
           fi
-      - uses: actions/checkout@v4
-        with:
-          repository: cpcsdk/rust.cpclib
-          ref: ${{ needs.source.outputs.cpclib }}
-          path: rust.cpcdemotools
-          submodules: recursive
-          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

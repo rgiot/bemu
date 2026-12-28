@@ -10,7 +10,7 @@ read that file. It lists, for each build (desktop, web, android):
 - the Rust crates linked into it: the normal dependencies of the desktop crate, of bemu-web/ and of
   bemu-droid/rust, as Cargo resolves them for each build's targets. Build and dev dependencies and
   proc-macros run at build time only and are left out, and so are the packages of this repository
-  and of cpclib (../rust.cpcdemotools), which are bemu's author's;
+  and of cpclib (the `cpclib` crates of crates.io), which are bemu's author's;
 - what Cargo does not know (third_party/extra.json): the ROMs, the C libraries compiled inside
   hxcfe-sys, the Android runtime and libraries.
 
@@ -18,7 +18,7 @@ Each licence text is a file of the package (LICENSE*, COPYING*, NOTICE*...), els
 of its SPDX licence in third_party/spdx/. A package with neither is an error: its licence must be
 looked at before it ships.
 
-Needs cargo and cpclib next to the repository (as the build does). Plain Python 3, no packages.
+Needs cargo. Plain Python 3, no packages.
 """
 
 import hashlib
@@ -44,8 +44,8 @@ LICENCE_FILE = re.compile(r"^(LICEN[CS]E|COPYING|COPYRIGHT|NOTICE|UNLICENSE)([-.
 
 
 def owned(package):
-    """A package of this repository or of cpclib: a path dependency (the registry's have a source)."""
-    return package.get("source") is None
+    """A package of this repository (a path dependency: the registry's have a source) or of cpclib."""
+    return package.get("source") is None or package["name"].split("-")[0] == "cpclib"
 
 
 def metadata(folder):

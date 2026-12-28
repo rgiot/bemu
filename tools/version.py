@@ -6,11 +6,19 @@
     tools/version.py --check         fails when a program has another one
     tools/version.py --check v1.0.0  fails too when it is not this tag's
 
-The workspace's Cargo.toml holds it. The web package, the Android app and the libretro core are
+and the version of cpclib, which bemu is built with and takes from crates.io:
+
+    tools/version.py --cpclib        says the one of the lockfiles (what is built)
+    tools/version.py --cpclib 0.12.1 asks for it in every Cargo.toml, and writes the lockfiles
+
+(`--check` fails too when the Cargo.toml files do not ask for the same one, or when the lockfiles
+do not hold one version of it, from crates.io.)
+
+The workspace's Cargo.toml holds bemu's version. The web package, the Android app and the libretro core are
 out of the workspace and have a copy. Android also wants a number that grows with each release:
 1.2.3 is 1020399, and 1.2.3-rc4 is 1020304.
 
-Plain Python 3, no packages. Writing needs cargo, and cpclib next to the repository.
+Plain Python 3, no packages. Writing needs cargo.
 """
 
 import re
@@ -33,6 +41,10 @@ PLACES = [
 CODE = r"^ *versionCode = (\d+)$"
 # the folders of the lockfiles
 LOCKS = [ROOT, ROOT / "bemu-web", ROOT / "bemu-droid/rust", ROOT / "crates/bemu-libretro"]
+# a dependency on a crate of cpclib, in a Cargo.toml: `cpclib-asm = { version = "0.12.1", ... }`
+CPCLIB = re.compile(r'^[^#\n]*\bcpclib[^#\n]*?\bversion = "([^"]+)"', re.MULTILINE)
+# a crate of cpclib in a lockfile: its version, and where it comes from (nothing: a folder)
+LOCKED = re.compile(r'^name = "(cpclib(?:-[a-z0-9-]+)?)"\nversion = "([^"]+)"\n(source = "([^"]*)"\n)?', re.MULTILINE)
 
 
 def version_code(version):
@@ -62,6 +74,57 @@ def write(path, pattern, value):
     path.write_text(text[: match.start(1)] + value + text[match.end(1) :], encoding="utf-8")
 
 
+def manifests():
+    """The Cargo.toml files: the workspace's, its crates', the frontends'."""
+    return [ROOT / "Cargo.toml", *sorted(ROOT.glob("crates/*/Cargo.toml")), *(folder / "Cargo.toml" for folder in LOCKS[1:])]
+
+
+def cpclib_asked():
+    """(the versions of cpclib the Cargo.toml files ask for, what is wrong with them)."""
+    asked = {}
+    for path in dict.fromkeys(manifests()):
+        for version in CPCLIB.findall(path.read_text(encoding="utf-8")):
+            asked.setdefault(version, path)
+    if not asked:
+        return asked, ["no Cargo.toml asks for cpclib"]
+    if len(asked) > 1:
+        return asked, [f"{path.relative_to(ROOT)} asks for cpclib {version}" for version, path in asked.items()]
+    return asked, []
+
+
+def cpclib_locked():
+    """(the version of cpclib in the lockfiles, what is wrong with them)."""
+    versions, wrong = set(), []
+    for folder in LOCKS:
+        lock = folder / "Cargo.lock"
+        local = []
+        for name, version, _, source in LOCKED.findall(lock.read_text(encoding="utf-8")):
+            versions.add(version)
+            if not source.startswith("registry+"):
+                local.append(name)
+        if local:
+            wrong.append(f"{lock.relative_to(ROOT)}: {len(local)} crates of cpclib do not come from crates.io ({local[0]}...)")
+    if len(versions) != 1:
+        wrong.append(f"the lockfiles hold {len(versions)} versions of cpclib ({', '.join(sorted(versions))}), not one")
+    return (versions.pop() if len(versions) == 1 else None), wrong
+
+
+def write_cpclib(version):
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        sys.exit(f"{version}: not a version of cpclib (1.2.3)")
+    for path in dict.fromkeys(manifests()):
+        text = path.read_text(encoding="utf-8")
+        changed = CPCLIB.sub(lambda found: found[0][: found.start(1) - found.start()] + version + '"', text)
+        if changed != text:
+            path.write_text(changed, encoding="utf-8")
+    for folder in LOCKS:
+        subprocess.run(["cargo", "metadata", "--format-version", "1"], cwd=folder, stdout=subprocess.DEVNULL, check=True)
+    locked, wrong = cpclib_locked()
+    if wrong:
+        sys.exit("\n".join(wrong))
+    print(locked)
+
+
 def check(tag):
     version = read(*PLACES[0])
     wrong = [
@@ -74,6 +137,7 @@ def check(tag):
         wrong.append(f"{GRADLE.relative_to(ROOT)}: versionCode {code}, not {expected}")
     if tag is not None and tag != f"v{version}":
         wrong.append(f"the tag is {tag}, the version {version}")
+    wrong += cpclib_asked()[1] + cpclib_locked()[1]
     if wrong:
         sys.exit("\n".join(wrong))
     print(version)
@@ -84,6 +148,13 @@ def main(arguments):
         print(read(*PLACES[0]))
     elif arguments[0] == "--check" and len(arguments) <= 2:
         check(arguments[1] if len(arguments) == 2 else None)
+    elif arguments == ["--cpclib"]:
+        locked, wrong = cpclib_locked()
+        if wrong:
+            sys.exit("\n".join(wrong))
+        print(locked)
+    elif len(arguments) == 2 and arguments[0] == "--cpclib" and not arguments[1].startswith("-"):
+        write_cpclib(arguments[1])
     elif len(arguments) == 1 and not arguments[0].startswith("-"):
         version = arguments[0]
         code = version_code(version)

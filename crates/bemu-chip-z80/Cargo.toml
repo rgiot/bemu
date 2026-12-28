@@ -18,15 +18,15 @@ smallvec = "1.6.1"
 
 # the Z80's instructions as cpclib's tokens (its disassembler)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-cpclib-tokens = { path = "../../../rust.cpcdemotools/cpclib-tokens" }
-cpclib-asm = { path = "../../../rust.cpcdemotools/cpclib-asm", default-features = false, features = ["colored_errors", "hfe"] }
+cpclib-tokens = { version = "0.12.1" }
+cpclib-asm = { version = "0.12.1", default-features = false, features = ["colored_errors", "hfe"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-cpclib-tokens = { path = "../../../rust.cpcdemotools/cpclib-tokens", default-features = false }
-cpclib-asm = { path = "../../../rust.cpcdemotools/cpclib-asm", default-features = false }
+cpclib-tokens = { version = "0.12.1", default-features = false }
+cpclib-asm = { version = "0.12.1", default-features = false }
 
 # build.rs compiles the Z80's own description of its instructions (src/opcodes.rs, decoder.rs,
 # opcode_build.rs), made of cpclib's tokens, to write its tables as constants
 [build-dependencies]
 serde = { version = "1", features = ["derive"] }
-cpclib-tokens = { path = "../../../rust.cpcdemotools/cpclib-tokens" }
+cpclib-tokens = { version = "0.12.1" }

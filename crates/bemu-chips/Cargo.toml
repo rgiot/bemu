@@ -20,10 +20,10 @@ ym2149 = "0.9.1"
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 # the CPC+ cartridges
-cpclib-disc = { path = "../../../rust.cpcdemotools/cpclib-disc", default-features = false }
+cpclib-disc = { version = "0.12.1", default-features = false }
 
 # the Gate Array's inks
-cpclib = { path = "../../../rust.cpcdemotools/cpclib", default-features = false }
+cpclib = { version = "0.12.1", default-features = false }
 
 [dev-dependencies]
 # the fixtures of the Gate Array's conformance tests are gzipped

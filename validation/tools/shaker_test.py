@@ -68,7 +68,7 @@ def runner_for(ref, fresh):
     if (directory / RUNNER).exists():
         return directory
     directory.mkdir(parents=True, exist_ok=True)
-    # next to the repository: Cargo.toml finds cpclib at ../rust.cpcdemotools
+    # next to the repository, as when Cargo.toml took cpclib at ../rust.cpcdemotools
     tree = REPO.parent / f".bemu-shaker-{sha[:12]}"
     shutil.rmtree(tree, ignore_errors=True)
     git("worktree", "add", "--detach", str(tree), sha)

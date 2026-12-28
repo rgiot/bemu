@@ -289,13 +289,14 @@ bemu --crtc 1 --dsk demo.dsk --autorun     # choose the CRTC
 bemu --debug-server --sna prog.sna --watch # while you code
 ```
 
-To build from source, check out [cpclib](https://github.com/cpcsdk/rust.cpclib) next to bemu, under the name `rust.cpcdemotools`:
+To build from source:
 
 ```sh
 git clone https://github.com/rgiot/bemu.git
-git clone --recursive https://github.com/cpcsdk/rust.cpclib.git rust.cpcdemotools
 cd bemu && cargo run --release
 ```
+
+[cpclib](https://github.com/cpcsdk/rust.cpclib), which bemu is built with, comes from crates.io. To try a change of cpclib before it is released, check it out next to bemu under the name `rust.cpcdemotools` and build with `cargo --config .cargo/cpclib-local.toml run --release`.
 
 On Linux, install the development packages of ALSA, udev, X11, xkbcommon and Wayland first.
 
