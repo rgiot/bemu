@@ -1193,6 +1193,46 @@ mod test {
         assert_eq!(moved(0x12, 0, read), 0x12);
     }
 
+    /// The list goes on through the relative jumps, wherever they are and wherever they go:
+    /// each is a row, written with the address it jumps to. (An instruction measured as if it
+    /// were at address 0 has no length when its jump is too far from there: the list stopped
+    /// at the first one.)
+    #[test]
+    fn the_list_goes_through_the_relative_jumps() {
+        #[rustfmt::skip]
+        let program = [
+            0x06, 0x10, // 8000 LD B,&10
+            0x3c,       // 8002 INC A
+            0x10, 0xfd, // 8003 DJNZ &8002
+            0x28, 0x04, // 8005 JR Z,&800B
+            0x38, 0xf7, // 8007 JR C,&8000
+            0x18, 0xfe, // 8009 JR &8009
+            0x30, 0xf3, // 800B JR NC,&8000
+            0x20, 0x00, // 800D JR NZ,&800F
+            0xc9,       // 800F RET
+        ];
+        let read = |address: u16| program.get(usize::from(address.wrapping_sub(0x8000))).copied().unwrap_or(0);
+        let rows = list_rows(0x8000, 9, 0x8000, read);
+        let rows: Vec<_> = rows.iter().map(|row| (row.address, row.text.as_str(), row.cost)).collect();
+        assert_eq!(
+            rows,
+            [
+                (0x8000, "LD B, 0x10", Some(2)),
+                (0x8002, "INC A", Some(1)),
+                (0x8003, "DJNZ 0x8002", Some(3)),
+                (0x8005, "JR Z, 0x800b", Some(2)),
+                (0x8007, "JR C, 0x8000", Some(2)),
+                (0x8009, "JR 0x8009", Some(3)),
+                (0x800b, "JR NC, 0x8000", Some(2)),
+                (0x800d, "JR NZ, 0x800f", Some(2)),
+                (0x800f, "RET", Some(3)),
+            ]
+        );
+        // and the rows above an address are found through them
+        assert_eq!(moved(0x800f, -3, read), 0x8009);
+        assert_eq!(moved(0x8003, 4, read), 0x800b);
+    }
+
     /// The PC in the middle of an instruction of the list: from it, the instructions are those
     /// decoded from the PC, whose row is in the list.
     #[test]
