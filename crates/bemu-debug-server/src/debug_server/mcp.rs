@@ -426,7 +426,7 @@ impl DebugServer {
     }
 
     /// `resources/read`.
-    fn mcp_read(&mut self, params: &Value, motherboard: &mut Motherboard) -> Result<Value, Refused> {
+    fn mcp_read(&mut self, params: &Value, _motherboard: &mut Motherboard) -> Result<Value, Refused> {
         let uri = params.get("uri").and_then(Value::as_str).ok_or((INVALID_PARAMS, "uri: the resource to read".to_owned()))?;
         let (_, _, _, kind) = RESOURCES.iter().find(|(known, ..)| *known == uri).ok_or((RESOURCE_NOT_FOUND, format!("{uri}: no such resource")))?;
         let text = match uri {

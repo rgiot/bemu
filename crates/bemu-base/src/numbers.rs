@@ -28,7 +28,8 @@ pub fn parse_in(text: &str, radix: u32) -> Option<u32> {
         2 => "%",
         _ => return parse(text),
     };
-    if !text.is_empty() && text.chars().all(|c| c.is_digit(radix)) {
+    // (`_` between digits, as the parser takes it)
+    if text.starts_with(|c: char| c.is_digit(radix)) && text.chars().all(|c| c.is_digit(radix) || c == '_') {
         return parse(&format!("{mark}{text}"));
     }
     parse(text)
@@ -82,6 +83,7 @@ mod test {
         assert_eq!(parse_in("&10", 10), Some(16));
         assert_eq!(parse_in("%101", 16), Some(5));
         assert_eq!(parse_in("0x10", 2), Some(16));
+        assert_eq!(parse_in("C0_00", 16), Some(0xc000));
         assert_eq!(parse_in("xyz", 16), None);
         assert_eq!(parse_in("", 16), None);
     }

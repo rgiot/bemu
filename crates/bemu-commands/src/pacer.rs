@@ -725,8 +725,9 @@ mod test {
             p.start();
             env.stops_at = Some(7);
             for refresh in 0..50 {
-                let before = env.now;
-                tick(&mut p, &mut env, f64::from(refresh) * 100.0);
+                let time = f64::from(refresh) * 100.0;
+                let before = env.now.max(time);
+                tick(&mut p, &mut env, time);
                 if sound {
                     p.audio_report(&mut env, 0.0, true, 0.0, 0.0).unwrap();
                 }

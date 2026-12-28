@@ -2368,6 +2368,108 @@ mod test {
         assert!(!server.paused(), "the machine runs: the steps were given up");
     }
 
+    /// The lines of a request name files of the folder requests have, and no other; the ones
+    /// typed at the keyboard name any.
+    #[test]
+    fn the_files_of_a_request_stay_in_its_folder() {
+        let (mut server, mut mb) = machine();
+        let folder = std::env::temp_dir().join(format!("bemu-monitor-confined-{}", std::process::id()));
+        let inside = folder.join("inside");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::write(folder.join("secret.bin"), [1, 2, 3]).unwrap();
+        server.set_remote_files(Files::Under(inside.clone()));
+        let (secret, mine) = (folder.join("secret.bin"), inside.join("mine.bin"));
+        let (secret, mine) = (secret.to_str().unwrap(), mine.to_str().unwrap());
+        // outside: not read, not written, not listed, by any of the commands that name a file
+        let escaped = inside.join("../secret.bin");
+        for line in [
+            format!("bload \"{secret}\" 4000"),
+            format!("bload \"{}\" 4000", escaped.display()),
+            format!("bsave \"{secret}\" 4000 4002"),
+            format!("save \"{secret}\" 4000 4002"),
+            format!("playback \"{secret}\""),
+            format!("load_labels \"{secret}\""),
+            format!("save_labels \"{secret}\""),
+            format!("record \"{secret}\""),
+            format!("dump \"{secret}\""),
+            format!("screenshot \"{secret}\""),
+        ] {
+            let error = server.monitor_asked(&line, &mut mb).error.unwrap_or_else(|| panic!("{line}: run"));
+            assert!(error.contains("outside"), "{line}: {error}");
+        }
+        assert_eq!(std::fs::read(secret).unwrap(), [1, 2, 3]);
+        let completer = MonitorCompleter { files: Some(Files::Under(inside.clone())), ..server.monitor_completer() };
+        assert!(completer.complete(&format!("bload \"{}/", folder.display())).candidates.is_empty());
+        // inside: as before
+        assert_eq!(server.monitor_asked(&format!("> 4000 11 22 33\nbsave \"{mine}\" 4000 4002"), &mut mb).error, None);
+        assert_eq!(std::fs::read(mine).unwrap(), [0x11, 0x22, 0x33]);
+        assert_eq!(completer.complete(&format!("bload \"{}/", inside.display())).candidates.len(), 1);
+        // a link out of the folder is where it leads
+        #[cfg(unix)]
+        {
+            let link = inside.join("link.bin");
+            std::os::unix::fs::symlink(secret, &link).unwrap();
+            let error = server.monitor_asked(&format!("bload \"{}\" 4000", link.display()), &mut mb).error.unwrap();
+            assert!(error.contains("outside"), "{error}");
+        }
+        // the keyboard's lines go anywhere, and so do a request's where no folder is set
+        typed(&mut server, &mut mb, &format!("bload \"{secret}\" 5000"));
+        assert_eq!(mb.read_byte(0x5002), 3);
+        server.set_remote_files(Files::Anywhere);
+        assert_eq!(server.monitor_asked(&format!("bload \"{secret}\" 6000"), &mut mb).error, None);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// What is no file of a size that is read is refused before it is read; the 64K are loaded
+    /// and saved whole.
+    #[test]
+    fn a_file_read_is_a_file_of_a_size() {
+        let (mut server, mut mb) = machine();
+        let folder = std::env::temp_dir().join(format!("bemu-monitor-sizes-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let name = |file: &str| folder.join(file).to_str().unwrap().to_owned();
+        assert!(server.monitor(&format!("bload \"{}\" 4000", folder.display()), &mut mb).error.unwrap().contains("not a file"));
+        std::fs::write(name("big.bin"), vec![0; 0x10000 + 129]).unwrap();
+        assert!(server.monitor(&format!("bload \"{}\" 0", name("big.bin")), &mut mb).error.unwrap().contains("more than"));
+        std::fs::write(name("more.bin"), vec![0; 0x10001]).unwrap();
+        assert!(server.monitor(&format!("bload \"{}\" 0", name("more.bin")), &mut mb).error.unwrap().contains("64K"));
+        // the whole memory, there and back
+        let all = name("all.bin");
+        typed(&mut server, &mut mb, &format!("> 8000 a1 b2\nbsave \"{all}\" 0 ffff"));
+        assert_eq!(std::fs::read(&all).unwrap().len(), 0x10000);
+        let said = typed(&mut server, &mut mb, &format!("> 8000 0 0\nbload \"{all}\" 0"));
+        assert!(said.contains("to ffff (10000 bytes)"), "{said}");
+        assert_eq!(mb.read_byte(0x8001), 0xb2);
+        assert!(server.monitor(&format!("save \"{all}\" 0 ffff"), &mut mb).error.unwrap().contains("FFFF bytes"));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_line_with_letters_of_elsewhere_is_completed() {
+        let (mut server, mut mb) = machine();
+        if server.monitor("a 4000", &mut mb).error.is_some() {
+            return; // (no assembler in this build)
+        }
+        let completion = server.monitor_completer().complete("ld a,€x");
+        assert!(completion.candidates.is_empty());
+        let _ = server.monitor_completer().complete("ld a,é");
+    }
+
+    #[test]
+    fn the_condition_of_a_checkpoint_is_after_if_in_any_case() {
+        let (mut server, mut mb) = machine();
+        for line in ["break 4000 if a == 0", "break 4000 IF a == 0", "break 4000\tIf a == 0", "watch store 5000 5010 iF a == 1"] {
+            assert!(typed(&mut server, &mut mb, line).contains("if"), "{line}");
+        }
+        assert_eq!(condition_of("4000 if a == 0"), Some(("4000 ", " a == 0")));
+        assert_eq!(condition_of("if a == 0"), Some(("", " a == 0")));
+        assert_eq!(condition_of("4000 iffy"), None);
+        assert_eq!(condition_of(".elif 4000"), None);
+        // the whole of the 64K is not a size a checkpoint has: said, not cut short
+        assert!(server.monitor("watch store 0 ffff", &mut mb).error.unwrap().contains("FFFF addresses"));
+        assert_eq!(server.monitor("watch store 1 ffff", &mut mb).error, None);
+    }
+
     #[test]
     fn files_are_saved_and_loaded_with_and_without_a_header() {
         let (mut server, mut mb) = machine();
@@ -2524,6 +2626,7 @@ mod test {
             labels: texts(&["mine"]),
             firmware: bemu_base::symbols::firmware_names(mb.model()),
             assembling: false,
+            files: None,
         };
         assert!(with_firmware.firmware.is_some());
         assert_eq!(with_firmware.complete("bk txt_outp").candidates, texts(&["TXT_OUTPUT"]));
