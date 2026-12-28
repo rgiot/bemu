@@ -988,6 +988,8 @@ impl Window {
             || core.csl.is_some()
             || self.recorder.is_some()
             || self.series.is_some()
+            || self.overlay.is_some()
+            || self.keys_shown.is_some()
             || core.debugger.is_active()
             || !bemu::frame::can_run_unseen(core.motherboard)
     }
@@ -1079,7 +1081,17 @@ impl bemu::pacer::Env for Paced<'_, '_> {
         self.origin.elapsed().as_secs_f64() * 1e3
     }
 
+    fn stopped(&self) -> bool {
+        self.core.debugger.paused()
+    }
+
     fn run_frame(&mut self, unseen: bool) -> Result<(), String> {
+        // (a frame run once the debugger stopped would go an instruction past the stop)
+        if self.core.debugger.paused() {
+            return Ok(());
+        }
+        // the keys of this frame: one frame of a recording of the inputs each
+        self.core.settings.log_inputs(self.core.motherboard);
         let starts = std::time::Instant::now();
         if unseen && !self.window.needs_every_picture(self.core) {
             bemu::frame::run_hidden_with(
@@ -1094,9 +1106,10 @@ impl bemu::pacer::Env for Paced<'_, '_> {
             self.sound = self.window.frame_sound(self.core);
             return Ok(());
         }
-        let frame = self.window.run_seen(self.core);
-        self.sound = self.window.frame_sound(self.core);
-        if let Some(mut frame) = frame {
+        // (a frame cut short, by a stop or a script, keeps its sound for when it ends: the video
+        // recorded takes the sound with the picture)
+        if let Some(mut frame) = self.window.run_seen(self.core) {
+            self.sound = self.window.frame_sound(self.core);
             self.core.settings.frame_times.push(frame_time(starts, self.last_turn, true));
             self.window.dress(self.core, &mut frame, &self.sound);
             // (a picture made and never shown: the monitor draws in it again)
@@ -1134,6 +1147,17 @@ impl bemu::pacer::Env for Paced<'_, '_> {
     }
 }
 
+/// The sound device as the shared pacer is told of it.
+#[derive(Default)]
+struct PacedSound {
+    /// The machine's frames of sound given to the device since the pacer has it.
+    sent: f64,
+    /// The frames the device had missed that are not the pacer's to answer.
+    missed_before: f64,
+    /// Nothing was owed to the device in the last turn.
+    starved: bool,
+}
+
 /// A turn of the window's loop under the shared pacer (`--pacer`): the frames it asks for are
 /// run, their sound goes to the device, and the turn lasts a refresh of the screen, or a frame
 /// where no screen paces the window.
@@ -1143,7 +1167,7 @@ fn paced_turn(
     window: &mut Window,
     origin: std::time::Instant,
     last_turn: std::time::Duration,
-    sent: &mut f64,
+    sound: &mut PacedSound,
 ) {
     use bemu::pacer::Env as _;
     let turn_starts = std::time::Instant::now();
@@ -1172,9 +1196,16 @@ fn paced_turn(
     match device {
         Some((rate, queued, missing)) => {
             if !pacer.has_audio() {
+                // the pacer counts from nothing again: so does what it is told
                 pacer.attach_audio(&mut env, rate);
+                *sound = PacedSound { sent: 0.0, missed_before: missing, starved: true };
             }
-            result = pacer.audio_report(&mut env, queued, true, *sent, missing).map(|_| ());
+            // what the device missed while nothing was owed to it (a stop, another speed) is not
+            // sound that came late: the pacer does not keep more of it ahead for that
+            if std::mem::replace(&mut sound.starved, speed != 1.0) || speed != 1.0 {
+                sound.missed_before = missing;
+            }
+            result = pacer.audio_report(&mut env, queued, true, sound.sent, missing - sound.missed_before).map(|_| ());
         }
         None => pacer.detach_audio(),
     }
@@ -1194,14 +1225,16 @@ fn paced_turn(
         let channels = if audio.config().stereo { 2 } else { 1 };
         let mix = bemu::audio_mix::Mix { stereo: core.settings.stereo, volume: core.settings.volume };
         let mut samples = outgoing;
+        // (counted as the pacer counts them: the machine's frames of sound, two samples each,
+        // whatever the device makes of them)
+        sound.sent += (samples.len() / 2) as f64;
         if !mix.is_neutral(channels) {
             mix.apply(&mut samples, channels);
         }
-        *sent += (samples.len() / 2) as f64;
         audio.push(&samples);
     }
     #[cfg(not(feature = "audio"))]
-    let _ = (outgoing, sent);
+    let _ = (outgoing, sound);
     // the turn lasts a refresh: the screen's where it paces the window (a picture shown waits
     // for it), else a CPC's frame, but at full speed
     if window.window.paced_by_refresh() {
@@ -1453,7 +1486,7 @@ pub fn run_window(
     // and the sample frames handed to the sound device
     let mut pacer = args.pacer.then(bemu::pacer::Pacer::new);
     let pacer_origin = std::time::Instant::now();
-    let mut pacer_sent = 0.0_f64;
+    let mut pacer_sound = PacedSound::default();
     // the host's pointer captured for a mouse plugged (a click on the picture captures it)
     let mut pointer_captured = false;
 
@@ -1658,16 +1691,16 @@ pub fn run_window(
             window.show_paused(&core.settings);
             if let Some(pacer) = &mut pacer {
                 pacer.pause();
+                pacer_sound.starved = true;
             }
             std::thread::sleep(std::time::Duration::from_millis(15));
             continue;
         }
         // --pacer: the frames of this turn are the shared pacer's to choose
         if let Some(pacer) = &mut pacer {
-            core.settings.log_inputs(core.motherboard);
             let last_turn = last_turn_at.elapsed();
             last_turn_at = std::time::Instant::now();
-            paced_turn(pacer, &mut core, &mut window, pacer_origin, last_turn, &mut pacer_sent);
+            paced_turn(pacer, &mut core, &mut window, pacer_origin, last_turn, &mut pacer_sound);
             continue;
         }
         // At full speed the frames not shown run without any picture (a quarter faster): one

@@ -153,8 +153,9 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .split([' ', ','])
                 .filter(|word| !word.is_empty())
                 .map(|word| {
-                    u8::from_str_radix(word.trim_start_matches(['&', '#', '$']), 16)
-                        .map_err(|_| CommandError::Invalid(format!("{word}: a hexadecimal byte")))
+                    bemu_base::numbers::parse_in(word, 16)
+                        .and_then(|byte| u8::try_from(byte).ok())
+                        .ok_or_else(|| CommandError::Invalid(format!("{word}: a hexadecimal byte")))
                 })
                 .collect::<Result<Vec<u8>, _>>()?;
             let lines: [u8; 10] = rows

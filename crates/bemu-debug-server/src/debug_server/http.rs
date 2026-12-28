@@ -98,9 +98,23 @@ impl Access {
 
     /// Whether the request carries the token, when one is asked.
     fn token_given(&self, bearer: Option<&str>, query: &str) -> bool {
-        let Some(token) = &self.token else { return true };
-        bearer.is_some_and(|given| given == token)
-            || query_pairs(query).iter().any(|(name, value)| name == "token" && value == token)
+        // (an empty token is none asked for: `--debug-token "$UNSET"` is refused where it is read)
+        let Some(token) = self.token.as_deref().filter(|token| !token.is_empty()) else { return self.token.is_none() };
+        bearer.is_some_and(|given| same(given, token))
+            || query_pairs(query).iter().any(|(name, value)| name == "token" && same(value, token))
+    }
+
+    /// What is wrong with these rules, for who starts the server to read: nothing stops then.
+    pub fn warnings(&self) -> Vec<String> {
+        let mut warnings = Vec::new();
+        let open = self.token.as_deref().is_none_or(str::is_empty);
+        if !self.bind.is_loopback() && open {
+            warnings.push(format!("anyone who reaches {} can drive this machine (--debug-token asks for a token)", self.bind));
+        }
+        if self.allowed.iter().any(|allowed| allowed == "*") && open {
+            warnings.push("--debug-allow *: the pages of any site can drive this machine from a browser of this computer (--debug-token asks for a token)".to_owned());
+        }
+        warnings
     }
 }
 
@@ -491,21 +505,55 @@ async fn callers_allowed(State(access): State<Arc<Access>>, request: Request, ne
     if let Some(origin) = origin.as_deref().filter(|origin| !access.origin_allowed(origin)) {
         return refused(403, format!("the debug server does not answer the pages of {origin} (--debug-allow)"));
     }
-    // (a browser's preflight carries no token: the request it announces does)
-    let bearer = bearer.as_deref().and_then(|value| value.strip_prefix("Bearer "));
-    if request.method() != "OPTIONS" && !access.token_given(bearer, request.uri().query().unwrap_or("")) {
+    // (the scheme's name in any case, as HTTP has it)
+    let bearer = bearer.as_deref().and_then(|value| {
+        let (scheme, token) = value.split_once(' ')?;
+        scheme.eq_ignore_ascii_case("bearer").then(|| token.trim_start())
+    });
+    // a browser's preflight carries no token (the request it announces does): it is answered
+    // here, its body never read
+    let preflight_asked = request.method() == "OPTIONS";
+    if !preflight_asked && !access.token_given(bearer, request.uri().query().unwrap_or("")) {
         let mut response = refused(401, "the debug server asks for its token (--debug-token)".to_owned());
         if let Some(origin) = origin.and_then(|origin| HeaderValue::try_from(origin).ok()) {
             response.headers_mut().insert("access-control-allow-origin", origin);
         }
         return response;
     }
-    let mut response = next.run(request).await;
+    let mut response = if preflight_asked { preflight() } else { next.run(request).await };
     let headers = response.headers_mut();
     headers.insert("vary", HeaderValue::from_static("origin"));
+    // (what the screenshots say of themselves, for a page to read)
+    headers.insert(
+        "access-control-expose-headers",
+        HeaderValue::from_static("x-crop-w, x-crop-h, x-crop-x, x-crop-y, x-beam-x, x-beam-y"),
+    );
     if let Some(origin) = origin.and_then(|origin| HeaderValue::try_from(origin).ok()) {
         headers.insert("access-control-allow-origin", origin);
     }
+    response
+}
+
+/// Whether `given` is `token`, in a time that does not tell how much of it is right.
+fn same(given: &str, token: &str) -> bool {
+    let (given, token) = (given.as_bytes(), token.as_bytes());
+    let differing = given.iter().zip(token).fold(given.len() ^ token.len(), |differing, (a, b)| differing | usize::from(a ^ b));
+    differing == 0
+}
+
+/// What a browser's preflight (`OPTIONS`) is answered: the request it announces is allowed.
+fn preflight() -> Response {
+    let mut response = to_response(ApiResponse {
+        status: 204,
+        content_type: "text/plain",
+        body: Vec::new(),
+        headers: vec![
+            ("access-control-allow-methods".to_owned(), "GET, POST, DELETE".to_owned()),
+            ("access-control-allow-headers".to_owned(), "content-type, authorization, mcp-protocol-version, mcp-session-id".to_owned()),
+            ("access-control-max-age".to_owned(), "86400".to_owned()),
+        ],
+    });
+    response.headers_mut().remove("content-type");
     response
 }
 
@@ -798,18 +846,7 @@ async fn typed<Q, B, R>(State(shared): State<Shared>, _: Q, _: B, request: Forwa
 /// but for a browser's CORS preflight (`OPTIONS`), allowed.
 async fn untyped(State(shared): State<Shared>, request: Forwarded) -> Response {
     if request.0.method == "OPTIONS" {
-        let mut response = to_response(ApiResponse {
-            status: 204,
-            content_type: "text/plain",
-            body: Vec::new(),
-            headers: vec![
-                ("access-control-allow-methods".to_owned(), "GET, POST, DELETE".to_owned()),
-                ("access-control-allow-headers".to_owned(), "content-type, authorization, mcp-protocol-version, mcp-session-id".to_owned()),
-                ("access-control-max-age".to_owned(), "86400".to_owned()),
-            ],
-        });
-        response.headers_mut().remove("content-type");
-        return response;
+        return preflight();
     }
     to_response(forward(&shared, request).await)
 }

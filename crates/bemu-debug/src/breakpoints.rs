@@ -181,19 +181,9 @@ impl AdvancedBreakpoint {
     }
 }
 
-/// Decimal, or hexadecimal with 0x, #, & or $.
+/// A number as assemblers write it (see [`bemu_base::numbers`]).
 pub fn parse_number(text: &str) -> Option<u32> {
-    let text = text.trim();
-    let hex = text
-        .strip_prefix("0x")
-        .or_else(|| text.strip_prefix("0X"))
-        .or_else(|| text.strip_prefix('#'))
-        .or_else(|| text.strip_prefix('&'))
-        .or_else(|| text.strip_prefix('$'));
-    match hex {
-        Some(digits) => u32::from_str_radix(digits, 16).ok(),
-        None => text.parse().ok(),
-    }
+    bemu_base::numbers::parse(text)
 }
 
 #[cfg(test)]
@@ -525,16 +515,14 @@ fn tokenize(source: &str) -> Result<Vec<Token>, String> {
             && (c == '#' || c == '&' || c == '$' || c == '%')
             && chars.get(i + 1).is_some_and(|d| d.is_ascii_hexdigit())
         {
-            let radix = if c == '%' { 2 } else { 16 };
             let start = i + 1;
             i = start;
             while i < chars.len() && chars[i].is_ascii_hexdigit() {
                 i += 1;
             }
             let digits: String = chars[start..i].iter().collect();
-            tokens.push(Token::Number(i64::from_str_radix(&digits, radix).map_err(
-                |_| format!("condition {source:?}: bad number {c}{digits}"),
-            )?));
+            let value = bemu_base::numbers::parse(&format!("{c}{digits}")).map(i64::from);
+            tokens.push(Token::Number(value.ok_or_else(|| format!("condition {source:?}: bad number {c}{digits}"))?));
         } else if c.is_ascii_digit() {
             let start = i;
             while i < chars.len() && is_name_char(chars[i]) {
@@ -544,13 +532,7 @@ fn tokenize(source: &str) -> Result<Vec<Token>, String> {
                 .iter()
                 .collect::<String>()
                 .to_ascii_lowercase();
-            let value = if let Some(hex) = text.strip_prefix("0x") {
-                i64::from_str_radix(hex, 16).ok()
-            } else if let Some(hex) = text.strip_suffix('h') {
-                i64::from_str_radix(hex, 16).ok()
-            } else {
-                text.parse().ok()
-            };
+            let value = bemu_base::numbers::parse(&text).map(i64::from);
             tokens.push(Token::Number(value.ok_or_else(|| {
                 format!("condition {source:?}: bad number {text}")
             })?));

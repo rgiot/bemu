@@ -334,8 +334,14 @@ pub struct Args {
 
     /// What every request to the debug server must carry, as "Authorization: Bearer TOKEN" or
     /// "?token=TOKEN".
-    #[arg(long, value_name = "TOKEN", help_heading = DEBUG)]
+    #[arg(long, value_name = "TOKEN", help_heading = DEBUG, value_parser = clap::builder::NonEmptyStringValueParser::new())]
     debug_token: Option<String>,
+
+    /// The folder where the debug server's callers (the API, an assistant) may read and write
+    /// files through the monitor's commands (load, save, record...): the one bemu is started in
+    /// unless said; "any" for no limit. What is typed at the keyboard has none.
+    #[arg(long, value_name = "FOLDER", help_heading = DEBUG)]
+    debug_files: Option<std::path::PathBuf>,
 
     /// The debug server starts paused, for a debugger to set its breakpoints before anything
     /// runs (--debug-server implied).
@@ -897,6 +903,15 @@ impl Args {
         devices.play2cpc = args.play2cpc.clone().filter(|file| !file.is_empty());
         devices.roms = args.roms.iter().cloned().collect();
         Ok(devices)
+    }
+
+    /// Where the debug server's callers may read and write files.
+    pub fn debug_files(&self) -> bemu::debug_server::Files {
+        match &self.debug_files {
+            None => bemu::debug_server::Files::default(),
+            Some(any) if any.as_os_str() == "any" => bemu::debug_server::Files::Anywhere,
+            Some(folder) => bemu::debug_server::Files::Under(folder.clone()),
+        }
     }
 
     /// Who the debug server answers.

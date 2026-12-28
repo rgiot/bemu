@@ -10,6 +10,8 @@ repository.workspace = true
 
 [dependencies]
 num = { workspace = true }
+# the numbers typed are read by cpclib's parser (numbers.rs)
+cpclib-common = { workspace = true }
 # the chips' state, saved in a snapshot's BEMU chunk and in the rewind checkpoints
 serde = { workspace = true, features = ["derive"] }
 # the embedded ROMs: the only crate that carries them

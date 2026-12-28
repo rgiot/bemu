@@ -281,25 +281,9 @@ fn parse_symbol_line(line: &str) -> Option<(&str, u16)> {
     }
 }
 
-/// A number as assemblers write them: decimal, or hexadecimal with `0x`, `#`, `&`, `$` or an `h`
-/// suffix.
+/// An address as assemblers write it (see [`crate::numbers`]).
 pub fn parse_number(text: &str) -> Option<u16> {
-    let text = text.trim();
-    let hex = text
-        .strip_prefix("0x")
-        .or_else(|| text.strip_prefix("0X"))
-        .or_else(|| text.strip_prefix('#'))
-        .or_else(|| text.strip_prefix('&'))
-        .or_else(|| text.strip_prefix('$'))
-        .or_else(|| {
-            text.strip_suffix(['h', 'H'])
-                .filter(|t| t.starts_with(|c: char| c.is_ascii_digit()))
-        });
-    let value = match hex {
-        Some(digits) => u32::from_str_radix(digits, 16).ok()?,
-        None => text.parse::<u32>().ok()?,
-    };
-    u16::try_from(value).ok()
+    crate::numbers::parse(text).and_then(|value| u16::try_from(value).ok())
 }
 
 #[cfg(test)]

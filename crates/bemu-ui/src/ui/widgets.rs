@@ -75,15 +75,7 @@ pub(crate) mod fmt {
 /// `text` as a number: hexadecimal after `&`, `#`, `$` or `0x`, else in `radix` (10 where a
 /// number is typed as [`Arg::number`] reads it, 16 in the fields that are all hexadecimal).
 pub(crate) fn parse_number(text: &str, radix: u32) -> Option<u32> {
-    let text = text.trim();
-    let hex = text
-        .strip_prefix(['&', '#', '$'])
-        .or_else(|| text.strip_prefix("0x"))
-        .or_else(|| text.strip_prefix("0X"));
-    match hex {
-        Some(hex) => u32::from_str_radix(hex, 16).ok(),
-        None => u32::from_str_radix(text, radix).ok(),
-    }
+    bemu_base::numbers::parse_in(text, radix)
 }
 
 /// The address `text` names, the same in every field: `&C000`, `#C000`, `0xC000`, `49152`

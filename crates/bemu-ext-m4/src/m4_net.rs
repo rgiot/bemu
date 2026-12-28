@@ -607,15 +607,7 @@ fn nul_terminated(text: &str) -> Vec<u8> {
 }
 
 fn parse_number(text: &str) -> Option<usize> {
-    let text = text.trim();
-    match text
-        .strip_prefix("0x")
-        .or_else(|| text.strip_prefix("&"))
-        .or_else(|| text.strip_prefix("#"))
-    {
-        Some(hex) => usize::from_str_radix(hex, 16).ok(),
-        None => text.parse().ok(),
-    }
+    bemu_base::numbers::parse(text).map(|value| value as usize)
 }
 
 /// An HTTP GET (`host[:port]/path`, `http://` optional): the file's name and its body. Plain

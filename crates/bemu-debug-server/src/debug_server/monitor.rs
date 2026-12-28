@@ -74,6 +74,67 @@ pub(super) struct MonitorState {
     recording: Option<(String, Vec<String>)>,
     /// `a` was given: the lines are instructions, put from this address on, until an empty one.
     assembling: Option<u16>,
+    /// Where the lines that are not typed at the keyboard may read and write files.
+    files: Files,
+    /// The lines being run are not the keyboard's: a request's, or lines one left to run.
+    confined: bool,
+    /// A request gave lines: the ones that run later on their own (a file played, a
+    /// checkpoint's) may be its.
+    asked: bool,
+    /// A tool of an assistant is being answered: it does not close the emulator.
+    tool_call: bool,
+}
+
+/// Where the monitor's lines that come from a request (the API, an assistant) may read and
+/// write files on this computer: the lines typed at the keyboard go anywhere their user does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Files {
+    Anywhere,
+    /// This folder and what is in it.
+    Under(std::path::PathBuf),
+}
+
+impl Default for Files {
+    /// The folder bemu was started in.
+    fn default() -> Self {
+        Files::Under(std::env::current_dir().unwrap_or_else(|_| ".".into()))
+    }
+}
+
+impl Files {
+    /// Whether the file `name` (there or to make) is one a request may name; why not otherwise.
+    pub fn allows(&self, name: &str) -> Result<(), String> {
+        let Files::Under(root) = self else { return Ok(()) };
+        let refused = || format!("{name}: outside {} (the folder the debug server's callers have: --debug-files)", root.display());
+        let root = root.canonicalize().map_err(|_| refused())?;
+        let path = std::path::Path::new(name);
+        // where it really is, its links followed; a file to make is in the folder it names
+        let real = match path.canonicalize() {
+            Ok(real) => real,
+            Err(_) if path.symlink_metadata().is_ok() => return Err(refused()),
+            Err(_) => {
+                let folder = match path.parent() {
+                    Some(folder) if !folder.as_os_str().is_empty() => folder,
+                    _ => std::path::Path::new("."),
+                };
+                folder.canonicalize().map_err(|_| refused())?.join(path.file_name().ok_or_else(refused)?)
+            }
+        };
+        if real.starts_with(&root) { Ok(()) } else { Err(refused()) }
+    }
+}
+
+/// The most bytes of a text file read (labels, lines to play).
+const TEXT_BYTES: u64 = 16 << 20;
+/// The most bytes of a file loaded in memory: the 64K, and a header.
+const LOADED_BYTES: u64 = 0x10000 + 128;
+
+/// What a file named in a line is for.
+#[derive(Clone, Copy)]
+enum FileUse {
+    /// Read, when it has no more bytes than these.
+    Read(u64),
+    Write,
 }
 
 impl MonitorState {
@@ -282,9 +343,13 @@ fn taken(spec: &Spec, before: usize, conditioned: bool) -> Taken {
 /// The files `typed` may be going to name, as texts in double quotes: the ones of its folder
 /// that start as it does. A folder ends with its `/` and stays open, to go on in it.
 #[cfg(not(target_arch = "wasm32"))]
-fn files(typed: &str) -> Vec<String> {
+fn files(typed: &str, allowed: Option<&Files>) -> Vec<String> {
     let path = typed.strip_prefix('"').unwrap_or(typed);
     let (folder, start) = path.rsplit_once('/').map_or(("", path), |(folder, start)| (&path[..=folder.len()], start));
+    // (a folder a request may not name is not listed for it either)
+    if allowed.is_some_and(|allowed| allowed.allows(&format!("{folder}.")).is_err()) {
+        return Vec::new();
+    }
     let Ok(entries) = std::fs::read_dir(if folder.is_empty() { "." } else { folder }) else {
         return Vec::new();
     };
@@ -305,7 +370,7 @@ fn files(typed: &str) -> Vec<String> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn files(_typed: &str) -> Vec<String> {
+fn files(_typed: &str, _allowed: Option<&Files>) -> Vec<String> {
     Vec::new()
 }
 
@@ -318,6 +383,8 @@ pub struct MonitorCompleter {
     firmware: Option<&'static bemu_base::symbols::SymbolTable>,
     /// The lines are instructions (after `a`): what they name is a label.
     assembling: bool,
+    /// The files proposed are those a request may name.
+    files: Option<Files>,
 }
 
 impl MonitorCompleter {
@@ -331,7 +398,11 @@ impl MonitorCompleter {
         };
         if self.assembling {
             // the last name of an instruction, once it has its mnemonic
-            let start = line.rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')).map_or(0, |at| at + 1);
+            let start = line
+                .char_indices()
+                .rev()
+                .find(|(_, c)| !(c.is_alphanumeric() || *c == '_' || *c == '.'))
+                .map_or(0, |(at, c)| at + c.len_utf8());
             let first = line[..start].rsplit(':').next().is_some_and(|before| before.trim().is_empty());
             return if first { none } else { self.candidates(Taken::Label, &line[start..], start) };
         }
@@ -405,7 +476,7 @@ impl MonitorCompleter {
                 found
             }
             Taken::Label => self.labels(typed, false),
-            Taken::File => files(typed),
+            Taken::File => files(typed, self.files.as_ref()),
         };
         candidates.sort();
         candidates.dedup();
@@ -473,21 +544,29 @@ fn number(text: &str) -> Option<u32> {
 
 /// A number as VICE writes them: `+` leads a decimal one, `%` a binary one, `$`, `&`, `#` and
 /// `0x` a hexadecimal one; with nothing before it, it is in the base `radix` (16 at first).
+///
+/// Read by the parser every number of bemu goes through ([`bemu_base::numbers`]): `+` is the
+/// monitor's own mark.
 fn number_in(text: &str, radix: u32) -> Option<u32> {
-    if let Some(decimal) = text.strip_prefix('+') {
-        return decimal.parse().ok();
+    match text.strip_prefix('+') {
+        Some(decimal) => bemu_base::numbers::parse_in(decimal, 10).filter(|_| decimal.bytes().all(|c| c.is_ascii_digit())),
+        None => bemu_base::numbers::parse_in(text, radix),
     }
-    if let Some(binary) = text.strip_prefix('%') {
-        return u32::from_str_radix(binary, 2).ok();
+}
+
+/// `rest` cut at its `if` (a word of its own, in any case): what is before, and the condition.
+fn condition_of(rest: &str) -> Option<(&str, &str)> {
+    let mut from = 0;
+    while let Some(at) = rest[from..].to_ascii_lowercase().find("if").map(|at| at + from) {
+        let (before, after) = (&rest[..at], &rest[at + 2..]);
+        let alone = before.chars().next_back().is_none_or(char::is_whitespace) && after.starts_with(char::is_whitespace);
+        // (not in a text between quotes: a file's name)
+        if alone && before.matches('"').count() % 2 == 0 {
+            return Some((before, after));
+        }
+        from = at + 2;
     }
-    let digits = text
-        .strip_prefix("0x")
-        .or_else(|| text.strip_prefix("0X"))
-        .or_else(|| text.strip_prefix(['$', '&', '#']));
-    match digits {
-        Some(digits) => u32::from_str_radix(digits, 16).ok(),
-        None => u32::from_str_radix(text, radix).ok(),
-    }
+    None
 }
 
 /// The text between the double quotes of `word` (a file's name).
@@ -867,6 +946,8 @@ impl DebugServer {
         }
         // (they are commands, whatever is being typed: the instructions of an `a` wait)
         let typing = self.monitor.assembling.take();
+        // lines nobody types now: a request's, if one ever gave lines
+        let was = std::mem::replace(&mut self.monitor.confined, self.monitor.asked);
         for line in std::mem::take(&mut self.monitor.hit_commands) {
             let waiting = self.monitor.playback.len();
             if self.monitor_run_told(&line, motherboard) {
@@ -881,6 +962,7 @@ impl DebugServer {
         if typing.is_some() {
             self.monitor.assembling = typing;
         }
+        self.monitor.confined = was;
     }
 
     /// The first `lines` lines of the command files that wait are run, and the ones they add
@@ -932,7 +1014,59 @@ impl DebugServer {
             labels: self.symbols.iter().map(|(label, _)| label.to_owned()).collect::<std::collections::BTreeSet<_>>().into_iter().collect(),
             firmware: self.symbols.firmware(),
             assembling: self.monitor.assembling.is_some(),
+            files: None,
         }
+    }
+
+    /// A tool of an assistant is being answered, or no more.
+    pub(super) fn set_tool_call(&mut self, on: bool) {
+        self.monitor.tool_call = on;
+    }
+
+    pub(super) fn in_tool_call(&self) -> bool {
+        self.monitor.tool_call
+    }
+
+    /// The lines of `a` are over: a request that left them open does not make instructions of
+    /// the next one's lines.
+    pub(super) fn monitor_end_assembling(&mut self) {
+        self.monitor.assembling = None;
+    }
+
+    /// What `help` prints, whatever the monitor is doing.
+    pub(super) fn monitor_help_text(&self) -> String {
+        let mut out = String::new();
+        let _ = self.monitor_help(None, &mut out);
+        out
+    }
+
+    /// Where the lines of a request may read and write files (`--debug-files`).
+    pub fn set_remote_files(&mut self, files: Files) {
+        self.monitor.files = files;
+    }
+
+    /// Whether a request may name the file `name`; why not otherwise.
+    pub(super) fn remote_file(&self, name: &str) -> Result<(), String> {
+        self.monitor.files.allows(name)
+    }
+
+    /// The file a line names between double quotes, for `used`: one the line may name (those
+    /// of a request stay in their folder), and for reading a real file of a size that is read.
+    fn monitor_file<'w>(&self, word: &'w str, used: FileUse) -> Result<&'w str, String> {
+        let name = quoted(word)?;
+        if self.monitor.confined {
+            self.monitor.files.allows(name)?;
+        }
+        if let FileUse::Read(most) = used {
+            let about = std::fs::metadata(name).map_err(|error| format!("{name}: {error}"))?;
+            if !about.is_file() {
+                return Err(format!("{name}: not a file"));
+            }
+            if about.len() > most {
+                return Err(format!("{name}: {} bytes, more than the {most} that are read", about.len()));
+            }
+        }
+        Ok(name)
     }
 
     /// Where the next instruction goes while the lines are the ones of `a`: an empty line ends
@@ -1011,7 +1145,8 @@ impl DebugServer {
     /// `POST /api/monitor_complete`: the body is a line up to its cursor.
     pub(super) fn monitor_complete_request(&mut self, request: &ApiRequest, motherboard: &Motherboard) -> ApiResult {
         self.sync_firmware_names(motherboard);
-        Ok(reply(&self.monitor_completer().complete(&request.text())))
+        let completer = MonitorCompleter { files: Some(self.monitor.files.clone()), ..self.monitor_completer() };
+        Ok(reply(&completer.complete(&request.text())))
     }
 
     /// `POST /api/monitor`.
@@ -1035,7 +1170,11 @@ impl DebugServer {
         } else {
             std::mem::take(&mut self.monitor.log)
         };
+        // (the lines of a request: their files stay in the folder requests have)
+        self.monitor.asked = true;
+        let was = std::mem::replace(&mut self.monitor.confined, true);
         let mut answer = self.monitor(lines, motherboard);
+        self.monitor.confined = was;
         answer.output.insert_str(0, &news);
         answer
     }
@@ -1149,6 +1288,7 @@ impl DebugServer {
                 self.set_paused(false);
                 return Ok(Flow::Run);
             }
+            "quit" if self.monitor.tool_call => return Err("quit: not through this tool (the emulator is its user's to close)".to_owned()),
             "quit" => {
                 if self.run_command("exit", None, motherboard).is_err() {
                     self.request_quit();
@@ -1458,7 +1598,7 @@ impl DebugServer {
                 let _ = writeln!(out, "{}", self.monitor_checkpoint_line(index));
             }
             "record" => {
-                let name = quoted(args.first().ok_or_else(wrong)?)?;
+                let name = self.monitor_file(args.first().ok_or_else(wrong)?, FileUse::Write)?;
                 if let Some((already, _)) = &self.monitor.recording {
                     return Err(format!("already recording to {already}: stop ends it"));
                 }
@@ -1471,7 +1611,7 @@ impl DebugServer {
                 let _ = writeln!(out, "{} line(s) written to {name}", lines.len());
             }
             "playback" => {
-                let name = quoted(args.first().ok_or_else(wrong)?)?;
+                let name = self.monitor_file(args.first().ok_or_else(wrong)?, FileUse::Read(TEXT_BYTES))?;
                 let text = std::fs::read_to_string(name).map_err(|error| format!("{name}: {error}"))?;
                 // (the empty ones too: one ends the instructions of an `a`)
                 let lines: Vec<&str> = text.lines().map(str::trim).collect();
@@ -1504,7 +1644,7 @@ impl DebugServer {
             }
             "load" | "bload" => {
                 let (name, rest) = args.split_first().ok_or_else(wrong)?;
-                let name = quoted(name)?;
+                let name = self.monitor_file(name, FileUse::Read(LOADED_BYTES))?;
                 // VICE's device: 0 is the host's files, the only one there is here
                 let rest = match rest.split_first() {
                     Some((&"0", rest)) if !rest.is_empty() || spec.name == "load" => rest,
@@ -1527,15 +1667,18 @@ impl DebugServer {
                 if data.is_empty() {
                     return Err(format!("{name}: an empty file"));
                 }
+                if data.len() > 0x10000 {
+                    return Err(format!("{name}: {} bytes, more than the 64K there are", data.len()));
+                }
                 for (i, byte) in data.iter().enumerate() {
                     self.monitor_write(motherboard, load.wrapping_add(i as u16), *byte)?;
                 }
                 self.monitor_wrote();
-                let _ = writeln!(out, "Loading {name} from {load:04x} to {:04x} ({:x} bytes)", load.wrapping_add(data.len() as u16 - 1), data.len());
+                let _ = writeln!(out, "Loading {name} from {load:04x} to {:04x} ({:x} bytes)", load.wrapping_add((data.len() - 1) as u16), data.len());
             }
             "save" | "bsave" => {
                 let (name, rest) = args.split_first().ok_or_else(wrong)?;
-                let name = quoted(name)?;
+                let name = self.monitor_file(name, FileUse::Write)?;
                 let (from, to) = match rest {
                     [from, to] | ["0", from, to] => self.monitor_range(from, to, motherboard)?,
                     _ => return Err(wrong()),
@@ -1543,14 +1686,18 @@ impl DebugServer {
                 let data: Vec<u8> = (from..=to).map(|address| motherboard.read_byte(address as u16)).collect();
                 let mut file = Vec::new();
                 if spec.name == "save" {
-                    file.extend_from_slice(&amsdos_header(name, from as u16, data.len() as u16));
+                    // (the header counts the bytes on 16 bits)
+                    let length = u16::try_from(data.len())
+                        .map_err(|_| "save: a file with a header has FFFF bytes at most (bsave writes the 64K without one)".to_owned())?;
+                    file.extend_from_slice(&amsdos_header(name, from as u16, length));
                 }
                 file.extend_from_slice(&data);
                 std::fs::write(name, file).map_err(|error| format!("{name}: {error}"))?;
                 let _ = writeln!(out, "Saving {name} from {from:04x} to {to:04x} ({:x} bytes)", data.len());
             }
             "dump" | "undump" | "attach" | "autostart" | "screenshot" => {
-                let name = quoted(args.first().ok_or_else(wrong)?)?;
+                let used = if matches!(spec.name, "dump" | "screenshot") { FileUse::Write } else { FileUse::Read(u64::MAX) };
+                let name = self.monitor_file(args.first().ok_or_else(wrong)?, used)?;
                 let command = match spec.name {
                     "dump" => "snapshot-save",
                     "undump" => "snapshot-load",
@@ -1593,14 +1740,14 @@ impl DebugServer {
                 }
             }
             "load_labels" => {
-                let name = quoted(args.first().ok_or_else(wrong)?)?;
+                let name = self.monitor_file(args.first().ok_or_else(wrong)?, FileUse::Read(TEXT_BYTES))?;
                 let text = std::fs::read_to_string(name).map_err(|error| format!("{name}: {error}"))?;
                 let (table, ignored) = bemu_base::symbols::SymbolTable::parse_file(&text);
                 self.symbols.extend(&table);
                 let _ = writeln!(out, "{} label(s) read, {} line(s) not understood", table.len(), ignored.len());
             }
             "save_labels" => {
-                let name = quoted(args.first().ok_or_else(wrong)?)?;
+                let name = self.monitor_file(args.first().ok_or_else(wrong)?, FileUse::Write)?;
                 let text: String = self
                     .symbols
                     .iter()
@@ -1802,7 +1949,7 @@ impl DebugServer {
     /// `break`, `watch`, `trace`: a checkpoint set, or with nothing given the list of them.
     fn monitor_checkpoint(&mut self, command: &str, rest: &str, motherboard: &mut Motherboard, out: &mut String) -> Result<(), String> {
         // the condition is the rest of the line, in its own language
-        let (places, condition) = match rest.split_once(" if ").or_else(|| rest.strip_prefix("if ").map(|c| ("", c))) {
+        let (places, condition) = match condition_of(rest) {
             Some((places, condition)) => (places, Some(Condition::parse(condition.trim())?)),
             None => (rest, None),
         };
@@ -1842,7 +1989,10 @@ impl DebugServer {
             kind,
             access,
             run: if command == "trace" { RunMode::Watch } else { RunMode::Stop },
-            size: (to - from + 1).min(0xffff) as u16,
+            // (the size is counted on 16 bits: the 64K whole are told as the widest it counts,
+            // and the last address is refused rather than silently left out)
+            size: u16::try_from(to - from + 1)
+                .map_err(|_| format!("{command}: FFFF addresses at most (two checkpoints cover the 64K)"))?,
             condition,
             ..AdvancedBreakpoint::exec(from as u16)
         };
