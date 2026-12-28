@@ -1131,13 +1131,15 @@ fn run_monitor(motherboard: &mut Motherboard, debugger: &mut DebugServer) {
             let completion = completer.complete(line);
             (completion.start, completion.candidates)
         };
-        let Some(line) = prompt.line(&debugger.monitor_prompt(motherboard), Box::new(completions)) else {
+        // (after `a` the lines are instructions, and an empty one ends them)
+        let assembling = debugger.monitor_assembling().is_some();
+        let Some(line) = prompt.line(&debugger.monitor_prompt(motherboard), Box::new(completions), assembling) else {
             break;
         };
         // (from here to the next prompt: a command that takes its time is not to be killed
         // half way through a file it writes)
         RUNNING.store(true, stop);
-        let answer = debugger.monitor(&line, motherboard);
+        let answer = debugger.monitor_entered(&line, motherboard);
         print!("{}", answer.output);
         if let Some(error) = &answer.error {
             eprintln!("{error}");
@@ -1155,6 +1157,10 @@ fn run_monitor(motherboard: &mut Motherboard, debugger: &mut DebugServer) {
             turn.notices.iter().for_each(|notice| eprintln!("{notice}"));
             poll_sound_export(motherboard);
             bemu::frame::run_frame(motherboard, &mut *monitor, Some(debugger), None, 2 * FRAME_T_STATES);
+            // (the traces, and what the commands of the checkpoints print: as they come)
+            if !debugger.paused() {
+                print!("{}", debugger.monitor_news());
+            }
         }
         RUNNING.store(false, stop);
         STOP.store(false, stop);

@@ -1039,7 +1039,7 @@ as the host can, with no picture and no sound (`warp` has nothing to change ther
 the last frame drawn).
 
 A command is typed as its word (`step`, `registers`, `disass`), as VICE's short form (`z`, `r`,
-`d`), or as the start of its word that no other command shares (`reg`, `dis`). `help` lists them
+`d`), or as the start of its word that no other command shares (`reg`, `back`). `help` lists them
 and `help <command>` describes one. Tab completes what is being typed, and lists the choices when
 there are several: the command (a short form becomes its word: `z` Tab gives `step`), then what
 the command takes there: its keywords (`break load`, `io crtc`), the registers of `registers`, the
@@ -1057,6 +1057,11 @@ lines typed are kept from one session to the next.
 | `write address bytes` (`>`), `fill` (`f`), `hunt` (`h`), `compare` (`c`), `move` (`t`) | write, fill, look for (`xx`: any byte), compare, copy |
 | `break` (`bk`), `watch` (`w`), `trace` (`tr`) | checkpoints that stop when an address is run (`break`), read or written (`watch`), or only tell (`trace`); `load`, `store`, `exec`, `in`, `out` choose the access, `if` adds a condition |
 | `delete` (`del`), `condition` (`cond`), `ignore` | remove a checkpoint, give it a condition, let its next crossings pass |
+| `disable [number]` (`dis`), `enable [number]` (`en`), `command number "line"` | keep a checkpoint (or all) with nothing done when it is crossed, have it act again; a line of the monitor it runs each time it acts |
+| `a address [instructions]` (`assemble`) | assemble instructions into memory (`:` between two); the lines that follow are instructions too, until an empty one |
+| `backtrace` (`bt`) | the calls the stack holds |
+| `record "file"` (`rec`), `stop`, `playback "file"` (`pb`) | keep the lines typed and write them to a file; run the lines of a file |
+| `radix [h\|d\|o\|b]` (`rad`) | the base of the numbers typed with nothing before them |
 | `load` (`l`), `bload` (`bl`), `save` (`s`), `bsave` (`bs`) | a file to memory and memory to a file, with an AMSDOS header (`load`, `save`) or without |
 | `dump`, `undump`, `attach`, `autostart`, `screenshot` (`scrsh`) | snapshots, any file File > Open takes, a screenshot |
 | `add_label` (`al`), `delete_label` (`dl`), `load_labels` (`ll`), `save_labels` (`sl`), `show_labels` (`shl`), `clear_labels` (`cl`) | labels: name an address, forget one, read and write a symbol file, list, forget all |
@@ -1069,28 +1074,46 @@ The Monitor window is that prompt in the interface: the lines typed and their an
 prompt below. Enter runs the line, Tab completes the word at the cursor (its candidates are listed
 under the prompt when there are several), the Up and Down arrows bring back the lines typed, which a
 workspace keeps. What the machine does after a command is told there as in the terminal: the
-instructions of `step 3`, the lines of a `trace`, the checkpoint that stopped a run and where.
+instructions of `step 3`, the lines of a `trace`, what the command of a checkpoint prints, the
+checkpoint that stopped a run and where.
 Debug > Monitor > Run a monitor command… runs one line from anywhere (the palette, a shortcut
 given to it, the Messages window: `monitor-run step 3`) and opens the window on its answer.
 
 What to know when coming from VICE:
 
 - Numbers are hexadecimal, as in VICE: `+100` is decimal, `%1010` binary, and `$`, `&`, `#` and
-  `0x` are accepted in front of a hexadecimal one. An address is also a label (`start`, `.start`,
+  `0x` are accepted in front of a hexadecimal one. `radix d` (`o`, `b`, `h`) changes what a number
+  with nothing in front of it is, an address too (`m $c000` then); what the monitor prints stays
+  hexadecimal. An address is also a label (`start`, `.start`,
   `start+3`; the firmware's names too once it is up: `bk TXT_OUTPUT`) or a register (`.pc`, `.sp`,
   `.hl+2`).
 - A condition (`if ...`, and what `p` takes) is written in the language of bemu's breakpoints,
   where a number with no prefix is decimal: `bk 4000 if A = &12 AND NOT FlagZ`.
 - The checkpoints are the breakpoints of the Breakpoints window and of `/api/breakpoints`, under
-  the same numbers, from 0. There is no `enable` or `disable`. `tr` tells of the instructions run
-  at an address unless an access is named.
+  the same numbers, from 0. `tr` tells of the instructions run at an address unless an access is
+  named. A checkpoint disabled, or given a command, is so for the monitor only: the Breakpoints
+  window and `/api/breakpoints` do not show it, and a workspace does not keep it.
+- `command 1 "mem c000 c00f"` runs its line each time checkpoint 1 stops the machine or tells of
+  a crossing, and prints with it. A line that runs the machine (`command 1 "goto"`) makes a
+  `break` tell and go on. For several lines, the command plays a file:
+  `command 1 "playback "seen.mon""`.
+- `playback` runs the lines of a file as if they were typed. The ones after a line that makes the
+  machine run (`goto`, `step`, `until`...) wait for it to stop, and are given up if it is paused
+  by hand. A file may play another; a line that is wrong ends it. `record "file"` keeps the lines
+  typed from then on (the ones that were accepted), and `stop` writes them.
+- `a 4000 ld a,1 : call TXT_OUTPUT` assembles with basm, the labels of the monitor and the
+  firmware's names standing for their addresses, lists what it put in memory, and the prompt becomes the
+  next address (`.4005`): each line is then an instruction (a command's name too: `ret` is the
+  Z80's), until an empty line gives the commands back. The numbers of an instruction are the
+  assembler's: decimal unless `&`, `#`, `$` or `0x` leads them. Only the desktop program has the
+  assembler.
+- `backtrace` lists the words of the stack that follow a `CALL`, the last call first, as the
+  Stack window finds them: a value pushed that happens to follow one is listed too.
 - The addresses are the Z80's, through what is paged in now; `bank` shows it, and does not change
   it.
 - `load` and `save` take VICE's device number (`0`) and ignore it: files are the host's. `load`
   reads where the file's AMSDOS header says when no address is given.
 - `reset` leaves the machine running, as in VICE.
-- Not there yet: `backtrace`, the assembler (`a`), `command`, `playback` and `record`, `radix`,
-  `enable` and `disable`.
 
 Through the debug server, `POST /api/monitor` takes the lines as the request's body and answers
 what they printed, an error if one stopped them, whether the machine is left running, and the next

@@ -63,7 +63,27 @@ pub(super) struct MonitorState {
     console: VecDeque<MonitorLine>,
     /// The lines the console was ever given.
     console_lines: u64,
+    /// The base of a number with nothing before it (`radix`): 0, as at first, is 16.
+    radix: u32,
+    /// The lines the checkpoints just crossed are to run (`command`).
+    hit_commands: Vec<String>,
+    /// The lines of a command file still to run (`playback`): the ones after a line that made
+    /// the machine run wait for it to stop.
+    playback: VecDeque<String>,
+    /// The lines typed since `record`, and the file `stop` writes them to.
+    recording: Option<(String, Vec<String>)>,
+    /// `a` was given: the lines are instructions, put from this address on, until an empty one.
+    assembling: Option<u16>,
 }
+
+impl MonitorState {
+    fn radix(&self) -> u32 {
+        if self.radix == 0 { 16 } else { self.radix }
+    }
+}
+
+/// The most lines of command files waiting: a file that plays itself ends there.
+const PLAYBACK_LINES: usize = 10_000;
 
 /// The lines the console keeps.
 const CONSOLE_LINES: usize = 2000;
@@ -114,6 +134,7 @@ const COMMANDS: &[Spec] = &[
     spec("help", &["?"], "[<command>]", "The commands, or one in detail."),
     spec("print", &["p"], "<expression>", "The value of an expression (bemu's condition language: HL, peek(HL), A + &10)."),
     spec("~", &["convert"], "<number>", "A number in hexadecimal, decimal, octal and binary."),
+    spec("radix", &["rad"], "[h|d|o|b]", "The base of the numbers typed with nothing before them: hexadecimal (as at first), decimal, octal, binary; with nothing, the one chosen."),
     spec("exit", &["x"], "", "Leave the monitor: the machine runs."),
     spec("quit", &["q"], "", "Leave the emulator."),
     spec("goto", &["g"], "[<address>]", "Run from an address, or from where the machine is."),
@@ -123,6 +144,8 @@ const COMMANDS: &[Spec] = &[
     spec("until", &["un"], "[<address>]", "Run to an address, once; with none, list the checkpoints."),
     spec("registers", &["r"], "[<register> = <number> [, <register> = <number>]*]", "The Z80's registers, or set some (pc sp ix iy af bc de hl af' bc' de' hl', a f b c d e h l i r, iff1 iff2 im)."),
     spec("reset", &[], "[0|1]", "Reset the machine, which then runs: 0 the reset button (the default), 1 off and on."),
+    spec("a", &["assemble"], "<address> [<instruction> [: <instruction>]*]", "Assemble instructions into memory. The lines that follow are instructions too, each put after the one before, until an empty line."),
+    spec("backtrace", &["bt"], "", "The calls the stack holds, the last one first: the routine called, where from, where it returns."),
     spec("stopwatch", &["sw"], "[reset]", "The time run since the last `stopwatch reset`, in NOPs (microseconds) and T-states."),
     spec("cpuhistory", &["chis"], "[<count>]", "The last instructions run (10 hexadecimal, 16, by default); the first look starts keeping them."),
     spec("io", &[], "[crtc|ga|psg|fdc|asic]", "The state of a chip."),
@@ -141,6 +164,12 @@ const COMMANDS: &[Spec] = &[
     spec("delete", &["del"], "[<checknum>]", "Remove a checkpoint, or all of them."),
     spec("condition", &["cond"], "<checknum> if <condition>", "Give a checkpoint a condition."),
     spec("ignore", &[], "<checknum> [<count>]", "Have a checkpoint let its next crossings (1 by default) pass."),
+    spec("enable", &["en"], "[<checknum>]", "Have a checkpoint act again, or all of them."),
+    spec("disable", &["dis"], "[<checknum>]", "Keep a checkpoint, or all of them, with nothing done when it is crossed."),
+    spec("command", &[], "<checknum> \"<command>\"", "A line of the monitor run each time a checkpoint acts (\"\": none)."),
+    spec("record", &["rec"], "\"<file>\"", "Keep the lines typed from now on, for `stop` to write them to a file."),
+    spec("stop", &[], "", "End `record`: its lines are written."),
+    spec("playback", &["pb"], "\"<file>\"", "Run the lines of a file; the ones after a line that runs the machine wait for it to stop."),
     spec("load", &["l"], "\"<file>\" [0] [<address>]", "Put a file in memory: where its AMSDOS header says, or at an address."),
     spec("bload", &["bl"], "\"<file>\" [0] <address>", "Put a file in memory at an address, whole (no header looked for)."),
     spec("save", &["s"], "\"<file>\" [0] <address> <address>", "Write a range to a file, with an AMSDOS header."),
@@ -163,7 +192,7 @@ const COMMANDS: &[Spec] = &[
 ];
 
 /// The command named `word`: by its name, a short form, or the start of its word when no other
-/// command's word starts so (`reg`, `dis`).
+/// command's word starts so (`reg`, `back`).
 fn command_named(word: &str) -> Option<&'static Spec> {
     let exact = COMMANDS
         .iter()
@@ -235,10 +264,11 @@ fn taken(spec: &Spec, before: usize, conditioned: bool) -> Taken {
         ("io", 0) => Taken::Words(&["asic", "crtc", "fdc", "ga", "psg"]),
         ("warp", 0) => Taken::Words(&["off", "on", "toggle"]),
         ("stopwatch", 0) => Taken::Words(&["reset"]),
+        ("radix", 0) => Taken::Words(&["b", "d", "h", "o"]),
         ("delete_label", 0) => Taken::Label,
         (
             "load" | "bload" | "save" | "bsave" | "dump" | "undump" | "attach" | "autostart" | "screenshot" | "load_labels"
-            | "save_labels",
+            | "save_labels" | "record" | "playback",
             0,
         ) => Taken::File,
         ("load" | "bload" | "save" | "bsave", _) => Taken::Address,
@@ -286,6 +316,8 @@ pub struct MonitorCompleter {
     /// The labels given, in alphabetical order.
     labels: Vec<String>,
     firmware: Option<&'static bemu_base::symbols::SymbolTable>,
+    /// The lines are instructions (after `a`): what they name is a label.
+    assembling: bool,
 }
 
 impl MonitorCompleter {
@@ -297,6 +329,12 @@ impl MonitorCompleter {
             start: line.len(),
             candidates: Vec::new(),
         };
+        if self.assembling {
+            // the last name of an instruction, once it has its mnemonic
+            let start = line.rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')).map_or(0, |at| at + 1);
+            let first = line[..start].rsplit(':').next().is_some_and(|before| before.trim().is_empty());
+            return if first { none } else { self.candidates(Taken::Label, &line[start..], start) };
+        }
         let indent = line.len() - line.trim_start().len();
         let body = &line[indent..];
         // the command: a sign needs no space after it
@@ -428,8 +466,14 @@ fn words(text: &str) -> Vec<&str> {
     words
 }
 
-/// A number as VICE writes them: hexadecimal unless `+` (decimal) or `%` (binary) leads it.
+#[cfg(test)]
 fn number(text: &str) -> Option<u32> {
+    number_in(text, 16)
+}
+
+/// A number as VICE writes them: `+` leads a decimal one, `%` a binary one, `$`, `&`, `#` and
+/// `0x` a hexadecimal one; with nothing before it, it is in the base `radix` (16 at first).
+fn number_in(text: &str, radix: u32) -> Option<u32> {
     if let Some(decimal) = text.strip_prefix('+') {
         return decimal.parse().ok();
     }
@@ -439,9 +483,11 @@ fn number(text: &str) -> Option<u32> {
     let digits = text
         .strip_prefix("0x")
         .or_else(|| text.strip_prefix("0X"))
-        .or_else(|| text.strip_prefix(['$', '&', '#']))
-        .unwrap_or(text);
-    u32::from_str_radix(digits, 16).ok()
+        .or_else(|| text.strip_prefix(['$', '&', '#']));
+    match digits {
+        Some(digits) => u32::from_str_radix(digits, 16).ok(),
+        None => u32::from_str_radix(text, radix).ok(),
+    }
 }
 
 /// The text between the double quotes of `word` (a file's name).
@@ -453,7 +499,7 @@ fn quoted(word: &str) -> Result<&str, String> {
 
 /// A list of bytes: numbers (one byte up to FF, two above, low byte first) and "texts". `xx` is
 /// any byte, where `wildcards` are taken.
-fn data_list(words: &[&str], wildcards: bool) -> Result<Vec<Option<u8>>, String> {
+fn data_list(words: &[&str], wildcards: bool, radix: u32) -> Result<Vec<Option<u8>>, String> {
     let mut data = Vec::new();
     for word in words {
         if let Some(text) = word.strip_prefix('"') {
@@ -462,7 +508,7 @@ fn data_list(words: &[&str], wildcards: bool) -> Result<Vec<Option<u8>>, String>
         } else if wildcards && word.eq_ignore_ascii_case("xx") {
             data.push(None);
         } else {
-            match number(word) {
+            match number_in(word, radix) {
                 Some(byte @ 0..=0xff) => data.push(Some(byte as u8)),
                 Some(word @ 0x100..=0xffff) => {
                     data.push(Some(word as u8));
@@ -523,11 +569,39 @@ impl DebugServer {
         self.monitor.resumed = false;
         // the names are otherwise looked at once a frame: none has ended on a machine started paused
         self.sync_firmware_names(motherboard);
-        for line in lines.lines().map(str::trim) {
+        let mut typed = lines.lines();
+        let (mut played, mut recorded);
+        played = 0;
+        // (the lines of a command file that wait for the machine to stop go on waiting)
+        let waiting = std::mem::take(&mut self.monitor.playback);
+        loop {
+            // the lines given, each `playback` among them run where it is
+            let line = match self.monitor.playback.pop_front() {
+                Some(_) if played >= PLAYBACK_LINES => {
+                    self.monitor.playback.clear();
+                    answer.error = Some(format!("more than {PLAYBACK_LINES} lines played (a file that plays itself?)"));
+                    break;
+                }
+                Some(line) => {
+                    (played, recorded) = (played + 1, false);
+                    line
+                }
+                None => match typed.next() {
+                    Some(line) => {
+                        recorded = true;
+                        line.trim().to_owned()
+                    }
+                    None => break,
+                },
+            };
+            let assembling = self.monitor.assembling.is_some();
             if line.starts_with(';') {
+                self.monitor_record(&line, recorded, assembling);
                 continue;
             }
-            match self.monitor_line(line, motherboard, &mut answer.output) {
+            let ran = self.monitor_line(&line, motherboard, &mut answer.output);
+            self.monitor_record(&line, recorded && ran.is_ok(), assembling);
+            match ran {
                 Ok(Flow::Stay) => {}
                 Ok(Flow::Run) => break,
                 Ok(Flow::Reach) => {
@@ -536,10 +610,12 @@ impl DebugServer {
                 }
                 Err(error) => {
                     answer.error = Some(error);
+                    self.monitor.playback.clear();
                     break;
                 }
             }
         }
+        self.monitor.playback.extend(waiting);
         answer.running = !self.paused;
         answer.prompt = self.monitor_prompt(motherboard);
         answer.cmd_seq = self.cmd_seq;
@@ -548,7 +624,11 @@ impl DebugServer {
 
     /// The monitor's prompt: `(C:$4000) `, the program counter.
     pub fn monitor_prompt(&self, motherboard: &Motherboard) -> String {
-        format!("(C:${:04x}) ", motherboard.pc())
+        match self.monitor.assembling {
+            // (where the next instruction of `a` goes)
+            Some(address) => format!(".{address:04x}  "),
+            None => format!("(C:${:04x}) ", motherboard.pc()),
+        }
     }
 
     /// What the machine did since the monitor made it run, once it has stopped: the instructions
@@ -667,13 +747,20 @@ impl DebugServer {
         }
     }
 
+    /// One line typed at a prompt, run as [`Self::monitor`] runs it. An empty one is a line too:
+    /// the one that ends the instructions of an `a` (no line at all, for `monitor`, asks for
+    /// nothing).
+    pub fn monitor_entered(&mut self, line: &str, motherboard: &mut Motherboard) -> MonitorAnswer {
+        self.monitor(if line.trim().is_empty() { "\n" } else { line }, motherboard)
+    }
+
     /// A line typed in the Monitor window: run as [`Self::monitor`] runs it, and kept in the
     /// console with its answer. What the machine does next (the instructions of a counted step,
     /// the traces, why and where it stops) is told there too.
     pub fn monitor_typed(&mut self, line: &str, motherboard: &mut Motherboard) -> MonitorAnswer {
         let typed = format!("{}{line}", self.monitor_prompt(motherboard));
         self.monitor_console_push(MonitorLineKind::Typed, &typed);
-        let answer = self.monitor(line, motherboard);
+        let answer = self.monitor_entered(line, motherboard);
         self.monitor_console_push(MonitorLineKind::Said, &answer.output);
         if let Some(error) = &answer.error {
             self.monitor_console_push(MonitorLineKind::Wrong, error);
@@ -737,6 +824,106 @@ impl DebugServer {
         if self.monitor.repeat.take().is_some() {
             self.stepping = false;
         }
+        // and the rest of a command file is given up
+        self.monitor.playback.clear();
+    }
+
+    /// A number typed, in the base `radix` chose.
+    fn monitor_number(&self, text: &str) -> Option<u32> {
+        number_in(text, self.monitor.radix())
+    }
+
+    /// A line typed that was run (`typed`), while `record` keeps them: not the `record` that
+    /// started it nor the `stop` that ends it.
+    fn monitor_record(&mut self, line: &str, typed: bool, assembling: bool) {
+        let Some((_, lines)) = &mut self.monitor.recording else {
+            return;
+        };
+        let word = line.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
+        let its_own = command_named(&word).is_some_and(|spec| matches!(spec.name, "record" | "stop"));
+        // (an empty one is kept where it ends the instructions of an `a`)
+        if typed && (assembling || !(its_own || line.is_empty())) {
+            lines.push(line.to_owned());
+        }
+    }
+
+    /// A checkpoint that has a `command` acted: its line is run once the instruction is over.
+    pub(super) fn monitor_note_command(&mut self, command: &str) {
+        self.monitor.hit_commands.push(command.to_owned());
+    }
+
+    /// The lines the checkpoints just crossed were given, run where the machine is; then, on a
+    /// machine that has stopped, the lines of a command file that waited for it. What they
+    /// print is told as what a run tells: at the next stop in the terminal, with the next
+    /// answer of the API, in the console.
+    pub(super) fn monitor_run_waiting(&mut self, motherboard: &mut Motherboard) {
+        let stopped = |server: &Self| server.paused && !server.stepping && server.monitor.repeat.is_none();
+        if self.monitor.hit_commands.is_empty() && !(stopped(self) && !self.monitor.playback.is_empty()) {
+            return;
+        }
+        // why the machine stopped comes before what its lines print (the console has it)
+        if let Some(why) = self.monitor.stopped.take() {
+            let _ = writeln!(self.monitor.log, "{why}");
+        }
+        // (they are commands, whatever is being typed: the instructions of an `a` wait)
+        let typing = self.monitor.assembling.take();
+        for line in std::mem::take(&mut self.monitor.hit_commands) {
+            let waiting = self.monitor.playback.len();
+            if self.monitor_run_told(&line, motherboard) {
+                // a file it plays is run with it, on a machine that goes on running too
+                self.monitor_play(motherboard, self.monitor.playback.len().saturating_sub(waiting));
+            }
+            self.monitor.assembling = None;
+        }
+        if stopped(self) {
+            self.monitor_play(motherboard, self.monitor.playback.len());
+        }
+        if typing.is_some() {
+            self.monitor.assembling = typing;
+        }
+    }
+
+    /// The first `lines` lines of the command files that wait are run, and the ones they add
+    /// (a file that plays a file): up to a line that makes a stopped machine run, which leaves
+    /// the rest for its next stop, or to a wrong one, which gives up the rest.
+    fn monitor_play(&mut self, motherboard: &mut Motherboard, mut lines: usize) {
+        let mut played = 0;
+        while lines > 0 {
+            let Some(line) = self.monitor.playback.pop_front() else {
+                return;
+            };
+            lines -= 1;
+            played += 1;
+            let (waiting, was_stopped) = (self.monitor.playback.len(), self.paused);
+            let ran = line.starts_with(';') || self.monitor_run_told(&line, motherboard);
+            if !ran || played > PLAYBACK_LINES {
+                self.monitor.playback.clear();
+                return;
+            }
+            lines += self.monitor.playback.len().saturating_sub(waiting);
+            if was_stopped && !self.paused {
+                return;
+            }
+        }
+    }
+
+    /// What a machine left to run has told so far (the lines of its traces, what the commands
+    /// of its checkpoints printed): for a terminal to print as it goes.
+    pub fn monitor_news(&mut self) -> String {
+        std::mem::take(&mut self.monitor.log)
+    }
+
+    /// A line run with nobody waiting for its answer: what it prints, or what is wrong with it
+    /// (`false` then), goes where a run's news go.
+    fn monitor_run_told(&mut self, line: &str, motherboard: &mut Motherboard) -> bool {
+        let mut out = String::new();
+        let ran = self.monitor_line(line.trim(), motherboard, &mut out);
+        if let Err(error) = &ran {
+            let _ = writeln!(out, "{line}: {error}");
+        }
+        self.monitor_console_say(MonitorLineKind::Said, &out);
+        self.monitor.log.push_str(&out);
+        ran.is_ok()
     }
 
     /// What completes the monitor's lines, with the labels as they are now.
@@ -744,7 +931,81 @@ impl DebugServer {
         MonitorCompleter {
             labels: self.symbols.iter().map(|(label, _)| label.to_owned()).collect::<std::collections::BTreeSet<_>>().into_iter().collect(),
             firmware: self.symbols.firmware(),
+            assembling: self.monitor.assembling.is_some(),
         }
+    }
+
+    /// Where the next instruction goes while the lines are the ones of `a`: an empty line ends
+    /// it, and is not there to repeat the line before.
+    pub fn monitor_assembling(&self) -> Option<u16> {
+        self.monitor.assembling
+    }
+
+    /// The instructions of an `a` with the labels they name (the firmware's too) replaced by
+    /// their values, for an assembler that knows none of them, and has words of its own a label
+    /// may be named as. What begins an instruction is not a label, nor a register, a condition,
+    /// what is in quotes, or the digits of a number (`&BEEF`).
+    fn monitor_valued(&self, text: &str) -> String {
+        const KEPT: &[&str] = &[
+            "a", "b", "c", "d", "e", "h", "l", "i", "r", "af", "bc", "de", "hl", "sp", "ix", "iy", "ixh", "ixl", "iyh", "iyl", "nz", "z", "nc",
+            "po", "pe", "p", "m",
+        ];
+        let named = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
+        let mut valued = String::with_capacity(text.len());
+        let (mut first, mut quote, mut before) = (true, None, ' ');
+        let mut rest = text;
+        while let Some(c) = rest.chars().next() {
+            let word = match quote {
+                None if named(c) => rest.find(|c: char| !named(c)).unwrap_or(rest.len()),
+                _ => 0,
+            };
+            if word == 0 {
+                match quote {
+                    Some(end) if c == end => quote = None,
+                    Some(_) => {}
+                    // (`af'` is no text)
+                    None if c == '"' || (c == '\'' && !named(before)) => quote = Some(c),
+                    None if c == ':' => first = true,
+                    None => {}
+                }
+                valued.push(c);
+                (before, rest) = (c, &rest[c.len_utf8()..]);
+                continue;
+            }
+            let name = &rest[..word];
+            let kept = first || c.is_ascii_digit() || matches!(before, '&' | '#' | '$' | '%') || KEPT.contains(&name.to_ascii_lowercase().as_str());
+            match self.symbols.address_of(name).filter(|_| !kept) {
+                Some(value) => {
+                    let _ = write!(valued, "&{value:04X}");
+                }
+                None => valued.push_str(name),
+            }
+            (first, before, rest) = (false, 'a', &rest[word..]);
+        }
+        valued
+    }
+
+    /// The instructions of `a` put at `address`, and listed as they are read back.
+    fn monitor_assemble(&mut self, address: u16, text: &str, motherboard: &mut Motherboard, out: &mut String) -> Result<(), String> {
+        let assembler = self.assembler.ok_or("this bemu has no assembler (the desktop program has one)")?;
+        let bytes = assembler(address, &self.monitor_valued(text))?;
+        for (i, byte) in bytes.iter().enumerate() {
+            self.monitor_write(motherboard, address.wrapping_add(i as u16), *byte)?;
+        }
+        self.monitor_wrote();
+        let end = u32::from(address) + bytes.len() as u32;
+        let mut at = address;
+        while u32::from(at) < end {
+            let (line, length) = self.monitor_instruction(motherboard, at);
+            let _ = writeln!(out, "{line}");
+            if u32::from(at) + u32::from(length) > 0xffff {
+                break;
+            }
+            at += length;
+        }
+        self.monitor.assembling = Some(end as u16);
+        self.monitor.dot = Some(end as u16);
+        Ok(())
     }
 
     /// `POST /api/monitor_complete`: the body is a line up to its cursor.
@@ -825,6 +1086,14 @@ impl DebugServer {
         };
         let word = word.to_ascii_lowercase();
         let rest = rest.trim();
+        if let Some(address) = self.monitor.assembling {
+            // the lines after `a`: instructions, until an empty one
+            match line.trim() {
+                "" => self.monitor.assembling = None,
+                text => self.monitor_assemble(address, text, motherboard, out)?,
+            }
+            return Ok(Flow::Stay);
+        }
         if word.is_empty() {
             return Ok(Flow::Stay);
         }
@@ -839,8 +1108,25 @@ impl DebugServer {
                 let _ = writeln!(out, "{value} (${value:x})");
             }
             "~" => {
-                let value = args.first().and_then(|word| number(word)).ok_or_else(wrong)?;
+                let value = args.first().and_then(|word| self.monitor_number(word)).ok_or_else(wrong)?;
                 let _ = writeln!(out, "${value:x} +{value} 0{value:o} %{value:b}");
+            }
+            "radix" => {
+                match args.first().map(|word| word.to_ascii_lowercase()).as_deref() {
+                    None => {}
+                    Some("h" | "hex") => self.monitor.radix = 16,
+                    Some("d" | "dec") => self.monitor.radix = 10,
+                    Some("o" | "oct") => self.monitor.radix = 8,
+                    Some("b" | "bin") => self.monitor.radix = 2,
+                    Some(_) => return Err(wrong()),
+                }
+                let name = match self.monitor.radix() {
+                    10 => "decimal",
+                    8 => "octal",
+                    2 => "binary",
+                    _ => "hexadecimal",
+                };
+                let _ = writeln!(out, "Numbers are {name} ($ hexadecimal, + decimal, % binary whatever the radix).");
             }
             "exit" => {
                 self.set_paused(false);
@@ -863,7 +1149,7 @@ impl DebugServer {
             }
             "step" | "next" => {
                 let count = match args.first() {
-                    Some(word) => number(word).filter(|count| *count > 0).ok_or_else(wrong)?,
+                    Some(word) => self.monitor_number(word).filter(|count| *count > 0).ok_or_else(wrong)?,
                     None => 1,
                 };
                 let repeat = if spec.name == "step" { Repeat::Step } else { Repeat::Next };
@@ -903,6 +1189,40 @@ impl DebugServer {
                     return Ok(Flow::Run);
                 }
             }
+            "a" => {
+                let (address, text) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+                let address = self.monitor_address(address, motherboard).map_err(|error| if address.is_empty() { wrong() } else { error })?;
+                self.monitor.assembling = Some(address);
+                if !text.trim().is_empty() {
+                    // (one that is wrong leaves the lines to the commands)
+                    self.monitor_assemble(address, text.trim(), motherboard, out).inspect_err(|_| self.monitor.assembling = None)?;
+                }
+            }
+            "backtrace" => {
+                // the words of the stack that follow a CALL, as the Stack window finds them
+                let sp = motherboard.sp();
+                let mut depth = 0;
+                for slot in 0..128u16 {
+                    let Some(at) = sp.checked_add(slot * 2) else {
+                        break;
+                    };
+                    let returns = motherboard.read_word(at);
+                    let site = returns.wrapping_sub(3);
+                    let opcode = motherboard.read_byte(site);
+                    if opcode != 0xcd && opcode & 0b1100_0111 != 0b1100_0100 {
+                        continue;
+                    }
+                    let called = motherboard.read_word(site.wrapping_add(1));
+                    // (its own name: not the one before it and an offset)
+                    let name = self.symbols.describe(called).filter(|name| !name.contains('+'));
+                    let name = name.map(|name| format!(" {name}")).unwrap_or_default();
+                    let _ = writeln!(out, "({depth}) {called:04x}{name}, called at {site:04x}, returns to {returns:04x}");
+                    depth += 1;
+                }
+                if depth == 0 {
+                    let _ = writeln!(out, "No call found on the stack.");
+                }
+            }
             "stopwatch" => {
                 let now = motherboard.t_state_counter().value();
                 match args.first().copied() {
@@ -915,7 +1235,7 @@ impl DebugServer {
             }
             "cpuhistory" => {
                 let count = match args.first() {
-                    Some(word) => number(word).ok_or_else(wrong)? as usize,
+                    Some(word) => self.monitor_number(word).ok_or_else(wrong)? as usize,
                     None => 16,
                 };
                 let all: Vec<RanInstruction> = self.history_entries().collect();
@@ -983,7 +1303,7 @@ impl DebugServer {
                     }
                     _ => (self.monitor.dot.unwrap_or_else(|| motherboard.pc()), &args[..]),
                 };
-                let data = data_list(data, false)?;
+                let data = data_list(data, false, self.monitor.radix())?;
                 for (i, byte) in data.iter().enumerate() {
                     self.monitor_write(motherboard, address.wrapping_add(i as u16), byte.unwrap_or(0))?;
                 }
@@ -995,7 +1315,7 @@ impl DebugServer {
                     return Err(wrong());
                 };
                 let (from, to) = self.monitor_range(from, to, motherboard)?;
-                let data = data_list(data, false)?;
+                let data = data_list(data, false, self.monitor.radix())?;
                 for (address, byte) in (from..=to).zip(data.iter().cycle()) {
                     self.monitor_write(motherboard, address as u16, byte.unwrap_or(0))?;
                 }
@@ -1006,7 +1326,7 @@ impl DebugServer {
                     return Err(wrong());
                 };
                 let (from, to) = self.monitor_range(from, to, motherboard)?;
-                let data = data_list(data, true)?;
+                let data = data_list(data, true, self.monitor.radix())?;
                 let mut found = 0;
                 for start in from..=to {
                     if start + data.len() as u32 - 1 > to {
@@ -1098,6 +1418,55 @@ impl DebugServer {
                 motherboard.watch_bus(self.watches_bus());
                 self.command();
             }
+            "enable" | "disable" => {
+                let which = match args.first() {
+                    Some(word) => {
+                        let index = self.monitor_checknum(word)?;
+                        index..index + 1
+                    }
+                    None => 0..self.advanced.len(),
+                };
+                for brk in &mut self.advanced[which] {
+                    brk.disabled = spec.name == "disable";
+                }
+                self.command();
+            }
+            "command" => {
+                // (the line may itself hold a name in quotes: `command 1 "playback "seen.mon""`)
+                let (number, line) = rest.split_once(char::is_whitespace).ok_or_else(wrong)?;
+                let index = self.monitor_checknum(number)?;
+                let line = quoted(line.trim())?.trim();
+                self.advanced[index].command = (!line.is_empty()).then(|| line.to_owned());
+                self.command();
+                let _ = writeln!(out, "{}", self.monitor_checkpoint_line(index));
+            }
+            "record" => {
+                let name = quoted(args.first().ok_or_else(wrong)?)?;
+                if let Some((already, _)) = &self.monitor.recording {
+                    return Err(format!("already recording to {already}: stop ends it"));
+                }
+                self.monitor.recording = Some((name.to_owned(), Vec::new()));
+            }
+            "stop" => {
+                let (name, lines) = self.monitor.recording.take().ok_or("nothing is recorded: record \"<file>\" starts")?;
+                let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+                std::fs::write(&name, text).map_err(|error| format!("{name}: {error}"))?;
+                let _ = writeln!(out, "{} line(s) written to {name}", lines.len());
+            }
+            "playback" => {
+                let name = quoted(args.first().ok_or_else(wrong)?)?;
+                let text = std::fs::read_to_string(name).map_err(|error| format!("{name}: {error}"))?;
+                // (the empty ones too: one ends the instructions of an `a`)
+                let lines: Vec<&str> = text.lines().map(str::trim).collect();
+                if self.monitor.playback.len() + lines.len() > PLAYBACK_LINES {
+                    self.monitor.playback.clear();
+                    return Err(format!("{name}: more than {PLAYBACK_LINES} lines to run (a file that plays itself?)"));
+                }
+                // before the ones that wait already: a file played by a file runs where it is named
+                for line in lines.into_iter().rev() {
+                    self.monitor.playback.push_front(line.to_owned());
+                }
+            }
             "condition" => {
                 let (first, condition) = rest.split_once(char::is_whitespace).ok_or_else(wrong)?;
                 let index = self.monitor_checknum(first)?;
@@ -1108,7 +1477,7 @@ impl DebugServer {
             "ignore" => {
                 let index = self.monitor_checknum(args.first().ok_or_else(wrong)?)?;
                 let count = match args.get(1) {
-                    Some(word) => u64::from(number(word).ok_or_else(wrong)?),
+                    Some(word) => u64::from(self.monitor_number(word).ok_or_else(wrong)?),
                     None => 1,
                 };
                 // (from now: the crossings counted so far are not among them)
@@ -1289,7 +1658,7 @@ impl DebugServer {
                     let _ = writeln!(out, "{:<22} {}", format!("{}{short}", spec.word()), spec.about);
                 }
                 let _ = writeln!(out, "A command is its word, the short form beside it, or the start of the word that no other shares.");
-                let _ = writeln!(out, "Numbers are hexadecimal (+10 decimal, %1010 binary); a label is .name, a register .pc, .hl...");
+                let _ = writeln!(out, "Numbers are hexadecimal (+10 decimal, %1010 binary; radix changes it); a label is .name, a register .pc, .hl...");
             }
         }
         Ok(())
@@ -1301,7 +1670,7 @@ impl DebugServer {
         let wrong = || format!("{word}: not an address (a number up to FFFF, a label, a register as .pc, or one of them + a number)");
         let one = |word: &str| -> Option<u16> {
             let Some(name) = word.strip_prefix('.') else {
-                return match number(word) {
+                return match self.monitor_number(word) {
                     Some(address) => u16::try_from(address).ok(),
                     None => self.symbols.address_of(word),
                 };
@@ -1326,7 +1695,7 @@ impl DebugServer {
         // the sign is looked for from the end and not at the start: `+100` is a decimal number
         let split = word.rfind(['+', '-']).filter(|&at| at > 0).ok_or_else(wrong)?;
         let base = one(&word[..split]).ok_or_else(wrong)?;
-        let offset = number(&word[split + 1..]).and_then(|offset| u16::try_from(offset).ok()).ok_or_else(wrong)?;
+        let offset = self.monitor_number(&word[split + 1..]).and_then(|offset| u16::try_from(offset).ok()).ok_or_else(wrong)?;
         Ok(if word.as_bytes()[split] == b'+' { base.wrapping_add(offset) } else { base.wrapping_sub(offset) })
     }
 
@@ -1383,7 +1752,7 @@ impl DebugServer {
                     .split_once('=')
                     .ok_or_else(|| format!("{}: a register is set as pc = 4000", assignment.trim()))?;
                 let name = name.trim().trim_start_matches('.').to_ascii_uppercase().replace('\'', "2");
-                let value = number(value.trim()).ok_or_else(|| format!("{}: not a number", value.trim()))?;
+                let value = self.monitor_number(value.trim()).ok_or_else(|| format!("{}: not a number", value.trim()))?;
                 set.insert(name, json!(value));
             }
             let set: SetZ80 = serde_json::from_value(Value::Object(set))
@@ -1406,7 +1775,7 @@ impl DebugServer {
 
     /// The index of the checkpoint numbered `word`.
     fn monitor_checknum(&self, word: &str) -> Result<usize, String> {
-        number(word.trim_start_matches('#'))
+        self.monitor_number(word.trim_start_matches('#'))
             .map(|index| index as usize)
             .filter(|index| *index < self.advanced.len())
             .ok_or_else(|| format!("{word}: no such checkpoint (break lists them)"))
@@ -1496,6 +1865,12 @@ impl DebugServer {
         if let Some(name) = &brk.name {
             let _ = write!(line, " \"{name}\"");
         }
+        if let Some(command) = &brk.command {
+            let _ = write!(line, " command \"{command}\"");
+        }
+        if brk.disabled {
+            line.push_str(" disabled");
+        }
         let _ = write!(line, " ({} crossing(s)", brk.hits);
         if brk.after > brk.hits {
             let _ = write!(line, ", the next {} ignored", brk.after - brk.hits);
@@ -1520,7 +1895,6 @@ impl DebugServer {
     }
 }
 
-/// An access that crossed a checkpoint, as the monitor names them: `store c000, value 02`.
 /// A listed instruction made as wide as the others, for what is told beside it: its last line,
 /// when the label of its address is above it.
 fn beside(listed: &str) -> String {
@@ -1576,6 +1950,7 @@ fn plain(value: &Value, depth: usize, out: &mut String) {
     }
 }
 
+/// An access that crossed a checkpoint, as the monitor names them: `store c000, value 02`.
 fn accessed(kind: &str, access: &EventAccess) -> String {
     let operation = match (kind, access.access_type.as_str()) {
         ("io", "read") => "in",
@@ -1950,8 +2325,9 @@ mod test {
         };
         let texts = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
         // the first word: the commands' words, a short form giving its word
-        assert_eq!(complete("dis"), (0, texts(&["disass "])));
-        assert_eq!(complete("  re"), (2, texts(&["registers ", "reset ", "return "])));
+        assert_eq!(complete("disa"), (0, texts(&["disable ", "disass "])));
+        assert_eq!(complete("mov"), (0, texts(&["move "])));
+        assert_eq!(complete("  re"), (2, texts(&["record ", "registers ", "reset ", "return "])));
         assert_eq!(complete("z"), (0, texts(&["step "])));
         assert_eq!(complete("wr"), (0, texts(&["write "])));
         assert_eq!(complete("").1.len(), COMMANDS.len());
@@ -1979,6 +2355,7 @@ mod test {
         let with_firmware = MonitorCompleter {
             labels: texts(&["mine"]),
             firmware: bemu_base::symbols::firmware_names(mb.model()),
+            assembling: false,
         };
         assert!(with_firmware.firmware.is_some());
         assert_eq!(with_firmware.complete("bk txt_outp").candidates, texts(&["TXT_OUTPUT"]));
@@ -2007,6 +2384,209 @@ mod test {
         // after the file, addresses
         assert_eq!(completer.complete(&format!("bl \"{folder_name}/prog.bin\" .p")).candidates, [".pc"]);
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn radix_chooses_the_base_of_bare_numbers() {
+        let (mut server, mut mb) = machine();
+        assert!(typed(&mut server, &mut mb, "radix").starts_with("Numbers are hexadecimal"));
+        assert!(typed(&mut server, &mut mb, "radix d").starts_with("Numbers are decimal"));
+        // (an address is one of them; the prefixes keep their base)
+        typed(&mut server, &mut mb, "> $4000 16 255 $10 %11\n> 16384 7");
+        assert_eq!([0x4000, 0x4001, 0x4002, 0x4003].map(|at| mb.read_byte(at)), [7, 255, 0x10, 3]);
+        assert!(server.monitor("m c000", &mut mb).error.unwrap().starts_with("c000: not an address"));
+        typed(&mut server, &mut mb, "rad b\n> $4004 101");
+        assert_eq!(mb.read_byte(0x4004), 5);
+        typed(&mut server, &mut mb, "radix o\n> $4005 17");
+        assert_eq!(mb.read_byte(0x4005), 0o17);
+        typed(&mut server, &mut mb, "radix h\n> 4006 ff");
+        assert_eq!(mb.read_byte(0x4006), 0xff);
+        assert_eq!(server.monitor("radix x", &mut mb).error.as_deref(), Some("radix [h|d|o|b]"));
+    }
+
+    #[test]
+    fn a_disabled_checkpoint_is_kept_and_crossed() {
+        let (mut server, mut mb) = machine();
+        typed(&mut server, &mut mb, "f 4000 40ff 0\nbk 4003\nwatch store c000\ndisable 0\nr pc = 4000");
+        assert_eq!(typed(&mut server, &mut mb, "bk"), "#0: Stop on exec 4003 disabled (0 crossing(s))\n#1: Stop on store c000 (0 crossing(s))\n");
+        typed(&mut server, &mut mb, "un 4010");
+        run(&mut server, &mut mb);
+        assert_eq!(mb.pc(), 0x4010);
+        typed(&mut server, &mut mb, "disable\nenable 0\nr pc = 4000");
+        assert_eq!(typed(&mut server, &mut mb, "bk"), "#0: Stop on exec 4003 (0 crossing(s))\n#1: Stop on store c000 disabled (0 crossing(s))\n");
+        typed(&mut server, &mut mb, "g");
+        run(&mut server, &mut mb);
+        assert_eq!(mb.pc(), 0x4003);
+        assert!(server.monitor_stop(&mb).starts_with("#0 (Stop on exec 4003)\n"));
+        // a store that the disabled watch does not see, then that it sees again
+        typed(&mut server, &mut mb, "> 4003 32 00 c0 32 00 c0\nz");
+        run(&mut server, &mut mb);
+        assert_eq!(server.monitor_stop(&mb).lines().count(), 1);
+        typed(&mut server, &mut mb, "enable\ng");
+        run(&mut server, &mut mb);
+        assert!(server.monitor_stop(&mb).starts_with("#1 (Stop on store c000"));
+        assert_eq!(server.monitor("disable 2", &mut mb).error.as_deref(), Some("2: no such checkpoint (break lists them)"));
+    }
+
+    #[test]
+    fn backtrace_tells_the_calls_of_the_stack() {
+        let (mut server, mut mb) = machine();
+        assert_eq!(typed(&mut server, &mut mb, "r sp = 8000\nbt"), "No call found on the stack.\n");
+        // CALL 4010, where PUSH HL then CALL NZ, 4020 (taken: the flags of a reset are all set but...)
+        typed(&mut server, &mut mb, "> 4000 cd 10 40\n> 4010 e5 cd 20 40\nal 4010 .draw\nr pc = 4000, hl = 4003\nz 3");
+        run(&mut server, &mut mb);
+        assert_eq!(mb.pc(), 0x4020);
+        // (the word HL left between them is a return address too, to the eye of a debugger:
+        // it follows the first CALL)
+        assert_eq!(
+            typed(&mut server, &mut mb, "backtrace"),
+            "(0) 4020, called at 4011, returns to 4014\n(1) 4010 draw, called at 4000, returns to 4003\n(2) 4010 draw, called at 4000, returns to 4003\n"
+        );
+    }
+
+    #[test]
+    fn a_checkpoint_runs_its_command() {
+        let (mut server, mut mb) = machine();
+        typed(&mut server, &mut mb, "bk 4003\ntr 4001\nbk 4006");
+        assert_eq!(typed(&mut server, &mut mb, "command 0 \"m 4000 4001\""), "#0: Stop on exec 4003 command \"m 4000 4001\" (0 crossing(s))\n");
+        // the trace writes a byte and the machine goes on; the stop tells memory, and stays
+        typed(&mut server, &mut mb, "command 1 \"> 5000 12\"\nr pc = 4000\ng");
+        run(&mut server, &mut mb);
+        assert_eq!((mb.pc(), mb.read_byte(0x5000)), (0x4003, 0x12));
+        let told = server.monitor_stop(&mb);
+        let told: Vec<&str> = told.lines().collect();
+        assert_eq!(told[0], "#1 (Trace exec 4001)");
+        assert_eq!(told[1], "#0 (Stop on exec 4003)");
+        assert!(told[2].starts_with(">C:4000  00 00 "), "{told:?}");
+        assert!(told[3].starts_with(".C:4003  00 "), "{told:?}");
+        assert_eq!(told.len(), 4);
+        // a command that runs the machine: the stop is told, and passed
+        typed(&mut server, &mut mb, "command 0 \"g\"\ncommand 1 \"\"\nr pc = 4000\ng");
+        run(&mut server, &mut mb);
+        assert_eq!(mb.pc(), 0x4006);
+        let told = server.monitor_stop(&mb);
+        let told: Vec<&str> = told.lines().collect();
+        assert_eq!(told[..3], ["#1 (Trace exec 4001)", "#0 (Stop on exec 4003)", "#2 (Stop on exec 4006)"]);
+        assert_eq!(typed(&mut server, &mut mb, "bk").lines().next(), Some("#0: Stop on exec 4003 command \"g\" (2 crossing(s))"));
+        // a wrong one is told where the run's news are
+        typed(&mut server, &mut mb, "command 0 \"nosuch\"\nr pc = 4000\ng");
+        run(&mut server, &mut mb);
+        assert!(server.monitor_stop(&mb).contains("nosuch: nosuch: no such command"));
+    }
+
+    #[test]
+    fn lines_are_recorded_and_played_back() {
+        let (mut server, mut mb) = machine();
+        let folder = std::env::temp_dir().join(format!("bemu-monitor-playback-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = |name: &str| folder.join(name).display().to_string();
+        assert!(server.monitor("stop", &mut mb).error.is_some());
+        let recorded = file("recorded.mon");
+        typed(&mut server, &mut mb, &format!("record \"{recorded}\"\n> 4100 aa\n\n; a comment\nr pc = 4000"));
+        assert!(server.monitor(&format!("rec \"{recorded}\""), &mut mb).error.is_some());
+        assert_eq!(typed(&mut server, &mut mb, "stop"), format!("3 line(s) written to {recorded}\n"));
+        assert_eq!(std::fs::read_to_string(&recorded).unwrap(), "> 4100 aa\n; a comment\nr pc = 4000\n");
+
+        // the lines after the one that runs the machine wait for it to stop
+        let played = file("played.mon");
+        std::fs::write(&played, "bk 4003\n; then\n\ng\n> 4101 bb\nm 4100 4101\n").unwrap();
+        typed(&mut server, &mut mb, "> 4100 0");
+        let answer = server.monitor(&format!("playback \"{recorded}\"\npb \"{played}\"\n> 4102 cc"), &mut mb);
+        assert_eq!((answer.error, answer.running), (None, true));
+        assert_eq!([0x4100, 0x4101, 0x4102].map(|at| mb.read_byte(at)), [0xaa, 0, 0]);
+        run(&mut server, &mut mb);
+        assert_eq!((mb.pc(), mb.read_byte(0x4101)), (0x4003, 0xbb));
+        let told = server.monitor_stop(&mb);
+        let told: Vec<&str> = told.lines().collect();
+        assert_eq!(told[0], "#0 (Stop on exec 4003)");
+        assert!(told[1].starts_with(">C:4100  aa bb "), "{told:?}");
+        assert_eq!(told.len(), 3);
+
+        // a file plays a file where it names it; a wrong line gives up the rest
+        let outer = file("outer.mon");
+        std::fs::write(&outer, format!("> 4200 1\nplayback \"{recorded}\"\n> 4201 2\nnosuch\n> 4202 3\n")).unwrap();
+        let answer = server.monitor(&format!("playback \"{outer}\""), &mut mb);
+        assert_eq!(answer.error.as_deref(), Some("nosuch: no such command (help lists them)"));
+        assert_eq!([0x4200, 0x4201, 0x4202].map(|at| mb.read_byte(at)), [1, 2, 0]);
+        assert_eq!(mb.pc(), 0x4000);
+        // one that plays itself ends
+        let itself = file("itself.mon");
+        std::fs::write(&itself, format!("playback \"{itself}\"\n")).unwrap();
+        assert!(server.monitor(&format!("playback \"{itself}\""), &mut mb).error.unwrap().contains("plays itself"));
+
+        // the command of a checkpoint that only tells plays its file as the machine runs
+        let told = file("told.mon");
+        std::fs::write(&told, "> 4100 dd\n> 4101 ee\n").unwrap();
+        typed(&mut server, &mut mb, &format!("del 0\ntr 4001\ncommand 0 \"playback \"{told}\"\"\nbk 4005\nr pc = 4000\ng"));
+        run(&mut server, &mut mb);
+        assert_eq!((mb.pc(), mb.read_byte(0x4100), mb.read_byte(0x4101)), (0x4005, 0xdd, 0xee));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// An assembler of three instructions, for the monitor's `a` (the real one is above).
+    fn assembler(_address: u16, text: &str) -> Result<Vec<u8>, String> {
+        let mut bytes = Vec::new();
+        for instruction in text.split(':').map(str::trim) {
+            match instruction.split_whitespace().collect::<Vec<_>>()[..] {
+                ["nop"] => bytes.push(0),
+                ["ret"] => bytes.push(0xc9),
+                ["jp", to] => {
+                    let to = to.strip_prefix('&').and_then(|to| u16::from_str_radix(to, 16).ok()).ok_or(format!("{to}: unknown"))?;
+                    bytes.extend([0xc3, to as u8, (to >> 8) as u8]);
+                }
+                _ => return Err(format!("{instruction}: not an instruction")),
+            }
+        }
+        Ok(bytes)
+    }
+
+    #[test]
+    fn a_assembles_the_lines_until_an_empty_one() {
+        let (mut server, mut mb) = machine();
+        assert!(server.monitor("a 4000 nop", &mut mb).error.unwrap().contains("no assembler"));
+        assert_eq!(server.monitor("a", &mut mb).error.as_deref(), Some("a <address> [<instruction> [: <instruction>]*]"));
+        let mut server = server.with_assembler(assembler);
+        typed(&mut server, &mut mb, "al 4000 .start\nal 1234 .ld\nal 1 .hl\nal 2 .be\nrecord \"unused\"");
+        // the labels become their values: not a mnemonic, a register, a text or a number's digits
+        assert_eq!(
+            server.monitor_valued("ld hl,start+1:ld a,(start) : ld a,'ld' : db \"start\",ld,&be,0be,be : ex af,af' : jp ld"),
+            "ld hl,&4000+1:ld a,(&4000) : ld a,'ld' : db \"start\",&1234,&be,0be,&0002 : ex af,af' : jp &1234"
+        );
+        // the instructions of the line, then the ones of the lines after it
+        let answer = server.monitor("a 4000 nop : jp start", &mut mb);
+        assert_eq!((answer.error, answer.prompt.as_str()), (None, ".4004  "));
+        let listed: Vec<&str> = answer.output.lines().collect();
+        assert_eq!(listed[0], ".start:");
+        assert!(listed[1].starts_with(".C:4000  00 ") && listed[2].starts_with(".C:4001  c3 00 40 "), "{listed:?}");
+        assert_eq!(server.monitor_assembling(), Some(0x4004));
+        // (a command's name is an instruction there; a comment is one in both)
+        let answer = server.monitor("ret\n; the end\nr", &mut mb);
+        assert!(answer.output.starts_with(".C:4004  c9 "), "{}", answer.output);
+        assert_eq!((answer.error.as_deref(), answer.prompt.as_str()), (Some("r: not an instruction"), ".4005  "));
+        assert_eq!([0x4000, 0x4001, 0x4002, 0x4003, 0x4004].map(|at| mb.read_byte(at)), [0, 0xc3, 0, 0x40, 0xc9]);
+        // the names of an instruction are completed; an empty line gives the commands back
+        let complete = |server: &DebugServer, line: &str| server.monitor_completer().complete(line);
+        assert_eq!(complete(&server, "jp st"), MonitorCompletion { start: 3, candidates: vec!["start".to_owned()] });
+        assert_eq!(complete(&server, "nop : j").candidates, Vec::<String>::new());
+        let answer = server.monitor("\nr pc = 4000", &mut mb);
+        assert_eq!((answer.error, answer.prompt.as_str(), server.monitor_assembling()), (None, "(C:$4000) ", None));
+        // the command of a checkpoint is a command, while instructions are typed too
+        typed(&mut server, &mut mb, "tr 4001\ncommand 0 \"> 5000 77\"\nbk 4000\na 4010");
+        server.set_paused(false);
+        run(&mut server, &mut mb);
+        assert_eq!((mb.pc(), mb.read_byte(0x5000), server.monitor_assembling()), (0x4000, 0x77, Some(0x4010)));
+        assert!(server.monitor_stop(&mb).starts_with("#0 (Trace exec 4001)\n#1 (Stop on exec 4000)\n"));
+        typed(&mut server, &mut mb, "\n");
+        // `a` alone with its address waits for the lines; a wrong first one leaves the commands
+        assert_eq!(server.monitor("assemble .start+5", &mut mb).prompt, ".4005  ");
+        typed(&mut server, &mut mb, "nop");
+        assert_eq!(server.monitor("", &mut mb).prompt, ".4006  ");
+        assert_eq!(server.monitor_entered("", &mut mb).prompt, "(C:$4000) ");
+        assert!(server.monitor("a 4006 jp nowhere", &mut mb).error.is_some());
+        assert_eq!(server.monitor_assembling(), None);
+        // what was typed is recorded with the empty lines that end the instructions
+        let (_, recorded) = server.monitor.recording.take().unwrap();
+        assert_eq!(recorded, ["a 4000 nop : jp start", "ret", "; the end", "", "r pc = 4000", "tr 4001", "command 0 \"> 5000 77\"", "bk 4000", "a 4010", "", "assemble .start+5", "nop", ""]);
     }
 
     #[test]

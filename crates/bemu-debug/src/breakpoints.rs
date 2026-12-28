@@ -82,6 +82,10 @@ pub struct AdvancedBreakpoint {
     pub after: u64,
     /// Hits so far (its condition holding), counted by the debugger.
     pub hits: u64,
+    /// Kept, and crossed with nothing done (the monitor's `disable`).
+    pub disabled: bool,
+    /// A line of the monitor run each time it acts (the monitor's `command`).
+    pub command: Option<String>,
 }
 
 impl AdvancedBreakpoint {
@@ -101,6 +105,8 @@ impl AdvancedBreakpoint {
             counters: Vec::new(),
             after: 0,
             hits: 0,
+            disabled: false,
+            command: None,
         }
     }
 
@@ -111,11 +117,14 @@ impl AdvancedBreakpoint {
 
     /// Whether executing the instruction at `pc` hits.
     pub fn hit_by_execution(&self, pc: u16) -> bool {
-        self.kind == BreakpointKind::Exec && self.covers(pc)
+        !self.disabled && self.kind == BreakpointKind::Exec && self.covers(pc)
     }
 
     /// Whether the bus access hits.
     pub fn hit_by_access(&self, access: &BusAccess) -> bool {
+        if self.disabled {
+            return false;
+        }
         let (kind, write) = match access.kind {
             BusAccessKind::MemoryRead => (BreakpointKind::Memory, false),
             BusAccessKind::MemoryWrite => (BreakpointKind::Memory, true),
