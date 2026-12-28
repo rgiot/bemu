@@ -1,0 +1,146 @@
+# The requests of the API's regression test (src/integration_tests/api_regression.rs): one a line,
+# METHOD /path?query body. A body that is not JSON has its lines written with \n; @file:NAME is
+# the file NAME of tests/fixtures. After each request the machine has a turn to do what was asked,
+# as a frontend's loop gives it: it runs until it pauses or ends a frame.
+# @bare: a new machine with no ROM, paused on its first instruction. @booted: a new 6128 at
+# BASIC's prompt, paused. @turns N: N turns more. A line that starts with # is a title of the
+# transcript.
+
+# The server
+@bare
+GET /api/ping
+GET /api/doc
+GET /api/doc?endpoint=nope
+GET /api/nope
+DELETE /api/ping
+
+# Registers and memory
+POST /api/z80 {"A":66,"BC":"0x7f10","HL":4660}
+GET /api/z80
+POST /api/z80 {"A":"zz"}
+POST /api/ram {"at":"0x4000","data":"3E 07 3C 3C 18 FC"}
+GET /api/ram?at=0x4000&len=8
+GET /api/ram?at=0x4000&len=8&paging=C4
+GET /api/memmap
+GET /api/memmap?paging=C4,-L
+POST /api/exec {"addr":"0x4000"}
+GET /api/state
+
+# Stepping
+POST /api/step
+GET /api/z80
+POST /api/step?mode=over
+POST /api/step?mode=nope
+GET /api/history?n=4
+POST /api/run_to {"addr":"0x4004"}
+GET /api/z80
+POST /api/config {"history_size":16}
+POST /api/config {}
+GET /api/config
+
+# Breakpoints and counters
+POST /api/z80_bp 0x4002
+POST /api/config {"paused":false}
+GET /api/z80
+DELETE /api/z80_bp 0x4002
+POST /api/breakpoints {"kind":"mem","access":"w","addr":"0x5000","size":2}
+POST /api/breakpoints {"addr":"0x4002","run":"count","start":"loop"}
+GET /api/breakpoints
+POST /api/breakpoints {"kind":"nope"}
+POST /api/counters {"name":"loop","action":"create"}
+GET /api/counters
+DELETE /api/counters?name=loop
+DELETE /api/breakpoints
+GET /api/breakpoints
+POST /api/raster_bp?line=100&nop=10
+GET /api/raster_bp
+POST /api/raster_bp?enable=0
+GET /api/beam
+
+# Symbols and the monitor
+POST /api/monitor al 4000 .start\nr\nm 4000 4007\nd 4000 4005\nnosuch
+POST /api/monitor_complete disass .s
+GET /api/symbols
+
+# The past
+GET /api/rewind
+POST /api/rewind {"on":true}
+POST /api/step
+POST /api/step
+GET /api/z80
+POST /api/bookmark?name=here
+GET /api/rewind
+POST /api/step_back
+GET /api/z80
+POST /api/step_back?grain=nope
+POST /api/z80 {"A":1}
+POST /api/step
+GET /api/rewind
+POST /api/bookmark?go=0
+GET /api/z80
+POST /api/branch?id=1
+POST /api/branch?id=99
+DELETE /api/branch?id=99
+DELETE /api/bookmark?index=0
+POST /api/rewind {"on":false}
+
+# The chips
+GET /api/crtc
+GET /api/ga
+GET /api/psg
+GET /api/fdc
+GET /api/asic
+
+# The machine, the commands, the recordings
+GET /api/machine
+POST /api/machine {"model":"cpc464","crtc":"1","ram":256}
+POST /api/machine {"crtc":"9"}
+GET /api/expansions
+POST /api/expansions {"playcity":true}
+POST /api/expansions {"nosuch":true}
+GET /api/command?q=crtc
+POST /api/command {"id":"machine-crtc-2"}
+POST /api/command {"commands":[{"id":"machine-crtc-0"},{"id":"no-such-command"}]}
+POST /api/command {"id":"speed-max"}
+POST /api/command {"id":"audio-mute-toggle"}
+GET /api/record
+POST /api/record {"kind":"wav","on":true,"path":"never-written.wav"}
+POST /api/record {"kind":"wav","on":false}
+POST /api/drive?drive=0&kind=3.5
+POST /api/drive?drive=7
+
+# The assistant's protocol
+POST /mcp {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
+POST /mcp {"jsonrpc":"2.0","id":2,"method":"tools/list"}
+POST /mcp {"jsonrpc":"2.0","id":3,"method":"resources/list"}
+POST /mcp {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"state"}}
+POST /mcp {"jsonrpc":"2.0","id":5,"method":"nope"}
+
+# BASIC, on a machine at its prompt
+@booted
+GET /api/ping
+GET /api/screenshot
+GET /api/screenshot?crop=0
+GET /api/beam?crop=1
+GET /api/basic_state
+POST /api/basic 10 A=1:B$="HI"\n20 PRINT A\n30 GOTO 20\n
+GET /api/basic_export
+GET /api/basic_listing
+GET /api/basic_program
+POST /api/basic_bp 20
+GET /api/basic_bp
+POST /api/keytype {"text":"RUN\r"}
+POST /api/config {"paused":false}
+@turns 40
+GET /api/basic_state
+POST /api/basic_pause
+GET /api/basic_vars
+POST /api/basic_step
+POST /api/basic_runto?line=30
+POST /api/autorun
+POST /api/media?name=test.dsk @file:disctest_data_errors.dsk
+GET /api/fdc
+POST /api/autorun
+GET /api/snapshot
+POST /api/media not a file
+POST /api/quit

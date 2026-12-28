@@ -7,6 +7,9 @@ mod acid;
 mod albireo;
 mod amsdos_file;
 mod amstrad_diagnostics;
+// (the program itself is started: it is built with the debugger only)
+#[cfg(feature = "debug")]
+mod api_end_to_end;
 mod autorun;
 mod autorun_commands;
 mod autotype_shift;
