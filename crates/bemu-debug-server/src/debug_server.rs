@@ -41,7 +41,7 @@ mod api_doc;
 #[cfg(not(target_arch = "wasm32"))]
 mod http;
 mod monitor;
-pub use monitor::MonitorAnswer;
+pub use monitor::{MonitorAnswer, MonitorCompleter, MonitorCompletion};
 #[cfg(not(target_arch = "wasm32"))]
 pub use http::Access;
 
@@ -203,6 +203,7 @@ const ROUTES: &[Route] = &[
     Route { path: "/api/breakpoints", methods: &["GET", "POST", "DELETE"], summary: "advanced breakpoints: list, add (JSON or REMU acebreak text), remove (?index=)", extension: true },
     Route { path: "/api/quit", methods: &["POST"], summary: "leave the emulator", extension: false },
     Route { path: "/api/monitor", methods: &["POST"], summary: "run lines of monitor commands (VICE's: m, d, r, z, break...), their text answered", extension: true },
+    Route { path: "/api/monitor_complete", methods: &["POST"], summary: "what may be typed next on a line of the monitor: commands, keywords, registers, labels, files", extension: true },
     Route { path: "/api/history", methods: &["GET"], summary: "last executed instructions (?n=), bytes as fetched and as now", extension: false },
     Route { path: "/api/screenshot", methods: &["GET"], summary: "frame as PNG: crop=1 visible 768x272 | crop=0 whole 1024x350; live=1 the frame being drawn; full=0 over the previous one", extension: false },
     Route { path: "/api/snapshot", methods: &["GET"], summary: "the machine's state as a version 3 .sna file (save it, load it back with /api/media)", extension: true },
@@ -2350,6 +2351,7 @@ impl DebugServer {
             ("GET", "/api/events") => Err(ApiError::new("events are streamed by the HTTP server")),
             ("POST", "/api/keytype") => self.keytype(request, motherboard.keyboard_layout()),
             ("POST", "/api/monitor") => self.monitor_request(request, motherboard),
+            ("POST", "/api/monitor_complete") => self.monitor_complete_request(request, motherboard),
             ("POST", "/api/autorun") => self.autorun_request(motherboard),
             ("GET", "/api/doc") => doc(request),
             ("POST", "/api/quit") => self
