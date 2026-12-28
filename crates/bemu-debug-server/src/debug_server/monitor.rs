@@ -84,7 +84,7 @@ const fn spec(name: &'static str, short: &'static [&'static str], takes: &'stati
 const COMMANDS: &[Spec] = &[
     spec("help", &["?"], "[<command>]", "The commands, or one in detail."),
     spec("print", &["p"], "<expression>", "The value of an expression (bemu's condition language: HL, peek(HL), A + &10)."),
-    spec("~", &[], "<number>", "A number in hexadecimal, decimal, octal and binary."),
+    spec("~", &["convert"], "<number>", "A number in hexadecimal, decimal, octal and binary."),
     spec("exit", &["x"], "", "Leave the monitor: the machine runs."),
     spec("quit", &["q"], "", "Leave the emulator."),
     spec("goto", &["g"], "[<address>]", "Run from an address, or from where the machine is."),
@@ -93,14 +93,14 @@ const COMMANDS: &[Spec] = &[
     spec("return", &["ret"], "", "Run until the current routine returns."),
     spec("until", &["un"], "[<address>]", "Run to an address, once; with none, list the checkpoints."),
     spec("registers", &["r"], "[<register> = <number> [, <register> = <number>]*]", "The Z80's registers, or set some (pc sp ix iy af bc de hl af' bc' de' hl', a f b c d e h l i r, iff1 iff2 im)."),
-    spec("reset", &[], "[0|1]", "Reset the machine: 0 the reset button (the default), 1 off and on."),
+    spec("reset", &[], "[0|1]", "Reset the machine, which then runs: 0 the reset button (the default), 1 off and on."),
     spec("stopwatch", &["sw"], "[reset]", "The time run since the last `stopwatch reset`, in NOPs (microseconds) and T-states."),
     spec("cpuhistory", &["chis"], "[<count>]", "The last instructions run (10 hexadecimal, 16, by default); the first look starts keeping them."),
     spec("io", &[], "[crtc|ga|psg|fdc|asic]", "The state of a chip."),
     spec("bank", &[], "", "What each 16K of the Z80's memory reads and writes."),
     spec("mem", &["m"], "[<address> [<address>]]", "Memory in hexadecimal and as text."),
-    spec("i", &[], "[<address> [<address>]]", "Memory as text."),
-    spec(">", &[], "[<address>] <data_list>", "Write bytes (numbers, \"texts\") at an address."),
+    spec("i", &["text"], "[<address> [<address>]]", "Memory as text."),
+    spec(">", &["write"], "[<address>] <data_list>", "Write bytes (numbers, \"texts\") at an address."),
     spec("fill", &["f"], "<address> <address> <data_list>", "Fill a range with bytes, repeated."),
     spec("hunt", &["h"], "<address> <address> <data_list>", "Look for bytes in a range (xx: any byte)."),
     spec("compare", &["c"], "<address> <address> <address>", "Compare a range with the memory at another address."),
@@ -133,11 +133,238 @@ const COMMANDS: &[Spec] = &[
     spec("tapectrl", &[], "<command>", "The cassette deck: 0 stop, 1 play, 3 rewind."),
 ];
 
-/// The command named `word`, by its name or a short form.
+/// The command named `word`: by its name, a short form, or the start of its word when no other
+/// command's word starts so (`reg`, `dis`).
 fn command_named(word: &str) -> Option<&'static Spec> {
-    COMMANDS
+    let exact = COMMANDS
         .iter()
-        .find(|spec| spec.name == word || spec.short.contains(&word))
+        .find(|spec| spec.name == word || spec.short.contains(&word));
+    exact.or_else(|| {
+        let mut starting = COMMANDS.iter().filter(|spec| word.len() > 1 && spec.word().starts_with(word));
+        starting.next().filter(|_| starting.next().is_none())
+    })
+}
+
+impl Spec {
+    /// The command as a word: its name, or for the ones named by a sign or a letter (`>`, `~`,
+    /// `i`) the word that stands for it.
+    fn word(&self) -> &'static str {
+        match self.short {
+            [word, ..] if self.name.len() == 1 => word,
+            _ => self.name,
+        }
+    }
+}
+
+/// What may be typed next on a line of the monitor (see [`MonitorCompleter::complete`]).
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct MonitorCompletion {
+    /// Where the word being typed starts in the line: what a candidate replaces, from there to
+    /// the line's end.
+    pub start: usize,
+    /// What that word may be, in alphabetical order: commands, their keywords, registers,
+    /// labels, files. One that is complete ends with a space.
+    pub candidates: Vec<String>,
+}
+
+/// What a place of a line takes.
+enum Taken {
+    Nothing,
+    Commands,
+    /// The registers `registers` sets.
+    Registers,
+    /// Words of the command's own.
+    Words(&'static [&'static str]),
+    /// An address: a label, or a register after a dot.
+    Address,
+    /// An address, or one of the command's words.
+    AddressOr(&'static [&'static str]),
+    /// A label the user gave.
+    Label,
+    File,
+}
+
+/// The accesses of a checkpoint, and what starts its condition.
+const CHECKPOINT_WORDS: &[&str] = &["load", "store", "exec", "in", "out", "if"];
+/// The registers `registers` sets.
+const REGISTERS: &[&str] = &[
+    "pc", "sp", "ix", "iy", "af", "bc", "de", "hl", "af'", "bc'", "de'", "hl'", "a", "f", "b", "c", "d", "e", "h", "l", "i", "r", "iff1",
+    "iff2", "im",
+];
+/// The registers that are addresses (`.pc`, `.hl`).
+const ADDRESS_REGISTERS: &[&str] = &["pc", "sp", "ix", "iy", "af", "bc", "de", "hl"];
+
+/// What the word after `before` words of `spec`'s line is (`conditioned`: an `if` is among
+/// them, the rest is its condition).
+fn taken(spec: &Spec, before: usize, conditioned: bool) -> Taken {
+    match (spec.name, before) {
+        ("help", 0) => Taken::Commands,
+        // `hl = 1234, a = 0`: a name, the sign, the value
+        ("registers", at) if at % 3 == 0 => Taken::Registers,
+        ("break" | "watch" | "trace", _) if !conditioned => Taken::AddressOr(CHECKPOINT_WORDS),
+        ("io", 0) => Taken::Words(&["asic", "crtc", "fdc", "ga", "psg"]),
+        ("warp", 0) => Taken::Words(&["off", "on", "toggle"]),
+        ("stopwatch", 0) => Taken::Words(&["reset"]),
+        ("delete_label", 0) => Taken::Label,
+        (
+            "load" | "bload" | "save" | "bsave" | "dump" | "undump" | "attach" | "autostart" | "screenshot" | "load_labels"
+            | "save_labels",
+            0,
+        ) => Taken::File,
+        ("load" | "bload" | "save" | "bsave", _) => Taken::Address,
+        ("goto" | "until" | "mem" | "i" | ">" | "fill" | "hunt" | "compare" | "move" | "disass", _) | ("add_label", 0) => {
+            Taken::Address
+        }
+        _ => Taken::Nothing,
+    }
+}
+
+/// The files `typed` may be going to name, as texts in double quotes: the ones of its folder
+/// that start as it does. A folder ends with its `/` and stays open, to go on in it.
+#[cfg(not(target_arch = "wasm32"))]
+fn files(typed: &str) -> Vec<String> {
+    let path = typed.strip_prefix('"').unwrap_or(typed);
+    let (folder, start) = path.rsplit_once('/').map_or(("", path), |(folder, start)| (&path[..=folder.len()], start));
+    let Ok(entries) = std::fs::read_dir(if folder.is_empty() { "." } else { folder }) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            // (the hidden ones only once their dot is typed)
+            if !name.starts_with(start) || (name.starts_with('.') && !start.starts_with('.')) {
+                return None;
+            }
+            Some(match entry.path().is_dir() {
+                true => format!("\"{folder}{name}/"),
+                false => format!("\"{folder}{name}\" "),
+            })
+        })
+        .collect()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn files(_typed: &str) -> Vec<String> {
+    Vec::new()
+}
+
+/// What completes the lines of the monitor: its commands and what each takes, with the labels
+/// known when it was made ([`DebugServer::monitor_completer`]). It owns what it needs, for a
+/// prompt that completes while the debugger is elsewhere.
+pub struct MonitorCompleter {
+    /// The labels given, in alphabetical order.
+    labels: Vec<String>,
+    firmware: Option<&'static bemu_base::symbols::SymbolTable>,
+}
+
+impl MonitorCompleter {
+    /// What the last word of `line` (the text before the cursor) may be: the commands for the
+    /// first word (a short form gives its word: `z` is `step`), then what the command takes
+    /// there. The firmware's names are among the labels once a letter is typed.
+    pub fn complete(&self, line: &str) -> MonitorCompletion {
+        let none = MonitorCompletion {
+            start: line.len(),
+            candidates: Vec::new(),
+        };
+        let indent = line.len() - line.trim_start().len();
+        let body = &line[indent..];
+        // the command: a sign needs no space after it
+        let command_end = match body.chars().next() {
+            Some('>' | '~') => 1,
+            _ => match body.find(char::is_whitespace) {
+                Some(end) => end,
+                None => return self.candidates(Taken::Commands, body, indent),
+            },
+        };
+        let Some(spec) = command_named(&body[..command_end].to_ascii_lowercase()) else {
+            return none;
+        };
+        // the words after it: how many are whole, and where the one being typed starts
+        let rest_at = indent + command_end;
+        let (mut before, mut conditioned, mut quoted) = (0, false, false);
+        let mut word_at: Option<usize> = None;
+        for (at, c) in line[rest_at..].char_indices() {
+            let at = rest_at + at;
+            if quoted {
+                if c == '"' {
+                    (quoted, word_at, before) = (false, None, before + 1);
+                }
+            } else if c.is_whitespace() || c == ',' {
+                if let Some(start) = word_at.take() {
+                    conditioned |= line[start..at].eq_ignore_ascii_case("if");
+                    before += 1;
+                }
+            } else if word_at.is_none() {
+                (quoted, word_at) = (c == '"', Some(at));
+            }
+        }
+        let start = word_at.unwrap_or(line.len());
+        self.candidates(taken(spec, before, conditioned), &line[start..], start)
+    }
+
+    /// The candidates of a kind for the word `typed`, which starts at `start`.
+    fn candidates(&self, taken: Taken, typed: &str, start: usize) -> MonitorCompletion {
+        let lower = typed.to_ascii_lowercase();
+        let among = |words: &[&str]| -> Vec<String> {
+            words
+                .iter()
+                .filter(|word| word.starts_with(&lower))
+                .map(|word| format!("{word} "))
+                .collect()
+        };
+        let mut candidates = match taken {
+            Taken::Nothing => Vec::new(),
+            Taken::Commands => {
+                let words: Vec<&str> = COMMANDS.iter().map(Spec::word).collect();
+                let mut found = among(&words);
+                // a short form is its command's word
+                if let (true, Some(spec)) = (found.is_empty(), command_named(&lower)) {
+                    found.push(format!("{} ", spec.word()));
+                }
+                found
+            }
+            Taken::Registers => REGISTERS
+                .iter()
+                .filter(|register| register.starts_with(&lower))
+                .map(|register| format!("{register} = "))
+                .collect(),
+            Taken::Words(words) => among(words),
+            Taken::Address => self.addresses(typed),
+            Taken::AddressOr(words) => {
+                let mut found = among(words);
+                found.extend(self.addresses(typed));
+                found
+            }
+            Taken::Label => self.labels(typed, false),
+            Taken::File => files(typed),
+        };
+        candidates.sort();
+        candidates.dedup();
+        MonitorCompletion { start, candidates }
+    }
+
+    /// The labels that start as `typed` does, whatever the case, written as it is (after a dot
+    /// or not); the firmware's too (`all`) once a letter is typed.
+    fn labels(&self, typed: &str, all: bool) -> Vec<String> {
+        let (dot, start) = typed.strip_prefix('.').map_or(("", typed), |start| (".", start));
+        let starts = |label: &&str| label.len() >= start.len() && label.as_bytes()[..start.len()].eq_ignore_ascii_case(start.as_bytes());
+        let own = self.labels.iter().map(String::as_str).filter(starts);
+        let firmware = self.firmware.filter(|_| all && !start.is_empty());
+        let firmware = firmware.into_iter().flat_map(|names| names.iter().map(|(label, _)| label).collect::<Vec<_>>());
+        own.chain(firmware.filter(starts)).map(|label| format!("{dot}{label}")).collect()
+    }
+
+    /// The labels, and after a dot the registers that are addresses (`.pc`, `.hl`).
+    fn addresses(&self, typed: &str) -> Vec<String> {
+        let mut found = self.labels(typed, true);
+        if let Some(start) = typed.strip_prefix('.') {
+            let start = start.to_ascii_lowercase();
+            found.extend(ADDRESS_REGISTERS.iter().filter(|register| register.starts_with(&start)).map(|register| format!(".{register}")));
+        }
+        found
+    }
 }
 
 /// What a line that ran leaves the machine doing.
@@ -426,6 +653,20 @@ impl DebugServer {
         }
     }
 
+    /// What completes the monitor's lines, with the labels as they are now.
+    pub fn monitor_completer(&self) -> MonitorCompleter {
+        MonitorCompleter {
+            labels: self.symbols.iter().map(|(label, _)| label.to_owned()).collect::<std::collections::BTreeSet<_>>().into_iter().collect(),
+            firmware: self.symbols.firmware(),
+        }
+    }
+
+    /// `POST /api/monitor_complete`: the body is a line up to its cursor.
+    pub(super) fn monitor_complete_request(&mut self, request: &ApiRequest, motherboard: &Motherboard) -> ApiResult {
+        self.sync_firmware_names(motherboard);
+        Ok(reply(&self.monitor_completer().complete(&request.text())))
+    }
+
     /// `POST /api/monitor`.
     pub(super) fn monitor_request(&mut self, request: &ApiRequest, motherboard: &mut Motherboard) -> ApiResult {
         // what happened since the last answer on a machine the monitor left to run comes first:
@@ -570,6 +811,11 @@ impl DebugServer {
                     Some(_) => return Err(wrong()),
                 };
                 self.run_command(command, None, motherboard).map_err(|error| error.error)?;
+                // as in VICE, a machine reset is a machine that runs: the lines after it wait
+                if !self.paused {
+                    self.monitor.stopped = None;
+                    return Ok(Flow::Run);
+                }
             }
             "stopwatch" => {
                 let now = motherboard.t_state_counter().value();
@@ -943,20 +1189,20 @@ impl DebugServer {
         match about {
             Some(word) => {
                 let spec = command_named(&word.to_ascii_lowercase()).ok_or_else(|| format!("{word}: no such command"))?;
-                let _ = writeln!(out, "{} {}", spec.name, spec.takes);
-                if !spec.short.is_empty() {
-                    let _ = writeln!(out, "Short: {}", spec.short.join(", "));
+                let _ = writeln!(out, "{} {}", spec.word(), spec.takes);
+                let other: Vec<&str> = std::iter::once(spec.name).chain(spec.short.iter().copied()).filter(|name| *name != spec.word()).collect();
+                if !other.is_empty() {
+                    let _ = writeln!(out, "Short: {}", other.join(", "));
                 }
                 let _ = writeln!(out, "{}", spec.about);
             }
             None => {
                 for spec in COMMANDS {
-                    let short = match spec.short {
-                        [] => String::new(),
-                        short => format!(" ({})", short.join(", ")),
-                    };
-                    let _ = writeln!(out, "{:<22} {}", format!("{}{short}", spec.name), spec.about);
+                    let other: Vec<&str> = std::iter::once(spec.name).chain(spec.short.iter().copied()).filter(|name| *name != spec.word()).collect();
+                    let short = if other.is_empty() { String::new() } else { format!(" ({})", other.join(", ")) };
+                    let _ = writeln!(out, "{:<22} {}", format!("{}{short}", spec.word()), spec.about);
                 }
+                let _ = writeln!(out, "A command is its word, the short form beside it, or the start of the word that no other shares.");
                 let _ = writeln!(out, "Numbers are hexadecimal (+10 decimal, %1010 binary); a label is .name, a register .pc, .hl...");
             }
         }
@@ -1565,7 +1811,7 @@ mod test {
                 let _ = server.monitor(name, &mut mb);
             }
             let about = typed(&mut server, &mut mb, &format!("help {}", spec.name));
-            assert!(about.starts_with(spec.name), "{about}");
+            assert!(about.starts_with(spec.word()), "{about}");
         }
     }
 
@@ -1586,6 +1832,95 @@ mod test {
         let binary = parse_binary("prog.bin", &file).unwrap();
         assert_eq!((binary.load, binary.data.len(), binary.entry), (0x4000, 0x1234, Some(0x4000)));
         assert_eq!(&header[1..12], b"MY PROG BIN");
+    }
+
+    #[test]
+    fn a_command_is_its_word_a_short_form_or_the_start_of_its_word() {
+        let (mut server, mut mb) = machine();
+        typed(&mut server, &mut mb, "fill 4000 400f 00\nwrite 4000 41 42\nwri 4002 43");
+        assert_eq!(typed(&mut server, &mut mb, "text 4000 4002"), ">C:4000  ABC\n");
+        assert_eq!(typed(&mut server, &mut mb, "tex 4000 4002"), typed(&mut server, &mut mb, "i 4000 4002"));
+        assert_eq!(typed(&mut server, &mut mb, "convert ff"), typed(&mut server, &mut mb, "~ff"));
+        assert_eq!(typed(&mut server, &mut mb, "reg"), typed(&mut server, &mut mb, "r"));
+        assert_eq!(typed(&mut server, &mut mb, "disas 4000 4000"), typed(&mut server, &mut mb, "d 4000 4000"));
+        // a start that several words share is no command, nor is one letter
+        for shared in ["re", "de", "s 1"] {
+            assert!(server.monitor(shared, &mut mb).error.is_some(), "{shared}");
+        }
+        // the help names the words
+        let help = typed(&mut server, &mut mb, "help");
+        assert!(help.contains("\nwrite (>) ") && help.contains("\ntext (i) ") && help.contains("\nconvert (~) "), "{help}");
+        assert!(typed(&mut server, &mut mb, "help >").starts_with("write [<address>] <data_list>\nShort: >\n"));
+    }
+
+    #[test]
+    fn a_line_is_completed_with_commands_then_with_what_each_takes() {
+        let (mut server, mut mb) = machine();
+        typed(&mut server, &mut mb, "al 4000 start\nal 4010 stop\nal 5000 other");
+        let completer = server.monitor_completer();
+        let complete = |line: &str| {
+            let completion = completer.complete(line);
+            (completion.start, completion.candidates)
+        };
+        let texts = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+        // the first word: the commands' words, a short form giving its word
+        assert_eq!(complete("dis"), (0, texts(&["disass "])));
+        assert_eq!(complete("  re"), (2, texts(&["registers ", "reset ", "return "])));
+        assert_eq!(complete("z"), (0, texts(&["step "])));
+        assert_eq!(complete("wr"), (0, texts(&["write "])));
+        assert_eq!(complete("").1.len(), COMMANDS.len());
+        assert_eq!(complete("nosuch"), (0, Vec::new()));
+        assert_eq!(complete("help con"), (5, texts(&["condition ", "convert "])));
+        // addresses: the labels, after a dot or not, and the registers after one
+        assert_eq!(complete("g st"), (2, texts(&["start", "stop"])));
+        assert_eq!(complete("mem 4000 .S"), (9, texts(&[".sp", ".start", ".stop"])));
+        assert_eq!(complete("m "), (2, texts(&["other", "start", "stop"])));
+        assert_eq!(complete(">.o"), (1, texts(&[".other"])));
+        assert_eq!(complete("dl o"), (3, texts(&["other"])));
+        // the registers set, a name at a time
+        assert_eq!(complete("r h"), (2, texts(&["h = ", "hl = ", "hl' = "])));
+        assert_eq!(complete("r hl = 12, i"), (11, texts(&["i = ", "iff1 = ", "iff2 = ", "im = ", "ix = ", "iy = "])));
+        assert_eq!(complete("r hl = 1"), (7, Vec::new()));
+        // a command's own words
+        assert_eq!(complete("bk l"), (3, texts(&["load "])));
+        assert_eq!(complete("watch s"), (6, texts(&["start", "stop", "store "])));
+        assert_eq!(complete("bk 4000 if s"), (11, Vec::new()));
+        assert_eq!(complete("io ").1, texts(&["asic ", "crtc ", "fdc ", "ga ", "psg "]));
+        assert_eq!(complete("warp t"), (5, texts(&["toggle "])));
+        assert_eq!(complete("step 1"), (5, Vec::new()));
+
+        // the firmware's names once a letter is typed
+        let with_firmware = MonitorCompleter {
+            labels: texts(&["mine"]),
+            firmware: bemu_base::symbols::firmware_names(mb.model()),
+        };
+        assert!(with_firmware.firmware.is_some());
+        assert_eq!(with_firmware.complete("bk txt_outp").candidates, texts(&["TXT_OUTPUT"]));
+        assert_eq!(with_firmware.complete("d ").candidates, texts(&["mine"]));
+    }
+
+    #[test]
+    fn a_file_is_completed_in_its_folder() {
+        let (server, _) = machine();
+        let folder = std::env::temp_dir().join(format!("bemu-monitor-complete-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("discs")).unwrap();
+        std::fs::write(folder.join("prog.bin"), [0]).unwrap();
+        std::fs::write(folder.join("picture.scr"), [0]).unwrap();
+        std::fs::write(folder.join(".hidden"), [0]).unwrap();
+        let folder_name = folder.to_str().unwrap();
+        let completer = server.monitor_completer();
+        // in quotes, from the quote: a file whole and closed, a folder left open
+        let completion = completer.complete(&format!("load \"{folder_name}/p"));
+        assert_eq!(completion.start, 5);
+        assert_eq!(completion.candidates, [format!("\"{folder_name}/picture.scr\" "), format!("\"{folder_name}/prog.bin\" ")]);
+        assert_eq!(completer.complete(&format!("undump \"{folder_name}/d")).candidates, [format!("\"{folder_name}/discs/")]);
+        // the quote is given when it was not typed; the hidden files once their dot is
+        let all = completer.complete(&format!("bl {folder_name}/"));
+        assert_eq!((all.start, all.candidates.len()), (3, 3), "{all:?}");
+        assert_eq!(completer.complete(&format!("bl \"{folder_name}/.h")).candidates, [format!("\"{folder_name}/.hidden\" ")]);
+        // after the file, addresses
+        assert_eq!(completer.complete(&format!("bl \"{folder_name}/prog.bin\" .p")).candidates, [".pc"]);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// `POST /api/monitor` from a client: the answer to a step waits for the machine to have

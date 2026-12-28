@@ -62,6 +62,7 @@ pub(super) const EXAMPLES: &[Example] = &[
     example("DELETE", "/api/breakpoints", "", ""),
     example("POST", "/api/keytype", "", r#"{"text":"PRINT 1\r"}"#),
     example("POST", "/api/monitor", "", "r\nm c000 c00f"),
+    example("POST", "/api/monitor_complete", "", "disass .p"),
     example("GET", "/api/history", "n=8", ""),
     example("GET", "/api/screenshot", "crop=1&live=0", ""),
     example("GET", "/api/beam", "crop=1", ""),

@@ -282,6 +282,12 @@ fn typed_routes() -> ApiRouter<Shared> {
              until) is answered once the machine has stopped, with what it ran and where it is; after 2 s, as running. What a \
              free run (g, x) met, the lines of its traces and the checkpoint that stopped it, heads the next answer: an \
              empty body asks for that alone.";
+        post_with "/api/monitor_complete" (NoInput, TextBody) -> axum::Json<super::MonitorCompletion>:
+            "complete a line of the monitor",
+            "The body: a line of the monitor up to its cursor. Answered: where the word being typed starts, and what it \
+             may be. The first word is a command (a short form gives its word: z is step); after it, what the command \
+             takes there: its keywords, the registers, the labels (the firmware's once a letter is typed), the files \
+             of a folder of this computer.";
         post_with "/api/quit" (NoInput, NoInput) -> axum::Json<CommandAck>:
             "leave the emulator", "Leave the emulator.";
         get_with "/api/history" (DocQuery<HistoryQuery>, NoInput) -> axum::Json<Vec<HistoryEntry>>:

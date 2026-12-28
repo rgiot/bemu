@@ -1096,25 +1096,43 @@ fn start_debug_server(
 /// that makes it run gives the prompt back when it stops: a checkpoint, the end of a step, or
 /// Ctrl+C. It runs as fast as the host can, with no picture shown.
 fn run_monitor(motherboard: &mut Motherboard, debugger: &mut DebugServer) {
+    /// The machine runs: a signal stops it. At the prompt a signal is a request to leave (a
+    /// terminal gives Ctrl+C there as a key, which ends the lines: this is a `kill`).
+    static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let stop = std::sync::atomic::Ordering::Relaxed;
-    ctrlc::set_handler(move || STOP.store(true, stop)).ok();
+    ctrlc::set_handler(move || {
+        if !RUNNING.load(stop) {
+            std::process::exit(130);
+        }
+        STOP.store(true, stop);
+    })
+    .ok();
     let mut monitor = exact_monitor();
     let mut prompt = bemu::debug::Prompt::default();
     debugger.set_paused(true);
     print!("{}", debugger.monitor_stop(motherboard));
     while !debugger.quit_requested() {
-        let Some(line) = prompt.line(&debugger.monitor_prompt(motherboard)) else {
+        // (the completer owns the labels as they are now: the prompt holds it while it waits)
+        let completer = debugger.monitor_completer();
+        let completions = move |line: &str| {
+            let completion = completer.complete(line);
+            (completion.start, completion.candidates)
+        };
+        let Some(line) = prompt.line(&debugger.monitor_prompt(motherboard), Box::new(completions)) else {
             break;
         };
+        // (from here to the next prompt: a command that takes its time is not to be killed
+        // half way through a file it writes)
+        RUNNING.store(true, stop);
         let answer = debugger.monitor(&line, motherboard);
         print!("{}", answer.output);
         if let Some(error) = &answer.error {
             eprintln!("{error}");
         }
         if !answer.running {
+            RUNNING.store(false, stop);
             continue;
         }
-        STOP.store(false, stop);
         while !debugger.paused() && !debugger.quit_requested() {
             if stop_requested() {
                 debugger.set_paused(true);
@@ -1125,6 +1143,7 @@ fn run_monitor(motherboard: &mut Motherboard, debugger: &mut DebugServer) {
             poll_sound_export(motherboard);
             bemu::frame::run_frame(motherboard, &mut *monitor, Some(debugger), None, 2 * FRAME_T_STATES);
         }
+        RUNNING.store(false, stop);
         STOP.store(false, stop);
         print!("{}", debugger.monitor_stop(motherboard));
     }
