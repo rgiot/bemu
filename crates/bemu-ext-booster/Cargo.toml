@@ -4,10 +4,11 @@ name = "bemu-ext-booster"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The CPC Booster+ and the MiniBooster: a UART, PWM sound, an ADC, EEPROM..."
+repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base" }
+bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
 # its state in the snapshots and the rewind
 serde = { version = "1", features = ["derive"] }
-bemu-chips = { path = "../bemu-chips" }
+bemu-chips = { path = "../bemu-chips", version = "=1.0.0-rc1" }

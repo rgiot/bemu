@@ -6,13 +6,14 @@ name = "bemu-display"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The monitor's frames made into what is shown and recorded: the raw picture or a CRT's (the bemu-crt model), drawn on the GPU (wgpu) or read back, resized without moiré, and the timing overlay."
+repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base" }
-bemu-core = { path = "../bemu-core" }
-bemu-input = { path = "../bemu-input" }
-bemu-crt = { path = "../bemu-crt" }
+bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
+bemu-core = { path = "../bemu-core", version = "=1.0.0-rc1" }
+bemu-input = { path = "../bemu-input", version = "=1.0.0-rc1" }
+bemu-crt = { path = "../bemu-crt", version = "=1.0.0-rc1" }
 image = "0.23.14"
 bytemuck = { version = "1", optional = true, features = ["derive"] }
 

@@ -5,19 +5,20 @@ name = "bemu-core"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The machine: the motherboard that wires the chips and the extensions together, the monitor that shows its picture, its state, and the host's input (keyboard, joysticks)."
+repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base" }
-bemu-input = { path = "../bemu-input" }
-bemu-media = { path = "../bemu-media" }
-bemu-chips = { path = "../bemu-chips" }
-bemu-ext-dmp2000 = { path = "../bemu-ext-dmp2000" }
-bemu-ext-mice = { path = "../bemu-ext-mice" }
-bemu-ext-playcity = { path = "../bemu-ext-playcity", optional = true }
-bemu-ext-digiblaster = { path = "../bemu-ext-digiblaster", optional = true }
-bemu-ext-speech = { path = "../bemu-ext-speech", optional = true }
-bemu-ext-willy = { path = "../bemu-ext-willy", optional = true }
+bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
+bemu-input = { path = "../bemu-input", version = "=1.0.0-rc1" }
+bemu-media = { path = "../bemu-media", version = "=1.0.0-rc1" }
+bemu-chips = { path = "../bemu-chips", version = "=1.0.0-rc1" }
+bemu-ext-dmp2000 = { path = "../bemu-ext-dmp2000", version = "=1.0.0-rc1" }
+bemu-ext-mice = { path = "../bemu-ext-mice", version = "=1.0.0-rc1" }
+bemu-ext-playcity = { path = "../bemu-ext-playcity", version = "=1.0.0-rc1", optional = true }
+bemu-ext-digiblaster = { path = "../bemu-ext-digiblaster", version = "=1.0.0-rc1", optional = true }
+bemu-ext-speech = { path = "../bemu-ext-speech", version = "=1.0.0-rc1", optional = true }
+bemu-ext-willy = { path = "../bemu-ext-willy", version = "=1.0.0-rc1", optional = true }
 # the types of the debug API (the machine's state as it describes it)
 bemu-api = { package = "cpclib-bemu-api", version = "0.12.1" }
 image = "0.23.14"

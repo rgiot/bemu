@@ -5,7 +5,8 @@ name = "bemu-roms"
 version.workspace = true
 edition = "2021"
 license-file = "../../NOTICE.md"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The ROMs bemu embeds: Amstrad's firmware, BASIC and AMSDOS, the CPC+ system cartridges, and those of the extensions (each behind its feature)."
+repository.workspace = true
 
 [dependencies]
 # the embedded ROMs are packed (build.rs) and unpacked when first used

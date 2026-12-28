@@ -5,34 +5,35 @@ name = "bemu-ui"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The interface (egui): the menu bar, the command palette, the debugger's windows, the views of the chips, the settings, the online catalogues; drawn by the GPU over the picture."
+repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base" }
-bemu-media = { path = "../bemu-media" }
-bemu-chips = { path = "../bemu-chips" }
-bemu-input = { path = "../bemu-input" }
-bemu-core = { path = "../bemu-core" }
-bemu-debug = { path = "../bemu-debug" }
+bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
+bemu-media = { path = "../bemu-media", version = "=1.0.0-rc1" }
+bemu-chips = { path = "../bemu-chips", version = "=1.0.0-rc1" }
+bemu-input = { path = "../bemu-input", version = "=1.0.0-rc1" }
+bemu-core = { path = "../bemu-core", version = "=1.0.0-rc1" }
+bemu-debug = { path = "../bemu-debug", version = "=1.0.0-rc1" }
 # the debugger's windows need the debugger; its past kept is the `rewind` feature
-bemu-debug-server = { path = "../bemu-debug-server", default-features = false }
-bemu-commands = { path = "../bemu-commands", default-features = false, features = ["debug"] }
-bemu-basic = { path = "../bemu-basic" }
+bemu-debug-server = { path = "../bemu-debug-server", version = "=1.0.0-rc1", default-features = false }
+bemu-commands = { path = "../bemu-commands", version = "=1.0.0-rc1", default-features = false, features = ["debug"] }
+bemu-basic = { path = "../bemu-basic", version = "=1.0.0-rc1" }
 # Compare states: two machines compared, a snapshot loaded apart
-bemu-snapshot = { path = "../bemu-snapshot" }
+bemu-snapshot = { path = "../bemu-snapshot", version = "=1.0.0-rc1" }
 bemu-api = { package = "cpclib-bemu-api", version = "0.12.1" }
-bemu-ext-dmp2000 = { path = "../bemu-ext-dmp2000" }
-bemu-ext-m4 = { path = "../bemu-ext-m4", optional = true }
-bemu-ext-albireo = { path = "../bemu-ext-albireo", optional = true }
-bemu-ext-nova = { path = "../bemu-ext-nova", optional = true }
-bemu-ext-multiface = { path = "../bemu-ext-multiface", optional = true }
-bemu-ext-booster = { path = "../bemu-ext-booster", optional = true }
-bemu-ext-dandanator = { path = "../bemu-ext-dandanator", optional = true }
-bemu-ext-c4cpc = { path = "../bemu-ext-c4cpc", optional = true }
-bemu-ext-gotek = { path = "../bemu-ext-gotek", optional = true }
-bemu-ext-xmem = { path = "../bemu-ext-xmem", optional = true }
-bemu-ext-picogx = { path = "../bemu-ext-picogx", optional = true }
-bemu-ext-willy = { path = "../bemu-ext-willy", optional = true }
+bemu-ext-dmp2000 = { path = "../bemu-ext-dmp2000", version = "=1.0.0-rc1" }
+bemu-ext-m4 = { path = "../bemu-ext-m4", version = "=1.0.0-rc1", optional = true }
+bemu-ext-albireo = { path = "../bemu-ext-albireo", version = "=1.0.0-rc1", optional = true }
+bemu-ext-nova = { path = "../bemu-ext-nova", version = "=1.0.0-rc1", optional = true }
+bemu-ext-multiface = { path = "../bemu-ext-multiface", version = "=1.0.0-rc1", optional = true }
+bemu-ext-booster = { path = "../bemu-ext-booster", version = "=1.0.0-rc1", optional = true }
+bemu-ext-dandanator = { path = "../bemu-ext-dandanator", version = "=1.0.0-rc1", optional = true }
+bemu-ext-c4cpc = { path = "../bemu-ext-c4cpc", version = "=1.0.0-rc1", optional = true }
+bemu-ext-gotek = { path = "../bemu-ext-gotek", version = "=1.0.0-rc1", optional = true }
+bemu-ext-xmem = { path = "../bemu-ext-xmem", version = "=1.0.0-rc1", optional = true }
+bemu-ext-picogx = { path = "../bemu-ext-picogx", version = "=1.0.0-rc1", optional = true }
+bemu-ext-willy = { path = "../bemu-ext-willy", version = "=1.0.0-rc1", optional = true }
 egui = { version = "0.38.1", features = ["default_fonts"] }
 egui-wgpu = { version = "0.38.1", default-features = false }
 # the debugger's views: disassembly with NOP costs, the call stack, the CRTC's checks (without its

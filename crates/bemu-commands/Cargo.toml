@@ -6,34 +6,35 @@ name = "bemu-commands"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. What drives the machine: the commands of the menus and of the debug API (and the host's settings they change), the CSL scripts, the frame loop and its pacing, the machine a frontend drives, the screenshots and the sound exported."
+repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base" }
-bemu-input = { path = "../bemu-input" }
-bemu-media = { path = "../bemu-media" }
-bemu-chips = { path = "../bemu-chips" }
-bemu-core = { path = "../bemu-core" }
-bemu-basic = { path = "../bemu-basic" }
-bemu-firmware = { path = "../bemu-firmware" }
-bemu-snapshot = { path = "../bemu-snapshot" }
+bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
+bemu-input = { path = "../bemu-input", version = "=1.0.0-rc1" }
+bemu-media = { path = "../bemu-media", version = "=1.0.0-rc1" }
+bemu-chips = { path = "../bemu-chips", version = "=1.0.0-rc1" }
+bemu-core = { path = "../bemu-core", version = "=1.0.0-rc1" }
+bemu-basic = { path = "../bemu-basic", version = "=1.0.0-rc1" }
+bemu-firmware = { path = "../bemu-firmware", version = "=1.0.0-rc1" }
+bemu-snapshot = { path = "../bemu-snapshot", version = "=1.0.0-rc1" }
 # the breakpoints' types (a snapshot's)
-bemu-debug = { path = "../bemu-debug" }
+bemu-debug = { path = "../bemu-debug", version = "=1.0.0-rc1" }
 # the debugger (the `debug` feature), its past kept (`rewind`)
-bemu-debug-server = { path = "../bemu-debug-server", default-features = false, optional = true }
-bemu-display = { path = "../bemu-display" }
-bemu-ext-dmp2000 = { path = "../bemu-ext-dmp2000" }
-bemu-ext-m4 = { path = "../bemu-ext-m4", optional = true }
-bemu-ext-albireo = { path = "../bemu-ext-albireo", optional = true }
-bemu-ext-nova = { path = "../bemu-ext-nova", optional = true }
-bemu-ext-multiface = { path = "../bemu-ext-multiface", optional = true }
-bemu-ext-booster = { path = "../bemu-ext-booster", optional = true }
-bemu-ext-dandanator = { path = "../bemu-ext-dandanator", optional = true }
-bemu-ext-c4cpc = { path = "../bemu-ext-c4cpc", optional = true }
-bemu-ext-gotek = { path = "../bemu-ext-gotek", optional = true }
-bemu-ext-xmem = { path = "../bemu-ext-xmem", optional = true }
-bemu-ext-picogx = { path = "../bemu-ext-picogx", optional = true }
-bemu-ext-willy = { path = "../bemu-ext-willy", optional = true }
+bemu-debug-server = { path = "../bemu-debug-server", version = "=1.0.0-rc1", default-features = false, optional = true }
+bemu-display = { path = "../bemu-display", version = "=1.0.0-rc1" }
+bemu-ext-dmp2000 = { path = "../bemu-ext-dmp2000", version = "=1.0.0-rc1" }
+bemu-ext-m4 = { path = "../bemu-ext-m4", version = "=1.0.0-rc1", optional = true }
+bemu-ext-albireo = { path = "../bemu-ext-albireo", version = "=1.0.0-rc1", optional = true }
+bemu-ext-nova = { path = "../bemu-ext-nova", version = "=1.0.0-rc1", optional = true }
+bemu-ext-multiface = { path = "../bemu-ext-multiface", version = "=1.0.0-rc1", optional = true }
+bemu-ext-booster = { path = "../bemu-ext-booster", version = "=1.0.0-rc1", optional = true }
+bemu-ext-dandanator = { path = "../bemu-ext-dandanator", version = "=1.0.0-rc1", optional = true }
+bemu-ext-c4cpc = { path = "../bemu-ext-c4cpc", version = "=1.0.0-rc1", optional = true }
+bemu-ext-gotek = { path = "../bemu-ext-gotek", version = "=1.0.0-rc1", optional = true }
+bemu-ext-xmem = { path = "../bemu-ext-xmem", version = "=1.0.0-rc1", optional = true }
+bemu-ext-picogx = { path = "../bemu-ext-picogx", version = "=1.0.0-rc1", optional = true }
+bemu-ext-willy = { path = "../bemu-ext-willy", version = "=1.0.0-rc1", optional = true }
 cpclib = { version = "0.12.1", default-features = false }
 cpclib-csl = { version = "0.12.1" }
 cpclib-disc = { version = "0.12.1", default-features = false }

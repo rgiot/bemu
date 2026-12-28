@@ -5,6 +5,12 @@ authors = ["Romain Giot <giot.romain@gmail.com>"]
 edition = "2021"
 license = "MIT OR Apache-2.0"
 autotests = false
+description = "The Benediction emulator: an Amstrad CPC and CPC+ emulator, built for demo makers."
+repository.workspace = true
+keywords = ["amstrad", "cpc", "emulator", "z80", "debugger"]
+categories = ["emulators"]
+# what the published package holds: the program, not the tests, the examples nor their files
+include = ["/src", "/README.md", "/NOTICE.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE", "/LICENSE-GPL-3.0", "/doc/MANUAL.md"]
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -18,6 +24,7 @@ exclude = ["bemu-web", "bemu-droid", "crates/bemu-libretro"]
 # every crate's version. tools/version.py changes it, here and in the frontends
 [workspace.package]
 version = "1.0.0-rc1"
+repository = "https://github.com/rgiot/bemu"
 
 # The emulator's program: its terminal monitor and debug server need the debugger (a build of the
 # library alone, Android's or libretro's, goes without).
@@ -44,33 +51,33 @@ cpclib-disc = {version = "0.12.1", default-features = false}
 cpclib-csl = {version = "0.12.1"}
 serde_json = "1"
 image = "0.23.14"
-bemu-base = { path = "crates/bemu-base" }
-bemu-media = { path = "crates/bemu-media" }
-bemu-chips = { path = "crates/bemu-chips" }
-bemu-input = { path = "crates/bemu-input" }
-bemu-core = { path = "crates/bemu-core" }
-bemu-basic = { path = "crates/bemu-basic" }
-bemu-firmware = { path = "crates/bemu-firmware" }
-bemu-debug = { path = "crates/bemu-debug" }
-bemu-snapshot = { path = "crates/bemu-snapshot" }
-bemu-display = { path = "crates/bemu-display" }
+bemu-base = { path = "crates/bemu-base", version = "=1.0.0-rc1" }
+bemu-media = { path = "crates/bemu-media", version = "=1.0.0-rc1" }
+bemu-chips = { path = "crates/bemu-chips", version = "=1.0.0-rc1" }
+bemu-input = { path = "crates/bemu-input", version = "=1.0.0-rc1" }
+bemu-core = { path = "crates/bemu-core", version = "=1.0.0-rc1" }
+bemu-basic = { path = "crates/bemu-basic", version = "=1.0.0-rc1" }
+bemu-firmware = { path = "crates/bemu-firmware", version = "=1.0.0-rc1" }
+bemu-debug = { path = "crates/bemu-debug", version = "=1.0.0-rc1" }
+bemu-snapshot = { path = "crates/bemu-snapshot", version = "=1.0.0-rc1" }
+bemu-display = { path = "crates/bemu-display", version = "=1.0.0-rc1" }
 # the debugger (the `debug` feature) and its past kept (`rewind`): not on Android
-bemu-debug-server = { path = "crates/bemu-debug-server", default-features = false, optional = true }
-bemu-commands = { path = "crates/bemu-commands", default-features = false }
-bemu-ui = { path = "crates/bemu-ui", default-features = false, optional = true }
+bemu-debug-server = { path = "crates/bemu-debug-server", version = "=1.0.0-rc1", default-features = false, optional = true }
+bemu-commands = { path = "crates/bemu-commands", version = "=1.0.0-rc1", default-features = false }
+bemu-ui = { path = "crates/bemu-ui", version = "=1.0.0-rc1", default-features = false, optional = true }
 # the extensions, each a crate (and a feature) of its own
-bemu-ext-dmp2000 = { path = "crates/bemu-ext-dmp2000" }
-bemu-ext-m4 = { path = "crates/bemu-ext-m4", optional = true }
-bemu-ext-albireo = { path = "crates/bemu-ext-albireo", optional = true }
-bemu-ext-nova = { path = "crates/bemu-ext-nova", optional = true }
-bemu-ext-multiface = { path = "crates/bemu-ext-multiface", optional = true }
-bemu-ext-booster = { path = "crates/bemu-ext-booster", optional = true }
-bemu-ext-dandanator = { path = "crates/bemu-ext-dandanator", optional = true }
-bemu-ext-c4cpc = { path = "crates/bemu-ext-c4cpc", optional = true }
-bemu-ext-gotek = { path = "crates/bemu-ext-gotek", optional = true }
-bemu-ext-xmem = { path = "crates/bemu-ext-xmem", optional = true }
-bemu-ext-picogx = { path = "crates/bemu-ext-picogx", optional = true }
-bemu-ext-willy = { path = "crates/bemu-ext-willy", optional = true }
+bemu-ext-dmp2000 = { path = "crates/bemu-ext-dmp2000", version = "=1.0.0-rc1" }
+bemu-ext-m4 = { path = "crates/bemu-ext-m4", version = "=1.0.0-rc1", optional = true }
+bemu-ext-albireo = { path = "crates/bemu-ext-albireo", version = "=1.0.0-rc1", optional = true }
+bemu-ext-nova = { path = "crates/bemu-ext-nova", version = "=1.0.0-rc1", optional = true }
+bemu-ext-multiface = { path = "crates/bemu-ext-multiface", version = "=1.0.0-rc1", optional = true }
+bemu-ext-booster = { path = "crates/bemu-ext-booster", version = "=1.0.0-rc1", optional = true }
+bemu-ext-dandanator = { path = "crates/bemu-ext-dandanator", version = "=1.0.0-rc1", optional = true }
+bemu-ext-c4cpc = { path = "crates/bemu-ext-c4cpc", version = "=1.0.0-rc1", optional = true }
+bemu-ext-gotek = { path = "crates/bemu-ext-gotek", version = "=1.0.0-rc1", optional = true }
+bemu-ext-xmem = { path = "crates/bemu-ext-xmem", version = "=1.0.0-rc1", optional = true }
+bemu-ext-picogx = { path = "crates/bemu-ext-picogx", version = "=1.0.0-rc1", optional = true }
+bemu-ext-willy = { path = "crates/bemu-ext-willy", version = "=1.0.0-rc1", optional = true }
 
 # the tests build zip archives
 zip = { version = "2", default-features = false, features = ["deflate"] }

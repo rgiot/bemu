@@ -4,12 +4,13 @@ name = "bemu-ext-willy"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. Willy, PulkoMandy's adapter for Serdaco's OPL3LPT (an OPL3) and S2P (a General MIDI synth)."
+repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base" }
+bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
 # its state in the snapshots and the rewind
 serde = { version = "1", features = ["derive"] }
-bemu-chips = { path = "../bemu-chips" }
+bemu-chips = { path = "../bemu-chips", version = "=1.0.0-rc1" }
 nuked-opl3 = "0.1"
 rustysynth = "1.3"

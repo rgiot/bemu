@@ -6,10 +6,11 @@ name = "bemu-chip-z80"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The Z80 of a CPC, on its own: its pins on every T-state, its instructions (decoded from cpclib's tokens into tables written at build time), its interrupts."
+repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base" }
+bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
 num = "0.4.0"
 # the chip's state, saved in a snapshot's BEMU chunk and in the rewind checkpoints
 serde = { version = "1", features = ["derive"] }

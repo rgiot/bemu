@@ -4,7 +4,8 @@ name = "bemu-media"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The media of a CPC, as files: disc images (DSK, EDSK, HFE, in archives), tapes (CDT, TZX)."
+repository.workspace = true
 
 [dependencies]
 cpclib-disc = { version = "0.12.1", default-features = false }
@@ -15,7 +16,7 @@ tar = { version = "0.4", default-features = false }
 flate2 = "1"
 rar-reader = "0.1"
 fatfs = { version = "0.3.6", default-features = false, features = ["std", "alloc"] }
-bemu-base = { path = "../bemu-base" }
+bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
 
 # HFE disc images, read and written by the HxC floppy library (a C library: desktop only)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

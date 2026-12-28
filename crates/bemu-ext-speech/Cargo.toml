@@ -5,10 +5,11 @@ version.workspace = true
 edition = "2021"
 # the chips are derived from MAME's (see third_party/extra.json)
 license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The speech synthesisers: Amstrad's SSA-1 and dk'tronics' (an SP0256-AL2), Techni-Musique's (an MEA 8000)."
+repository.workspace = true
 
 [dependencies]
 # its state in the snapshots and the rewind
 serde = { version = "1", features = ["derive"] }
-bemu-base = { path = "../bemu-base" }
-bemu-chips = { path = "../bemu-chips" }
+bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
+bemu-chips = { path = "../bemu-chips", version = "=1.0.0-rc1" }

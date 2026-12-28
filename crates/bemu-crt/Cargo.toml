@@ -4,7 +4,9 @@
 name = "bemu-crt"
 version.workspace = true
 edition = "2021"
-publish = false
+license = "MIT OR Apache-2.0"
+description = "Part of bemu, an emulator of the Amstrad CPC. The CRT model of bemu, written once: its parameters, and (feature kernels) the CubeCL kernels that render it on a GPU (wgpu: Vulkan, Metal, DX12, a page's WebGPU) or on CubeCL's CPU backend."
+repository.workspace = true
 
 [features]
 default = []

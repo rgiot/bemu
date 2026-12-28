@@ -14,7 +14,8 @@ and the version of cpclib, which bemu is built with and takes from crates.io:
 (`--check` fails too when the Cargo.toml files do not ask for the same one, or when the lockfiles
 do not hold one version of it, from crates.io.)
 
-The workspace's Cargo.toml holds bemu's version. The web package, the Android app and the libretro core are
+The workspace's Cargo.toml holds bemu's version. Its crates ask for each other at that very version
+(`version = "=1.0.0-rc1"` beside the path), as crates.io wants of what is published there. The web package, the Android app and the libretro core are
 out of the workspace and have a copy. Android also wants a number that grows with each release:
 1.2.3 is 1020399, and 1.2.3-rc4 is 1020304.
 
@@ -41,6 +42,8 @@ PLACES = [
 CODE = r"^ *versionCode = (\d+)$"
 # the folders of the lockfiles
 LOCKS = [ROOT, ROOT / "bemu-web", ROOT / "bemu-droid/rust", ROOT / "crates/bemu-libretro"]
+# a dependency of one of bemu's crates on another: `bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }`
+OWN = re.compile(r'^(bemu-[a-z0-9-]+ = \{ ?path = "[^"]+", version = "=)([^"]+)(")', re.MULTILINE)
 # a dependency on a crate of cpclib, in a Cargo.toml: `cpclib-asm = { version = "0.12.1", ... }`
 CPCLIB = re.compile(r'^[^#\n]*\bcpclib[^#\n]*?\bversion = "([^"]+)"', re.MULTILINE)
 # a crate of cpclib in a lockfile: its version, and where it comes from (nothing: a folder)
@@ -137,6 +140,10 @@ def check(tag):
         wrong.append(f"{GRADLE.relative_to(ROOT)}: versionCode {code}, not {expected}")
     if tag is not None and tag != f"v{version}":
         wrong.append(f"the tag is {tag}, the version {version}")
+    for path in dict.fromkeys(manifests()):
+        others = {found[1] for found in OWN.findall(path.read_text(encoding="utf-8"))} - {version}
+        if others:
+            wrong.append(f"{path.relative_to(ROOT)}: asks for bemu's crates at {', '.join(sorted(others))}, not {version}")
     wrong += cpclib_asked()[1] + cpclib_locked()[1]
     if wrong:
         sys.exit("\n".join(wrong))
@@ -161,6 +168,11 @@ def main(arguments):
         for path, pattern in PLACES:
             write(path, pattern, version)
         write(GRADLE, CODE, str(code))
+        for path in dict.fromkeys(manifests()):
+            text = path.read_text(encoding="utf-8")
+            changed = OWN.sub(lambda found: found[1] + version + found[3], text)
+            if changed != text:
+                path.write_text(changed, encoding="utf-8")
         for folder in LOCKS:
             subprocess.run(["cargo", "metadata", "--format-version", "1"], cwd=folder, stdout=subprocess.DEVNULL, check=True)
         check(None)

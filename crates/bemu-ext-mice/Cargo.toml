@@ -5,11 +5,12 @@ name = "bemu-ext-mice"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The CPC's pointing devices, moved by the host's mouse: the Kempston mouse (on the expansion port), the AMX mouse and the Gunstick light gun (on the joystick port)."
+repository.workspace = true
 
 [dependencies]
 # its state in the snapshots and the rewind
 serde = { version = "1", features = ["derive"] }
-bemu-base = { path = "../bemu-base" }
-bemu-chips = { path = "../bemu-chips" }
-bemu-input = { path = "../bemu-input" }
+bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
+bemu-chips = { path = "../bemu-chips", version = "=1.0.0-rc1" }
+bemu-input = { path = "../bemu-input", version = "=1.0.0-rc1" }

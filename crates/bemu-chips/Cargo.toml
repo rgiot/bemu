@@ -6,14 +6,15 @@ name = "bemu-chips"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The chips of a CPC and of a CPC+: the Z80, the CRTCs, the Gate Array and the ASIC, the PSG, the PPI, the FDC, the memory and its paging (PAL, RAM expansions), the expansion port (the keyboard and the joysticks are in bemu-input)."
+repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base" }
+bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
 # the Z80, re-exported as `bemu_chips::z80`
-bemu-chip-z80 = { path = "../bemu-chip-z80" }
-bemu-input = { path = "../bemu-input" }
-bemu-media = { path = "../bemu-media" }
+bemu-chip-z80 = { path = "../bemu-chip-z80", version = "=1.0.0-rc1" }
+bemu-input = { path = "../bemu-input", version = "=1.0.0-rc1" }
+bemu-media = { path = "../bemu-media", version = "=1.0.0-rc1" }
 delegate = "0.13"
 ym2149 = "0.9.1"
 # the chips' state, saved in a snapshot's BEMU chunk and in the rewind checkpoints

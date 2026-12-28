@@ -5,12 +5,13 @@ name = "bemu-snapshot"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The snapshots (SNA, v1 to v3 and their chunks): the machine's whole state, and the breakpoints and symbols a debugger left in them."
+repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base" }
-bemu-chips = { path = "../bemu-chips" }
-bemu-core = { path = "../bemu-core" }
-bemu-debug = { path = "../bemu-debug" }
+bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
+bemu-chips = { path = "../bemu-chips", version = "=1.0.0-rc1" }
+bemu-core = { path = "../bemu-core", version = "=1.0.0-rc1" }
+bemu-debug = { path = "../bemu-debug", version = "=1.0.0-rc1" }
 serde_json = "1"
 cpclib = { version = "0.12.1", default-features = false }

@@ -4,11 +4,12 @@ name = "bemu-ext-xmem"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The X-MEM and the X-MASS (ACME): ROMs in flash memory, and an IDE disc, on the expansion port."
+repository.workspace = true
 
 [dependencies]
 # its state in the snapshots and the rewind
 serde = { version = "1", features = ["derive"] }
-bemu-chips = { path = "../bemu-chips" }
+bemu-chips = { path = "../bemu-chips", version = "=1.0.0-rc1" }
 
-bemu-base = { path = "../bemu-base" }
+bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }

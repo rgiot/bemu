@@ -5,12 +5,13 @@ name = "bemu-debug"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The debugger's own pieces: the breakpoints (execution, memory, IO, conditions), the memory as a debugger looks through it (paging), the disassembler and the terminal monitor."
+repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base" }
-bemu-chips = { path = "../bemu-chips" }
-bemu-core = { path = "../bemu-core" }
+bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
+bemu-chips = { path = "../bemu-chips", version = "=1.0.0-rc1" }
+bemu-core = { path = "../bemu-core", version = "=1.0.0-rc1" }
 bemu-api = { package = "cpclib-bemu-api", version = "0.12.1" }
 # the REMU breakpoint description, read as cpclib writes it
 cpclib-chunks = { version = "0.12.1" }

@@ -4,11 +4,12 @@ name = "bemu-ext-gotek"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. A Gotek with the HxC firmware in place of a disc drive, its USB key a folder of the host's or a FAT image."
+repository.workspace = true
 
 [dependencies]
-bemu-chips = { path = "../bemu-chips" }
-bemu-media = { path = "../bemu-media" }
+bemu-chips = { path = "../bemu-chips", version = "=1.0.0-rc1" }
+bemu-media = { path = "../bemu-media", version = "=1.0.0-rc1" }
 
 [dev-dependencies]
 fatfs = { version = "0.3.6", default-features = false, features = ["std", "alloc"] }

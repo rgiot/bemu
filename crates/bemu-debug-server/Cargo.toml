@@ -5,19 +5,20 @@ name = "bemu-debug-server"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-publish = false
+description = "Part of bemu, an emulator of the Amstrad CPC. The debugger and its API: breakpoints, stepping, counters, history, the events, the requests of the debug API (served over HTTP on the desktop), the commands of the menus run for them."
+repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base" }
-bemu-input = { path = "../bemu-input" }
-bemu-media = { path = "../bemu-media" }
-bemu-chips = { path = "../bemu-chips" }
-bemu-core = { path = "../bemu-core" }
-bemu-basic = { path = "../bemu-basic" }
-bemu-debug = { path = "../bemu-debug" }
-bemu-snapshot = { path = "../bemu-snapshot" }
+bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
+bemu-input = { path = "../bemu-input", version = "=1.0.0-rc1" }
+bemu-media = { path = "../bemu-media", version = "=1.0.0-rc1" }
+bemu-chips = { path = "../bemu-chips", version = "=1.0.0-rc1" }
+bemu-core = { path = "../bemu-core", version = "=1.0.0-rc1" }
+bemu-basic = { path = "../bemu-basic", version = "=1.0.0-rc1" }
+bemu-debug = { path = "../bemu-debug", version = "=1.0.0-rc1" }
+bemu-snapshot = { path = "../bemu-snapshot", version = "=1.0.0-rc1" }
 # going back in time (Debug > Step back): the `rewind` feature
-bemu-rewind = { path = "../bemu-rewind", optional = true }
+bemu-rewind = { path = "../bemu-rewind", version = "=1.0.0-rc1", optional = true }
 # the debug API's documents (shared with cpclib-dap, a client)
 bemu-api = { package = "cpclib-bemu-api", version = "0.12.1" }
 cpclib = { version = "0.12.1", default-features = false }
