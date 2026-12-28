@@ -140,7 +140,7 @@ fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
     // the cards of the registry that come with a file
     for card in super::cards::CARDS {
         let Some(kept) = &card.kept else { continue };
-        if let (true, Some(saved)) = (plugged(card.toggle), kept.saved(&files, &plugged)) {
+        if let (true, Some(saved)) = (plugged(card.toggle.as_str()), kept.saved(&files, &plugged)) {
             devices.insert(kept.key.to_owned(), saved);
         }
     }
@@ -339,7 +339,7 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
     let printer_now = target.settings().and_then(|s| s.devices.dmp2000_prefix.clone());
     // what is left out is unplugged first: the M4 and the Albireo decode the same ports
     let unplugged = kept()
-        .map(|(card, kept)| (card.toggle, card.unplug, kept.named(devices).is_none()))
+        .map(|(card, kept)| (card.toggle.as_str(), card.unplug.as_str(), kept.named(devices).is_none()))
         .chain([
             // another prefix: the printer is plugged again with it
             (name!("expansion-dmp2000-toggle"), name!("expansion-dmp2000-toggle"), printer != printer_now.as_deref()),
@@ -371,7 +371,7 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
     // each card of the registry with the file named for it
     for (_, kept) in kept() {
         if let Some(file) = kept.named(devices).filter(|file| !kept.must_exist || found(file, notes)) {
-            run(target, kept.select, Some(Arg::Path(file.into())), file, notes);
+            run(target, kept.select.as_str(), Some(Arg::Path(file.into())), file, notes);
         }
     }
     if let Some(on) = devices["hackit"]["on"].as_bool() {

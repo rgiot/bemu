@@ -1,6 +1,7 @@
 //! The commands of the menus and the palette on a running machine: the machine changes and
 //! keeps its state (CRTC counters, RAM, CPU), the menu states follow.
 
+use bemu::name;
 use crate::common;
 
 use bemu::commands::{
@@ -92,7 +93,7 @@ fn a_new_crtc_takes_over_the_registers_and_counters() {
     host.frames(1);
     let before = host.motherboard.crtc_counters();
     let registers = host.motherboard.crtc_registers();
-    host.run("machine-crtc-1").unwrap();
+    host.run(name!("machine-crtc-1")).unwrap();
     let crtc = &host.motherboard;
     assert_eq!(crtc.crtc_type(), CrtcType::Crtc1A);
     assert_eq!(crtc.crtc_counters(), before);
@@ -101,8 +102,8 @@ fn a_new_crtc_takes_over_the_registers_and_counters() {
         assert_eq!(crtc.crtc_registers()[r], registers[r], "R{r}");
     }
     assert_eq!(crtc.crtc_registers()[3], registers[3] & 0x0f);
-    assert!(state("machine-crtc-1", &host).checked);
-    assert!(!state("machine-crtc-0", &host).checked);
+    assert!(state(name!("machine-crtc-1"), &host).checked);
+    assert!(!state(name!("machine-crtc-0"), &host).checked);
     // and the frame goes on
     host.frames(2);
     assert_eq!(host.motherboard.crtc_type(), CrtcType::Crtc1A);
@@ -112,13 +113,13 @@ fn a_new_crtc_takes_over_the_registers_and_counters() {
 fn the_ram_keeps_its_content_when_it_grows_and_shrinks() {
     let mut host = Host::new();
     host.motherboard.write_bank_byte(4, 0x10, 0xa5); // the first extra bank
-    host.run("machine-ram-576").unwrap();
-    assert!(state("machine-ram-576", &host).checked);
+    host.run(name!("machine-ram-576")).unwrap();
+    assert!(state(name!("machine-ram-576"), &host).checked);
     assert_eq!(host.motherboard.extra_ram_pages(), 8);
     host.motherboard.write_bank_byte(30, 0x20, 0x5a);
     assert_eq!(host.motherboard.read_bank_byte(4, 0x10), Some(0xa5));
-    host.run("machine-ram-default").unwrap();
-    assert!(state("machine-ram-default", &host).checked);
+    host.run(name!("machine-ram-default")).unwrap();
+    assert!(state(name!("machine-ram-default"), &host).checked);
     assert_eq!(host.motherboard.read_bank_byte(4, 0x10), Some(0xa5));
 }
 
@@ -127,27 +128,27 @@ fn cards_are_plugged_and_unplugged_while_it_runs() {
     let mut host = Host::new();
     host.motherboard.write_byte(0x9000, 0x42);
     let pc = host.motherboard.pc();
-    host.run("expansion-playcity-toggle").unwrap();
-    assert!(state("expansion-playcity-toggle", &host).checked);
+    host.run(name!("expansion-playcity-toggle")).unwrap();
+    assert!(state(name!("expansion-playcity-toggle"), &host).checked);
     assert_eq!(host.motherboard.pc(), pc);
     host.frames(1);
-    host.run("expansion-playcity-toggle").unwrap();
-    assert!(!state("expansion-playcity-toggle", &host).checked);
+    host.run(name!("expansion-playcity-toggle")).unwrap();
+    assert!(!state(name!("expansion-playcity-toggle"), &host).checked);
     assert_eq!(host.motherboard.read_byte(0x9000), 0x42);
-    host.run("expansion-kempston-mouse-toggle").unwrap();
-    assert!(state("expansion-kempston-mouse-toggle", &host).checked);
-    host.run("expansion-kempston-mouse-toggle").unwrap();
-    assert!(!state("expansion-kempston-mouse-toggle", &host).checked);
-    host.run("joystick-amx-mouse-toggle").unwrap();
-    assert!(state("joystick-amx-mouse-toggle", &host).checked);
-    host.run("joystick-amx-mouse-toggle").unwrap();
-    assert!(!state("joystick-amx-mouse-toggle", &host).checked);
-    host.run("joystick-amx-mouse-toggle").unwrap();
-    host.run("joystick-gunstick-toggle").unwrap();
-    assert!(state("joystick-gunstick-toggle", &host).checked);
-    assert!(!state("joystick-amx-mouse-toggle", &host).checked, "one device on the port");
-    host.run("joystick-gunstick-toggle").unwrap();
-    assert!(!state("joystick-gunstick-toggle", &host).checked);
+    host.run(name!("expansion-kempston-mouse-toggle")).unwrap();
+    assert!(state(name!("expansion-kempston-mouse-toggle"), &host).checked);
+    host.run(name!("expansion-kempston-mouse-toggle")).unwrap();
+    assert!(!state(name!("expansion-kempston-mouse-toggle"), &host).checked);
+    host.run(name!("joystick-amx-mouse-toggle")).unwrap();
+    assert!(state(name!("joystick-amx-mouse-toggle"), &host).checked);
+    host.run(name!("joystick-amx-mouse-toggle")).unwrap();
+    assert!(!state(name!("joystick-amx-mouse-toggle"), &host).checked);
+    host.run(name!("joystick-amx-mouse-toggle")).unwrap();
+    host.run(name!("joystick-gunstick-toggle")).unwrap();
+    assert!(state(name!("joystick-gunstick-toggle"), &host).checked);
+    assert!(!state(name!("joystick-amx-mouse-toggle"), &host).checked, "one device on the port");
+    host.run(name!("joystick-gunstick-toggle")).unwrap();
+    assert!(!state(name!("joystick-gunstick-toggle"), &host).checked);
 }
 
 /// The C4CPC: put in a CPC, which becomes a CPC+, its switches, its button, taken out.
@@ -163,19 +164,19 @@ fn the_c4cpc_goes_in_the_cartridge_slot() {
     }
     let first_byte = |host: &Host| host.motherboard.read_cartridge_byte(0, 0);
     let mut host = Host::new();
-    assert!(!state("c4cpc-button", &host).enabled);
-    host.run_with("c4cpc-select-folder", Arg::Path(card.clone())).unwrap();
+    assert!(!state(name!("c4cpc-button"), &host).enabled);
+    host.run_with(name!("c4cpc-select-folder"), Arg::Path(card.clone())).unwrap();
     assert!(host.motherboard.model().is_plus());
-    assert!(state("expansion-c4cpc-toggle", &host).checked);
+    assert!(state(name!("expansion-c4cpc-toggle"), &host).checked);
     assert_eq!(first_byte(&host), Some(2), "slot F first");
-    host.run_with("c4cpc-set-switches", Arg::Text("0".into())).unwrap();
+    host.run_with(name!("c4cpc-set-switches"), Arg::Text("0".into())).unwrap();
     assert_eq!(first_byte(&host), Some(2), "the switches wait for the button");
-    host.run("c4cpc-button").unwrap();
+    host.run(name!("c4cpc-button")).unwrap();
     assert_eq!(first_byte(&host), Some(1));
-    host.run("c4cpc-remove").unwrap();
+    host.run(name!("c4cpc-remove")).unwrap();
     assert!(host.motherboard.cartridge_device::<C4Cpc>().is_none());
     assert!(host.motherboard.cartridge().is_none(), "the system cartridge is back");
-    host.run("expansion-c4cpc-toggle").unwrap();
+    host.run(name!("expansion-c4cpc-toggle")).unwrap();
     assert_eq!(first_byte(&host), Some(1), "back in with its card and its switches");
     std::fs::remove_dir_all(&card).unwrap();
 }
@@ -192,18 +193,18 @@ fn the_picogx_goes_in_the_cartridge_slot() {
     std::fs::write(card.join("none.uf2"), []).unwrap();
     let first_byte = |host: &Host| host.motherboard.read_cartridge_byte(0, 0);
     let mut host = Host::new();
-    assert!(!state("picogx-start", &host).enabled);
-    host.run_with("picogx-select-folder", Arg::Path(card.clone())).unwrap();
+    assert!(!state(name!("picogx-start"), &host).enabled);
+    host.run_with(name!("picogx-select-folder"), Arg::Path(card.clone())).unwrap();
     assert!(host.motherboard.model().is_plus());
-    assert!(state("expansion-picogx-toggle", &host).checked);
+    assert!(state(name!("expansion-picogx-toggle"), &host).checked);
     assert_eq!(first_byte(&host), Some(0xff), "no menu");
-    host.run_with("picogx-start", Arg::Text("Games/one.bin".into())).unwrap();
+    host.run_with(name!("picogx-start"), Arg::Text("Games/one.bin".into())).unwrap();
     assert_eq!(first_byte(&host), Some(1));
-    host.run("picogx-menu").unwrap();
+    host.run(name!("picogx-menu")).unwrap();
     assert_eq!(first_byte(&host), Some(1), "without a menu, the last cartridge");
-    host.run("picogx-remove").unwrap();
+    host.run(name!("picogx-remove")).unwrap();
     assert!(host.motherboard.cartridge_device::<PicoGx>().is_none());
-    host.run("expansion-picogx-toggle").unwrap();
+    host.run(name!("expansion-picogx-toggle")).unwrap();
     assert!(host.motherboard.cartridge_device::<PicoGx>().is_some(), "back in with its card");
     std::fs::remove_dir_all(&card).unwrap();
 }
@@ -218,19 +219,19 @@ fn hackit_is_plugged_with_a_rom_and_has_a_switch() {
     let rom = dir.join("hackit.rom");
     std::fs::write(&rom, [0u8; 0x4000]).unwrap();
     let mut host = Host::new();
-    assert!(host.run("hackit-switch-toggle").is_err(), "no card");
-    assert!(!matches!(host.run("expansion-hackit-toggle"), Ok(Outcome::Done(_))), "its ROM is asked");
-    assert!(!state("expansion-hackit-toggle", &host).checked);
+    assert!(host.run(name!("hackit-switch-toggle")).is_err(), "no card");
+    assert!(!matches!(host.run(name!("expansion-hackit-toggle")), Ok(Outcome::Done(_))), "its ROM is asked");
+    assert!(!state(name!("expansion-hackit-toggle"), &host).checked);
     std::fs::write(dir.join("small.rom"), [0u8; 0x2000]).unwrap();
-    assert!(host.run_with("hackit-select-rom", Arg::Path(dir.join("small.rom"))).is_err(), "8K is not its ROM");
-    host.run_with("hackit-select-rom", Arg::Path(rom)).unwrap();
-    assert!(state("expansion-hackit-toggle", &host).checked);
-    assert!(!state("hackit-switch-toggle", &host).checked, "off when plugged");
-    host.run("hackit-switch-toggle").unwrap();
-    assert!(state("hackit-switch-toggle", &host).checked);
-    host.run("expansion-hackit-toggle").unwrap();
+    assert!(host.run_with(name!("hackit-select-rom"), Arg::Path(dir.join("small.rom"))).is_err(), "8K is not its ROM");
+    host.run_with(name!("hackit-select-rom"), Arg::Path(rom)).unwrap();
+    assert!(state(name!("expansion-hackit-toggle"), &host).checked);
+    assert!(!state(name!("hackit-switch-toggle"), &host).checked, "off when plugged");
+    host.run(name!("hackit-switch-toggle")).unwrap();
+    assert!(state(name!("hackit-switch-toggle"), &host).checked);
+    host.run(name!("expansion-hackit-toggle")).unwrap();
     assert!(!host.motherboard.has_expansion::<Hackit>());
-    host.run("expansion-hackit-toggle").unwrap();
+    host.run(name!("expansion-hackit-toggle")).unwrap();
     assert!(host.motherboard.has_expansion::<Hackit>(), "back in with the ROM chosen");
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -259,8 +260,8 @@ fn a_card_with_a_stop_button_is_plugged_with_the_rom_bemu_comes_with() {
         host.run(toggle).unwrap();
         assert!(!state(toggle, &host).checked);
     }
-    check::<bemu::multiface::Multiface2>("expansion-multiface-toggle", "multiface-stop");
-    check::<bemu::mirage::MirageImager>("expansion-imager-toggle", "imager-stop");
+    check::<bemu::multiface::Multiface2>(name!("expansion-multiface-toggle"), name!("multiface-stop"));
+    check::<bemu::mirage::MirageImager>(name!("expansion-imager-toggle"), name!("imager-stop"));
 }
 
 /// The Play2CPC takes a cartridge, on which the CPC starts, and gives it back.
@@ -269,37 +270,37 @@ fn a_card_with_a_stop_button_is_plugged_with_the_rom_bemu_comes_with() {
 fn the_play2cpc_takes_a_cartridge() {
     use bemu::sound_cards::Play2Cpc;
     let mut host = Host::new();
-    host.run("expansion-play2cpc-toggle").unwrap();
-    assert!(!state("play2cpc-eject", &host).enabled);
+    host.run(name!("expansion-play2cpc-toggle")).unwrap();
+    assert!(!state(name!("play2cpc-eject"), &host).enabled);
     let file = std::env::temp_dir().join(format!("bemu-play2cpc-{}.cpr", std::process::id()));
     std::fs::write(&file, bemu::roms::PLUS_SYSTEM_ES.get()).unwrap();
-    host.run_with("play2cpc-select-cartridge", Arg::Path(file.clone())).unwrap();
+    host.run_with(name!("play2cpc-select-cartridge"), Arg::Path(file.clone())).unwrap();
     std::fs::remove_file(&file).unwrap();
     let has_cartridge =
         |host: &Host| host.motherboard.expansion_port().unwrap().device::<Play2Cpc>().unwrap().cartridge().is_some();
     assert!(has_cartridge(&host) && host.settings.devices.play2cpc.is_some());
-    host.run("play2cpc-eject").unwrap();
+    host.run(name!("play2cpc-eject")).unwrap();
     assert!(!has_cartridge(&host) && host.settings.devices.play2cpc.is_none());
-    host.run("expansion-play2cpc-toggle").unwrap();
-    assert!(!state("expansion-play2cpc-toggle", &host).checked);
-    host.run("machine-platform-cpc6128plus").unwrap();
-    assert!(!state("play2cpc-select-cartridge", &host).enabled, "a CPC+ has its own port");
+    host.run(name!("expansion-play2cpc-toggle")).unwrap();
+    assert!(!state(name!("expansion-play2cpc-toggle"), &host).checked);
+    host.run(name!("machine-platform-cpc6128plus")).unwrap();
+    assert!(!state(name!("play2cpc-select-cartridge"), &host).enabled, "a CPC+ has its own port");
 }
 
 #[test]
 fn a_cpc_plus_keeps_the_ram_and_gives_back_its_crtc() {
     let mut host = Host::new();
     // CRTC 3 is the ASIC's: a CPC cannot be given it
-    assert!(!state("machine-crtc-3", &host).enabled);
-    assert!(host.run("machine-crtc-3").is_err());
-    host.run("machine-crtc-2").unwrap();
+    assert!(!state(name!("machine-crtc-3"), &host).enabled);
+    assert!(host.run(name!("machine-crtc-3")).is_err());
+    host.run(name!("machine-crtc-2")).unwrap();
     host.motherboard.write_byte(0x9000, 0x42);
-    host.run("machine-platform-cpc6128plus").unwrap();
+    host.run(name!("machine-platform-cpc6128plus")).unwrap();
     assert_eq!(host.motherboard.model(), CpcModel::Cpc6128Plus);
     assert_eq!(host.motherboard.crtc_type(), CrtcType::Crtc3);
-    assert!(!state("machine-crtc-1", &host).enabled);
+    assert!(!state(name!("machine-crtc-1"), &host).enabled);
     assert_eq!(host.motherboard.read_byte(0x9000), 0x42);
-    host.run("machine-platform-cpc6128").unwrap();
+    host.run(name!("machine-platform-cpc6128")).unwrap();
     assert_eq!(host.motherboard.crtc_type(), CrtcType::Crtc2);
     assert_eq!(host.motherboard.read_byte(0x9000), 0x42);
 }
@@ -309,18 +310,18 @@ fn shortcuts_toggle_what_they_name() {
     let mut host = Host::new();
     let shortcuts = commands::Shortcuts::default();
     let f4 = commands::Chord::parse("Emu+F4").unwrap();
-    assert_eq!(shortcuts.command(f4, true), Some("speed-max-toggle"));
-    host.run("speed-max-toggle").unwrap();
+    assert_eq!(shortcuts.command(f4, true), Some(name!("speed-max-toggle")));
+    host.run(name!("speed-max-toggle")).unwrap();
     assert_eq!(host.settings.speed, Speed::Max);
-    assert!(state("speed-max-toggle", &host).checked);
-    host.run("speed-max-toggle").unwrap();
+    assert!(state(name!("speed-max-toggle"), &host).checked);
+    host.run(name!("speed-max-toggle")).unwrap();
     assert_eq!(host.settings.speed, Speed::Factor(1.0));
     let f8 = commands::Chord::parse("Emu+F8").unwrap();
-    assert_eq!(shortcuts.command(f8, true), Some("debug-pause-toggle"));
-    host.run("debug-pause-toggle").unwrap();
+    assert_eq!(shortcuts.command(f8, true), Some(name!("debug-pause-toggle")));
+    host.run(name!("debug-pause-toggle")).unwrap();
     assert!(host.debugger.paused());
-    assert!(state("debug-pause-toggle", &host).checked);
-    host.run("debug-pause-toggle").unwrap();
+    assert!(state(name!("debug-pause-toggle"), &host).checked);
+    host.run(name!("debug-pause-toggle")).unwrap();
     assert!(!host.debugger.paused());
 }
 
@@ -328,27 +329,27 @@ fn shortcuts_toggle_what_they_name() {
 fn input_commands_ask_their_argument() {
     let mut host = Host::new();
     let mut bus = CommandBus::default();
-    bus.push_id("debug-set-pc");
+    bus.push_id(name!("debug-set-pc"));
     bus.run(&mut host);
-    assert_eq!(bus.prompt().unwrap().id, "debug-set-pc");
+    assert_eq!(bus.prompt().unwrap().id, name!("debug-set-pc"));
     bus.answer(Arg::Text("&4000".into()));
     bus.run(&mut host);
     assert_eq!(host.motherboard.pc(), 0x4000);
-    assert_eq!(bus.recent().next(), Some("debug-set-pc"));
+    assert_eq!(bus.recent().next(), Some(name!("debug-set-pc")));
 }
 
 #[test]
 fn breakpoints_and_steps_go_through_the_debugger() {
     let mut host = Host::new();
-    host.run_with("memory-poke", Arg::Text("&8000 00 00 CD 00 90 00".into()))
+    host.run_with(name!("memory-poke"), Arg::Text("&8000 00 00 CD 00 90 00".into()))
         .unwrap();
-    host.run_with("memory-poke", Arg::Text("&9000 C9".into()))
+    host.run_with(name!("memory-poke"), Arg::Text("&9000 C9".into()))
         .unwrap();
-    host.run_with("debug-set-pc", Arg::Text("&8000".into()))
+    host.run_with(name!("debug-set-pc"), Arg::Text("&8000".into()))
         .unwrap();
-    host.run_with("breakpoint-add", Arg::Text("&8005".into()))
+    host.run_with(name!("breakpoint-add"), Arg::Text("&8005".into()))
         .unwrap();
-    assert!(state("breakpoints-clear", &host).enabled);
+    assert!(state(name!("breakpoints-clear"), &host).enabled);
     let mut steps = 0;
     while !host.debugger.paused() && steps < 1000 {
         host.motherboard.execute_next_opcode_no_video();
@@ -356,17 +357,17 @@ fn breakpoints_and_steps_go_through_the_debugger() {
         steps += 1;
     }
     assert_eq!(host.motherboard.pc(), 0x8005);
-    host.run("breakpoints-clear").unwrap();
-    assert!(!state("breakpoints-clear", &host).enabled);
+    host.run(name!("breakpoints-clear")).unwrap();
+    assert!(!state(name!("breakpoints-clear"), &host).enabled);
 }
 
 #[test]
 fn adding_a_basic_line_breakpoint_keeps_the_statement_breakpoints() {
     let mut host = Host::new();
     bemu::basic_program::load(&mut host.motherboard, "10 PRINT 1:PRINT 2\n20 GOTO 10\n").unwrap();
-    host.run_with("breakpoint-toggle-basic", Arg::Text("&0170".into()))
+    host.run_with(name!("breakpoint-toggle-basic"), Arg::Text("&0170".into()))
         .unwrap();
-    host.run_with("breakpoint-add-basic", Arg::Number(20)).unwrap();
+    host.run_with(name!("breakpoint-add-basic"), Arg::Number(20)).unwrap();
     assert_eq!(
         host.debugger.basic_line_breakpoints().iter().copied().collect::<Vec<_>>(),
         [20]
@@ -380,18 +381,18 @@ fn adding_a_basic_line_breakpoint_keeps_the_statement_breakpoints() {
 #[test]
 fn a_configuration_round_trips() {
     let mut host = Host::new();
-    host.run("machine-crtc-1").unwrap();
-    host.run("video-rendering-ctm").unwrap();
+    host.run(name!("machine-crtc-1")).unwrap();
+    host.run(name!("video-rendering-ctm")).unwrap();
     let file = std::env::temp_dir().join(format!("bemu-config-{}.json", std::process::id()));
-    host.run_with("config-save", Arg::Path(file.clone()))
+    host.run_with(name!("config-save"), Arg::Path(file.clone()))
         .unwrap();
     let saved = std::fs::read_to_string(&file).unwrap();
     let _ = std::fs::remove_file(&file);
-    assert!(saved.contains("machine-crtc-1"), "{saved}");
-    host.run("config-reset").unwrap();
+    assert!(saved.contains(name!("machine-crtc-1")), "{saved}");
+    host.run(name!("config-reset")).unwrap();
     assert_eq!(host.motherboard.crtc_type(), CrtcType::Crtc0);
     host.run_with(
-        "config-load",
+        name!("config-load"),
         Arg::Bytes {
             name: "c.json".into(),
             data: saved.into_bytes(),
@@ -416,16 +417,16 @@ fn run_until_paused(host: &mut Host, limit: usize) {
 fn step_over_a_firmware_rst_returns_after_its_address() {
     let mut host = Host::new();
     // RST &18 (FAR CALL) &9010 ; NOP   with at &9010 a far address block to &9020: RET
-    host.run_with("memory-poke", Arg::Text("&8000 DF 10 90 00".into()))
+    host.run_with(name!("memory-poke"), Arg::Text("&8000 DF 10 90 00".into()))
         .unwrap();
-    host.run_with("memory-poke", Arg::Text("&9010 20 90 00".into()))
+    host.run_with(name!("memory-poke"), Arg::Text("&9010 20 90 00".into()))
         .unwrap();
-    host.run_with("memory-poke", Arg::Text("&9020 C9".into()))
+    host.run_with(name!("memory-poke"), Arg::Text("&9020 C9".into()))
         .unwrap();
-    host.run_with("debug-set-pc", Arg::Text("&8000".into()))
+    host.run_with(name!("debug-set-pc"), Arg::Text("&8000".into()))
         .unwrap();
     host.debugger.set_paused(true);
-    host.run("debug-step-over").unwrap();
+    host.run(name!("debug-step-over")).unwrap();
     run_until_paused(&mut host, 100_000);
     assert_eq!(host.motherboard.pc(), 0x8003);
 }
@@ -434,18 +435,18 @@ fn step_over_a_firmware_rst_returns_after_its_address() {
 fn step_out_stops_when_the_routine_returns_even_at_the_top_of_the_stack() {
     let mut host = Host::new();
     // SP at &0000: the return address at &FFFE, RET makes SP wrap to &0000
-    host.run_with("memory-poke", Arg::Text("&8000 CD 00 90 00".into()))
+    host.run_with(name!("memory-poke"), Arg::Text("&8000 CD 00 90 00".into()))
         .unwrap();
-    host.run_with("memory-poke", Arg::Text("&9000 00 00 C9".into()))
+    host.run_with(name!("memory-poke"), Arg::Text("&9000 00 00 C9".into()))
         .unwrap();
-    host.run_with("z80-set-register", Arg::Text("SP=0".into()))
+    host.run_with(name!("z80-set-register"), Arg::Text("SP=0".into()))
         .unwrap();
-    host.run_with("debug-set-pc", Arg::Text("&8000".into()))
+    host.run_with(name!("debug-set-pc"), Arg::Text("&8000".into()))
         .unwrap();
     host.motherboard.execute_next_opcode_no_video(); // the CALL
     assert_eq!(host.motherboard.pc(), 0x9000);
     host.debugger.set_paused(true);
-    host.run("debug-step-out").unwrap();
+    host.run(name!("debug-step-out")).unwrap();
     run_until_paused(&mut host, 1000);
     assert_eq!(host.motherboard.pc(), 0x8003);
 }
@@ -453,35 +454,35 @@ fn step_out_stops_when_the_routine_returns_even_at_the_top_of_the_stack() {
 #[test]
 fn a_stop_cancels_the_step_in_progress() {
     let mut host = Host::new();
-    host.run_with("memory-poke", Arg::Text("&8000 00 00 00 00 18 FA".into()))
+    host.run_with(name!("memory-poke"), Arg::Text("&8000 00 00 00 00 18 FA".into()))
         .unwrap();
-    host.run_with("debug-set-pc", Arg::Text("&8000".into()))
+    host.run_with(name!("debug-set-pc"), Arg::Text("&8000".into()))
         .unwrap();
-    host.run_with("debug-run-to-address", Arg::Text("&7000".into()))
+    host.run_with(name!("debug-run-to-address"), Arg::Text("&7000".into()))
         .unwrap();
-    host.run("debug-pause").unwrap();
+    host.run(name!("debug-pause")).unwrap();
     assert!(!host.debugger.is_active(), "the run to &7000 is forgotten");
 }
 
 #[test]
 fn a_model_change_keeps_what_was_chosen_beyond_the_model() {
     let mut host = Host::new();
-    host.run("machine-ram-576").unwrap();
-    host.run("machine-disc-interface-none").unwrap();
-    host.run("machine-platform-cpc464").unwrap();
+    host.run(name!("machine-ram-576")).unwrap();
+    host.run(name!("machine-disc-interface-none")).unwrap();
+    host.run(name!("machine-platform-cpc464")).unwrap();
     assert_eq!(host.motherboard.total_ram_kb(), 576);
     assert!(!host.motherboard.has_disc_interface());
-    host.run("machine-platform-cpc6128").unwrap();
+    host.run(name!("machine-platform-cpc6128")).unwrap();
     assert_eq!(host.motherboard.total_ram_kb(), 576);
     // the model's own: a 6128 gives a 464 its 64K, and no DDI-1 is invented
     let mut host = Host::new();
-    host.run("machine-platform-cpc464").unwrap();
+    host.run(name!("machine-platform-cpc464")).unwrap();
     assert_eq!(host.motherboard.total_ram_kb(), 64);
     assert!(!host.motherboard.has_disc_interface());
-    assert!(!state("machine-ram-64", &host).checked);
-    host.run("machine-platform-cpc6128").unwrap();
+    assert!(!state(name!("machine-ram-64"), &host).checked);
+    host.run(name!("machine-platform-cpc6128")).unwrap();
     assert!(
-        !state("machine-ram-64", &host).enabled,
+        !state(name!("machine-ram-64"), &host).enabled,
         "a 6128 has its own 128K"
     );
 }
@@ -491,7 +492,7 @@ fn a_configuration_runs_only_its_own_commands() {
     let mut host = Host::new();
     let config = r#"{ "crtc": "exit", "rendering": "video-rendering-ctm" }"#;
     let notes = match host.run_with(
-        "config-load",
+        name!("config-load"),
         Arg::Bytes {
             name: "c.json".into(),
             data: config.as_bytes().to_vec(),
@@ -505,16 +506,16 @@ fn a_configuration_runs_only_its_own_commands() {
         "{notes}"
     );
     assert!(host.requests.is_empty(), "exit was not run");
-    assert!(state("video-rendering-ctm", &host).checked);
+    assert!(state(name!("video-rendering-ctm"), &host).checked);
 }
 
 #[test]
 fn a_drive_becomes_a_gotek() {
     use bemu::fdc::{DriveKind, FdcDrive};
     let mut host = Host::new();
-    host.run("drive-a-gotek").unwrap();
-    assert!(state("drive-a-gotek", &host).checked);
-    assert!(!state("drive-a-original", &host).checked);
+    host.run(name!("drive-a-gotek")).unwrap();
+    assert!(state(name!("drive-a-gotek"), &host).checked);
+    assert!(!state(name!("drive-a-original"), &host).checked);
     let kind = host.motherboard.fdc().drive_kind(FdcDrive::A);
     assert_eq!(kind, DriveKind::Gotek);
     // both heads, no head to move
@@ -527,31 +528,31 @@ fn a_drive_becomes_a_gotek() {
 #[test]
 fn a_breakpoint_is_toggled_and_removed() {
     let mut host = Host::new();
-    host.run_with("breakpoint-toggle", Arg::Number(0x4000))
+    host.run_with(name!("breakpoint-toggle"), Arg::Number(0x4000))
         .unwrap();
     assert!(host.debugger.has_exec_breakpoint(0x4000, &host.motherboard));
     assert_eq!(
         host.debugger.exec_breakpoints_mapped(&host.motherboard),
         vec![0x4000]
     );
-    host.run_with("breakpoint-toggle", Arg::Number(0x4000))
+    host.run_with(name!("breakpoint-toggle"), Arg::Number(0x4000))
         .unwrap();
     assert!(!host.debugger.has_exec_breakpoint(0x4000, &host.motherboard));
-    host.run_with("breakpoint-add", Arg::Text("&4100".into()))
+    host.run_with(name!("breakpoint-add"), Arg::Text("&4100".into()))
         .unwrap();
-    host.run_with("breakpoint-remove", Arg::Text("&4100".into()))
+    host.run_with(name!("breakpoint-remove"), Arg::Text("&4100".into()))
         .unwrap();
     assert_eq!(host.debugger.exec_breakpoint_count(), 0);
     assert!(host
-        .run_with("breakpoint-remove", Arg::Text("&4100".into()))
+        .run_with(name!("breakpoint-remove"), Arg::Text("&4100".into()))
         .is_err());
     // a memory breakpoint, removed by its number
     host.run_with(
-        "breakpoint-add-advanced",
+        name!("breakpoint-add-advanced"),
         Arg::Text(r#"{"kind":"mem","access":"w","addr":49152}"#.into()),
     )
     .unwrap();
-    host.run_with("breakpoint-remove", Arg::Text("#0".into()))
+    host.run_with(name!("breakpoint-remove"), Arg::Text("#0".into()))
         .unwrap();
     assert!(!host.debugger.has_breakpoints());
 }
@@ -559,14 +560,14 @@ fn a_breakpoint_is_toggled_and_removed() {
 #[test]
 fn a_register_and_a_flag_are_set_from_the_window() {
     let mut host = Host::new();
-    host.run_with("z80-set-register", Arg::Text("HL=49152".into()))
+    host.run_with(name!("z80-set-register"), Arg::Text("HL=49152".into()))
         .unwrap();
     assert_eq!(host.motherboard.hl(), 0xc000);
     let af = host.motherboard.af();
-    host.run_with("z80-set-register", Arg::Text(format!("AF={}", af | 1)))
+    host.run_with(name!("z80-set-register"), Arg::Text(format!("AF={}", af | 1)))
         .unwrap();
     assert_eq!(host.motherboard.af() & 1, 1);
-    host.run_with("z80-set-register", Arg::Text("I=63".into()))
+    host.run_with(name!("z80-set-register"), Arg::Text("I=63".into()))
         .unwrap();
 }
 
@@ -576,10 +577,10 @@ fn a_breakpoint_of_the_manager_is_accepted() {
     let mut host = Host::new();
     let body = r#"{"id":0,"label":"ink","kind":"io","access":"w","run":"stop","addr":16384,
         "mask":49152,"size":1,"value":64,"valmask":192,"condition":"A=1","after":2,"name":"ink"}"#;
-    host.run_with("breakpoint-add-advanced", Arg::Text(body.into()))
+    host.run_with(name!("breakpoint-add-advanced"), Arg::Text(body.into()))
         .unwrap();
     assert!(host.debugger.has_breakpoints());
-    host.run_with("breakpoint-add-raster", Arg::Text("156,0".into()))
+    host.run_with(name!("breakpoint-add-raster"), Arg::Text("156,0".into()))
         .unwrap();
 }
 
@@ -587,7 +588,7 @@ fn a_breakpoint_of_the_manager_is_accepted() {
 fn a_typed_backslash_n_is_return() {
     // as typed in the palette: `\n` written with a backslash
     let mut host = Host::new();
-    host.run_with("autotype-text", Arg::Text(r"POKE &9000,42\n".into()))
+    host.run_with(name!("autotype-text"), Arg::Text(r"POKE &9000,42\n".into()))
         .unwrap();
     for _ in 0..40_000_000 {
         if !host.debugger.is_typing() {
@@ -604,14 +605,14 @@ fn a_typed_backslash_n_is_return() {
 /// took the machine over (its own interrupt handler at &38).
 #[test]
 fn basic_pause_only_while_a_basic_program_runs() {
-    let pause = |host: &Host| state("basic-pause", host).enabled;
+    let pause = |host: &Host| state(name!("basic-pause"), host).enabled;
     // (the CPC+ starts on its cartridge's menu, not BASIC)
     for platform in ["cpc464", "cpc664", "cpc6128"] {
         let mut host = Host::new();
         host.run(&format!("machine-platform-{platform}")).unwrap();
         run_t_states(&mut host, 4_000_000);
         assert!(!pause(&host), "{platform}: at the prompt");
-        host.run_with("autotype-text", Arg::Text(r"10 GOTO 10\nRUN\n".into()))
+        host.run_with(name!("autotype-text"), Arg::Text(r"10 GOTO 10\nRUN\n".into()))
             .unwrap();
         for _ in 0..40_000_000 {
             if !host.debugger.is_typing() {
@@ -631,19 +632,19 @@ fn basic_pause_only_while_a_basic_program_runs() {
 #[test]
 fn a_pen_gets_an_ink_and_the_screen_a_mode() {
     let mut host = Host::new();
-    host.run_with("ga-set-ink", Arg::Text("3 6".into()))
+    host.run_with(name!("ga-set-ink"), Arg::Text("3 6".into()))
         .unwrap();
-    host.run_with("ga-set-ink", Arg::Text("B 26".into()))
+    host.run_with(name!("ga-set-ink"), Arg::Text("B 26".into()))
         .unwrap();
     assert_eq!(host.motherboard.ga_inks()[3].number(), 6);
     assert_eq!(host.motherboard.ga_inks()[16].number(), 26);
     assert!(host
-        .run_with("ga-set-ink", Arg::Text("17 0".into()))
+        .run_with(name!("ga-set-ink"), Arg::Text("17 0".into()))
         .is_err());
     assert!(host
-        .run_with("ga-set-ink", Arg::Text("1 27".into()))
+        .run_with(name!("ga-set-ink"), Arg::Text("1 27".into()))
         .is_err());
-    host.run_with("ga-set-mode", Arg::Text("2".into())).unwrap();
+    host.run_with(name!("ga-set-mode"), Arg::Text("2".into())).unwrap();
     // from the next line (the firmware puts its own back at its next interrupt)
     assert_eq!(host.motherboard.ga_next_mode(), 2);
 }
@@ -652,14 +653,14 @@ fn a_pen_gets_an_ink_and_the_screen_a_mode() {
 fn the_history_is_recorded_on_demand() {
     let mut host = Host::new();
     assert!(!host.debugger.is_active());
-    host.run("history-record-toggle").unwrap();
+    host.run(name!("history-record-toggle")).unwrap();
     assert!(host.debugger.is_active());
     for _ in 0..100 {
         host.motherboard.execute_next_opcode_no_video();
         host.debugger.after_instruction(&mut host.motherboard);
     }
     assert!(host.debugger.history().count() > 0);
-    host.run("history-record-toggle").unwrap();
+    host.run(name!("history-record-toggle")).unwrap();
     assert!(!host.debugger.is_active());
 }
 
@@ -689,15 +690,15 @@ fn a_reset_starts_basic_again_even_paused_after_a_program() {
     run_t_states(&mut host, 100_000);
     assert_eq!(host.motherboard.mmr() & 0x3f, 2);
     // stopped in the debugger, then reset
-    host.run("debug-pause").unwrap();
-    for id in ["machine-reset-soft", "machine-reset-hard"] {
-        host.run("debug-pause").unwrap();
+    host.run(name!("debug-pause")).unwrap();
+    for id in [name!("machine-reset-soft"), name!("machine-reset-hard")] {
+        host.run(name!("debug-pause")).unwrap();
         host.run(id).unwrap();
         assert!(!host.debugger.paused(), "{id}: still paused");
         assert_eq!(host.motherboard.mmr() & 0x3f, 0, "{id}: the RAM paged back");
         // BASIC up again: it takes a typed POKE
         run_t_states(&mut host, 4_000_000);
-        host.run_with("autotype-text", Arg::Text(r"POKE &9000,42\n".into()))
+        host.run_with(name!("autotype-text"), Arg::Text(r"POKE &9000,42\n".into()))
             .unwrap();
         run_t_states(&mut host, 8_000_000);
         assert_eq!(
@@ -713,9 +714,9 @@ fn a_reset_starts_basic_again_even_paused_after_a_program() {
 fn a_shadow_register_is_set() {
     use bemu::z80::{HasValue, Reg16};
     let mut host = Host::new();
-    host.run_with("z80-set-register", Arg::Text("BC'=&1234".into()))
+    host.run_with(name!("z80-set-register"), Arg::Text("BC'=&1234".into()))
         .unwrap();
-    host.run_with("z80-set-register", Arg::Text("AF'=43981".into()))
+    host.run_with(name!("z80-set-register"), Arg::Text("AF'=43981".into()))
         .unwrap();
     assert_eq!(host.motherboard.cpu().reg16(Reg16::Bc2).value(), 0x1234);
     assert_eq!(host.motherboard.cpu().reg16(Reg16::Af2).value(), 43981);
@@ -725,10 +726,10 @@ fn a_shadow_register_is_set() {
 #[test]
 fn the_way_between_two_places_is_timed() {
     let mut host = Host::new();
-    host.run_with("memory-poke", Arg::Text("&8000 00 00 00 00 18 FA".into())).unwrap();
-    host.run_with("debug-set-pc", Arg::Text("&8000".into())).unwrap();
-    assert!(host.run_with("counter-between", Arg::Text("&8000".into())).is_err(), "two places");
-    host.run_with("counter-between", Arg::Text("&8000 &8004 four nops".into())).unwrap();
+    host.run_with(name!("memory-poke"), Arg::Text("&8000 00 00 00 00 18 FA".into())).unwrap();
+    host.run_with(name!("debug-set-pc"), Arg::Text("&8000".into())).unwrap();
+    assert!(host.run_with(name!("counter-between"), Arg::Text("&8000".into())).is_err(), "two places");
+    host.run_with(name!("counter-between"), Arg::Text("&8000 &8004 four nops".into())).unwrap();
     for _ in 0..200 {
         host.motherboard.execute_next_opcode_no_video();
         host.debugger.after_instruction(&mut host.motherboard);
@@ -744,18 +745,18 @@ fn the_way_between_two_places_is_timed() {
 fn a_watch_stops_the_machine_when_its_value_changes() {
     let mut host = Host::new();
     // the byte at &9000 is 5; the program writes 5, 5, then 6 there
-    host.run_with("memory-poke", Arg::Text("&9000 05".into()))
+    host.run_with(name!("memory-poke"), Arg::Text("&9000 05".into()))
         .unwrap();
     host.run_with(
-        "memory-poke",
+        name!("memory-poke"),
         Arg::Text("&8000 3E 05 32 00 90 3E 05 32 00 90 3E 06 32 00 90 18 FE".into()),
     )
     .unwrap();
-    host.run_with("debug-set-pc", Arg::Text("&8000".into()))
+    host.run_with(name!("debug-set-pc"), Arg::Text("&8000".into()))
         .unwrap();
     // the text the Watch window gives (ui/watch.rs)
     host.run_with(
-        "breakpoint-add-advanced",
+        name!("breakpoint-add-advanced"),
         Arg::Text(
             "MEM,W,STOP,addr=36864,mask=65535,size=1,name=\"watch &9000 #0\",\
              condition=VALUE != OLDVALUE"
@@ -787,13 +788,13 @@ fn the_unidos_set_is_removed_whole_even_with_a_variant_in_slot_1() {
     let mut host = Host::new();
     let unidos = bemu::roms::load_rom("inner://unidos").unwrap();
     let variant = bemu::roms::load_rom("inner://unidos-nova").unwrap();
-    host.run("rom-set-unidos").unwrap();
+    host.run(name!("rom-set-unidos")).unwrap();
     assert_eq!(host.motherboard.upper_rom(7).map(|r| r[..0x4000].to_vec()), Some(unidos[..0x4000].to_vec()));
-    assert!(state("rom-set-unidos", &host).checked);
+    assert!(state(name!("rom-set-unidos"), &host).checked);
     // the variant of an expansion that was plugged when the set was fitted
     host.motherboard.set_upper_rom(1, Some(&variant)).unwrap();
-    assert!(state("rom-set-unidos", &host).checked, "still fitted");
-    host.run("rom-set-unidos").unwrap();
+    assert!(state(name!("rom-set-unidos"), &host).checked, "still fitted");
+    host.run(name!("rom-set-unidos")).unwrap();
     for slot in [1u8, 7, 14, 15] {
         assert!(
             host.motherboard.upper_rom(slot).is_none()
@@ -802,10 +803,10 @@ fn the_unidos_set_is_removed_whole_even_with_a_variant_in_slot_1() {
         );
     }
     assert!(host.motherboard.upper_rom(1).is_none(), "the variant is gone");
-    assert!(!state("rom-set-unidos", &host).checked, "no longer fitted");
+    assert!(!state(name!("rom-set-unidos"), &host).checked, "no longer fitted");
     // and it can be fitted again
-    host.run("rom-set-unidos").unwrap();
-    assert!(state("rom-set-unidos", &host).checked);
+    host.run(name!("rom-set-unidos")).unwrap();
+    assert!(state(name!("rom-set-unidos"), &host).checked);
 }
 
 /// UniDOS fitted beside an M4 moves the M4's ROM above 16 (in slot 6 it takes the discs over and
@@ -819,9 +820,9 @@ fn unidos_moves_the_m4_rom_out_of_the_discs_way() {
     host.motherboard.plug_expansion(Box::new(m4));
     let slot = |host: &Host| host.motherboard.expansion_port().and_then(|p| p.device::<M4Board>()).map(M4Board::slot);
     assert_eq!(slot(&host), Some(M4_ROM_SLOT));
-    host.run("rom-set-unidos").unwrap();
+    host.run(name!("rom-set-unidos")).unwrap();
     assert_eq!(slot(&host), Some(M4_ROM_SLOT_WITH_UNIDOS));
-    host.run("rom-set-unidos").unwrap();
+    host.run(name!("rom-set-unidos")).unwrap();
     assert_eq!(slot(&host), Some(M4_ROM_SLOT));
 }
 
@@ -856,20 +857,20 @@ fn the_m4_has_its_hack_and_reset_buttons() {
     let board = |host: &Host| host.motherboard.expansion_port().unwrap().device::<M4Board>().unwrap().hack();
 
     let mut host = Host::new();
-    assert!(host.run("m4-hack").is_err(), "no M4");
-    assert!(!state("m4-hack", &host).enabled && !state("m4-reset", &host).enabled);
+    assert!(host.run(name!("m4-hack")).is_err(), "no M4");
+    assert!(!state(name!("m4-hack"), &host).enabled && !state(name!("m4-reset"), &host).enabled);
     host.motherboard.plug_expansion(Box::new(M4Board::with_bundled_rom_in_memory(card.clone()).unwrap()));
-    host.run("machine-reset-soft").unwrap();
+    host.run(name!("machine-reset-soft")).unwrap();
     host.frames(150);
-    assert!(state("m4-hack", &host).enabled);
+    assert!(state(name!("m4-hack"), &host).enabled);
     // no NMI ROM on the card: the button says which file is missing
-    let error = format!("{:?}", host.run("m4-hack").unwrap_err());
+    let error = format!("{:?}", host.run(name!("m4-hack")).unwrap_err());
     assert!(error.contains("NMIROM.BIN"), "{error}");
 
     card.write_file("NMIROM.BIN", rom).unwrap();
-    host.run("m4-hack").unwrap();
+    host.run(name!("m4-hack")).unwrap();
     assert_eq!(board(&host), Hack::Forced);
-    assert!(!state("m4-hack", &host).enabled, "the menu runs");
+    assert!(!state(name!("m4-hack"), &host).enabled, "the menu runs");
     let mut seen = vec![Hack::Forced];
     for _ in 0..20_000 {
         host.motherboard.execute_next_opcode_no_video();
@@ -880,7 +881,7 @@ fn the_m4_has_its_hack_and_reset_buttons() {
     assert_eq!(seen, [Hack::Forced, Hack::Lower, Hack::Leaving, Hack::Off]);
     assert_eq!(host.motherboard.read_byte(0xbf00), 0x5a, "the NMI ROM ran");
     // BASIC goes on: it takes what is typed
-    host.run_with("autotype-text", Arg::Text(r"POKE &BF01,&A5\n".into())).unwrap();
+    host.run_with(name!("autotype-text"), Arg::Text(r"POKE &BF01,&A5\n".into())).unwrap();
     for _ in 0..40_000_000 {
         if !host.debugger.is_typing() {
             break;
@@ -897,8 +898,8 @@ fn the_m4_has_its_hack_and_reset_buttons() {
     }
     m4(&mut host).execute(&[0, 0x08, 0x43, b'g', b'a', b'm', b'e', b's', 0]);
     assert_eq!(m4(&mut host).path(), "/games");
-    host.run("m4-hack").unwrap();
-    host.run("m4-reset").unwrap();
+    host.run(name!("m4-hack")).unwrap();
+    host.run(name!("m4-reset")).unwrap();
     assert_eq!(m4(&mut host).path(), "/");
     assert_eq!(board(&host), Hack::Off);
     assert!(host.motherboard.pc() < 0x100, "the CPC is reset");
@@ -912,9 +913,9 @@ fn the_m4_has_its_hack_and_reset_buttons() {
 fn a_block_saved_as_a_source_has_code_where_the_program_ran() {
     let file = std::env::temp_dir().join(format!("bemu-source-{}.asm", std::process::id()));
     let mut host = Host::new();
-    host.run_with("memory-block-set", Arg::Text("&B900 &BAFF".into())).unwrap();
+    host.run_with(name!("memory-block-set"), Arg::Text("&B900 &BAFF".into())).unwrap();
     let save = |host: &mut Host| {
-        host.run_with("memory-block-disassemble", Arg::Path(file.clone())).unwrap();
+        host.run_with(name!("memory-block-disassemble"), Arg::Path(file.clone())).unwrap();
         std::fs::read_to_string(&file).unwrap()
     };
     let blind = save(&mut host);
@@ -946,8 +947,8 @@ fn a_block_saved_as_a_source_assembles_back() {
     let file = std::env::temp_dir().join(format!("bemu-back-{}.asm", std::process::id()));
     let mut host = Host::new();
     let check = |host: &mut Host, start: u16, end: u16, wanted: &str| {
-        host.run_with("memory-block-set", Arg::Text(format!("&{start:04X} &{end:04X}"))).unwrap();
-        host.run_with("memory-block-disassemble", Arg::Path(file.clone())).unwrap();
+        host.run_with(name!("memory-block-set"), Arg::Text(format!("&{start:04X} &{end:04X}"))).unwrap();
+        host.run_with(name!("memory-block-disassemble"), Arg::Path(file.clone())).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         let _ = std::fs::remove_file(&file);
         assert!(text.contains(wanted), "{start:04X}: {}", &text[..200]);
@@ -977,10 +978,10 @@ fn the_history_keeps_what_each_instruction_did_on_the_bus() {
     let file = std::env::temp_dir().join(format!("bemu-bus-{}.jsonl", std::process::id()));
     let mut host = Host::new();
     host.debugger.frame_completed(&host.motherboard);
-    if !state("history-record-toggle", &host).checked {
-        host.run("history-record-toggle").unwrap();
+    if !state(name!("history-record-toggle"), &host).checked {
+        host.run(name!("history-record-toggle")).unwrap();
     }
-    host.run_with("history-set-size", Arg::Text("20000".into())).unwrap();
+    host.run_with(name!("history-set-size"), Arg::Text("20000".into())).unwrap();
     let run = |host: &mut Host, instructions: usize| {
         for _ in 0..instructions {
             host.motherboard.execute_next_opcode_no_video();
@@ -988,15 +989,15 @@ fn the_history_keeps_what_each_instruction_did_on_the_bus() {
         }
     };
     // not asked: the instructions alone
-    assert!(!state("history-bus-toggle", &host).checked);
+    assert!(!state(name!("history-bus-toggle"), &host).checked);
     run(&mut host, 2_000);
     assert_eq!(host.debugger.history_bus().count(), host.debugger.history_entries().count());
     assert!(host.debugger.history_bus().all(<[_]>::is_empty));
     let before = host.debugger.history_entries().count();
     assert!(before > 1_000);
 
-    host.run("history-bus-toggle").unwrap();
-    assert!(state("history-bus-toggle", &host).checked);
+    host.run(name!("history-bus-toggle")).unwrap();
+    assert!(state(name!("history-bus-toggle"), &host).checked);
     run(&mut host, 10_000);
     let entries: Vec<_> = host.debugger.history_entries().collect();
     let bus: Vec<Vec<_>> = host.debugger.history_bus().map(<[_]>::to_vec).collect();
@@ -1021,7 +1022,7 @@ fn the_history_keeps_what_each_instruction_did_on_the_bus() {
     assert!(kinds(BusAccessKind::MemoryRead) > 100 && kinds(BusAccessKind::IoWrite) > 0, "the firmware reads and sets its chips");
 
     // in the file
-    host.run_with("history-save", Arg::Path(file.clone())).unwrap();
+    host.run_with(name!("history-save"), Arg::Path(file.clone())).unwrap();
     let text = std::fs::read_to_string(&file).unwrap();
     let _ = std::fs::remove_file(&file);
     let lines: Vec<serde_json::Value> = text.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
@@ -1045,16 +1046,16 @@ fn the_history_keeps_what_each_instruction_did_on_the_bus() {
     assert!(told("read") < kinds(BusAccessKind::MemoryRead) && told("read") > 0);
 
     // off again: the next ones without
-    host.run("history-bus-toggle").unwrap();
+    host.run(name!("history-bus-toggle")).unwrap();
     run(&mut host, 100);
     let last: Vec<_> = host.debugger.history_bus().collect();
     assert!(last[last.len() - 100..].iter().all(|accesses| accesses.is_empty()));
 
     // asked again, it outlives a reset and a power cycle: the new run is traced from its start
-    host.run("history-bus-toggle").unwrap();
-    for reset in ["machine-reset-soft", "machine-reset-hard"] {
+    host.run(name!("history-bus-toggle")).unwrap();
+    for reset in [name!("machine-reset-soft"), name!("machine-reset-hard")] {
         host.run(reset).unwrap();
-        assert!(state("history-bus-toggle", &host).checked, "{reset}");
+        assert!(state(name!("history-bus-toggle"), &host).checked, "{reset}");
         run(&mut host, 3_000);
         assert_eq!(host.debugger.history_bus().count(), host.debugger.history_entries().count(), "{reset}");
         let traced = host.debugger.history_bus().filter(|accesses| !accesses.is_empty()).count();
@@ -1069,22 +1070,22 @@ fn the_history_is_saved_to_a_file() {
     let base = std::env::temp_dir().join(format!("bemu-history-{}", std::process::id()));
     let mut host = Host::new();
     host.debugger.frame_completed(&host.motherboard);
-    if state("history-record-toggle", &host).checked {
-        host.run("history-record-toggle").unwrap();
+    if state(name!("history-record-toggle"), &host).checked {
+        host.run(name!("history-record-toggle")).unwrap();
     }
-    assert!(!state("history-save", &host).enabled);
-    assert!(host.run_with("history-save", Arg::Path(base.with_extension("txt"))).is_err());
+    assert!(!state(name!("history-save"), &host).enabled);
+    assert!(host.run_with(name!("history-save"), Arg::Path(base.with_extension("txt"))).is_err());
 
-    host.run("history-record-toggle").unwrap();
-    host.run_with("history-set-size", Arg::Text("500".into())).unwrap();
+    host.run(name!("history-record-toggle")).unwrap();
+    host.run_with(name!("history-set-size"), Arg::Text("500".into())).unwrap();
     for _ in 0..2_000 {
         host.motherboard.execute_next_opcode_no_video();
         host.debugger.after_instruction(&mut host.motherboard);
     }
-    assert!(state("history-save", &host).enabled);
+    assert!(state(name!("history-save"), &host).enabled);
     let save = |host: &mut Host, extension: &str| {
         let file = base.with_extension(extension);
-        host.run_with("history-save", Arg::Path(file.clone())).unwrap();
+        host.run_with(name!("history-save"), Arg::Path(file.clone())).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         let _ = std::fs::remove_file(&file);
         text
@@ -1123,22 +1124,22 @@ fn the_history_is_saved_to_a_file() {
 fn the_firmware_entries_are_named() {
     let mut host = Host::new();
     let name = |host: &Host, at: u16| host.debugger.symbols().name_at(at).map(str::to_owned);
-    assert!(state("symbols-firmware-toggle", &host).checked);
+    assert!(state(name!("symbols-firmware-toggle"), &host).checked);
     host.debugger.frame_completed(&host.motherboard);
     assert_eq!(name(&host, 0xbb5a).as_deref(), Some("TXT_OUTPUT"));
     assert_eq!(host.debugger.symbols().len(), 0, "not among the program's symbols");
     // a name where an address is asked
-    host.run_with("breakpoint-add", Arg::Text("km_wait_char".into())).unwrap();
+    host.run_with(name!("breakpoint-add"), Arg::Text("km_wait_char".into())).unwrap();
     assert!(host.debugger.has_exec_breakpoint(0xbb06, &host.motherboard));
 
-    host.run("symbols-firmware-toggle").unwrap();
-    assert!(!state("symbols-firmware-toggle", &host).checked);
+    host.run(name!("symbols-firmware-toggle")).unwrap();
+    assert!(!state(name!("symbols-firmware-toggle"), &host).checked);
     assert_eq!(name(&host, 0xbb5a), None);
-    host.run("symbols-firmware-toggle").unwrap();
+    host.run(name!("symbols-firmware-toggle")).unwrap();
     assert_eq!(name(&host, 0xbb5a).as_deref(), Some("TXT_OUTPUT"));
 
     // a program that took the jumpblock's place: its code is not the firmware's
-    host.run_with("memory-poke", Arg::Text("&BB00 0".into())).unwrap();
+    host.run_with(name!("memory-poke"), Arg::Text("&BB00 0".into())).unwrap();
     host.debugger.frame_completed(&host.motherboard);
     assert_eq!(name(&host, 0xbb5a), None);
 }
@@ -1154,7 +1155,7 @@ fn songs_are_played() {
     let mut failures = Vec::new();
     for song in ["ay_players/ym/Targhan - Hocus Pocus.ym", "at3/Targhan - Crtc - End part.aks", "chipnsfx/COLISEUM.CHP"] {
         let mut host = Host::new();
-        let outcome = match host.run_with("music-open", Arg::Path(songs.join(song))) {
+        let outcome = match host.run_with(name!("music-open"), Arg::Path(songs.join(song))) {
             Ok(outcome) => outcome,
             Err(e) => {
                 failures.push(format!("{song}: {e:?}"));
@@ -1212,20 +1213,20 @@ fn a_disc_is_never_saved_in_the_file_of_the_one_before() {
     let blank = dir.join("blank.dsk").display().to_string();
     let game = disc(&dir.join("game.dsk"), 7);
     let mut host = Host::new();
-    host.run_with("drive-a-new-disc", Arg::Text(blank.clone())).unwrap();
+    host.run_with(name!("drive-a-new-disc"), Arg::Text(blank.clone())).unwrap();
     write_disc(&mut host, FdcDrive::A, 1);
-    host.run_with("drive-a-insert-no-autorun", Arg::Text(game.clone())).unwrap();
+    host.run_with(name!("drive-a-insert-no-autorun"), Arg::Text(game.clone())).unwrap();
     write_disc(&mut host, FdcDrive::A, 2);
     assert_eq!((mark_of(&blank), mark_of(&game)), (1, 7));
     // the discs change drives, their files with them
-    host.run_with("drive-a-new-disc", Arg::Text(blank.clone())).unwrap();
-    host.run_with("drive-b-select-disc", Arg::Text(game.clone())).unwrap();
+    host.run_with(name!("drive-a-new-disc"), Arg::Text(blank.clone())).unwrap();
+    host.run_with(name!("drive-b-select-disc"), Arg::Text(game.clone())).unwrap();
     let edit = |disc: &mut bemu::disc_image::DiscImage| {
         disc.track_mut(0, 0).unwrap().sectors[0].data[0] = 3;
         Ok(())
     };
     host.motherboard.fdc_mut().edit_image(FdcDrive::A, edit).unwrap().unwrap();
-    host.run("drives-swap").unwrap();
+    host.run(name!("drives-swap")).unwrap();
     assert!(host.motherboard.fdc().is_modified(FdcDrive::B), "what was written before too");
     write_disc(&mut host, FdcDrive::A, 4);
     assert_eq!((mark_of(&blank), mark_of(&game)), (3, 7));
@@ -1241,13 +1242,13 @@ fn a_disc_of_the_debug_server_has_no_file() {
     std::fs::create_dir_all(&dir).unwrap();
     let (game, other) = (disc(&dir.join("game.dsk"), 7), disc(&dir.join("other.dsk"), 8));
     let mut host = Host::new();
-    host.run_with("drive-a-insert-no-autorun", Arg::Text(game.clone())).unwrap();
+    host.run_with(name!("drive-a-insert-no-autorun"), Arg::Text(game.clone())).unwrap();
     assert_eq!(host.settings.media.discs[0].as_ref(), Some(&game));
     let sent = bemu::disc_image::load_disc_file(&other).unwrap();
     host.motherboard.insert_disc(FdcDrive::A, Some(sent));
-    assert!(host.run("drive-a-save-disc").is_err());
+    assert!(host.run(name!("drive-a-save-disc")).is_err());
     assert_eq!((mark_of(&game), host.settings.media.discs[0].clone()), (7, None));
-    host.run_with("drive-a-save-disc-as", Arg::Text(game.clone())).unwrap();
+    host.run_with(name!("drive-a-save-disc-as"), Arg::Text(game.clone())).unwrap();
     assert_eq!((mark_of(&game), host.settings.media.discs[0].as_ref()), (8, Some(&game)));
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -1265,21 +1266,21 @@ fn each_drive_may_be_a_gotek() {
     }
     let mark = |host: &Host, drive| host.motherboard.fdc().image(drive).map(|disc| disc.track(0, 0).unwrap().sectors[0].data[0]);
     let mut host = Host::new();
-    host.run("drive-b-gotek").unwrap();
-    assert!(state("drive-b-gotek", &host).checked && !state("drive-b-gotek-next", &host).enabled);
-    assert!(host.run("drive-b-gotek-next").is_err());
-    host.run_with("drive-b-gotek-key", Arg::Path(keys[1].clone())).unwrap();
-    assert!(host.run_with("drive-a-gotek-key", Arg::Path(keys[1].clone())).is_err(), "in the other drive");
-    host.run_with("drive-a-gotek-key", Arg::Path(keys[0].clone())).unwrap();
-    assert!(state("drive-a-gotek", &host).checked);
+    host.run(name!("drive-b-gotek")).unwrap();
+    assert!(state(name!("drive-b-gotek"), &host).checked && !state(name!("drive-b-gotek-next"), &host).enabled);
+    assert!(host.run(name!("drive-b-gotek-next")).is_err());
+    host.run_with(name!("drive-b-gotek-key"), Arg::Path(keys[1].clone())).unwrap();
+    assert!(host.run_with(name!("drive-a-gotek-key"), Arg::Path(keys[1].clone())).is_err(), "in the other drive");
+    host.run_with(name!("drive-a-gotek-key"), Arg::Path(keys[0].clone())).unwrap();
+    assert!(state(name!("drive-a-gotek"), &host).checked);
     assert_eq!((mark(&host, FdcDrive::A), mark(&host, FdcDrive::B)), (Some(1), Some(2)));
-    host.run("drive-b-pc").unwrap();
+    host.run(name!("drive-b-pc")).unwrap();
     assert_eq!((mark(&host, FdcDrive::A), mark(&host, FdcDrive::B)), (Some(1), None));
-    host.run("drive-b-gotek").unwrap();
+    host.run(name!("drive-b-gotek")).unwrap();
     assert_eq!(mark(&host, FdcDrive::B), Some(2));
-    host.run("drive-b-gotek-key-remove").unwrap();
-    host.run("drive-b-original").unwrap();
-    host.run("drive-b-gotek").unwrap();
+    host.run(name!("drive-b-gotek-key-remove")).unwrap();
+    host.run(name!("drive-b-original")).unwrap();
+    host.run(name!("drive-b-gotek")).unwrap();
     assert_eq!(mark(&host, FdcDrive::B), None);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -1296,7 +1297,7 @@ fn the_discs_of_the_gotek_stay_on_its_key() {
     let (game, copy) = (disc(&dir.join("game.dsk"), 7), dir.join("copy.dsk").display().to_string());
     let mark = |host: &Host, drive| host.motherboard.fdc().image(drive).map(|disc| disc.track(0, 0).unwrap().sectors[0].data[0]);
     let mut host = Host::new();
-    host.run_with("drive-a-gotek-key", Arg::Path(key.clone())).unwrap();
+    host.run_with(name!("drive-a-gotek-key"), Arg::Path(key.clone())).unwrap();
     // "Save disc" with a file noted for the drive (a program can take the host's disc out)
     host.settings.media.discs[0] = Some(game.clone());
     let edit = |disc: &mut bemu::disc_image::DiscImage| {
@@ -1304,27 +1305,27 @@ fn the_discs_of_the_gotek_stay_on_its_key() {
         Ok(())
     };
     host.motherboard.fdc_mut().edit_image(FdcDrive::A, edit).unwrap().unwrap();
-    host.run("drive-a-save-disc").unwrap();
+    host.run(name!("drive-a-save-disc")).unwrap();
     assert_eq!((mark_of(&game), mark_of(&one)), (7, 9));
     // "Save as" is a copy: the disc is still the key's
     host.settings.media.discs[0] = None;
-    host.run_with("drive-a-save-disc-as", Arg::Text(copy.clone())).unwrap();
+    host.run_with(name!("drive-a-save-disc-as"), Arg::Text(copy.clone())).unwrap();
     assert_eq!((mark_of(&copy), host.settings.media.discs[0].clone()), (9, None));
     // the key's discs do not go to another drive
-    assert!(!state("drives-swap", &host).enabled && host.run("drives-swap").is_err());
+    assert!(!state(name!("drives-swap"), &host).enabled && host.run(name!("drives-swap")).is_err());
     assert_eq!((mark(&host, FdcDrive::A), mark(&host, FdcDrive::B)), (Some(9), None));
     // a disc of the host's in its drive stays there, and keeps its name, once the Gotek is out
-    host.run_with("drive-a-insert-no-autorun", Arg::Text(game.clone())).unwrap();
-    host.run("drive-a-original").unwrap();
+    host.run_with(name!("drive-a-insert-no-autorun"), Arg::Text(game.clone())).unwrap();
+    host.run(name!("drive-a-original")).unwrap();
     assert_eq!((mark(&host, FdcDrive::A), host.settings.media.discs[0].clone()), (Some(7), Some(game)));
     assert_eq!((mark_of(&one), mark_of(&two)), (9, 2));
     // nor does it lose its file to the buttons of a Gotek whose key has no image
     let empty = dir.join("empty");
     std::fs::create_dir_all(&empty).unwrap();
-    host.run_with("drive-a-gotek-key", Arg::Path(empty)).unwrap();
+    host.run_with(name!("drive-a-gotek-key"), Arg::Path(empty)).unwrap();
     assert_eq!((mark(&host, FdcDrive::A), host.settings.media.discs[0].clone()), (None, None));
-    host.run_with("drive-a-insert-no-autorun", Arg::Text(two.clone())).unwrap();
-    host.run("drive-a-gotek-next").unwrap();
+    host.run_with(name!("drive-a-insert-no-autorun"), Arg::Text(two.clone())).unwrap();
+    host.run(name!("drive-a-gotek-next")).unwrap();
     assert_eq!((mark(&host, FdcDrive::A), host.settings.media.discs[0].clone()), (Some(2), Some(two)));
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -1338,30 +1339,30 @@ fn the_xmem_takes_its_files() {
     let dir = folder("xmem");
     let mut host = Host::new();
     let card = |host: &Host, place: u8| host.motherboard.expansion_port().unwrap().device::<XMem>().unwrap().rom(place)[0];
-    host.run_with("xmem-select-file", Arg::Path(dir.join("flash.rom"))).unwrap();
+    host.run_with(name!("xmem-select-file"), Arg::Path(dir.join("flash.rom"))).unwrap();
     let mut firmware = vec![0x11; 0x8000];
     firmware[0x4000..].fill(0x22);
     for (name, bytes) in [("fw.rom", &firmware[..]), ("header.rom", &[&[0; 0x80][..], &[0x33; 0x4000]].concat()), ("large.bin", &[0; 600 * 1024])] {
         std::fs::write(dir.join(name), bytes).unwrap();
     }
     let load = |host: &mut Host, place: u8, name: &str| {
-        host.run_with("xmem-set-rom", Arg::Text(format!("{place}={}", dir.join(name).display())))
+        host.run_with(name!("xmem-set-rom"), Arg::Text(format!("{place}={}", dir.join(name).display())))
     };
     load(&mut host, 7, "fw.rom").unwrap();
     assert_eq!((card(&host, 7), card(&host, 0)), (0x11, 0x22));
     load(&mut host, 5, "header.rom").unwrap();
     assert_eq!(card(&host, 5), 0x33);
     assert!(load(&mut host, 5, "fw.rom").is_err() && card(&host, 5) == 0x33);
-    assert!(host.run_with("xmem-select-file", Arg::Path(dir.join("large.bin"))).is_err());
+    assert!(host.run_with(name!("xmem-select-file"), Arg::Path(dir.join("large.bin"))).is_err());
     assert_eq!(card(&host, 7), 0x11, "still there");
     // a snapshot has the switches of its time
     let before = host.motherboard.device_states().0;
-    host.run("xmem-free-toggle").unwrap();
-    assert!(state("xmem-free-toggle", &host).checked);
+    host.run(name!("xmem-free-toggle")).unwrap();
+    assert!(state(name!("xmem-free-toggle"), &host).checked);
     let records: Vec<_> = before.iter().map(|(code, data)| (*code, &data[..])).collect();
     host.motherboard.restore_device_states(&records).unwrap();
-    assert!(!state("xmem-free-toggle", &host).checked);
-    host.run("xmem-free-toggle").unwrap();
+    assert!(!state(name!("xmem-free-toggle"), &host).checked);
+    host.run(name!("xmem-free-toggle")).unwrap();
     assert!(host.motherboard.expansion_port().unwrap().device::<XMem>().unwrap().switches().writable);
     drop(host);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -1400,11 +1401,11 @@ fn the_set_ups_of_symbos() {
         for previous in [SetUp::Albireo { mouse: true }, SetUp::M4, set_up] {
             symbos_set_up(&mut host, previous, &home).unwrap_or_else(|e| panic!("{previous:?}: {e}"));
         }
-        let cards = ["expansion-m4-toggle", "expansion-xmass-toggle", "expansion-albireo-toggle", "albireo-mouse-toggle"];
+        let cards = [name!("expansion-m4-toggle"), name!("expansion-xmass-toggle"), name!("expansion-albireo-toggle"), name!("albireo-mouse-toggle")];
         assert_eq!(cards.map(|card| state(card, &host).checked), expected, "{set_up:?}");
-        assert!(state("rom-set-symbos", &host).checked && host.motherboard.total_ram_kb() >= 576);
+        assert!(state(name!("rom-set-symbos"), &host).checked && host.motherboard.total_ram_kb() >= 576);
         // its clock: a Nova, unless the M4 has one
-        assert_eq!(state("expansion-nova-toggle", &host).checked, set_up != SetUp::M4, "{set_up:?}");
+        assert_eq!(state(name!("expansion-nova-toggle"), &host).checked, set_up != SetUp::M4, "{set_up:?}");
         let typed = host.typed.take().unwrap();
         assert_eq!(typed, "|SYM\n");
         if let Ok(pictures) = std::env::var("BEMU_PICTURES") {
@@ -1509,7 +1510,7 @@ fn the_set_ups_of_futureos() {
         archive("FutureOS_Utilities.zip", &[("OS_Apps_ENG_2026-11-24.dsk".to_owned(), disc)]);
         archive("M4-FutureOS.zip", &[("Apps/A.BIN".to_owned(), vec![0])]);
     }
-    let cards = ["expansion-nova-toggle", "expansion-m4-toggle", "albireo-mouse-toggle", "expansion-playcity-toggle"];
+    let cards = [name!("expansion-nova-toggle"), name!("expansion-m4-toggle"), name!("albireo-mouse-toggle"), name!("expansion-playcity-toggle")];
     for (set_up, expected) in [
         (SetUp::Nova, [true, false, false, false]),
         (SetUp::NovaMouse, [true, false, true, false]),
@@ -1522,7 +1523,7 @@ fn the_set_ups_of_futureos() {
             futureos_set_up(&mut host, previous, &home).unwrap_or_else(|e| panic!("{previous:?}: {e}"));
         }
         assert_eq!(cards.map(|card| state(card, &host).checked), expected, "{set_up:?}");
-        assert!(state("rom-set-futureos", &host).checked);
+        assert!(state(name!("rom-set-futureos"), &host).checked);
         assert_eq!(host.motherboard.upper_rom(14).is_some(), set_up == SetUp::M4, "the shell of its card");
         assert_eq!(host.motherboard.fdc().has_disk(bemu::fdc::FdcDrive::A), set_up != SetUp::M4);
         if real.is_none() {
@@ -1574,12 +1575,12 @@ fn the_set_ups_of_futureos() {
     }
     // its own language, its own machine; not a 464
     let mut host = Host::new();
-    host.run("machine-language-fr").unwrap();
+    host.run(name!("machine-language-fr")).unwrap();
     futureos_set_up(&mut host, SetUp::Nova, &home).unwrap();
     if real.is_none() {
         assert_eq!(host.motherboard.upper_rom(10).unwrap()[2], 2);
     }
-    host.run("machine-platform-cpc464").unwrap();
+    host.run(name!("machine-platform-cpc464")).unwrap();
     assert!(futureos_set_up(&mut host, SetUp::Nova, &home).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -1610,7 +1611,7 @@ fn the_set_ups_of_impdos() {
         };
         std::fs::write(dir.join("downloads").join(file), rom).unwrap();
     }
-    let cards = ["expansion-xmass-toggle", "expansion-albireo-toggle", "expansion-m4-toggle"];
+    let cards = [name!("expansion-xmass-toggle"), name!("expansion-albireo-toggle"), name!("expansion-m4-toggle")];
     for (set_up, expected) in [
         (SetUp::XMass, [true, false, false]),
         (SetUp::Albireo, [true, true, false]),
@@ -1618,10 +1619,10 @@ fn the_set_ups_of_impdos() {
     ] {
         let _ = std::fs::remove_file(home.join("xmass.img"));
         let mut host = Host::new();
-        host.run("rom-set-symbos").unwrap();
+        host.run(name!("rom-set-symbos")).unwrap();
         impdos_set_up(&mut host, set_up, &home).unwrap_or_else(|e| panic!("{set_up:?}: {e}"));
         assert_eq!(cards.map(|card| state(card, &host).checked), expected, "{set_up:?}");
-        assert!(state("rom-set-impdos", &host).checked && !state("rom-set-symbos", &host).checked);
+        assert!(state(name!("rom-set-impdos"), &host).checked && !state(name!("rom-set-symbos"), &host).checked);
         let format = host.typed.take().unwrap();
         assert!(format.contains("|FORMAT"), "a new disc");
         if real.is_some() {

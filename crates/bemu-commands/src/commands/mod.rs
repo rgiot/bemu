@@ -575,8 +575,16 @@ impl Command {
 /// What a command reported, for the host to show (a status line, a toast, the console).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Report {
-    pub id: &'static str,
+    /// The command; none for a name no command has.
+    pub id: Option<Id>,
     pub result: Result<Option<String>, CommandError>,
+}
+
+impl Report {
+    /// The command's name; empty for a name no command has.
+    pub fn name(&self) -> &'static str {
+        self.id.map_or("", Id::as_str)
+    }
 }
 
 /// The invoker: the commands asked by the menus, the palette and the keys, run by the
@@ -612,7 +620,7 @@ impl CommandBus {
         match Command::new(id) {
             Ok(command) => self.push(command),
             Err(error) => self.reports.push_back(Report {
-                id: "",
+                id: None,
                 result: Err(error),
             }),
         }
@@ -629,7 +637,7 @@ impl CommandBus {
         match command {
             Ok(command) => self.push(command),
             Err(error) => self.reports.push_back(Report {
-                id: "",
+                id: None,
                 result: Err(error),
             }),
         }
@@ -657,7 +665,8 @@ impl CommandBus {
             poke.apply(target.motherboard_mut());
         }
         while let Some(command) = self.queue.pop_front() {
-            let id = command.id.as_str();
+            let command_id = command.id;
+            let id = command_id.as_str();
             let result = command.execute(target);
             // (a window gives the program at each letter typed: nobody asked for it)
             if id != "basic-put" {
@@ -668,11 +677,11 @@ impl CommandBus {
             match result {
                 Ok(Outcome::NeedsArg(prompt)) => self.prompt = Some(prompt),
                 Ok(Outcome::Done(message)) => self.reports.push_back(Report {
-                    id,
+                    id: Some(command_id),
                     result: Ok(message),
                 }),
                 Err(error) => self.reports.push_back(Report {
-                    id,
+                    id: Some(command_id),
                     result: Err(error),
                 }),
             }

@@ -1,6 +1,7 @@
 //! `load-file` and `run-file`: an AMSDOS file put in memory as `LOAD` and `RUN"` do from a disc,
 //! on the three firmwares, and the start of a binary checked against a real `RUN"` of a disc.
 
+use bemu::name;
 use bemu::amsdos_file::HEADER_SIZE;
 use bemu::commands::{
     Arg, Command, CommandError, CommandTarget, HostRequest, HostSettings, Outcome,
@@ -107,7 +108,7 @@ const MODELS: [&str; 3] = ["464", "664", "6128"];
 fn a_binary_is_loaded_at_its_address_and_not_started() {
     for model in MODELS {
         let mut host = Host::new(model);
-        host.run_file("load-file", file(2, 0x4000, 0x4000, &MARKER)).unwrap();
+        host.run_file(name!("load-file"), file(2, 0x4000, 0x4000, &MARKER)).unwrap();
         host.run(0.2);
         let loaded: Vec<u8> = (0..8).map(|i| host.motherboard.read_byte(0x4000 + i)).collect();
         assert_eq!(loaded, MARKER, "{model}");
@@ -120,7 +121,7 @@ fn a_binary_runs_at_its_execution_address() {
     for model in MODELS {
         let mut host = Host::new(model);
         // loaded at &4000, started at &4000 + 0 (the marker's first byte)
-        host.run_file("run-file", file(2, 0x4000, 0x4000, &MARKER)).unwrap();
+        host.run_file(name!("run-file"), file(2, 0x4000, 0x4000, &MARKER)).unwrap();
         host.run(0.5);
         assert!(host.marked(), "{model}: the binary ran");
     }
@@ -128,7 +129,7 @@ fn a_binary_runs_at_its_execution_address() {
     let mut host = Host::new("6128");
     let mut code = vec![0u8; 16];
     code.extend(MARKER);
-    host.run_file("run-file", file(2, 0x8000, 0x8010, &code)).unwrap();
+    host.run_file(name!("run-file"), file(2, 0x8000, 0x8010, &code)).unwrap();
     host.run(0.5);
     assert!(host.marked(), "started at &8010, after the padding");
 }
@@ -139,10 +140,10 @@ fn a_basic_program_replaces_the_one_in_memory_and_runs() {
     for model in MODELS {
         let mut host = Host::new(model);
         let tokens = BasicProgram::parse("10 POKE &9000,&42\n").unwrap().as_bytes();
-        host.run_file("load-file", file(0, 0x170, 0, &tokens)).unwrap();
+        host.run_file(name!("load-file"), file(0, 0x170, 0, &tokens)).unwrap();
         host.run(0.2);
         assert!(!host.marked(), "{model}: loaded, not run");
-        host.run_file("run-file", file(0, 0x170, 0, &tokens)).unwrap();
+        host.run_file(name!("run-file"), file(0, 0x170, 0, &tokens)).unwrap();
         host.run(2.0);
         assert!(host.marked(), "{model}: run");
     }
@@ -151,7 +152,7 @@ fn a_basic_program_replaces_the_one_in_memory_and_runs() {
 #[test]
 fn a_file_without_a_header_or_too_big_is_refused() {
     let mut host = Host::new("6128");
-    let error = host.run_file("run-file", b"10 PRINT 1".to_vec()).unwrap_err();
+    let error = host.run_file(name!("run-file"), b"10 PRINT 1".to_vec()).unwrap_err();
     assert!(error.to_string().contains("no AMSDOS header"), "{error}");
     let huge = vec![0u8; 0xA600];
     let mut bytes = file(0, 0x170, 0, &[0; 1]);
@@ -160,7 +161,7 @@ fn a_file_without_a_header_or_too_big_is_refused() {
     let sum: u16 = bytes[..67].iter().map(|&b| u16::from(b)).sum();
     bytes[67..69].copy_from_slice(&sum.to_le_bytes());
     bytes.extend(&huge[1..]);
-    assert!(host.run_file("load-file", bytes).is_err(), "a BASIC program that does not fit");
+    assert!(host.run_file(name!("load-file"), bytes).is_err(), "a BASIC program that does not fit");
 }
 
 /// The machine's state where the held marker program stops: what the firmware left at its start.
@@ -202,7 +203,7 @@ fn run_file_starts_a_binary_as_a_typed_run_does() {
     }
     // ours
     let mut host = Host::new("6128");
-    host.run_file("run-file", file(2, 0x4000, 0x4000, &MARKER)).unwrap();
+    host.run_file(name!("run-file"), file(2, 0x4000, 0x4000, &MARKER)).unwrap();
     host.run(0.5);
     assert!(host.marked());
     assert_eq!(
