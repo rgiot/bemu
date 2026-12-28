@@ -672,6 +672,17 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             .to_owned())
         }
+        id!("breakpoint-interrupt-toggle") => {
+            let (debugger, _) = debugger(target)?;
+            let on = !debugger.breaks_on_interrupt();
+            debugger.set_break_on_interrupt(on);
+            said(if on {
+                "stop on the handler of each interrupt taken"
+            } else {
+                "no stop on an interrupt"
+            }
+            .to_owned())
+        }
         id!("breakpoint-bad-hsync-toggle") => {
             let (debugger, mb) = debugger(target)?;
             let on = !debugger.breaks_on_bad_hsync();
@@ -1049,6 +1060,10 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
         id!("breakpoint-bad-vsync-toggle") => CommandState {
             enabled: debugger.is_some(),
             checked: debugger.is_some_and(|d| d.breaks_on_bad_vsync()),
+        },
+        id!("breakpoint-interrupt-toggle") => CommandState {
+            enabled: debugger.is_some(),
+            checked: debugger.is_some_and(|d| d.breaks_on_interrupt()),
         },
         id!("breakpoint-bad-hsync-toggle") => CommandState {
             enabled: debugger.is_some(),

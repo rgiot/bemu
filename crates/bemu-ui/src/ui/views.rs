@@ -1562,6 +1562,8 @@ impl ViewWindow for Breakpoints {
         for (id, label) in [
             (name!("breakpoint-bad-vsync-toggle"), "Stop on a bad VSYNC"),
             (name!("breakpoint-bad-hsync-toggle"), "Stop on a bad HSYNC"),
+            // (cpcxray's breakpoint on an interrupt)
+            (name!("breakpoint-interrupt-toggle"), "Stop on an interrupt"),
         ] {
             super::widgets::command_checkbox(ui, target, bus, id, label);
         }

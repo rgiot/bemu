@@ -294,7 +294,8 @@ mute, volume), the interface (its zoom, its theme, the menu bar), the keyboard m
 layout, the typing speed, where each joystick comes from, File > Autorun, Write modified discs back, Watch files
 for changes, the snapshot version, File > Start with the last session, and the debugger's
 options (the debug server and its port, Record the history and its size, Keep the past, the
-stops on a bad VSYNC or HSYNC). They come back at every start, with or without arguments; an
+stops on a bad VSYNC or HSYNC and on an interrupt). They come back at every start, with or
+without arguments; an
 option given on the command line wins over the one kept, for that run (`--display raw` shows
 the raw picture whatever was chosen last, nothing else changes, and the next start without it
 shows what was chosen: an option is not kept, unless the menus change the same choice during
@@ -357,6 +358,13 @@ commands (`crates/bemu-commands`). Debug > Code and memory and Debug > Chips ope
 windows (registers, disassembly, memory, CRTC, Gate Array, PSG, FDC...); Debug > Breakpoints,
 History and Change do what their names say (File > Load symbols reads a symbol file); breakpoints, stepping (in, over, out, a
 frame) and counters work without the debug server, which Debug > Debug server starts on demand.
+Three stops of Debug > Breakpoints are switches, not addresses: on a bad VSYNC (one that does
+not start 312 lines after the previous one), on a bad HSYNC (not 64 NOPs after), and on an
+interrupt, which stops on the first instruction of the handler of each interrupt taken,
+whatever the mode and wherever the handler is (a breakpoint on `&0038` misses mode 2 and stops
+on an `RST &38` too); the stop tells whose interrupt it was (the Gate Array's, the raster's or a
+sound channel's of a CPC+, the NMI) and the address the program was about to run. A change of
+the upper ROM is the "Upper ROM select" preset of the I/O breakpoints.
 The Code menu opens the windows a source is written in: Assembler, Build, BASIC program, CSL script. The BASIC menu loads and exports a listing, steps a statement, runs to a line or stops at one. A
 command that cannot run now (no disc to flip, no script to stop) is greyed out, its tooltip says
 why.

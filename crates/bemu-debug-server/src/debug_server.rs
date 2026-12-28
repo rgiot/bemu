@@ -67,7 +67,9 @@ use bemu_debug::breakpoints::{
 use bemu_input::keyboard::CpcKey;
 use bemu_chips::memory::PhysicalAddress;
 use bemu_core::monitor::AnyMonitor;
-use bemu_core::motherboard::{AccessMaps, BusAccess, BusAccessKind, Motherboard, SyncKind, NOPS_PER_FRAME};
+use bemu_core::motherboard::{
+    AccessMaps, BusAccess, BusAccessKind, InterruptSource, Motherboard, SyncKind, NOPS_PER_FRAME,
+};
 use bemu_chips::z80::{HasValue, InterruptMode, Reg16, Reg8};
 
 /// AMSpiriT's port, the CPC 6128's name.
@@ -628,6 +630,8 @@ pub struct DebugServer {
     /// Stop when a VSYNC does not start 312 lines after the previous one, an HSYNC 64 NOPs after
     /// the previous one (ACE's BadVBL and BadHBL breakpoints).
     break_on_bad_vsync: bool,
+    /// Stop at the first instruction of the handler of each interrupt taken.
+    break_on_interrupt: bool,
     break_on_bad_hsync: bool,
     /// Why the last stop happened, when the breakpoint has more to say than its address.
     stop_note: Option<String>,
@@ -896,6 +900,7 @@ impl DebugServer {
             step_out_sp: None,
             step_frame: false,
             break_on_bad_vsync: false,
+            break_on_interrupt: false,
             break_on_bad_hsync: false,
             stop_note: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1287,6 +1292,9 @@ impl DebugServer {
         if self.break_on_bad_vsync || self.break_on_bad_hsync {
             self.check_syncs(motherboard);
         }
+        if self.break_on_interrupt && motherboard.cpu().answered_interrupt() {
+            self.stop_on_interrupt(motherboard);
+        }
         if let (Some(before), Some(after)) = (self.previous_beam.take(), self.beam) {
             if let Some(index) = self
                 .raster_breakpoints
@@ -1400,6 +1408,48 @@ impl DebugServer {
             },
         );
         self.stop_note = Some(note);
+    }
+
+    /// An interrupt was just taken: stop on the first instruction of its handler, and tell where
+    /// the program was.
+    fn stop_on_interrupt(&mut self, motherboard: &mut Motherboard) {
+        const NMI: u16 = 0x0066;
+        let (handler, sp) = (motherboard.pc(), motherboard.sp());
+        let from = u16::from_le_bytes([
+            motherboard.read_byte(sp),
+            motherboard.read_byte(sp.wrapping_add(1)),
+        ]);
+        // (the answer to an NMI calls &0066 whatever the mode; in mode 2 a vector may too)
+        let source = if handler == NMI && motherboard.cpu().im() != InterruptMode::Mode2 {
+            "the NMI"
+        } else {
+            match motherboard.interrupts_now().taken {
+                InterruptSource::GateArray => "the Gate Array's",
+                InterruptSource::Raster => "the raster's of the CPC+",
+                InterruptSource::Dma => "a sound channel's of the CPC+",
+            }
+        };
+        self.stop(
+            motherboard,
+            StopInfo {
+                name: Some(format!("interrupt at &{from:04X}")),
+                ..StopInfo::of("interrupt")
+            },
+        );
+        self.stop_note = Some(format!(
+            "interrupt ({source}) taken before &{from:04X}, its handler at &{handler:04X}"
+        ));
+    }
+
+    /// Stop (`true`) or not on the first instruction of the handler of each interrupt taken
+    /// (maskable or not), whatever the mode and wherever the handler is.
+    pub fn set_break_on_interrupt(&mut self, on: bool) {
+        self.break_on_interrupt = on;
+        self.command();
+    }
+
+    pub fn breaks_on_interrupt(&self) -> bool {
+        self.break_on_interrupt
     }
 
     /// Stop (`true`) or not when a VSYNC does not start 312 lines (19968 NOPs) after the previous
@@ -2319,6 +2369,7 @@ impl DebugServer {
         self.basic_statement_breakpoints.clear();
         self.break_on_bad_vsync = false;
         self.break_on_bad_hsync = false;
+        self.break_on_interrupt = false;
         // (the bus is still watched for what is not a breakpoint: the Access map, a trace)
         motherboard.watch_bus(self.watches_bus());
         motherboard.watch_syncs(false);
@@ -2372,6 +2423,7 @@ impl DebugServer {
             || !self.basic_statement_breakpoints.is_empty()
             || self.break_on_bad_vsync
             || self.break_on_bad_hsync
+            || self.break_on_interrupt
     }
 
     /// The BASIC line breakpoints.
@@ -4971,7 +5023,8 @@ impl StopInfo {
 /// What a `z80_bp` event's `kind` means, in one word: `breakpoint` (an
 /// execution, memory or I/O breakpoint), `raster`, `step`, `step_over`
 /// (its run to the instruction after), `step_out`, `run_to`, `run_to_beam`; `bad_vsync` and
-/// `bad_hsync` (a sync not 312 lines / 64 NOPs after the previous one) are breakpoints.
+/// `bad_hsync` (a sync not 312 lines / 64 NOPs after the previous one) and `interrupt` (one
+/// taken: the handler's first instruction) are breakpoints.
 fn stop_reason(kind: &str) -> StopReason {
     match kind {
         "raster" => StopReason::Raster,

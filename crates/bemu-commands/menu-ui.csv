@@ -385,6 +385,7 @@ Debug,Breakpoints,Add memory / I/O breakpoint…,,breakpoint-add-advanced,,"Stop
 Debug,Breakpoints,Add raster breakpoint…,,breakpoint-add-raster,,Stop when the beam reaches a position,"Click on the picture where (a CRT's curve undone), or type LINE,NOP; the breakpoint's form tweaks it after",inp,,
 Debug,Breakpoints,Stop on a bad VSYNC,,breakpoint-bad-vsync-toggle,,"Stop when a VSYNC does not start 312 lines (19968 NOPs) after the previous one",Checkable; ACE's BadVBL; the stop tells how far it was,tog,,host.stopOnBadVsync
 Debug,Breakpoints,Stop on a bad HSYNC,,breakpoint-bad-hsync-toggle,,"Stop when an HSYNC does not start 64 NOPs after the previous one",Checkable; ACE's BadHBL; the stop tells how far it was,tog,,host.stopOnBadHsync
+Debug,Breakpoints,Stop on an interrupt,,breakpoint-interrupt-toggle,,"Stop on the first instruction of the handler of each interrupt taken, whatever the mode and wherever the handler is",Checkable; cpcxray's breakpoint on an interrupt; the stop tells whose it was and where the program was,tog,,host.stopOnInterrupt
 Debug,Breakpoints,,,,,,,sep,,
 Debug,Breakpoints,Show breakpoints,,view-breakpoints,,"Open the list of all breakpoints (remove one, enable, disable)",,act,Emu+4,
 Debug,Breakpoints,Remove all,,breakpoints-clear,,Remove every breakpoint,monitor 'clear ADDR' removes one,act,,
