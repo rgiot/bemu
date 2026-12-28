@@ -152,7 +152,7 @@ Digiblaster) do not need it. Nor does a card on the expansion port while it only
 program to talk to it; the machine goes through every tick, at `nop` and at `auto`, while the
 card has more to do: a PlayCity whose timers count (but the one that clocks its sound chips), an
 M4 whose ROM is paged in, a Hackit whose ROM is, a Nova, a Multiface or a Mirage Imager in the memory,
-a Dandanator always. The
+a Dandanator always, a Vortex RAM card while one of its halves or its ROM is in the memory. The
 precision is not part of the
 machine's state: a snapshot, a saved state or the past kept for a step back made under one runs
 under another. In the library: `MotherboardBuilder::set_precision`, `Motherboard::set_precision`,
@@ -304,7 +304,7 @@ shows what was chosen: an option is not kept, unless the menus change the same c
 the run). The session is the machine (platform, CRTC,
 Gate Array, RAM, disc interface, drives, ROM language, brand, speed), its cards and its media.
 The cards: the AMX mouse, the Gunstick, the Kempston mouse, the Digiblaster, the AmDrum, the PlayCity, the
-Play2CPC (and its cartridge), the speech synthesisers, the Multiface II and the Mirage Imager (and their ROMs), Hackit (its ROM and switch), Willy's OPL3LPT and S2P (their bases, the SoundFont), the Booster
+Play2CPC (and its cartridge), the speech synthesisers, the Multiface II and the Mirage Imager (and their ROMs), Hackit (its ROM and switch), the Vortex RAM card (its size and ROM), Willy's OPL3LPT and S2P (their bases, the SoundFont), the Booster
 (its UART and files), the Albireo's USB key, the M4 (its folder, ROM, slot and WiFi), the Nova's
 NVRAM file, the DMP2000 (its printout's prefix, character set and real-time printing), the
 Dandanator (its romset, writable or not), the C4CPC (its folder and switches) and the PicoGX (its
@@ -1445,6 +1445,31 @@ from its files: what it writes in a file goes to the file, which cannot grow; a 
 writes in the FAT or a folder is lost then. Snapshots do not keep which
 disc the Gotek shows, and Debug > Step back does not work with it. Not emulated: FlashFloppy's own
 browsing of folders with the buttons, and its files `FF.CFG` and `IMG.CFG`.
+
+## Vortex RAM card
+
+`--model 464 --vortex`, or Machine > Expansions > Memory and ROMs > Vortex RAM > Fitted: the RAM expansion
+vortex Computersysteme sold from 1985 for the CPC 464 and 664, a board fitted inside the computer, on the
+sockets of its Z80 and its Gate Array. `--vortex KB`, or the sizes of its menu, pick the model: SP 64, 128,
+256, 320 or 512 (the default). Its RAM is not the 6128's: a program picks one of its 64K blocks with port
+`&FBBD` (bits 0 to 2 the block, bit 5 the card's RAM), and one half of that block with the byte written to the
+Gate Array's memory register (bit 5 the card's RAM, bit 6 the half: `&0000`-`&7FFF` or `&8000`-`&FFFF`). The
+half then takes the place of the CPC's own RAM, at the same addresses; the screen is always the CPC's.
+
+The card comes with BOS, its system, as upper ROM 6: BOS 2.1 (1987, the 464's or the 664's, by the
+machine) or BOS 1.0 (1985, for the 464): `--vortex-rom 1.0`, or the menu; `--vortex-rom FILE.rom`, or ROM…,
+for another dump of 16K. BOS 2.1 says what it found when the CPC starts (`BOS 2.1 SP512`), and adds its
+commands to BASIC: `|ID` (how the RAM is shared), `|BOS` (BASIC over the banks: `|BANK`, `|GOSUB`, `|GOTO`,
+`|RETURN`), `|POKE`, `|PEEK`, a RAM disc and a printer spooler under CP/M 2.2... BOS 1.0 draws the card's
+size at the start, and has its commands after `|BOS`. Their handbook is vortex's.
+
+The card goes in a 464 or a 664 only, with their socketed chips: the machine refuses it in a 6128, a CPC+
+or a cost-down 464 (CRTC 4), whatever asks for it (the command line, the menus, the library's
+`try_plug_expansion`), and takes it out when it becomes one of them. It does not go with `--ram`: both sit
+on the Gate Array's register. Its RAM and its registers are part of a saved state; its RAM is empty when
+bemu starts. Under BOS 2.1, `|PEEK` of an address below `&8000` in a bank from 1 on gives the CPC's own
+byte: its ROM does so (it does not write `&FBBD` there), on a real machine too as far as its code tells;
+BOS 1.0's `|PEEK` reads the bank.
 
 ## Multiface II
 

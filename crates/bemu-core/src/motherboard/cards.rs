@@ -4,13 +4,40 @@
 use super::*;
 
 impl<V: VideoChips> Board<V> {
-    /// Plug a card on the expansion port (after the ones already there).
+    /// Plug a card on the expansion port (after the ones already there). A card that does not
+    /// fit this machine stays out: [`Self::try_plug_expansion`] tells why.
     pub fn plug_expansion(&mut self, device: Box<dyn ExpansionDevice>) {
+        let _ = self.try_plug_expansion(device);
+    }
+
+    /// Plug a card on the expansion port (after the ones already there), unless it cannot be
+    /// fitted in this machine ([`ExpansionDevice::fits`]): every way a card comes in goes through
+    /// here, so that a card is never in a machine it was not made for.
+    pub fn try_plug_expansion(&mut self, device: Box<dyn ExpansionDevice>) -> Result<(), String> {
+        device.fits(self.model, self.video.crtc_type())?;
         self.host_changed();
         self.expansion_port
             .get_or_insert_with(Box::default)
             .plug(device);
         self.update_sound_mix();
+        Ok(())
+    }
+
+    /// The machine became another one (its model, its CRTC): the cards that do not fit it
+    /// ([`ExpansionDevice::fits`]) are taken out.
+    pub(super) fn unplug_misfit_expansions(&mut self) {
+        let (model, crtc) = (self.model, self.video.crtc_type());
+        let Some(port) = self.expansion_port.as_deref_mut() else {
+            return;
+        };
+        let out = port.unplug_where(|device| device.fits(model, crtc).is_err());
+        if port.is_empty() {
+            self.expansion_port = None;
+        }
+        if !out.is_empty() {
+            self.host_changed();
+            self.update_sound_mix();
+        }
     }
 
     /// Plug a device on the printer port (in place of the one there).

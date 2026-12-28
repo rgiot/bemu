@@ -312,6 +312,16 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         }
         #[cfg(feature = "ext-multiface")]
         id!("expansion-hackit-toggle") | id!("hackit-select-rom") | id!("hackit-switch-toggle") => hackit(command, target),
+        #[cfg(feature = "ext-vortex")]
+        id!("expansion-vortex-toggle")
+        | id!("vortex-select-rom")
+        | id!("vortex-rom-bos21")
+        | id!("vortex-rom-bos10")
+        | id!("vortex-ram-64")
+        | id!("vortex-ram-128")
+        | id!("vortex-ram-256")
+        | id!("vortex-ram-320")
+        | id!("vortex-ram-512") => vortex(command, target),
         #[cfg(feature = "ext-play2cpc")]
         id!("expansion-play2cpc-toggle") | id!("play2cpc-select-cartridge") | id!("play2cpc-eject") => play2cpc(command, target),
         id!("expansion-nova-toggle") | id!("nova-select-file") => {
@@ -667,6 +677,53 @@ fn hackit(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     said("Hackit is plugged")
 }
 
+/// The RAM in K that a `vortex-ram-N` command names.
+#[cfg(feature = "ext-vortex")]
+fn vortex_kb(id: Id) -> Option<usize> {
+    id.as_str().strip_prefix("vortex-ram-")?.parse().ok()
+}
+
+/// The commands of Vortex's RAM card: fitted or taken out, its RAM, its ROM. The machine starts
+/// again each time the card changes (BOS counts the RAM when the CPC starts); a choice made with the
+/// card out is kept for when it is fitted.
+#[cfg(feature = "ext-vortex")]
+fn vortex(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
+    use bemu_ext_vortex::vortex::VortexRam;
+    let id = command.id;
+    let fitted = target.motherboard().has_expansion::<VortexRam>();
+    if id == id!("expansion-vortex-toggle") && fitted {
+        let mb = target.motherboard_mut();
+        mb.unplug_expansion::<VortexRam>();
+        mb.restart();
+        return said("the Vortex RAM card is taken out");
+    }
+    let mut files = devices(target)?;
+    let kept = match id {
+        id!("expansion-vortex-toggle") => None,
+        id!("vortex-select-rom") => {
+            let arg = arg!(command, "The ROM of the Vortex RAM card (16K)", ArgKind::OpenFile(&["rom", "bin"]));
+            let (file, data) = arg.bytes()?;
+            files.vortex_rom = Some((file, data.into()));
+            None
+        }
+        id!("vortex-rom-bos21") | id!("vortex-rom-bos10") => {
+            files.vortex_rom = None;
+            files.vortex_first_bos = id == id!("vortex-rom-bos10");
+            Some(format!("the Vortex RAM card's ROM: BOS {}", if files.vortex_first_bos { "1.0" } else { "2.1" }))
+        }
+        _ => {
+            files.vortex_kb = vortex_kb(id).ok_or(CommandError::Unsupported)?;
+            Some(format!("the Vortex RAM card: {}K", files.vortex_kb))
+        }
+    };
+    let message = match kept {
+        Some(kept) if !fitted => kept,
+        _ => cards::fit_vortex(target.motherboard_mut(), &files).map_err(failed)?,
+    };
+    settings(target)?.devices = files;
+    said(message)
+}
+
 /// The commands of the Play2CPC: with a cartridge put in it or taken out, the machine restarts.
 #[cfg(feature = "ext-play2cpc")]
 fn play2cpc(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
@@ -825,6 +882,29 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
             enabled: files && has_settings,
             checked: mb.has_expansion::<bemu_ext_xmem::xmass::XMass>(),
         },
+        // (only the machines it can be fitted in)
+        #[cfg(feature = "ext-vortex")]
+        id!("expansion-vortex-toggle") | id!("vortex-select-rom") => {
+            let fitted = mb.has_expansion::<bemu_ext_vortex::vortex::VortexRam>();
+            CommandState {
+                enabled: fitted || (has_settings && bemu_ext_vortex::vortex::fits(mb.model(), mb.crtc_type()).is_ok()),
+                checked: fitted && id == id!("expansion-vortex-toggle"),
+            }
+        }
+        #[cfg(feature = "ext-vortex")]
+        id!("vortex-rom-bos21") | id!("vortex-rom-bos10") => CommandState {
+            enabled: has_settings,
+            checked: settings.is_some_and(|s| {
+                s.devices.vortex_rom.is_none() && s.devices.vortex_first_bos == (id == id!("vortex-rom-bos10"))
+            }),
+        },
+        #[cfg(feature = "ext-vortex")]
+        id!("vortex-ram-64") | id!("vortex-ram-128") | id!("vortex-ram-256") | id!("vortex-ram-320") | id!("vortex-ram-512") => {
+            CommandState {
+                enabled: has_settings,
+                checked: settings.is_some_and(|s| Some(s.devices.vortex_kb) == vortex_kb(id)),
+            }
+        }
         #[cfg(feature = "ext-multiface")]
         id!("expansion-multiface-toggle") => expansion(mb.has_expansion::<bemu_ext_multiface::multiface::Multiface2>()),
         #[cfg(feature = "ext-multiface")]

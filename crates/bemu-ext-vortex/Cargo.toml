@@ -1,0 +1,15 @@
+# Vortex's RAM expansions for the CPC 464 and 664 (SP 64 to SP 512), with their BOS ROM.
+[package]
+name = "bemu-ext-vortex"
+version.workspace = true
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Part of bemu, an emulator of the Amstrad CPC. Vortex's RAM expansions for the CPC 464 and 664 (SP 64 to SP 512), with their BOS ROM."
+repository.workspace = true
+
+[dependencies]
+# its state in the snapshots and the rewind
+serde = { workspace = true, features = ["derive"] }
+# (the BOS ROMs bemu comes with)
+bemu-base = { workspace = true, features = ["ext-vortex"] }
+bemu-chips = { workspace = true }

@@ -612,8 +612,12 @@ impl Motherboard {
             /// Put `tape` in the cassette deck (rewound, PLAY down: it plays when the CPC starts the
             /// motor); `None` ejects it.
             pub fn insert_tape(&mut self, tape: Option<bemu_media::tape::Tape>);
-            /// Plug a card on the expansion port (after the ones already there).
+            /// Plug a card on the expansion port (after the ones already there). A card that does
+            /// not fit this machine stays out: [`Motherboard::try_plug_expansion`] tells why.
             pub fn plug_expansion(&mut self, device: Box<dyn ExpansionDevice>);
+            /// Plug a card on the expansion port, unless it cannot be fitted in this machine
+            /// ([`ExpansionDevice::fits`]).
+            pub fn try_plug_expansion(&mut self, device: Box<dyn ExpansionDevice>) -> Result<(), String>;
             /// Plug a device on the printer port (in place of the one there).
             pub fn plug_printer(&mut self, device: Box<dyn PrinterDevice>);
             pub fn expansion_port(&self) -> Option<&ExpansionPort>;

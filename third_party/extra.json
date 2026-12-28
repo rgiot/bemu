@@ -55,6 +55,18 @@
   },
   {
    "kind": "rom",
+   "name": "Vortex BOS ROMs",
+   "version": "2.1, 1.0",
+   "license": "Owner's terms (see the text)",
+   "owner": "vortex Computersysteme GmbH",
+   "builds": [
+    "desktop"
+   ],
+   "text": "Copyright vortex Computersysteme GmbH. Distributed with bemu, unmodified, to emulate Vortex's RAM expansions SP 64 to SP 512; they remain their owner's property. Their owner can ask for their removal.",
+   "note": "bos21, bos21_664, bos10"
+  },
+  {
+   "kind": "rom",
    "name": "SP0256-AL2 allophones",
    "version": "",
    "license": "Owner's terms (see the text)",
