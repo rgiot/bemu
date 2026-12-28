@@ -361,7 +361,16 @@ impl DebugServer {
         };
         Ok(match name {
             "monitor" => {
-                let answer = self.monitor_asked(text("lines").unwrap_or_default(), motherboard);
+                // (a list of lines is taken too: a line that is silently not run would read as done)
+                let lines = match given.get("lines") {
+                    None | Some(Value::Null) => String::new(),
+                    Some(Value::String(lines)) => lines.clone(),
+                    Some(Value::Array(lines)) if lines.iter().all(Value::is_string) => {
+                        lines.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n")
+                    }
+                    Some(_) => return Err((INVALID_PARAMS, "lines: a text, one command a line".to_owned())),
+                };
+                let answer = self.monitor_asked(&lines, motherboard);
                 // a step is answered once made (see `poll_with`)
                 if self.monitor_resumed() && answer.error.is_none() {
                     self.mcp_stepping = Some((id.clone(), answer.output.clone()));
@@ -513,6 +522,10 @@ mod test {
         let (mut server, mut mb) = machine();
         let (text, wrong) = called(&mut server, &mut mb, "monitor", json!({ "lines": "> 4000 3e 07 00\nr pc = 4000\nm 4000 4001" }));
         assert!(!wrong && text.starts_with(">C:4000  3e 07 ") && text.ends_with("(C:$4000) "), "{text}");
+        let (text, wrong) = called(&mut server, &mut mb, "monitor", json!({ "lines": ["> 4002 c9", "m 4002 4002"] }));
+        assert!(text.contains(">C:4002  c9") && !wrong, "{text}");
+        let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "monitor", "arguments": { "lines": 3 } } });
+        assert_eq!(sent(&mut server, &mut mb, message).1["error"]["code"], json!(-32602));
         let (text, wrong) = called(&mut server, &mut mb, "monitor", json!({ "lines": "nosuch" }));
         assert!(wrong && text.starts_with("error: nosuch: no such command"), "{text}");
         // the machine's state, and a route by its path: the API's answers as they are
