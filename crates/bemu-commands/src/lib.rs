@@ -2,6 +2,7 @@
 //! settings they change), the CSL scripts, the frame loop and its pacing, the machine a frontend
 //! drives, the screenshots and the sound exported.
 
+pub mod bus_trace;
 pub mod commands;
 pub mod debugger;
 pub mod csl_runner;

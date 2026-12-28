@@ -40,6 +40,8 @@
 mod api_doc;
 #[cfg(not(target_arch = "wasm32"))]
 mod http;
+mod monitor;
+pub use monitor::MonitorAnswer;
 #[cfg(not(target_arch = "wasm32"))]
 pub use http::Access;
 
@@ -200,6 +202,7 @@ const ROUTES: &[Route] = &[
     Route { path: "/api/events", methods: &["GET"], summary: "Server-Sent Events: frame, z80_bp, basic_bp, basic_error, pause, reset, watch (?topics=)", extension: false },
     Route { path: "/api/breakpoints", methods: &["GET", "POST", "DELETE"], summary: "advanced breakpoints: list, add (JSON or REMU acebreak text), remove (?index=)", extension: true },
     Route { path: "/api/quit", methods: &["POST"], summary: "leave the emulator", extension: false },
+    Route { path: "/api/monitor", methods: &["POST"], summary: "run lines of monitor commands (VICE's: m, d, r, z, break...), their text answered", extension: true },
     Route { path: "/api/history", methods: &["GET"], summary: "last executed instructions (?n=), bytes as fetched and as now", extension: false },
     Route { path: "/api/screenshot", methods: &["GET"], summary: "frame as PNG: crop=1 visible 768x272 | crop=0 whole 1024x350; live=1 the frame being drawn; full=0 over the previous one", extension: false },
     Route { path: "/api/snapshot", methods: &["GET"], summary: "the machine's state as a version 3 .sna file (save it, load it back with /api/media)", extension: true },
@@ -441,6 +444,8 @@ pub struct DebugServer {
     /// drives...); none: those requests fail.
     commands: Option<CommandRunner>,
     paused: bool,
+    /// The monitor's own state (`POST /api/monitor`, the terminal's).
+    monitor: monitor::MonitorState,
     /// Last `cmd_seq` given, and the last one applied.
     cmd_seq: u64,
     applied_cmd_seq: u64,
@@ -481,6 +486,12 @@ pub struct DebugServer {
     /// The instructions of the future a step back left (the machine runs them again when it
     /// replays): as the history, the nearest first. A run that does something else forgets them.
     future: VecDeque<RanInstruction>,
+    /// What each instruction of the history did on the bus (its data reads and writes, its
+    /// I/O), while [`Self::set_tracing_bus`] is on; nothing for the others. As long as the
+    /// history.
+    history_bus: VecDeque<Box<[BusAccess]>>,
+    /// Keep what each instruction of the history does on the bus.
+    tracing_bus: bool,
     /// The machine's past, kept while Debug > History > Keep the past is on: a checkpoint each time the machine
     /// runs again ([`Self::before_running`]).
     rewind: Option<crate::rewind::Timeline>,
@@ -722,6 +733,7 @@ impl DebugServer {
             requests,
             commands: None,
             paused: false,
+            monitor: Default::default(),
             cmd_seq: 0,
             applied_cmd_seq: 0,
             unapplied: false,
@@ -743,6 +755,8 @@ impl DebugServer {
             last_stop: None,
             quit: false,
             history: VecDeque::new(),
+            history_bus: VecDeque::new(),
+            tracing_bus: false,
             history_at: VecDeque::new(),
             future: VecDeque::new(),
             rewind: None,
@@ -847,6 +861,7 @@ impl DebugServer {
         self.paused = paused;
         if paused {
             self.cancel_run_targets();
+            self.monitor_cancel();
         }
         self.report_pause();
     }
@@ -899,8 +914,13 @@ impl DebugServer {
     pub fn poll_with(&mut self, motherboard: &mut Motherboard, monitor: Option<&dyn AnyMonitor>) {
         while let Ok((request, reply)) = self.requests.try_recv() {
             let response = self.handle_with(&request, motherboard, monitor);
+            if request.path == "/api/monitor" {
+                self.monitor_send(reply, response, motherboard);
+                continue;
+            }
             let _ = reply.send(response);
         }
+        self.monitor_answer_waiting(motherboard, false);
         // Paused: nothing will run after the commands, they are applied.
         if self.paused && !self.stepping {
             self.mark_applied();
@@ -926,6 +946,7 @@ impl DebugServer {
     fn watches_bus(&self) -> bool {
         self.assignments.is_some()
             || self.follows_activity
+            || self.tracing_bus
             || self.advanced.iter().any(|b| b.kind != BreakpointKind::Exec)
     }
 
@@ -1075,6 +1096,7 @@ impl DebugServer {
             if self.history.len() >= self.history_size {
                 self.history.pop_front();
                 self.history_at.pop_front();
+                self.history_bus.pop_front();
             }
             self.history.push_back(executed);
             self.history_at
@@ -1082,6 +1104,10 @@ impl DebugServer {
         }
         // Data accesses of the instruction just executed.
         let accesses = motherboard.take_bus_accesses();
+        if executed.is_some() {
+            let kept: &[BusAccess] = if self.tracing_bus { &accesses } else { &[] };
+            self.history_bus.push_back(kept.into());
+        }
         if self.assignments.is_some() {
             let at_statement = basic_program::at_statement(motherboard);
             self.follow_assignments(motherboard, &accesses, at_statement);
@@ -1169,6 +1195,10 @@ impl DebugServer {
             if target.passed(before, after) {
                 self.stop(motherboard, StopInfo::of("run_to_beam"));
             }
+        }
+        // (a `step` or a `next` of the monitor with a count: the next one)
+        if self.paused {
+            self.monitor_repeat(motherboard);
         }
         self.fetched = Some((pc, instruction_bytes(motherboard, pc)));
         self.fetched_at = motherboard.t_state_counter().value();
@@ -1336,6 +1366,7 @@ impl DebugServer {
                     access,
                     counters: self.counters_map(),
                 };
+                self.monitor_note_trace(motherboard, index, &event.kind, event.access.as_ref());
                 self.events.publish("watch", &event);
             }
             RunMode::Count => {}
@@ -1360,6 +1391,7 @@ impl DebugServer {
 
     fn stop(&mut self, motherboard: &Motherboard, info: StopInfo) {
         self.paused = true;
+        self.monitor_note_stop(motherboard, &info);
         if matches!(stop_reason(info.kind), StopReason::Breakpoint | StopReason::Raster) {
             self.mark_stop(motherboard);
         }
@@ -1899,6 +1931,7 @@ impl DebugServer {
         // (they are the future now, as long as the run kept goes on from here)
         while let Some(&(start, end)) = self.history_at.back().filter(|&&(start, _)| start >= now) {
             self.history_at.pop_back();
+            self.history_bus.pop_back();
             let (pc, bytes) = self.history.pop_back().expect("as long as history_at");
             if self.future.len() >= self.history_size {
                 self.future.pop_back();
@@ -1954,6 +1987,7 @@ impl DebugServer {
         self.history_size = size.clamp(1, 100_000);
         self.history.clear();
         self.history_at.clear();
+        self.history_bus.clear();
         self.future.clear();
     }
 
@@ -1972,6 +2006,25 @@ impl DebugServer {
             .iter()
             .zip(&self.history_at)
             .map(|(&(pc, bytes), &(start, end))| RanInstruction { pc, bytes, start, end })
+    }
+
+    /// What each instruction of the history did on the bus, oldest first, as
+    /// [`Self::history_entries`]: its data reads and writes and its I/O, in their order. Empty
+    /// for those run while the bus was not traced. The bytes after an opcode are read as data.
+    pub fn history_bus(&self) -> impl Iterator<Item = &[BusAccess]> + '_ {
+        self.history_bus.iter().map(|accesses| &**accesses)
+    }
+
+    /// Keep (or not) what each instruction of the history does on the bus: every instruction
+    /// is then followed ([`Self::is_active`], so the history is kept even when not recorded)
+    /// and runs with its accesses logged, which is slower.
+    pub fn set_tracing_bus(&mut self, on: bool, motherboard: &mut Motherboard) {
+        self.tracing_bus = on;
+        motherboard.watch_bus(self.watches_bus());
+    }
+
+    pub fn traces_bus(&self) -> bool {
+        self.tracing_bus
     }
 
     /// The instructions of the future a step back left, the nearest first: a run replaying it
@@ -2011,6 +2064,7 @@ impl DebugServer {
         // a new run: the instructions and the past before it are of another
         self.history.clear();
         self.history_at.clear();
+        self.history_bus.clear();
         self.future.clear();
         if let Some(timeline) = &mut self.rewind {
             timeline.clear();
@@ -2039,7 +2093,8 @@ impl DebugServer {
         self.basic_statement_breakpoints.clear();
         self.break_on_bad_vsync = false;
         self.break_on_bad_hsync = false;
-        motherboard.watch_bus(false);
+        // (the bus is still watched for what is not a breakpoint: the Access map, a trace)
+        motherboard.watch_bus(self.watches_bus());
         motherboard.watch_syncs(false);
         self.command();
     }
@@ -2064,6 +2119,8 @@ impl DebugServer {
             || self.basic_target.is_some()
             || !self.counters.is_empty()
             || self.recording_history
+            // the accesses the board logs are taken after each instruction, or pile up unread
+            || self.tracing_bus
             || self.assignments.is_some()
             || self.follows_activity
             // a run in the past replays: the checkpoints it reaches are restored between two
@@ -2331,6 +2388,7 @@ impl DebugServer {
             // through `handle` directly.
             ("GET", "/api/events") => Err(ApiError::new("events are streamed by the HTTP server")),
             ("POST", "/api/keytype") => self.keytype(request, motherboard.keyboard_layout()),
+            ("POST", "/api/monitor") => self.monitor_request(request, motherboard),
             ("POST", "/api/autorun") => self.autorun_request(motherboard),
             ("GET", "/api/doc") => doc(request),
             ("POST", "/api/quit") => self

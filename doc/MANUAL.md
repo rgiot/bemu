@@ -460,6 +460,17 @@ its address. The file's extension chooses its kind: `.csv`, `.jsonl` (a JSON obj
 with the T-states too, anything else a listing. The history holds at most the size set by Set
 history size… (100000 at most): a longer trace is not kept.
 
+Debug > History > Trace the bus (the Bus box of the window) keeps, for each instruction run from
+then on, what it did on the bus: the bytes it read (`r &C000=3E`) and wrote (`w &4000=12 (00)`,
+the byte replaced between brackets), and its I/O (`in &F500=7E`, `out &7F00=8C`), in their order.
+The bytes of the instruction itself are not told again. `int` marks an interrupt taken once the
+instruction ended: the two writes after it push the address it comes back to. The window shows
+them at the end of each row, and Save the history… writes them: after the instruction in a
+listing, in a `bus` column of the `.csv`, as a `bus` list in the `.jsonl` (`kind`, `address`,
+`value`, and `replaced` for a write; an interrupt has its `kind` alone). The instructions run
+before it was asked have none. The bus traced, the history is kept as with Record the history,
+and the machine runs slower: it is off until asked.
+
 The bar's tooltip shows the picture at that time: the frames shown are kept small as they were
 drawn (192 × 136, a pixel picked from each block, so the CPC's colours stay exact, rasters, split
 screens and CRTC tricks included: nothing is drawn again), ten a second in the last 10 seconds,
@@ -983,6 +994,82 @@ curl -s -X POST http://127.0.0.1:6128/api/z80_bp -d '0x38'     # break on RST 38
 curl -s http://127.0.0.1:6128/api/z80                          # registers once stopped
 curl -s -X POST http://127.0.0.1:6128/api/step                 # one instruction
 curl -s -X POST http://127.0.0.1:6128/api/config -d '{"paused":false}'
+```
+
+## Monitor: VICE's commands
+
+bemu has the machine-language monitor of [VICE](https://vice-emu.sourceforge.io/vice_12.html), the
+Commodore emulator: the same commands under the same letters, on the Z80 and the CPC. It is typed
+in the terminal (`--console`, with no script, no recording and no debug server), or sent to the
+debug server (`POST /api/monitor`). The debugger's windows, the menus and the rest of the API
+act on the same machine and the same breakpoints: the monitor is another way to ask.
+
+```text
+$ bemu --console
+.C:0000  01 89 7f     LD BC, 0x7f89      - AF:ffff BC:0000 DE:0000 HL:0000 IX:0000 IY:0000 SP:ffff SZ5H3PNC
+(C:$0000) bk bb5a
+#0: Stop on exec bb5a (0 crossing(s))
+(C:$0000) g
+#0 (Stop on exec bb5a)
+.TXT_OUTPUT:
+.C:bb5a  cf           RST 0x8            - AF:209b BC:0120 DE:016f HL:c034 IX:0000 IY:0000 SP:bfec S--H3-NC
+(C:$bb5a) m c000 c00f
+```
+
+While the machine runs, Ctrl+C stops it and gives the prompt back. In the terminal it runs as fast
+as the host can, with no picture and no sound (`warp` has nothing to change there; `scrsh` saves the
+last frame drawn). An empty line repeats the last
+command; `help` lists the commands and `help <command>` describes one; the lines typed are kept
+from one session to the next.
+
+| Commands | For |
+| --- | --- |
+| `g [address]`, `x` | run, from an address or from where the machine is |
+| `z [count]`, `n [count]`, `ret` | one instruction, entering the calls (`z`) or taking them whole (`n`); to the end of the routine |
+| `un address` | run to an address, once |
+| `r`, `r hl = 1234, a = 0` | the Z80's registers, or set some |
+| `m`, `i`, `d` | memory in hexadecimal, as text, disassembled; with no address they go on where they stopped |
+| `> address bytes`, `f`, `h`, `c`, `t` | write, fill, look for (`xx`: any byte), compare, copy |
+| `bk`, `w`, `tr` | checkpoints that stop when an address is run (`bk`), read or written (`w`), or only tell (`tr`); `load`, `store`, `exec`, `in`, `out` choose the access, `if` adds a condition |
+| `del`, `cond`, `ignore` | remove a checkpoint, give it a condition, let its next crossings pass |
+| `l`, `bl`, `s`, `bs` | a file to memory and memory to a file, with an AMSDOS header (`l`, `s`) or without |
+| `dump`, `undump`, `attach`, `autostart`, `scrsh` | snapshots, any file File > Open takes, a screenshot |
+| `al`, `dl`, `ll`, `sl`, `shl`, `cl` | labels: name an address, forget, read and write a symbol file, list |
+| `sw`, `chis`, `io`, `bank` | the time run in NOPs, the last instructions, a chip's state, what each 16K reads and writes |
+| `reset`, `warp`, `keybuf`, `tapectrl`, `cartfreeze` | the reset button (`reset 1`: off and on), full speed, typing on the CPC, the cassette deck, the Multiface's button |
+| `p expression`, `~ number` | a value; a number in every base |
+| `q` | leave bemu |
+
+What to know when coming from VICE:
+
+- Numbers are hexadecimal, as in VICE: `+100` is decimal, `%1010` binary, and `$`, `&`, `#` and
+  `0x` are accepted in front of a hexadecimal one. An address is also a label (`start`, `.start`,
+  `start+3`; the firmware's names too once it is up: `bk TXT_OUTPUT`) or a register (`.pc`, `.sp`,
+  `.hl+2`).
+- A condition (`if ...`, and what `p` takes) is written in the language of bemu's breakpoints,
+  where a number with no prefix is decimal: `bk 4000 if A = &12 AND NOT FlagZ`.
+- The checkpoints are the breakpoints of the Breakpoints window and of `/api/breakpoints`, under
+  the same numbers, from 0. There is no `enable` or `disable`. `tr` tells of the instructions run
+  at an address unless an access is named.
+- The addresses are the Z80's, through what is paged in now; `bank` shows it, and does not change
+  it.
+- `load` and `save` take VICE's device number (`0`) and ignore it: files are the host's. `load`
+  reads where the file's AMSDOS header says when no address is given.
+- Not there yet: `backtrace`, the assembler (`a`), `command`, `playback` and `record`, `radix`,
+  `enable` and `disable`.
+
+Through the debug server, `POST /api/monitor` takes the lines as the request's body and answers
+what they printed, an error if one stopped them, whether the machine is left running, and the next
+prompt. Lines are run in order until one runs the machine. `z`, `n`, `ret` and `un` answer once
+the machine has stopped again (after two seconds at most: `"running": true` then); `g` and `x`
+answer at once, and what the run met (the lines of a `tr`, the checkpoint that stopped it and
+where) comes at the head of the next answer: a request with an empty body asks for just that.
+
+```sh
+curl -s -X POST http://127.0.0.1:6128/api/monitor -d 'bk bb5a
+g'
+curl -s -X POST http://127.0.0.1:6128/api/monitor -d 'r
+m .sp'
 ```
 
 ## C4CPC

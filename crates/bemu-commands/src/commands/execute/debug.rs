@@ -651,13 +651,24 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             };
             let format = HistoryFormat::of(&name);
             let entries: Vec<_> = debugger.history_entries().collect();
+            let bus: Vec<_> = debugger.history_bus().collect();
             if entries.is_empty() {
                 return Err(failed(
                     "no instruction kept: Debug > History > Record the history, or a breakpoint",
                 ));
             }
-            let text = history_text(&entries, debugger.symbols(), format);
+            let text = history_text(&entries, &bus, debugger.symbols(), format);
             super::save(target, &arg, "history.txt", text.into_bytes())
+        }
+        id!("history-bus-toggle") => {
+            let (debugger, mb) = debugger(target)?;
+            let on = !debugger.traces_bus();
+            debugger.set_tracing_bus(on, mb);
+            said(if on {
+                "the history keeps what each instruction reads, writes and its I/O"
+            } else {
+                "the history keeps the instructions only"
+            })
         }
         id!("history-record-toggle") => {
             let debugger = target.debugger_mut().ok_or(CommandError::Unsupported)?;
@@ -983,6 +994,10 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
         id!("history-save") => {
             CommandState::enabled(debugger.is_some_and(|d| d.history().next().is_some()))
         }
+        id!("history-bus-toggle") => CommandState {
+            enabled: debugger.is_some(),
+            checked: debugger.is_some_and(|d| d.traces_bus()),
+        },
         id!("symbols-firmware-toggle") => CommandState {
             enabled: debugger.is_some(),
             checked: debugger.is_some_and(|d| d.names_firmware()),
@@ -1048,20 +1063,23 @@ impl HistoryFormat {
 
 /// The instructions run, the oldest first, as a file: when each started (in T-states, and in NOPs
 /// from the first), its address, its bytes as they were fetched, the instruction, the NOPs it
-/// took, the symbol of its address.
+/// took, the symbol of its address, and what it did on the bus where the bus was traced (`bus`:
+/// as long as `entries`, or shorter).
 fn history_text(
     entries: &[crate::debugger::RanInstruction],
+    bus: &[&[bemu_core::motherboard::BusAccess]],
     symbols: &bemu_base::symbols::SymbolTable,
     format: HistoryFormat,
 ) -> String {
+    use crate::bus_trace::Told;
     use std::fmt::Write;
     let first = entries.first().map_or(0, |entry| entry.start);
     let mut text = match format {
-        HistoryFormat::Text => format!("; {} instructions, the oldest first: NOPs from the first, address, bytes, instruction, NOPs taken\n", entries.len()),
-        HistoryFormat::Csv => "t_states,nop,address,bytes,instruction,nops,label\n".to_owned(),
+        HistoryFormat::Text => format!("; {} instructions, the oldest first: NOPs from the first, address, bytes, instruction, NOPs taken, the bus (r read, w written and the byte replaced, in, out, int an interrupt taken after it)\n", entries.len()),
+        HistoryFormat::Csv => "t_states,nop,address,bytes,instruction,nops,label,bus\n".to_owned(),
         HistoryFormat::JsonLines => String::new(),
     };
-    for entry in entries {
+    for (index, entry) in entries.iter().enumerate() {
         let decoded = bemu_core::motherboard::disassemble_bytes(entry.pc, &entry.bytes);
         let hex: String = decoded
             .memory
@@ -1072,28 +1090,47 @@ fn history_text(
         let at = (entry.start - first) / 4;
         let nops = (entry.end - entry.start) / 4;
         let label = symbols.name_at(entry.pc);
+        let accesses = bus.get(index).copied().unwrap_or_default();
+        let accesses = crate::bus_trace::of(entry.pc, &decoded.memory, accesses);
+        let told = |between: &str| {
+            accesses.iter().map(|(what, access)| what.text(access)).collect::<Vec<_>>().join(between)
+        };
         let _ = match format {
             HistoryFormat::Text => {
                 if let Some(label) = label {
                     let _ = writeln!(text, "{label}:");
                 }
-                writeln!(
-                    text,
-                    "{at:>10}  {:04X}  {hex:<8}  {instruction:<24}; {nops}",
-                    entry.pc
-                )
+                let line = format!("{at:>10}  {:04X}  {hex:<8}  {instruction:<24}; {nops}", entry.pc);
+                match accesses.is_empty() {
+                    true => writeln!(text, "{line}"),
+                    false => writeln!(text, "{line:<52}  {}", told("  ")),
+                }
             }
             HistoryFormat::Csv => {
                 // (an instruction has commas: quoted)
                 writeln!(
                     text,
-                    "{},{at},{:04X},{hex},\"{instruction}\",{nops},{}",
+                    "{},{at},{:04X},{hex},\"{instruction}\",{nops},{},{}",
                     entry.start,
                     entry.pc,
-                    label.unwrap_or("")
+                    label.unwrap_or(""),
+                    told(" | ")
                 )
             }
             HistoryFormat::JsonLines => {
+                let bus: Vec<serde_json::Value> = accesses
+                    .iter()
+                    .map(|(what, access)| match what {
+                        Told::Interrupt => serde_json::json!({"kind": what.name()}),
+                        Told::Write => serde_json::json!({
+                            "kind": what.name(),
+                            "address": access.address,
+                            "value": access.value,
+                            "replaced": access.previous,
+                        }),
+                        _ => serde_json::json!({"kind": what.name(), "address": access.address, "value": access.value}),
+                    })
+                    .collect();
                 let line = serde_json::json!({
                     "t_states": entry.start,
                     "nop": at,
@@ -1102,6 +1139,7 @@ fn history_text(
                     "instruction": instruction,
                     "nops": nops,
                     "label": label,
+                    "bus": bus,
                 });
                 writeln!(text, "{line}")
             }
@@ -1137,8 +1175,21 @@ mod history_file {
         ];
         let mut symbols = bemu_base::symbols::SymbolTable::default();
         symbols.insert("start", 0x4000);
+        // what they did on the bus: the bytes after the opcodes are read as data (left out),
+        // the CALL pushes its return address
+        use bemu_core::motherboard::{BusAccess, BusAccessKind};
+        let access = |kind, address, value, previous| BusAccess { kind, address, value, previous };
+        let read = |address, value| access(BusAccessKind::MemoryRead, address, value, value);
+        let loaded = [read(0x4001, 0x12)];
+        let called = [
+            read(0x4003, 0x5a),
+            read(0x4004, 0xbb),
+            access(BusAccessKind::MemoryWrite, 0xbfff, 0x40, 0x00),
+            access(BusAccessKind::MemoryWrite, 0xbffe, 0x05, 0xff),
+        ];
+        let bus: [&[BusAccess]; 2] = [&loaded, &called];
 
-        let text = history_text(&entries, &symbols, HistoryFormat::Text);
+        let text = history_text(&entries, &bus, &symbols, HistoryFormat::Text);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines[1], "start:");
         assert!(
@@ -1146,28 +1197,60 @@ mod history_file {
             "{text}"
         );
         assert!(
-            lines[3].trim_start().starts_with("2  4002  CD5ABB") && lines[3].ends_with("; 5"),
+            lines[3].trim_start().starts_with("2  4002  CD5ABB")
+                && lines[3].ends_with("; 5  w &BFFF=40 (00)  w &BFFE=05 (FF)"),
             "{text}"
         );
+        // not traced: the instructions alone
+        let alone = history_text(&entries, &[], &symbols, HistoryFormat::Text);
+        assert!(alone.lines().nth(3).unwrap().ends_with("; 5"), "{alone}");
 
-        let csv = history_text(&entries, &symbols, HistoryFormat::Csv);
+        let csv = history_text(&entries, &bus, &symbols, HistoryFormat::Csv);
         let rows: Vec<&str> = csv.lines().collect();
-        assert_eq!(rows[0], "t_states,nop,address,bytes,instruction,nops,label");
+        assert_eq!(rows[0], "t_states,nop,address,bytes,instruction,nops,label,bus");
         assert!(
-            rows[1].starts_with("1000,0,4000,3E12,\"") && rows[1].ends_with("\",2,start"),
+            rows[1].starts_with("1000,0,4000,3E12,\"") && rows[1].ends_with("\",2,start,"),
             "{csv}"
         );
         assert!(
-            rows[2].starts_with("1008,2,4002,CD5ABB,\"") && rows[2].ends_with("\",5,"),
+            rows[2].starts_with("1008,2,4002,CD5ABB,\"") && rows[2].ends_with("\",5,,w &BFFF=40 (00) | w &BFFE=05 (FF)"),
             "{csv}"
         );
 
-        let json = history_text(&entries, &symbols, HistoryFormat::JsonLines);
+        // an I/O
+        let out = [access(BusAccessKind::IoWrite, 0x7f8c, 0x8c, 0x8c), access(BusAccessKind::IoRead, 0xf500, 0x7e, 0x7e)];
+        let port = [RanInstruction { pc: 0x4005, bytes: [0xed, 0x49, 0, 0], start: 1028, end: 1044 }];
+        let text = history_text(&port, &[&out], &symbols, HistoryFormat::Text);
+        // OUT (C),C reads no port: the input the board recorded is an interrupt acknowledge
+        assert!(text.trim_end().ends_with("out &7F8C=8C  int"), "{text}");
+        // IN A,(C) then an interrupt: its own input, then the acknowledge and the address pushed
+        let read_port = [RanInstruction { pc: 0x4005, bytes: [0xed, 0x78, 0, 0], start: 1028, end: 1064 }];
+        let taken = [
+            access(BusAccessKind::IoRead, 0xf500, 0x7e, 0x7e),
+            access(BusAccessKind::IoRead, 0x4007, 0xff, 0xff),
+            access(BusAccessKind::MemoryWrite, 0xbfff, 0x40, 0x00),
+            access(BusAccessKind::MemoryWrite, 0xbffe, 0x07, 0x00),
+        ];
+        let text = history_text(&read_port, &[&taken], &symbols, HistoryFormat::Text);
+        assert!(text.trim_end().ends_with("in &F500=7E  int  w &BFFF=40 (00)  w &BFFE=07 (00)"), "{text}");
+        let json = history_text(&read_port, &[&taken], &symbols, HistoryFormat::JsonLines);
+        let line: serde_json::Value = serde_json::from_str(json.trim()).unwrap();
+        let kinds: Vec<_> = line["bus"].as_array().unwrap().iter().map(|access| access["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["in", "interrupt", "write", "write"]);
+
+        let json = history_text(&entries, &bus, &symbols, HistoryFormat::JsonLines);
         let objects: Vec<serde_json::Value> = json
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
         assert_eq!(objects.len(), 2);
+        assert_eq!(objects[0]["bus"].as_array().map(Vec::len), Some(0));
+        let pushed = objects[1]["bus"].as_array().unwrap();
+        assert_eq!(pushed.len(), 2);
+        assert_eq!(
+            (pushed[0]["kind"].as_str(), pushed[0]["address"].as_u64(), pushed[0]["value"].as_u64(), pushed[0]["replaced"].as_u64()),
+            (Some("write"), Some(0xbfff), Some(0x40), Some(0))
+        );
         assert_eq!(
             (objects[0]["address"].as_u64(), objects[0]["label"].as_str()),
             (Some(0x4000), Some("start"))

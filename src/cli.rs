@@ -652,8 +652,8 @@ const PREFERENCES: &[(&str, &str)] = &[
 
 const AFTER_HELP: &str = "\
 With --console (and no --screenshot, --record or --debug-server), drops into the interactive
-monitor once everything is loaded ('h' at its prompt lists its commands). Without it, a live
-window opens.
+monitor once everything is loaded: the commands of VICE's monitor ('help' at its prompt lists
+them). Without it, a live window opens.
 
 In the window, F1 to F10 are the CPC's f1 to f9 and f0, left Alt its COPY. The shortcuts have right
 Alt with them: F5 or F8 pauses and resumes (through the debug server when it runs, its clients
