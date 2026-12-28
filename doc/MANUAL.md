@@ -1150,7 +1150,7 @@ Its tools:
 | Tool | For |
 | --- | --- |
 | `monitor` | lines of the monitor's commands (the section above): registers, memory, disassembly, steps, checkpoints, labels, the assembler, files. A step is answered once it is made; after `goto`, a call with no line tells what the run met |
-| `screenshot` | the CPC's screen as a picture: the visible 768x272 pixels, or the whole raster (`whole`) |
+| `screenshot` | the CPC's screen as a picture in the shape a monitor gives it, each line twice: the visible part (768x544), or the whole raster (`whole`, 1024x700) |
 | `state` | the Z80, the Gate Array, the CRTC, the sound chip and the emulator, as JSON |
 | `type_text` | a text typed on the CPC's keyboard |
 | `api` | any route of the debug API, by its method, path, query and body: its answer as it is |

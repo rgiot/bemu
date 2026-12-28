@@ -3620,9 +3620,14 @@ impl DebugServer {
     /// bare `handle`).
     fn screenshot(&self, request: &ApiRequest, monitor: Option<&dyn AnyMonitor>) -> ApiResult {
         let query: ScreenshotQuery = query_as(request)?;
-        let crop = flag(query.crop, true);
-        let live = flag(query.live, self.paused);
-        let alone = flag(query.full, true);
+        // (the raster as it is, a row a line: AMSpiriT's picture, which its clients place the beam in)
+        self.screenshot_of(flag(query.crop, true), flag(query.live, self.paused), flag(query.full, true), false, monitor)
+    }
+
+    /// The picture of `GET /api/screenshot`. `shaped`: each line of the raster twice, for the
+    /// picture to have the shape a monitor gives it (a pixel of the raster is half as wide as a
+    /// line is high); the headers still tell of the raster, its lines counted once.
+    fn screenshot_of(&self, crop: bool, live: bool, alone: bool, shaped: bool, monitor: Option<&dyn AnyMonitor>) -> ApiResult {
         let no_frame = || {
             Ok(ApiResponse::json(
                 503,
@@ -3670,6 +3675,7 @@ impl DebugServer {
 
         let mut png = std::io::Cursor::new(Vec::new());
         let (width, height) = image.dimensions();
+        let image = if shaped { lines_twice(&image) } else { image };
         image::DynamicImage::ImageRgb8(image)
             .write_to(&mut png, image::ImageOutputFormat::Png)
             .map_err(|e| ApiError::new(format!("PNG encoding failed: {e}")))?;
@@ -4668,6 +4674,18 @@ fn doc(request: &ApiRequest) -> ApiResult {
             headers: Vec::new(),
         }),
     }
+}
+
+/// A frame of the raster with each of its lines twice: the shape of the picture on a monitor,
+/// where a pixel of the raster (768 a line) is half as wide as a line is high.
+fn lines_twice(frame: &image::RgbImage) -> image::RgbImage {
+    let row = frame.width() as usize * 3;
+    let mut shaped = Vec::with_capacity(frame.as_raw().len() * 2);
+    for line in frame.as_raw().chunks_exact(row.max(1)) {
+        shaped.extend_from_slice(line);
+        shaped.extend_from_slice(line);
+    }
+    image::RgbImage::from_raw(frame.width(), frame.height() * 2, shaped).unwrap_or_else(|| frame.clone())
 }
 
 // ------------------------------------------------------------- bodies

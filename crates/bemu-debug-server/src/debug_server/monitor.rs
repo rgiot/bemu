@@ -1560,9 +1560,10 @@ impl DebugServer {
                 let ran = self.run_command(command, Some(CommandArg::Text(name.to_owned())), motherboard);
                 match (ran, &self.last_frame) {
                     (Ok(_), _) => {}
-                    // a host with no window has no such command: the frame the API's screenshot gives
+                    // a host with no window has no such command: the last frame, each line twice
+                    // as the window's raw picture has them
                     (Err(_), Some(frame)) if spec.name == "screenshot" => {
-                        frame.save_with_format(name, image::ImageFormat::Png).map_err(|error| format!("{name}: {error}"))?;
+                        lines_twice(frame).save_with_format(name, image::ImageFormat::Png).map_err(|error| format!("{name}: {error}"))?;
                     }
                     (Err(_), None) if spec.name == "screenshot" => {
                         return Err("no frame yet: the machine has not drawn one since it was started".to_owned());

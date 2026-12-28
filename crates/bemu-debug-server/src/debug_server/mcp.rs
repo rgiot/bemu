@@ -104,8 +104,9 @@ fn tools() -> Value {
         tool(
             "screenshot",
             "Screenshot",
-            "The CPC's screen as a PNG picture: the visible 768x272 pixels, or the whole 1024x350 raster with the \
-             borders and the blanking.",
+            "The CPC's screen as a PNG picture, in the shape a monitor gives it: the visible part (768x544), or the \
+             whole raster with the borders and the blanking (1024x700). Each line of the CPC is two rows of the \
+             picture; the positions told with it are in the CPC's own pixels and lines.",
             json!({
                 "whole": { "type": "boolean", "description": "The whole raster instead of the visible picture (default false)." },
                 "live": { "type": "boolean", "description": "The frame being drawn, up to the beam, instead of the last complete one (default: while the machine is paused)." },
@@ -368,9 +369,9 @@ impl DebugServer {
                 monitor_said(&answer)
             }
             "screenshot" => {
-                let mut query = vec![("crop".to_owned(), u8::from(!switch("whole").unwrap_or(false)).to_string())];
-                query.extend(switch("live").map(|live| ("live".to_owned(), u8::from(live).to_string())));
-                ask("GET", "/api/screenshot", query, Vec::new())
+                // (each line twice: the picture is to be looked at, not measured)
+                let (crop, live) = (!switch("whole").unwrap_or(false), switch("live").unwrap_or(self.paused));
+                api_said(self.screenshot_of(crop, live, true, true, monitor).unwrap_or_else(ApiError::response))
             }
             "state" => ask("GET", "/api/state", Vec::new(), Vec::new()),
             "type_text" => {
@@ -545,6 +546,34 @@ mod test {
         // no monitor is given here: the picture is said to be missing, not made up
         let (text, wrong) = called(&mut server, &mut mb, "screenshot", json!({}));
         assert!(wrong && text.contains("no frame"), "{text}");
+    }
+
+    #[test]
+    fn the_screenshot_has_the_shape_of_the_screen() {
+        let (mut server, mut mb) = machine();
+        let mut frame = image::RgbImage::new(768, 272);
+        frame.put_pixel(5, 3, image::Rgb([1, 2, 3]));
+        server.last_frame = Some(frame);
+        let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "screenshot" } });
+        let (_, answer) = sent(&mut server, &mut mb, message);
+        let content = &answer["result"]["content"];
+        assert_eq!((&content[0]["type"], &content[0]["mimeType"], &answer["result"]["isError"]), (&json!("image"), &json!("image/png"), &json!(false)));
+        // (base64 read back with the digits it was written with)
+        let digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut bytes = Vec::new();
+        for quad in content[0]["data"].as_str().unwrap().as_bytes().chunks(4) {
+            let word = quad.iter().fold(0u32, |word, digit| word << 6 | digits.find(*digit as char).unwrap_or(0) as u32);
+            let kept = 3 - quad.iter().filter(|digit| **digit == b'=').count();
+            bytes.extend_from_slice(&word.to_be_bytes()[1..1 + kept]);
+        }
+        let picture = image::load_from_memory(&bytes).unwrap().to_rgb8();
+        // each line of the raster twice; the route itself keeps a row a line
+        assert_eq!(picture.dimensions(), (768, 544));
+        assert_eq!((picture.get_pixel(5, 6).0, picture.get_pixel(5, 7).0, picture.get_pixel(5, 8).0), ([1, 2, 3], [1, 2, 3], [0, 0, 0]));
+        assert!(content[1]["text"].as_str().unwrap().contains("X-Crop-H: 272"), "{content}");
+        let request = ApiRequest { method: "GET".into(), path: "/api/screenshot".into(), query: Vec::new(), body: Vec::new() };
+        let route = image::load_from_memory(&server.handle(&request, &mut mb).body).unwrap().to_rgb8();
+        assert_eq!(route.dimensions(), (768, 272));
     }
 
     #[test]
