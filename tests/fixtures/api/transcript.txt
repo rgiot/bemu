@@ -194,6 +194,16 @@
       "summary": "type text on the CPC keyboard (\\r = RETURN)"
     },
     {
+      "doc": "/api/doc?endpoint=keys",
+      "extension": true,
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "path": "/api/keys",
+      "summary": "the keys and joystick switches held down: POST {down, up, held, frames} holds them until told otherwise, or for some frames"
+    },
+    {
       "doc": "/api/doc?endpoint=autorun",
       "extension": true,
       "methods": [
@@ -377,6 +387,17 @@
       ],
       "path": "/api/drive",
       "summary": "a drive (?drive=0|1): its kind (kind=3|3.5), turn its disc over (flip=1, 3\" drive)"
+    },
+    {
+      "doc": "/api/doc?endpoint=disc",
+      "extension": true,
+      "methods": [
+        "GET",
+        "POST",
+        "DELETE"
+      ],
+      "path": "/api/disc",
+      "summary": "the disc of a drive (?drive=0|1): GET its image as the machine has it now (a .dsk), DELETE takes it out, POST new=data puts a blank one in, swap=1 exchanges the two drives' discs"
     },
     {
       "doc": "/api/doc?endpoint=beam",
@@ -1657,23 +1678,23 @@ Allow: GET
 }
 
 >>> POST /api/branch?id=99
-200 application/json
+400 application/json
 {
-  "cmd_seq": 23,
-  "ok": true
+  "error": "no branch 99 of the past (GET /api/rewind lists them)",
+  "field": "id"
 }
 
 >>> DELETE /api/branch?id=99
-200 application/json
+400 application/json
 {
-  "cmd_seq": 23,
-  "ok": true
+  "error": "no branch 99 of the past (GET /api/rewind lists them)",
+  "field": "id"
 }
 
 >>> DELETE /api/bookmark?index=0
 200 application/json
 {
-  "cmd_seq": 23,
+  "cmd_seq": 22,
   "ok": true
 }
 
@@ -2453,6 +2474,1643 @@ null
   "field": "drive"
 }
 
+>>> GET /api/disc
+400 application/json
+{
+  "error": "drive A: no disc",
+  "field": "drive"
+}
+
+>>> DELETE /api/disc?drive=0
+400 application/json
+{
+  "error": "drive A: no disc",
+  "field": "drive"
+}
+
+>>> POST /api/disc?drive=1&new=data
+200 application/json
+{
+  "command": "Invalid",
+  "drives": [
+    {
+      "connected": true,
+      "disc": null,
+      "disk": false,
+      "kind": "3.5",
+      "side": "A",
+      "track": 0
+    },
+    {
+      "connected": true,
+      "disc": {
+        "catalogue": [],
+        "double_sided": false,
+        "format": "Data",
+        "head_track": 0,
+        "image": "DSK",
+        "next_sector": 0,
+        "sectors": [
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 193,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 198,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 194,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 199,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 195,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 200,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 196,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 201,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 197,
+            "size": 512
+          }
+        ],
+        "side": "A",
+        "track_kinds": [
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard"
+        ],
+        "track_sectors": [
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ]
+        ],
+        "tracks": 40
+      },
+      "disk": true,
+      "kind": "3",
+      "side": "A",
+      "track": 0
+    }
+  ],
+  "motor": false,
+  "msr": 128,
+  "phase": "command",
+  "sr0": 0,
+  "sr1": 0,
+  "sr2": 0
+}
+
+>>> POST /api/disc?swap=1
+200 application/json
+{
+  "command": "Invalid",
+  "drives": [
+    {
+      "connected": true,
+      "disc": {
+        "catalogue": [],
+        "double_sided": false,
+        "format": "Data",
+        "head_track": 0,
+        "image": "DSK",
+        "next_sector": 0,
+        "sectors": [
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 193,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 198,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 194,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 199,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 195,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 200,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 196,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 201,
+            "size": 512
+          },
+          {
+            "c": 0,
+            "data_len": 512,
+            "h": 0,
+            "n": 2,
+            "notes": [],
+            "r": 197,
+            "size": 512
+          }
+        ],
+        "side": "A",
+        "track_kinds": [
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard",
+          "standard"
+        ],
+        "track_sectors": [
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ],
+          [
+            193,
+            198,
+            194,
+            199,
+            195,
+            200,
+            196,
+            201,
+            197
+          ]
+        ],
+        "tracks": 40
+      },
+      "disk": true,
+      "kind": "3.5",
+      "side": "A",
+      "track": 0
+    },
+    {
+      "connected": true,
+      "disc": null,
+      "disk": false,
+      "kind": "3",
+      "side": "A",
+      "track": 0
+    }
+  ],
+  "motor": false,
+  "msr": 128,
+  "phase": "command",
+  "sr0": 0,
+  "sr1": 0,
+  "sr2": 0
+}
+
+>>> GET /api/disc?drive=0
+200 application/octet-stream
+Content-Disposition: attachment; filename="disc-a.dsk"
+194816 bytes
+
+>>> POST /api/disc?drive=0&new=system
+400 application/json
+{
+  "error": "system: data (a blank disc in the data format, 178K)",
+  "field": "new"
+}
+
+>>> DELETE /api/disc?drive=0
+200 application/json
+{
+  "command": "Invalid",
+  "drives": [
+    {
+      "connected": true,
+      "disc": null,
+      "disk": false,
+      "kind": "3.5",
+      "side": "A",
+      "track": 0
+    },
+    {
+      "connected": true,
+      "disc": null,
+      "disk": false,
+      "kind": "3",
+      "side": "A",
+      "track": 0
+    }
+  ],
+  "motor": false,
+  "msr": 128,
+  "phase": "command",
+  "sr0": 0,
+  "sr1": 0,
+  "sr2": 0
+}
+
+# The keyboard and the joysticks
+
+>>> GET /api/keys
+200 application/json
+{
+  "down": [],
+  "held": [],
+  "keys": [
+    "a",
+    "b",
+    "c",
+    "d",
+    "e",
+    "f",
+    "g",
+    "h",
+    "i",
+    "j",
+    "k",
+    "l",
+    "m",
+    "n",
+    "o",
+    "p",
+    "q",
+    "r",
+    "s",
+    "t",
+    "u",
+    "v",
+    "w",
+    "x",
+    "y",
+    "z",
+    "digit0",
+    "digit1",
+    "digit2",
+    "digit3",
+    "digit4",
+    "digit5",
+    "digit6",
+    "digit7",
+    "digit8",
+    "digit9",
+    "space",
+    "return",
+    "shift",
+    "control",
+    "caps_lock",
+    "tab",
+    "esc",
+    "del",
+    "clr",
+    "copy",
+    "cursor_up",
+    "cursor_down",
+    "cursor_left",
+    "cursor_right",
+    "caret",
+    "minus",
+    "at",
+    "colon",
+    "semicolon",
+    "slash",
+    "dot",
+    "comma",
+    "open_bracket",
+    "close_bracket",
+    "backslash",
+    "keypad0",
+    "keypad1",
+    "keypad2",
+    "keypad3",
+    "keypad4",
+    "keypad5",
+    "keypad6",
+    "keypad7",
+    "keypad8",
+    "keypad9",
+    "keypad_dot",
+    "keypad_enter",
+    "joy0_up",
+    "joy0_down",
+    "joy0_left",
+    "joy0_right",
+    "joy0_fire2",
+    "joy0_fire1",
+    "joy0_fire3",
+    "joy1_up",
+    "joy1_down",
+    "joy1_left",
+    "joy1_right",
+    "joy1_fire1",
+    "joy1_fire2",
+    "joy1_fire3"
+  ],
+  "matrix": [
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff"
+  ]
+}
+
+>>> POST /api/keys {"down":["shift","joy0_fire1"]}
+200 application/json
+{
+  "down": [
+    "shift",
+    "joy0_fire1"
+  ],
+  "held": [
+    {
+      "frames": null,
+      "key": "shift"
+    },
+    {
+      "frames": null,
+      "key": "joy0_fire1"
+    }
+  ],
+  "matrix": [
+    "ff",
+    "ff",
+    "df",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "df"
+  ]
+}
+
+>>> POST /api/keys {"down":["joy0_right"],"frames":2}
+200 application/json
+{
+  "down": [
+    "shift",
+    "joy0_right",
+    "joy0_fire1"
+  ],
+  "held": [
+    {
+      "frames": null,
+      "key": "shift"
+    },
+    {
+      "frames": null,
+      "key": "joy0_fire1"
+    },
+    {
+      "frames": 2,
+      "key": "joy0_right"
+    }
+  ],
+  "matrix": [
+    "ff",
+    "ff",
+    "df",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "d7"
+  ]
+}
+
+>>> POST /api/config {"paused":false}
+200 application/json
+{
+  "cmd_seq": 24,
+  "ok": true
+}
+
+>>> POST /api/config {"paused":true}
+200 application/json
+{
+  "cmd_seq": 25,
+  "ok": true
+}
+
+>>> GET /api/keys
+200 application/json
+{
+  "down": [
+    "shift",
+    "joy0_fire1"
+  ],
+  "held": [
+    {
+      "frames": null,
+      "key": "shift"
+    },
+    {
+      "frames": null,
+      "key": "joy0_fire1"
+    }
+  ],
+  "keys": [
+    "a",
+    "b",
+    "c",
+    "d",
+    "e",
+    "f",
+    "g",
+    "h",
+    "i",
+    "j",
+    "k",
+    "l",
+    "m",
+    "n",
+    "o",
+    "p",
+    "q",
+    "r",
+    "s",
+    "t",
+    "u",
+    "v",
+    "w",
+    "x",
+    "y",
+    "z",
+    "digit0",
+    "digit1",
+    "digit2",
+    "digit3",
+    "digit4",
+    "digit5",
+    "digit6",
+    "digit7",
+    "digit8",
+    "digit9",
+    "space",
+    "return",
+    "shift",
+    "control",
+    "caps_lock",
+    "tab",
+    "esc",
+    "del",
+    "clr",
+    "copy",
+    "cursor_up",
+    "cursor_down",
+    "cursor_left",
+    "cursor_right",
+    "caret",
+    "minus",
+    "at",
+    "colon",
+    "semicolon",
+    "slash",
+    "dot",
+    "comma",
+    "open_bracket",
+    "close_bracket",
+    "backslash",
+    "keypad0",
+    "keypad1",
+    "keypad2",
+    "keypad3",
+    "keypad4",
+    "keypad5",
+    "keypad6",
+    "keypad7",
+    "keypad8",
+    "keypad9",
+    "keypad_dot",
+    "keypad_enter",
+    "joy0_up",
+    "joy0_down",
+    "joy0_left",
+    "joy0_right",
+    "joy0_fire2",
+    "joy0_fire1",
+    "joy0_fire3",
+    "joy1_up",
+    "joy1_down",
+    "joy1_left",
+    "joy1_right",
+    "joy1_fire1",
+    "joy1_fire2",
+    "joy1_fire3"
+  ],
+  "matrix": [
+    "ff",
+    "ff",
+    "df",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "df"
+  ]
+}
+
+>>> POST /api/keys {"up":["shift"]}
+200 application/json
+{
+  "down": [
+    "joy0_fire1"
+  ],
+  "held": [
+    {
+      "frames": null,
+      "key": "joy0_fire1"
+    }
+  ],
+  "matrix": [
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "df"
+  ]
+}
+
+>>> POST /api/keys {"down":["a","nosuch"]}
+400 application/json
+{
+  "error": "nosuch: no such key (GET /api/keys names them)",
+  "field": "down"
+}
+
+>>> POST /api/keys {}
+400 application/json
+{
+  "error": "one of down (keys to hold), up (keys to let go) or held (the keys held, all of them)"
+}
+
+>>> POST /api/keys {"held":[]}
+200 application/json
+{
+  "down": [],
+  "held": [],
+  "matrix": [
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff",
+    "ff"
+  ]
+}
+
 # The assistant's protocol
 
 >>> POST /mcp {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
@@ -2573,7 +4231,7 @@ null
           "readOnlyHint": false,
           "title": "Debug API request"
         },
-        "description": "Call a route of the HTTP debug API (`api_doc` lists them): pause and resume (`POST /api/config` `{\"paused\":true}`), RAM, breakpoints with counters, the beam and raster breakpoints, the BASIC program and its debugger, the past of the machine (rewind, step back), the chips' states, a recording of the sound or of a video (`/api/record`), and any command of the menus (`/api/command`: the machine's model, its CRTC, the drives, the speed). The answer is the route's: JSON or text as it is, a picture as a picture.",
+        "description": "Call a route of the HTTP debug API (`api_doc` lists them): pause and resume (`POST /api/config` `{\"paused\":true}`), RAM, breakpoints with counters, the beam and raster breakpoints, the BASIC program and its debugger, the past of the machine (rewind, step back), the chips' states, a recording of the sound or of a video (`/api/record`), keys and joystick switches held down (`/api/keys`), the disc of a drive read back (`/api/disc`), and any command of the menus (`/api/command`: the machine's model, its CRTC, the drives, the speed). The answer is the route's: JSON or text as it is, a picture as a picture.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -2674,7 +4332,7 @@ null
   "result": {
     "content": [
       {
-        "text": "{\"beam\":{\"ch\":272,\"cw\":768,\"cx\":147,\"cy\":31,\"frame_nop\":11,\"line\":0,\"nop\":11,\"x\":176,\"y\":0},\"crtc\":{\"hcc\":63,\"ma\":1,\"rasterline\":0,\"regs\":[63,40,46,14,38,0,25,30,0,7,0,0,48,0],\"selected_reg\":0,\"type\":0,\"vcc\":38,\"vlc\":7,\"vsc\":0,\"vtac\":0},\"emu\":{\"applied_cmd_seq\":23,\"autotype_remaining\":0,\"autotyping\":false,\"cpc_model\":\"464\",\"crtc_type\":0,\"fps\":0.0,\"frames\":0,\"paused\":true,\"ram_apply_seq\":2,\"ticks\":8},\"fdc\":{\"command\":\"Invalid\",\"drives\":[{\"connected\":true,\"disc\":null,\"disk\":false,\"kind\":\"3.5\",\"side\":\"A\",\"track\":0},{\"connected\":true,\"disc\":null,\"disk\":false,\"kind\":\"3\",\"side\":\"A\",\"track\":0}],\"motor\":false,\"msr\":128,\"phase\":\"command\",\"sr0\":0,\"sr1\":0,\"sr2\":0},\"ga\":{\"border_idx\":4,\"border_rgb\":619,\"ink_firmware\":[13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,13,1],\"ink_idx\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"ink_rgb\":[7241067,7241067,7241067,7241067,7241067,7241067,7241067,7241067,7241067,7241067,7241067,7241067,7241067,7241067,7241067,7241067],\"lower_rom\":true,\"mode\":1,\"pen\":0,\"r52\":0,\"ram_mode\":0,\"ram_page\":0,\"rmr\":129,\"upper_rom\":true},\"psg\":{\"channels\":[{\"cents\":null,\"envelope\":false,\"frequency_hz\":62500.0,\"midi\":null,\"noise\":true,\"note\":null,\"period\":0,\"tone\":true,\"volume\":0},{\"cents\":null,\"envelope\":false,\"frequency_hz\":62500.0,\"midi\":null,\"noise\":true,\"note\":null,\"period\":0,\"tone\":true,\"volume\":0},{\"cents\":null,\"envelope\":false,\"frequency_hz\":62500.0,\"midi\":null,\"noise\":true,\"note\":null,\"period\":0,\"tone\":true,\"volume\":0}],\"env_period\":0,\"env_shape\":0,\"envelope_hz\":3906.25,\"mixer\":0,\"noise\":0,\"noise_hz\":62500.0,\"period_a\":0,\"period_b\":0,\"period_c\":0,\"port_a_input\":true,\"regs\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"selected_reg\":null,\"vol_a\":0,\"vol_b\":0,\"vol_c\":0},\"z80\":{\"A\":255,\"A2\":0,\"B\":127,\"B2\":0,\"C\":16,\"C2\":0,\"D\":0,\"D2\":0,\"E\":0,\"E2\":0,\"F\":255,\"F2\":0,\"H\":18,\"H2\":0,\"I\":0,\"IFF1\":0,\"IFF2\":0,\"IM\":0,\"IX\":0,\"IY\":0,\"L\":52,\"L2\":0,\"PC\":0,\"R\":5,\"SP\":65535,\"WZ\":252,\"flags\":\"SZYHXPNC\",\"halted\":false,\"ticks\":8}}",
+        "text": "{\"beam\":{\"ch\":272,\"cw\":768,\"cx\":147,\"cy\":31,\"frame_nop\":20,\"line\":0,\"nop\":20,\"x\":330,\"y\":0},\"crtc\":{\"hcc\":8,\"ma\":53616,\"rasterline\":0,\"regs\":[63,40,46,142,38,0,25,30,0,7,0,0,48,0],\"selected_reg\":13,\"type\":0,\"vcc\":30,\"vlc\":2,\"vsc\":2,\"vtac\":0},\"emu\":{\"applied_cmd_seq\":25,\"autotype_remaining\":0,\"autotyping\":false,\"cpc_model\":\"464\",\"crtc_type\":0,\"fps\":0.0,\"frames\":4,\"paused\":true,\"ram_apply_seq\":2,\"ticks\":81041},\"fdc\":{\"command\":\"Invalid\",\"drives\":[{\"connected\":true,\"disc\":null,\"disk\":false,\"kind\":\"3.5\",\"side\":\"A\",\"track\":0},{\"connected\":true,\"disc\":null,\"disk\":false,\"kind\":\"3\",\"side\":\"A\",\"track\":0}],\"motor\":false,\"msr\":128,\"phase\":\"command\",\"sr0\":0,\"sr1\":0,\"sr2\":0},\"ga\":{\"border_idx\":4,\"border_rgb\":619,\"ink_firmware\":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],\"ink_idx\":[4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4],\"ink_rgb\":[619,619,619,619,619,619,619,619,619,619,619,619,619,619,619,619],\"lower_rom\":true,\"mode\":1,\"pen\":15,\"r52\":0,\"ram_mode\":0,\"ram_page\":0,\"rmr\":137,\"upper_rom\":false},\"psg\":{\"channels\":[{\"cents\":null,\"envelope\":false,\"frequency_hz\":62500.0,\"midi\":null,\"noise\":false,\"note\":null,\"period\":0,\"tone\":false,\"volume\":0},{\"cents\":null,\"envelope\":false,\"frequency_hz\":62500.0,\"midi\":null,\"noise\":false,\"note\":null,\"period\":0,\"tone\":false,\"volume\":0},{\"cents\":null,\"envelope\":false,\"frequency_hz\":62500.0,\"midi\":null,\"noise\":false,\"note\":null,\"period\":0,\"tone\":false,\"volume\":0}],\"env_period\":0,\"env_shape\":0,\"envelope_hz\":3906.25,\"mixer\":63,\"noise\":0,\"noise_hz\":62500.0,\"period_a\":0,\"period_b\":0,\"period_c\":0,\"port_a_input\":true,\"regs\":[0,0,0,0,0,0,0,63,0,0,0,0,0,0,255,0],\"selected_reg\":7,\"vol_a\":0,\"vol_b\":0,\"vol_c\":0},\"z80\":{\"A\":0,\"A2\":0,\"B\":32,\"B2\":127,\"C\":255,\"C2\":137,\"D\":223,\"D2\":185,\"E\":1,\"E2\":0,\"F\":140,\"F2\":68,\"H\":223,\"H2\":177,\"I\":0,\"IFF1\":0,\"IFF2\":0,\"IM\":1,\"IX\":0,\"IY\":0,\"L\":0,\"L2\":146,\"PC\":47418,\"R\":25,\"SP\":49142,\"WZ\":47417,\"flags\":\"S---XP--\",\"halted\":false,\"ticks\":81041}}",
         "type": "text"
       }
     ],

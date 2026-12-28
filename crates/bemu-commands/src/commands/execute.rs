@@ -332,9 +332,7 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
                 "New blank disc",
                 ArgKind::SaveFile(&["dsk"], "blank.dsk")
             );
-            let mut bytes = Vec::new();
-            cpclib_disc::builder::single_head_data_dsk().to_buffer(&mut bytes);
-            let image = bemu_media::disc_image::load_dsk(&bytes).map_err(failed)?;
+            let image = bemu_media::disc_image::DiscImage::blank_data();
             let file =
                 (target.has_file_system() && !matches!(arg, Arg::Bytes { .. })).then(|| arg.text());
             if let Some(file) = &file {

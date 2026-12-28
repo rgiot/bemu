@@ -108,6 +108,26 @@ POST /api/record {"kind":"wav","on":true,"path":"never-written.wav"}
 POST /api/record {"kind":"wav","on":false}
 POST /api/drive?drive=0&kind=3.5
 POST /api/drive?drive=7
+GET /api/disc
+DELETE /api/disc?drive=0
+POST /api/disc?drive=1&new=data
+POST /api/disc?swap=1
+GET /api/disc?drive=0
+POST /api/disc?drive=0&new=system
+DELETE /api/disc?drive=0
+
+# The keyboard and the joysticks
+GET /api/keys
+POST /api/keys {"down":["shift","joy0_fire1"]}
+POST /api/keys {"down":["joy0_right"],"frames":2}
+POST /api/config {"paused":false}
+@turns 3
+POST /api/config {"paused":true}
+GET /api/keys
+POST /api/keys {"up":["shift"]}
+POST /api/keys {"down":["a","nosuch"]}
+POST /api/keys {}
+POST /api/keys {"held":[]}
 
 # The assistant's protocol
 POST /mcp {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}

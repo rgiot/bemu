@@ -1896,6 +1896,41 @@
         ],
         "type": "object"
       },
+      "DiscQuery": {
+        "description": "`/api/disc`'s query.",
+        "properties": {
+          "drive": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Int"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The drive: 0 (A, the default) or 1 (B)."
+          },
+          "new": {
+            "description": "POST: `data` puts a blank disc in the drive (the data format, 178K), with no file.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "swap": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Flag"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "POST: 1 exchanges the discs of the two drives."
+          }
+        },
+        "type": "object"
+      },
       "DiscSector": {
         "description": "A sector of the track under the head.",
         "properties": {
@@ -2647,6 +2682,28 @@
         ],
         "type": "object"
       },
+      "HeldKey": {
+        "description": "A key held down at the API's word.",
+        "properties": {
+          "frames": {
+            "description": "The frames left before it is let go (`null`: held until told otherwise).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "key": {
+            "description": "Its name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "type": "object"
+      },
       "HistoryEntry": {
         "description": "One instruction run, in `GET /api/history` (oldest first).",
         "properties": {
@@ -2719,6 +2776,48 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "KeysState": {
+        "description": "`GET`/`POST /api/keys`: the keyboard and the joysticks.",
+        "properties": {
+          "down": {
+            "description": "Every key down in the machine now: these, the host keyboard's and joysticks', the ones\n being typed.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "held": {
+            "description": "The keys held down at the API's word, in the order they were asked.",
+            "items": {
+              "$ref": "#/components/schemas/HeldKey"
+            },
+            "type": "array"
+          },
+          "keys": {
+            "description": "GET: the name of every key and joystick switch.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "matrix": {
+            "description": "The ten lines of the keyboard as the machine scans them, hexadecimal: a bit at 0 is a\n key down (`ff`: none on the line).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "held",
+          "down",
+          "matrix"
+        ],
         "type": "object"
       },
       "Location": {
@@ -4265,6 +4364,54 @@
             "description": "Pause (true) or resume (false).",
             "type": [
               "boolean",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "SetKeys": {
+        "additionalProperties": false,
+        "description": "`POST /api/keys`'s body. A key is named as `GET /api/keys` names it (`a`, `digit1`,\n `space`, `shift`, `cursor_up`, `joy0_fire1`...), however it is written; a digit is the key\n of the top row, `f0`-`f9` the keypad's.",
+        "properties": {
+          "down": {
+            "description": "Keys to hold down, with the ones held already.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "frames": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Int"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The keys of `down` (or `held`) are let go by themselves after this many frames of the\n machine (50 a second): a key struck, a joystick pushed for a while, in one request."
+          },
+          "held": {
+            "description": "The keys held down, all of them: the others held are let go (`[]`: none is held).",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "up": {
+            "description": "Keys to let go.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
               "null"
             ]
           }
@@ -6740,6 +6887,243 @@
         "summary": "the CRTC"
       }
     },
+    "/api/disc": {
+      "delete": {
+        "description": "The disc of the drive is taken out (saved first when it has a file and was written to). 400 when the drive is empty. Answers the FDC.",
+        "operationId": "delete_disc",
+        "parameters": [
+          {
+            "description": "The drive: 0 (A, the default) or 1 (B).",
+            "in": "query",
+            "name": "drive",
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Int"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The drive: 0 (A, the default) or 1 (B)."
+            },
+            "style": "form"
+          },
+          {
+            "description": "POST: `data` puts a blank disc in the drive (the data format, 178K), with no file.",
+            "in": "query",
+            "name": "new",
+            "schema": {
+              "description": "POST: `data` puts a blank disc in the drive (the data format, 178K), with no file.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "description": "POST: 1 exchanges the discs of the two drives.",
+            "in": "query",
+            "name": "swap",
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Flag"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "POST: 1 exchanges the discs of the two drives."
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Fdc"
+                }
+              }
+            },
+            "description": "`GET /api/fdc`: the status registers, the phase, the drives and their discs."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorReply"
+                }
+              }
+            },
+            "description": "the request is wrong: what, and the field at fault"
+          }
+        },
+        "summary": "take the disc out of a drive",
+        "x-bemu-extension": true,
+        "x-example-query": "drive=0"
+      },
+      "get": {
+        "description": "The disc of the drive as the machine has it now, with what the CPC wrote on it, as an extended DSK: to keep what a program saved, without a file of the computer bemu runs on. POST it to /api/media to put it back. 400 when the drive is empty.",
+        "operationId": "get_disc",
+        "parameters": [
+          {
+            "description": "The drive: 0 (A, the default) or 1 (B).",
+            "in": "query",
+            "name": "drive",
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Int"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The drive: 0 (A, the default) or 1 (B)."
+            },
+            "style": "form"
+          },
+          {
+            "description": "POST: `data` puts a blank disc in the drive (the data format, 178K), with no file.",
+            "in": "query",
+            "name": "new",
+            "schema": {
+              "description": "POST: `data` puts a blank disc in the drive (the data format, 178K), with no file.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "description": "POST: 1 exchanges the discs of the two drives.",
+            "in": "query",
+            "name": "swap",
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Flag"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "POST: 1 exchanges the discs of the two drives."
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "the file"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorReply"
+                }
+              }
+            },
+            "description": "the request is wrong: what, and the field at fault"
+          }
+        },
+        "summary": "the disc of a drive as a .dsk",
+        "x-bemu-extension": true,
+        "x-example-query": "drive=1"
+      },
+      "post": {
+        "description": "new=data puts a blank disc of the data format in the drive, with no file (the one there is saved first when it has one); swap=1 exchanges the discs of drives A and B. A disc image is inserted with /api/media. Answers the FDC.",
+        "operationId": "post_disc",
+        "parameters": [
+          {
+            "description": "The drive: 0 (A, the default) or 1 (B).",
+            "in": "query",
+            "name": "drive",
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Int"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The drive: 0 (A, the default) or 1 (B)."
+            },
+            "style": "form"
+          },
+          {
+            "description": "POST: `data` puts a blank disc in the drive (the data format, 178K), with no file.",
+            "in": "query",
+            "name": "new",
+            "schema": {
+              "description": "POST: `data` puts a blank disc in the drive (the data format, 178K), with no file.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "style": "form"
+          },
+          {
+            "description": "POST: 1 exchanges the discs of the two drives.",
+            "in": "query",
+            "name": "swap",
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Flag"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "POST: 1 exchanges the discs of the two drives."
+            },
+            "style": "form"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Fdc"
+                }
+              }
+            },
+            "description": "`GET /api/fdc`: the status registers, the phase, the drives and their discs."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorReply"
+                }
+              }
+            },
+            "description": "the request is wrong: what, and the field at fault"
+          }
+        },
+        "summary": "a blank disc in a drive, or the two drives' discs exchanged",
+        "x-bemu-extension": true,
+        "x-example-query": "drive=1&new=data"
+      }
+    },
     "/api/doc": {
       "get": {
         "description": "The endpoints (default), one in detail (?endpoint=), the whole API as OpenAPI 3.1 (format=openapi) or a page (format=html); /api/doc/ui is an interactive reference.",
@@ -7138,6 +7522,82 @@
         },
         "summary": "the last instructions run, oldest first",
         "x-example-query": "n=8"
+      }
+    },
+    "/api/keys": {
+      "get": {
+        "description": "The keys and joystick switches held down at the API's word (held), every key down in the machine now (down), the ten lines of the keyboard (matrix) and the name of every key (keys).",
+        "operationId": "get_keys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeysState"
+                }
+              }
+            },
+            "description": "`GET`/`POST /api/keys`: the keyboard and the joysticks."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorReply"
+                }
+              }
+            },
+            "description": "the request is wrong: what, and the field at fault"
+          }
+        },
+        "summary": "the keys held down, the keyboard as the machine scans it",
+        "x-bemu-extension": true
+      },
+      "post": {
+        "description": "down holds keys with the ones held already, up lets keys go, held gives all the keys held ([] lets all go). They stay down until told otherwise, whatever the host's keyboard does, or with frames for that many frames of the machine (a key struck, a joystick pushed for a while, in one request). The joysticks' switches are keys: joy0_up, joy0_fire1, joy1_left... The names are checked first: nothing is pressed when one is wrong. /api/keytype types a text instead.",
+        "operationId": "post_keys",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "down": [
+                  "joy0_right",
+                  "joy0_fire1"
+                ],
+                "frames": 25
+              },
+              "schema": {
+                "$ref": "#/components/schemas/SetKeys"
+              }
+            }
+          },
+          "description": "`POST /api/keys`'s body. A key is named as `GET /api/keys` names it (`a`, `digit1`,\n `space`, `shift`, `cursor_up`, `joy0_fire1`...), however it is written; a digit is the key\n of the top row, `f0`-`f9` the keypad's.",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeysState"
+                }
+              }
+            },
+            "description": "`GET`/`POST /api/keys`: the keyboard and the joysticks."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorReply"
+                }
+              }
+            },
+            "description": "the request is wrong: what, and the field at fault"
+          }
+        },
+        "summary": "hold keys and joystick switches down, let them go",
+        "x-bemu-extension": true
       }
     },
     "/api/keytype": {

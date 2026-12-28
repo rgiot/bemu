@@ -118,6 +118,8 @@ pub type LineAssembler = fn(u16, &str) -> Result<Vec<u8>, String>;
 
 /// T-states in one emulated microsecond (AMSpiriT's "ticks" are NOPs).
 const T_STATES_PER_NOP: usize = 4;
+/// A frame of the machine (312 lines), in T-states.
+const FRAME_T_STATES: usize = NOPS_PER_FRAME * T_STATES_PER_NOP;
 /// A typed key is held 2 frames then released 2 frames (40ms each).
 const KEY_T_STATES: usize = 4_000_000 / 25;
 
@@ -229,6 +231,7 @@ const ROUTES: &[Route] = &[
     Route { path: "/api/z80_bp", methods: &["POST", "DELETE"], summary: "replace the PC breakpoints (?add=1: add them): CPU addresses, symbols (label, label+n) or Bnn:hhhh, comma-separated; DELETE removes those listed", extension: false },
     Route { path: "/api/symbols", methods: &["GET"], summary: "the symbols (snapshot SYMB/REMU labels, --sym files), by address", extension: true },
     Route { path: "/api/keytype", methods: &["POST"], summary: "type text on the CPC keyboard (\\r = RETURN)", extension: false },
+    Route { path: "/api/keys", methods: &["GET", "POST"], summary: "the keys and joystick switches held down: POST {down, up, held, frames} holds them until told otherwise, or for some frames", extension: true },
     Route { path: "/api/autorun", methods: &["POST"], summary: "start the disc or tape inserted, as --autorun", extension: true },
     Route { path: "/api/events", methods: &["GET"], summary: "Server-Sent Events: frame, z80_bp, basic_bp, basic_error, pause, reset, watch (?topics=)", extension: false },
     Route { path: "/api/breakpoints", methods: &["GET", "POST", "DELETE"], summary: "advanced breakpoints: list, add (JSON or REMU acebreak text), remove (?index=)", extension: true },
@@ -250,6 +253,7 @@ const ROUTES: &[Route] = &[
     Route { path: "/api/fdc", methods: &["GET"], summary: "FDC status registers, phase, motor and heads; the discs as the head sees them", extension: false },
     Route { path: "/api/asic", methods: &["GET"], summary: "CPC+ ASIC: lock, palette, registers, DMA channels, sprites", extension: true },
     Route { path: "/api/drive", methods: &["POST"], summary: "a drive (?drive=0|1): its kind (kind=3|3.5), turn its disc over (flip=1, 3\" drive)", extension: true },
+    Route { path: "/api/disc", methods: &["GET", "POST", "DELETE"], summary: "the disc of a drive (?drive=0|1): GET its image as the machine has it now (a .dsk), DELETE takes it out, POST new=data puts a blank one in, swap=1 exchanges the two drives' discs", extension: true },
     Route { path: "/api/beam", methods: &["GET"], summary: "beam position (?crop=1: relative to the screenshot), also in NOPs: nop, line, frame_nop", extension: false },
     Route { path: "/api/raster_bp", methods: &["GET", "POST"], summary: "beam breakpoint: ?x=&y= (or line=, nop=, frame_nop=), enable=0 clears, add=1 keeps the others", extension: false },
     Route { path: "/api/counters", methods: &["GET", "POST", "DELETE"], summary: "named NOP counters: list, {name, action: create|reset|start|stop}, delete (?name=)", extension: true },
@@ -522,6 +526,9 @@ pub struct DebugServer {
     fps: f64,
     fps_window: (Instant, u64),
     typing: VecDeque<Vec<CpcKey>>,
+    /// The keys held down at the API's word (`/api/keys`), each until this T-state when it has
+    /// one: pressed again at every turn, after the host's keyboard, which would let them go.
+    held_keys: Vec<(CpcKey, Option<usize>)>,
     typed_pressed: Option<Vec<CpcKey>>,
     /// The modifiers of the next keys typed are down already, a frame ahead of the others (see
     /// `type_due_keys`).
@@ -834,6 +841,7 @@ impl DebugServer {
             fps: 0.0,
             fps_window: (Instant::now(), 0),
             typing: VecDeque::new(),
+            held_keys: Vec::new(),
             typed_pressed: None,
             typed_ahead: false,
             autostart: None,
@@ -1032,6 +1040,7 @@ impl DebugServer {
             }
             let _ = reply.send(response);
         }
+        self.hold_keys(motherboard);
         // (a stop that no instruction ended: the lines of a command file that waited for it)
         self.monitor_run_waiting(motherboard);
         self.monitor_answer_waiting(motherboard, false);
@@ -2481,6 +2490,11 @@ impl DebugServer {
                 .push(("Allow".to_owned(), route.methods.join(", ")));
             return response;
         }
+        // (where the beam is now: a machine stopped before the debugger followed an instruction
+        // had none to tell, and one left to run told where it last followed one)
+        if let Some(monitor) = monitor {
+            self.beam = Some(Beam::of(monitor));
+        }
         let result = match (request.method.as_str(), request.path.as_str()) {
             ("GET", "/api/ping") => Ok(reply(&self.ping(motherboard))),
             ("GET", "/api/state") => Ok(reply(&self.state_typed(motherboard))),
@@ -2522,6 +2536,8 @@ impl DebugServer {
             // through `handle` directly.
             ("GET", "/api/events") => Err(ApiError::new("events are streamed by the HTTP server")),
             ("POST", "/api/keytype") => self.keytype(request, motherboard.keyboard_layout()),
+            ("GET", "/api/keys") => Ok(reply(&self.keys_state(motherboard, true))),
+            ("POST", "/api/keys") => self.keys_request(request, motherboard),
             ("POST", "/api/monitor") => self.monitor_request(request, motherboard),
             ("POST", "/api/monitor_complete") => self.monitor_complete_request(request, motherboard),
             ("POST", "/api/autorun") => self.autorun_request(motherboard),
@@ -2550,6 +2566,8 @@ impl DebugServer {
             ("GET", "/api/fdc") => Ok(reply(&fdc_state(motherboard))),
             ("GET", "/api/asic") => Ok(reply(&bemu_core::state::asic(motherboard))),
             ("POST", "/api/drive") => self.drive_command(request, motherboard),
+            ("GET", "/api/disc") => disc_image(request, motherboard),
+            ("POST", "/api/disc") | ("DELETE", "/api/disc") => self.disc_request(request, motherboard),
             ("GET", "/api/beam") => self.beam_position(request),
             ("GET", "/api/raster_bp") => Ok(reply(&RasterBreakpoints {
                 breakpoints: self.list_raster_breakpoints(),
@@ -3109,12 +3127,140 @@ impl DebugServer {
     fn branch_request(&mut self, command: &str, request: &ApiRequest, motherboard: &mut Motherboard) -> ApiResult {
         let query: BranchQuery = query_as(request)?;
         let id = ranged("id", Some(query.id), 0, u32::MAX as i64)?.unwrap_or_default();
+        // (the command does nothing with a branch that is not: the API tells it)
+        if self.rewind().is_some_and(|timeline| !timeline.branches().iter().any(|branch| i64::from(branch.id) == id)) {
+            return Err(ApiError::field("id", format!("no branch {id} of the past (GET /api/rewind lists them)")));
+        }
         let arg = match ranged("at", query.at, 0, i64::MAX)? {
             Some(at) => format!("{id}@{at}"),
             None => id.to_string(),
         };
         self.run_command(command, Some(CommandArg::Text(arg)), motherboard)?;
         Ok(reply(&CommandAck::new(self.cmd_seq)))
+    }
+
+    /// `GET /api/keys`: the keys held at the API's word, and the keyboard as the machine has it.
+    fn keys_state(&self, motherboard: &Motherboard, with_names: bool) -> KeysState {
+        let matrix = motherboard.keyboard();
+        let lines = matrix.lines();
+        let now = motherboard.t_state_counter().value();
+        KeysState {
+            held: self
+                .held_keys
+                .iter()
+                .map(|(key, until)| HeldKey {
+                    key: key.name(),
+                    frames: until.map(|until| until.saturating_sub(now).div_ceil(FRAME_T_STATES) as u64),
+                })
+                .collect(),
+            down: bemu_input::keyboard::all_keys()
+                .iter()
+                .filter(|key| {
+                    let (line, bit) = key.matrix_position();
+                    lines[usize::from(line)] & (1 << bit) == 0
+                })
+                .map(|key| key.name())
+                .collect(),
+            matrix: lines.iter().map(|line| format!("{line:02x}")).collect(),
+            keys: with_names.then(|| bemu_input::keyboard::all_keys().iter().map(|key| key.name()).collect()),
+        }
+    }
+
+    /// `POST /api/keys`: keys held down, let go, or held for some frames.
+    fn keys_request(&mut self, request: &ApiRequest, motherboard: &mut Motherboard) -> ApiResult {
+        // (not `body_as`: the lists are the fields' own)
+        let set: SetKeys = serde_path_to_error::deserialize(parse_body(&request.text())?).map_err(typed_error)?;
+        if set.down.is_none() && set.up.is_none() && set.held.is_none() {
+            return Err(ApiError::new("one of down (keys to hold), up (keys to let go) or held (the keys held, all of them)"));
+        }
+        // every name first: nothing is pressed when one is wrong
+        let keys = |field: &str, names: &Option<Vec<String>>| -> Result<Vec<CpcKey>, ApiError> {
+            names.iter().flatten().map(|name| CpcKey::named(name).ok_or_else(|| ApiError::field(field, format!("{name}: no such key (GET /api/keys names them)")))).collect()
+        };
+        let (down, up, held) = (keys("down", &set.down)?, keys("up", &set.up)?, keys("held", &set.held)?);
+        let frames = ranged("frames", set.frames, 1, 50 * 60 * 60)?;
+        if frames.is_some() && down.is_empty() && held.is_empty() {
+            return Err(ApiError::field("frames", "for the keys of down or held"));
+        }
+        let until = frames.map(|frames| motherboard.t_state_counter().value() + frames as usize * FRAME_T_STATES);
+        let mut now = match set.held {
+            Some(_) => held.iter().map(|key| (*key, until)).collect(),
+            None => self.held_keys.clone(),
+        };
+        for key in down {
+            now.retain(|(held, _)| *held != key);
+            now.push((key, until));
+        }
+        now.retain(|(key, _)| !up.contains(key));
+        // the ones let go are up now; the ones held go down, and again at every turn
+        for (key, _) in &self.held_keys {
+            if !now.iter().any(|(held, _)| held == key) {
+                motherboard.keyboard_mut().set_pressed(*key, false);
+            }
+        }
+        // (a key let go that the API did not hold: typed, or the host's until its next frame)
+        for key in up {
+            motherboard.keyboard_mut().set_pressed(key, false);
+        }
+        self.held_keys = now;
+        self.hold_keys(motherboard);
+        Ok(reply(&self.keys_state(motherboard, false)))
+    }
+
+    /// The keys held at the API's word are down, the ones whose time is over are let go: at each
+    /// turn, after the host's keyboard and what is typed, which let them go.
+    fn hold_keys(&mut self, motherboard: &mut Motherboard) {
+        if self.held_keys.is_empty() {
+            return;
+        }
+        let now = motherboard.t_state_counter().value();
+        let lines = motherboard.keyboard().lines();
+        let is_down = |key: CpcKey| {
+            let (line, bit) = key.matrix_position();
+            lines[usize::from(line)] & (1 << bit) == 0
+        };
+        let matrix = motherboard.keyboard_mut();
+        self.held_keys.retain(|(key, until)| {
+            let over = until.is_some_and(|until| now >= until);
+            if over {
+                matrix.set_pressed(*key, false);
+            } else if !is_down(*key) {
+                matrix.set_pressed(*key, true);
+            }
+            !over
+        });
+    }
+
+    /// `POST`/`DELETE /api/disc`: a blank disc put in a drive, the discs of the two drives
+    /// exchanged, the disc of a drive taken out.
+    fn disc_request(&mut self, request: &ApiRequest, motherboard: &mut Motherboard) -> ApiResult {
+        let query: DiscQuery = query_as(request)?;
+        let drive = disc_drive(&query)?;
+        let letter = if drive == bemu_chips::fdc::FdcDrive::A { 'a' } else { 'b' };
+        if request.method == "DELETE" {
+            if query.new.is_some() || query.swap.is_some() {
+                return Err(ApiError::new("DELETE takes the disc out: no new, no swap"));
+            }
+            if !motherboard.fdc().has_disk(drive) {
+                return Err(ApiError::field("drive", format!("drive {}: no disc", letter.to_ascii_uppercase())));
+            }
+            self.run_command(&format!("drive-{letter}-remove-disc"), None, motherboard)?;
+            return Ok(reply(&fdc_state(motherboard)));
+        }
+        match (query.new.as_deref(), flag(query.swap, false)) {
+            (Some(_), true) => return Err(ApiError::new("either new or swap")),
+            (Some("data"), false) => {
+                // (a disc with no file: GET /api/disc reads it back)
+                motherboard.insert_disc(drive, Some(bemu_media::disc_image::DiscImage::blank_data()));
+                self.command();
+            }
+            (Some(other), false) => return Err(ApiError::field("new", format!("{other}: data (a blank disc in the data format, 178K)"))),
+            (None, true) => {
+                self.run_command("drives-swap", None, motherboard)?;
+            }
+            (None, false) => return Err(ApiError::new("new=data (a blank disc in the drive) or swap=1 (the discs of the two drives exchanged)")),
+        }
+        Ok(reply(&fdc_state(motherboard)))
     }
 
     /// The host records these at the API's word (`/api/record`): it takes the commands asked
@@ -5063,6 +5209,92 @@ pub struct StepBackQuery {
     pub grain: Option<String>,
     /// For grain=write: the RAM byte, Bnn:hhhh or a CPU address.
     pub at: Option<String>,
+}
+
+/// The drive a request about a disc names (A when none).
+fn disc_drive(query: &DiscQuery) -> Result<bemu_chips::fdc::FdcDrive, ApiError> {
+    Ok(match ranged("drive", query.drive, 0, 1)? {
+        None | Some(0) => bemu_chips::fdc::FdcDrive::A,
+        _ => bemu_chips::fdc::FdcDrive::B,
+    })
+}
+
+/// `GET /api/disc`: the disc of a drive as the machine has it now, what the CPC wrote on it
+/// included, as an extended DSK.
+fn disc_image(request: &ApiRequest, motherboard: &Motherboard) -> ApiResult {
+    let query: DiscQuery = query_as(request)?;
+    if query.new.is_some() || query.swap.is_some() {
+        return Err(ApiError::new("GET reads the disc: new and swap are POST's"));
+    }
+    let drive = disc_drive(&query)?;
+    let letter = if drive == bemu_chips::fdc::FdcDrive::A { 'a' } else { 'b' };
+    let image = motherboard
+        .fdc()
+        .image(drive)
+        .ok_or_else(|| ApiError::field("drive", format!("drive {}: no disc", letter.to_ascii_uppercase())))?;
+    Ok(ApiResponse {
+        status: 200,
+        content_type: "application/octet-stream",
+        body: image.to_bytes(),
+        headers: vec![("Content-Disposition".into(), format!("attachment; filename=\"disc-{letter}.dsk\""))],
+    })
+}
+
+/// `/api/disc`'s query.
+#[derive(serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct DiscQuery {
+    /// The drive: 0 (A, the default) or 1 (B).
+    pub drive: Option<Int>,
+    /// POST: `data` puts a blank disc in the drive (the data format, 178K), with no file.
+    pub new: Option<String>,
+    /// POST: 1 exchanges the discs of the two drives.
+    pub swap: Option<Flag>,
+}
+
+/// `POST /api/keys`'s body. A key is named as `GET /api/keys` names it (`a`, `digit1`,
+/// `space`, `shift`, `cursor_up`, `joy0_fire1`...), however it is written; a digit is the key
+/// of the top row, `f0`-`f9` the keypad's.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct SetKeys {
+    /// Keys to hold down, with the ones held already.
+    pub down: Option<Vec<String>>,
+    /// Keys to let go.
+    pub up: Option<Vec<String>>,
+    /// The keys held down, all of them: the others held are let go (`[]`: none is held).
+    pub held: Option<Vec<String>>,
+    /// The keys of `down` (or `held`) are let go by themselves after this many frames of the
+    /// machine (50 a second): a key struck, a joystick pushed for a while, in one request.
+    pub frames: Option<Int>,
+}
+
+/// `GET`/`POST /api/keys`: the keyboard and the joysticks.
+#[derive(serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct KeysState {
+    /// The keys held down at the API's word, in the order they were asked.
+    pub held: Vec<HeldKey>,
+    /// Every key down in the machine now: these, the host keyboard's and joysticks', the ones
+    /// being typed.
+    pub down: Vec<String>,
+    /// The ten lines of the keyboard as the machine scans them, hexadecimal: a bit at 0 is a
+    /// key down (`ff`: none on the line).
+    pub matrix: Vec<String>,
+    /// GET: the name of every key and joystick switch.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keys: Option<Vec<String>>,
+}
+
+/// A key held down at the API's word.
+#[derive(serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct HeldKey {
+    /// Its name.
+    pub key: String,
+    /// The frames left before it is let go (`null`: held until told otherwise).
+    pub frames: Option<u64>,
 }
 
 /// `POST`/`DELETE /api/branch`'s query.
