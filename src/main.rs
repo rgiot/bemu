@@ -195,6 +195,19 @@ fn main() {
         std::process::exit(code);
     }
     let args = parse_args();
+    #[cfg(feature = "update")]
+    if let Some(channel) = &args.update {
+        use bemu::update::Channel;
+        let channel = if channel == "latest" { Channel::Latest } else { Channel::Release };
+        match bemu::update::run(channel, &mut |step| eprintln!("{step}")) {
+            Ok(done) => println!("{done}"),
+            Err(error) => {
+                eprintln!("bemu is not updated: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     if let Some(script) = &args.csl {
         return run_csl(&args, script);
     }

@@ -127,6 +127,10 @@ fn write_ids(rows: &[Vec<String>]) {
 fn main() {
     println!("cargo:rerun-if-changed=../../doc/menu-ui.csv");
     println!("cargo:rerun-if-changed=build.rs");
+    // the commit of the build, where it is known (GitHub's builds): what --update compares with
+    // the release's
+    println!("cargo:rerun-if-env-changed=GITHUB_SHA");
+    println!("cargo:rustc-env=BEMU_COMMIT={}", std::env::var("GITHUB_SHA").unwrap_or_default());
     let text = std::fs::read_to_string("../../doc/menu-ui.csv").expect("doc/menu-ui.csv");
     let rows = parse_csv(&text);
     let mut out = String::from(

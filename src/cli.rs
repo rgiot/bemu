@@ -159,6 +159,13 @@ pub struct Args {
     #[arg(long = "screenshot", value_name = "DIR", help_heading = RUN)]
     pub screenshot_dir: Option<String>,
 
+    /// Replaces bemu by a newer one of its releases on GitHub, then exits: `release` (the
+    /// default) is the last release, the build of master while there is none; `latest` is the
+    /// build of master's last commit. Nothing is downloaded when this is that release already.
+    #[cfg(feature = "update")]
+    #[arg(long, value_name = "release|latest", num_args = 0..=1, default_missing_value = "release", value_parser = ["release", "latest"], help_heading = RUN)]
+    pub update: Option<String>,
+
     /// Plays a CSL script headless (the machine, discs, keys and waits it says), saving the
     /// screenshots it asks for (`screenshot`, SSM codes) in --screenshot's DIR (default: here),
     /// rendered as --display, --curvature and --black-level say.

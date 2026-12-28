@@ -664,6 +664,11 @@ impl CommandBus {
         for poke in held {
             poke.apply(target.motherboard_mut());
         }
+        // the update asked from the menus ran in the background: how it ended
+        #[cfg(feature = "update")]
+        if let Some(result) = crate::update::take_finished() {
+            self.reports.push_back(Report { id: Some(id!("help-update")), result: result.map(Some).map_err(CommandError::Failed) });
+        }
         while let Some(command) = self.queue.pop_front() {
             let command_id = command.id;
             let id = command_id.as_str();
