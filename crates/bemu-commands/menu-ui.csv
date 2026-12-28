@@ -288,6 +288,17 @@ Machine,Expansions,Memory and ROMs > X-MEM,Window,xmem-window,,"Open the X-MEM: 
 Machine,Expansions,Memory and ROMs > Nova,Plugged,expansion-nova-toggle,,"Plug / unplug the Nova (32K NVRAM, a clock)",Checkable; plugging asks the NVRAM file,tog,,
 Machine,Expansions,Memory and ROMs > Nova,,,,,,sep,,
 Machine,Expansions,Memory and ROMs > Nova,NVRAM file…,nova-select-file,,Choose the file that keeps the NVRAM,,inp,,
+Machine,Expansions,Memory and ROMs > Vortex RAM,Fitted,expansion-vortex-toggle,,"Fit / take out Vortex's RAM card (SP 64 to SP 512), inside a CPC 464 or 664: 64K blocks of RAM seen by halves, and the BOS ROM (upper ROM 6) with its banked BASIC, RAM disc and monitor","Checkable; the CPC restarts. Only a 464 or a 664 with a socketed Gate Array, and no other memory expansion",tog,,machine.vortex
+Machine,Expansions,Memory and ROMs > Vortex RAM,,,,,,sep,,
+Machine,Expansions,Memory and ROMs > Vortex RAM,SP 64 (64K),vortex-ram-64,,"The card with 64K of RAM, one block",Radio; the CPC restarts when the card is fitted,rad,,22:machine.vortexRam
+Machine,Expansions,Memory and ROMs > Vortex RAM,SP 128 (128K),vortex-ram-128,,"The card with 128K of RAM, two blocks",Radio,rad,,22:machine.vortexRam
+Machine,Expansions,Memory and ROMs > Vortex RAM,SP 256 (256K),vortex-ram-256,,"The card with 256K of RAM, four blocks",Radio,rad,,22:machine.vortexRam
+Machine,Expansions,Memory and ROMs > Vortex RAM,SP 320 (320K),vortex-ram-320,,"The card with 320K of RAM, five blocks",Radio,rad,,22:machine.vortexRam
+Machine,Expansions,Memory and ROMs > Vortex RAM,SP 512 (512K),vortex-ram-512,,"The card with 512K of RAM, eight blocks",Radio; default,rad,,22:machine.vortexRam*
+Machine,Expansions,Memory and ROMs > Vortex RAM,,,,,,sep,,
+Machine,Expansions,Memory and ROMs > Vortex RAM,BOS 2.1,vortex-rom-bos21,,"The card's last ROM (1987): the 464's, or the 664's on a 664",Radio; default,rad,,23:machine.vortexBos*
+Machine,Expansions,Memory and ROMs > Vortex RAM,BOS 1.0,vortex-rom-bos10,,"The card's first ROM (1985), the one of the English handbook: for the 464",Radio,rad,,23:machine.vortexBos
+Machine,Expansions,Memory and ROMs > Vortex RAM,ROM…,vortex-select-rom,,Another ROM for the card: a 16K dump (with or without an AMSDOS header),Fits the card,inp,,
 Machine,Expansions,Stop buttons > Multiface II,Plugged,expansion-multiface-toggle,,"Plug / unplug Romantic Robot's Multiface II (its 8K ROM, 8K RAM, stop button)",Checkable; the ROM bemu comes with unless another was chosen (multiface-select-rom),tog,,machine.multiface
 Machine,Expansions,Stop buttons > Multiface II,ROM…,multiface-select-rom,,Another ROM for the Multiface II: a dump of Romantic Robot's 8K program (with or without an AMSDOS header),Plugs it,inp,,
 Machine,Expansions,Stop buttons > Multiface II,,,,,,sep,,
