@@ -601,8 +601,7 @@ fn check(case: &Case, which: Machine, failures: &mut Vec<String>) {
 
 /// The text of a screen, read with the 6128's font.
 fn read_text(image: &RgbImage) -> cpclib_ocr::Screen {
-    let rom = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/roms/os6128.rom")).unwrap();
-    let ocr = cpclib_ocr::Ocr::new(cpclib_ocr::Font::from_lower_rom(&rom).unwrap());
+    let ocr = cpclib_ocr::Ocr::new(cpclib_ocr::Font::from_lower_rom(&bemu::roms::OS6128[..]).unwrap());
     let picture = cpclib_ocr::Picture::new(
         image.width() as usize,
         image.height() as usize,

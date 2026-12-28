@@ -405,9 +405,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: crates
+      # nothing kept from the runs before: to cargo a packaged crate is one of a registry, which
+      # never changes, and it would take what it unpacked and compiled of an earlier run for a
+      # crate of the same version
       - name: Install Linux dependencies
         run: |
           sudo apt-get update

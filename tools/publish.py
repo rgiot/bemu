@@ -15,7 +15,9 @@ Plain Python 3, no packages. Needs cargo.
 """
 
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -90,6 +92,22 @@ def seconds_to_wait(output):
     return max(0, (parsedate_to_datetime(match[1]) - datetime.now(timezone.utc)).total_seconds()) + 5
 
 
+def built_from_packages(todo, version):
+    """Compiles each crate of `todo` from its package (a dry run of their publication).
+
+    To cargo a packaged crate is one of a registry, which never changes: it would take what it
+    unpacked and compiled of an earlier dry run for a crate of the same version. So what it
+    unpacked is removed, and it compiles in a folder of its own, removed once it passed."""
+    home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")) / "registry"
+    for kept in [*home.glob("src/-*/bemu*"), *home.glob("cache/-*/bemu*")]:
+        if kept.name.removesuffix(".crate").endswith(f"-{version}"):
+            shutil.rmtree(kept) if kept.is_dir() else kept.unlink()
+    target = ROOT / "target" / f"publish-{version}-{int(time.time())}"
+    packages = [argument for name in todo for argument in ("--package", name)]
+    subprocess.run(["cargo", "publish", "--dry-run", *packages], cwd=ROOT, env={**os.environ, "CARGO_TARGET_DIR": str(target)}, check=True)
+    shutil.rmtree(target, ignore_errors=True)
+
+
 def publish():
     subprocess.run([sys.executable, str(ROOT / "tools/version.py"), "--check"], cwd=ROOT, stdout=subprocess.DEVNULL, check=True)
     todo, version = missing()
@@ -100,8 +118,7 @@ def publish():
     if f"v{version}" not in run(["git", "tag", "--points-at", "HEAD"]).split():
         sys.exit(f"this commit is not the release's: git checkout v{version}")
     print("Compiling each crate from its package...", flush=True)
-    packages = [argument for name in todo for argument in ("--package", name)]
-    subprocess.run(["cargo", "publish", "--dry-run", *packages], cwd=ROOT, check=True)
+    built_from_packages(todo, version)
     if input(f"Publish {len(todo)} crates as {version}, for good? Type the version: ").strip() != version:
         sys.exit("nothing was published")
     for done, name in enumerate(todo, 1):
