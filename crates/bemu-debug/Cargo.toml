@@ -9,18 +9,18 @@ description = "Part of bemu, an emulator of the Amstrad CPC. The debugger's own 
 repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
-bemu-chips = { path = "../bemu-chips", version = "=1.0.0-rc1" }
-bemu-core = { path = "../bemu-core", version = "=1.0.0-rc1" }
-bemu-api = { package = "cpclib-bemu-api", version = "0.12.1" }
+bemu-base = { workspace = true }
+bemu-chips = { workspace = true }
+bemu-core = { workspace = true }
+bemu-api = { workspace = true }
 # the REMU breakpoint description, read as cpclib writes it
-cpclib-chunks = { version = "0.12.1" }
-serde = { version = "1", features = ["derive"] }
+cpclib-chunks = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-cpclib-asm = { version = "0.12.1", default-features = false, features = ["colored_errors", "hfe"] }
+cpclib-asm = { workspace = true, features = ["colored_errors", "hfe"] }
 # the terminal monitor's line editor
-rustyline = "8.2.0"
+rustyline = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-cpclib-asm = { version = "0.12.1", default-features = false }
+cpclib-asm = { workspace = true }

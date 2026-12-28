@@ -9,14 +9,14 @@ description = "Part of bemu, an emulator of the Amstrad CPC. Going back in time:
 repository.workspace = true
 
 [dependencies]
-bemu-chips = { path = "../bemu-chips", version = "=1.0.0-rc1" }
-bemu-core = { path = "../bemu-core", version = "=1.0.0-rc1" }
-bemu-media = { path = "../bemu-media", version = "=1.0.0-rc1" }
+bemu-chips = { workspace = true }
+bemu-core = { workspace = true }
+bemu-media = { workspace = true }
 # the RAM banks kept, as their differences with the previous ones (pure Rust: the web build too)
 # its faster code (some unsafe inside), the decoding still bounds-checked: only bytes packed here
 # are decoded. 10 to 20% faster packing, a frame's difference unpacked twice as fast.
-lz4_flex = { version = "0.11", default-features = false, features = ["std", "checked-decode"] }
+lz4_flex = { workspace = true, features = ["std", "checked-decode"] }
 
 [dev-dependencies]
-bemu-ext-dandanator = { path = "../bemu-ext-dandanator" }
-bemu-input = { path = "../bemu-input" }
+bemu-ext-dandanator = { workspace = true }
+bemu-input = { workspace = true }

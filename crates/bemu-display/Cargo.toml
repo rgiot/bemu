@@ -10,22 +10,22 @@ description = "Part of bemu, an emulator of the Amstrad CPC. The monitor's frame
 repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
-bemu-core = { path = "../bemu-core", version = "=1.0.0-rc1" }
-bemu-input = { path = "../bemu-input", version = "=1.0.0-rc1" }
-bemu-crt = { path = "../bemu-crt", version = "=1.0.0-rc1" }
-image = "0.23.14"
-bytemuck = { version = "1", optional = true, features = ["derive"] }
+bemu-base = { workspace = true }
+bemu-core = { workspace = true }
+bemu-input = { workspace = true }
+bemu-crt = { workspace = true }
+image = { workspace = true }
+bytemuck = { workspace = true, features = ["derive"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-wgpu = { version = "30", optional = true, default-features = false, features = ["wgsl", "vulkan"] }
+wgpu = { workspace = true, features = ["wgsl", "vulkan"], optional = true }
 
 # wgpu needs a native backend per OS; "vulkan" alone leaves macOS with none.
 [target.'cfg(target_os = "macos")'.dependencies]
-wgpu = { version = "30", optional = true, default-features = false, features = ["wgsl", "metal"] }
+wgpu = { workspace = true, features = ["wgsl", "metal"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wgpu = { version = "30", optional = true, default-features = false, features = ["wgsl", "webgpu"] }
+wgpu = { workspace = true, features = ["wgsl", "webgpu"], optional = true }
 
 [features]
 # the CRT's kernels and the passes that show the picture on the GPU

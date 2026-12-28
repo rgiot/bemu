@@ -8,5 +8,5 @@ description = "Part of bemu, an emulator of the Amstrad CPC. The C4CPC: a CPC+ c
 repository.workspace = true
 
 [dependencies]
-bemu-chips = { path = "../bemu-chips", version = "=1.0.0-rc1" }
-bemu-media = { path = "../bemu-media", version = "=1.0.0-rc1" }
+bemu-chips = { workspace = true }
+bemu-media = { workspace = true }

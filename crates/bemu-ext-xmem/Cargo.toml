@@ -9,7 +9,7 @@ repository.workspace = true
 
 [dependencies]
 # its state in the snapshots and the rewind
-serde = { version = "1", features = ["derive"] }
-bemu-chips = { path = "../bemu-chips", version = "=1.0.0-rc1" }
+serde = { workspace = true, features = ["derive"] }
+bemu-chips = { workspace = true }
 
-bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
+bemu-base = { workspace = true }

@@ -9,5 +9,5 @@ description = "Part of bemu, an emulator of the Amstrad CPC. What the user plays
 repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
-serde = { version = "1", features = ["derive"] }
+bemu-base = { workspace = true }
+serde = { workspace = true, features = ["derive"] }

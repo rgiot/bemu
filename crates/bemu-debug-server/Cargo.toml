@@ -9,37 +9,37 @@ description = "Part of bemu, an emulator of the Amstrad CPC. The debugger and it
 repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
-bemu-input = { path = "../bemu-input", version = "=1.0.0-rc1" }
-bemu-media = { path = "../bemu-media", version = "=1.0.0-rc1" }
-bemu-chips = { path = "../bemu-chips", version = "=1.0.0-rc1" }
-bemu-core = { path = "../bemu-core", version = "=1.0.0-rc1" }
-bemu-basic = { path = "../bemu-basic", version = "=1.0.0-rc1" }
-bemu-debug = { path = "../bemu-debug", version = "=1.0.0-rc1" }
-bemu-snapshot = { path = "../bemu-snapshot", version = "=1.0.0-rc1" }
+bemu-base = { workspace = true }
+bemu-input = { workspace = true }
+bemu-media = { workspace = true }
+bemu-chips = { workspace = true }
+bemu-core = { workspace = true }
+bemu-basic = { workspace = true }
+bemu-debug = { workspace = true }
+bemu-snapshot = { workspace = true }
 # going back in time (Debug > Step back): the `rewind` feature
-bemu-rewind = { path = "../bemu-rewind", version = "=1.0.0-rc1", optional = true }
+bemu-rewind = { workspace = true, optional = true }
 # the debug API's documents (shared with cpclib-dap, a client)
-bemu-api = { package = "cpclib-bemu-api", version = "0.12.1" }
-cpclib = { version = "0.12.1", default-features = false }
-image = "0.23.14"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+bemu-api = { workspace = true }
+cpclib = { workspace = true }
+image = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 # where in a request's body an error is
-serde_path_to_error = "0.1"
+serde_path_to_error = { workspace = true }
 
 # the HTTP server: axum on a tokio runtime of its own thread, its OpenAPI description generated
 # from the handlers' types (aide)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "json"] }
-aide = { version = "0.15.1", features = ["axum", "axum-json", "axum-query", "scalar"] }
-schemars = "0.9"
-tokio = { version = "1", features = ["rt", "net", "sync", "macros"] }
-futures-util = { version = "0.3", default-features = false }
+axum = { workspace = true, features = ["http1", "tokio", "query", "json"] }
+aide = { workspace = true, features = ["axum", "axum-json", "axum-query", "scalar"] }
+schemars = { workspace = true }
+tokio = { workspace = true, features = ["rt", "net", "sync", "macros"] }
+futures-util = { workspace = true }
 
 # std::time::Instant panics in a browser
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-time = "1"
+web-time = { workspace = true }
 
 [features]
 default = ["rewind"]
@@ -48,4 +48,4 @@ rewind = ["dep:bemu-rewind"]
 
 [dev-dependencies]
 # a disc built for the autorun test
-cpclib-disc = { version = "0.12.1", default-features = false }
+cpclib-disc = { workspace = true }

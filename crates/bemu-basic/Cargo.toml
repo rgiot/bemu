@@ -9,18 +9,18 @@ description = "Part of bemu, an emulator of the Amstrad CPC. BASIC: the BASIC pr
 repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
-bemu-input = { path = "../bemu-input", version = "=1.0.0-rc1" }
-bemu-media = { path = "../bemu-media", version = "=1.0.0-rc1" }
-bemu-chips = { path = "../bemu-chips", version = "=1.0.0-rc1" }
-bemu-core = { path = "../bemu-core", version = "=1.0.0-rc1" }
+bemu-base = { workspace = true }
+bemu-input = { workspace = true }
+bemu-media = { workspace = true }
+bemu-chips = { workspace = true }
+bemu-core = { workspace = true }
 # the BASIC debugger's types (shared with the debug API)
-bemu-api = { package = "cpclib-bemu-api", version = "0.12.1" }
-bemu-ext-m4 = { path = "../bemu-ext-m4", version = "=1.0.0-rc1", optional = true }
+bemu-api = { workspace = true }
+bemu-ext-m4 = { workspace = true, optional = true }
 # the CSL key_output syntax of the typed text
-cpclib-csl = { version = "0.12.1" }
+cpclib-csl = { workspace = true }
 # the BASIC tokens
-cpclib = { version = "0.12.1", default-features = false }
+cpclib = { workspace = true }
 
 
 [features]

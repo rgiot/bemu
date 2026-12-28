@@ -9,17 +9,17 @@ description = "Part of bemu, an emulator of the Amstrad CPC. What every part of 
 repository.workspace = true
 
 [dependencies]
-num = "0.4.0"
+num = { workspace = true }
 # the chips' state, saved in a snapshot's BEMU chunk and in the rewind checkpoints
-serde = { version = "1", features = ["derive"] }
+serde = { workspace = true, features = ["derive"] }
 # the embedded ROMs: the only crate that carries them
-bemu-roms = { path = "../bemu-roms", version = "=1.0.0-rc1" }
+bemu-roms = { workspace = true }
 # the source lines of a snapshot's SRCL chunk are packed (source_lines.rs)
-lz4_flex = { version = "0.11", default-features = false, features = ["std", "checked-decode"] }
+lz4_flex = { workspace = true, features = ["std", "checked-decode"] }
 
 # the time zone of the computer (calendar.rs)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
+chrono = { workspace = true, features = ["clock"] }
 
 [features]
 # the embedded ROMs of the extensions

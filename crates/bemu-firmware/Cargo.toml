@@ -9,11 +9,11 @@ description = "Part of bemu, an emulator of the Amstrad CPC. What the CPC's firm
 repository.workspace = true
 
 [dependencies]
-bemu-media = { path = "../bemu-media", version = "=1.0.0-rc1" }
-bemu-core = { path = "../bemu-core", version = "=1.0.0-rc1" }
-bemu-basic = { path = "../bemu-basic", version = "=1.0.0-rc1" }
+bemu-media = { workspace = true }
+bemu-core = { workspace = true }
+bemu-basic = { workspace = true }
 # the LHA-packed YM songs
-delharc = "0.6"
+delharc = { workspace = true }
 
 [dev-dependencies]
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { workspace = true, features = ["deflate"] }

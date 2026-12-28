@@ -9,60 +9,60 @@ description = "Part of bemu, an emulator of the Amstrad CPC. The interface (egui
 repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
-bemu-media = { path = "../bemu-media", version = "=1.0.0-rc1" }
-bemu-chips = { path = "../bemu-chips", version = "=1.0.0-rc1" }
-bemu-input = { path = "../bemu-input", version = "=1.0.0-rc1" }
-bemu-core = { path = "../bemu-core", version = "=1.0.0-rc1" }
-bemu-debug = { path = "../bemu-debug", version = "=1.0.0-rc1" }
+bemu-base = { workspace = true }
+bemu-media = { workspace = true }
+bemu-chips = { workspace = true }
+bemu-input = { workspace = true }
+bemu-core = { workspace = true }
+bemu-debug = { workspace = true }
 # the debugger's windows need the debugger; its past kept is the `rewind` feature
-bemu-debug-server = { path = "../bemu-debug-server", version = "=1.0.0-rc1", default-features = false }
-bemu-commands = { path = "../bemu-commands", version = "=1.0.0-rc1", default-features = false, features = ["debug"] }
-bemu-basic = { path = "../bemu-basic", version = "=1.0.0-rc1" }
+bemu-debug-server = { workspace = true }
+bemu-commands = { workspace = true, features = ["debug"] }
+bemu-basic = { workspace = true }
 # Compare states: two machines compared, a snapshot loaded apart
-bemu-snapshot = { path = "../bemu-snapshot", version = "=1.0.0-rc1" }
-bemu-api = { package = "cpclib-bemu-api", version = "0.12.1" }
-bemu-ext-dmp2000 = { path = "../bemu-ext-dmp2000", version = "=1.0.0-rc1" }
-bemu-ext-m4 = { path = "../bemu-ext-m4", version = "=1.0.0-rc1", optional = true }
-bemu-ext-albireo = { path = "../bemu-ext-albireo", version = "=1.0.0-rc1", optional = true }
-bemu-ext-nova = { path = "../bemu-ext-nova", version = "=1.0.0-rc1", optional = true }
-bemu-ext-multiface = { path = "../bemu-ext-multiface", version = "=1.0.0-rc1", optional = true }
-bemu-ext-booster = { path = "../bemu-ext-booster", version = "=1.0.0-rc1", optional = true }
-bemu-ext-dandanator = { path = "../bemu-ext-dandanator", version = "=1.0.0-rc1", optional = true }
-bemu-ext-c4cpc = { path = "../bemu-ext-c4cpc", version = "=1.0.0-rc1", optional = true }
-bemu-ext-gotek = { path = "../bemu-ext-gotek", version = "=1.0.0-rc1", optional = true }
-bemu-ext-xmem = { path = "../bemu-ext-xmem", version = "=1.0.0-rc1", optional = true }
-bemu-ext-picogx = { path = "../bemu-ext-picogx", version = "=1.0.0-rc1", optional = true }
-bemu-ext-willy = { path = "../bemu-ext-willy", version = "=1.0.0-rc1", optional = true }
-egui = { version = "0.38.1", features = ["default_fonts"] }
-egui-wgpu = { version = "0.38.1", default-features = false }
+bemu-snapshot = { workspace = true }
+bemu-api = { workspace = true }
+bemu-ext-dmp2000 = { workspace = true }
+bemu-ext-m4 = { workspace = true, optional = true }
+bemu-ext-albireo = { workspace = true, optional = true }
+bemu-ext-nova = { workspace = true, optional = true }
+bemu-ext-multiface = { workspace = true, optional = true }
+bemu-ext-booster = { workspace = true, optional = true }
+bemu-ext-dandanator = { workspace = true, optional = true }
+bemu-ext-c4cpc = { workspace = true, optional = true }
+bemu-ext-gotek = { workspace = true, optional = true }
+bemu-ext-xmem = { workspace = true, optional = true }
+bemu-ext-picogx = { workspace = true, optional = true }
+bemu-ext-willy = { workspace = true, optional = true }
+egui = { workspace = true, features = ["default_fonts"] }
+egui-wgpu = { workspace = true }
 # the debugger's views: disassembly with NOP costs, the call stack, the CRTC's checks (without its
 # debug adapter: the views only)
-cpclib-dap = { version = "0.12.1", default-features = false }
-cpclib = { version = "0.12.1", default-features = false }
+cpclib-dap = { workspace = true }
+cpclib = { workspace = true }
 # the Demozoo.org catalogue (the `databases` feature)
-cpclib-amstrad-database = { version = "0.12.1", optional = true }
-image = "0.23.14"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+cpclib-amstrad-database = { workspace = true, optional = true }
+image = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 # the windows docked beside the picture: tabs, rows and columns, dragged by the user
-egui_tiles = "0.19"
+egui_tiles = { workspace = true }
 # Help > Third-party licences: the inventory, gzipped by build.rs
-flate2 = "1"
+flate2 = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # the system's own file dialogs (the egui file browser stays without it)
-rfd = { version = "0.18", optional = true }
-wgpu = { version = "30", default-features = false, features = ["wgsl", "vulkan"] }
+rfd = { workspace = true, optional = true }
+wgpu = { workspace = true, features = ["wgsl", "vulkan"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-wgpu = { version = "30", default-features = false, features = ["wgsl", "metal"] }
+wgpu = { workspace = true, features = ["wgsl", "metal"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wgpu = { version = "30", default-features = false, features = ["wgsl", "webgpu"] }
+wgpu = { workspace = true, features = ["wgsl", "webgpu"] }
 
 [build-dependencies]
-flate2 = "1"
+flate2 = { workspace = true }
 
 [features]
 default = ["rewind"]
@@ -93,4 +93,4 @@ assembler = ["bemu-commands/assembler"]
 
 [dev-dependencies]
 # the certificates of the system for the online gallery (as the program: the root crate's features)
-ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs"] }
+ureq = { workspace = true, features = ["tls", "native-certs"] }

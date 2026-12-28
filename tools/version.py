@@ -14,8 +14,11 @@ and the version of cpclib, which bemu is built with and takes from crates.io:
 (`--check` fails too when the Cargo.toml files do not ask for the same one, or when the lockfiles
 do not hold one version of it, from crates.io.)
 
-The workspace's Cargo.toml holds bemu's version. Its crates ask for each other at that very version
-(`version = "=1.0.0-rc1"` beside the path), as crates.io wants of what is published there. The web package, the Android app and the libretro core are
+The workspace's Cargo.toml holds bemu's version, and every dependency of its crates
+(`[workspace.dependencies]`): a crate takes one with `name = { workspace = true }`, and `--check`
+fails when one gives a version of its own, or when the workspace lists one that no crate takes.
+bemu's crates are there at that very version (`version = "=1.0.0-rc1"` beside the path), as
+crates.io wants of what is published there. The web package, the Android app and the libretro core are
 out of the workspace and have a copy. Android also wants a number that grows with each release:
 1.2.3 is 1020399, and 1.2.3-rc4 is 1020304.
 
@@ -75,6 +78,30 @@ def write(path, pattern, value):
     if not match:
         sys.exit(f"{path.relative_to(ROOT)}: no version found")
     path.write_text(text[: match.start(1)] + value + text[match.end(1) :], encoding="utf-8")
+
+
+def members():
+    """The Cargo.toml files of the workspace: its own and its crates' (the frontends are out of it)."""
+    return [ROOT / "Cargo.toml", *sorted(path for path in ROOT.glob("crates/*/Cargo.toml") if path.parent.name != "bemu-libretro")]
+
+
+def not_inherited():
+    """What is wrong with the dependencies: all are the workspace's, and all of those are taken."""
+    wrong, taken, listed = [], set(), set()
+    for path in members():
+        section = ""
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if header := re.match(r"\[(.+)\]", line):
+                section = header[1]
+            elif found := re.match(r"([A-Za-z0-9_-]+)(\.workspace)? *= *(.+)", line):
+                if section == "workspace.dependencies":
+                    listed.add(found[1])
+                elif re.fullmatch(r"(target\..+\.)?(dev-|build-)?dependencies", section):
+                    taken.add(found[1])
+                    if not (found[2] or re.search(r"\bworkspace = true\b", found[3])):
+                        wrong.append(f"{path.relative_to(ROOT)}: {found[1]} is not taken from [workspace.dependencies]")
+    wrong += [f"Cargo.toml: no crate takes {name} of [workspace.dependencies]" for name in sorted(listed - taken)]
+    return wrong
 
 
 def manifests():
@@ -144,7 +171,7 @@ def check(tag):
         others = {found[1] for found in OWN.findall(path.read_text(encoding="utf-8"))} - {version}
         if others:
             wrong.append(f"{path.relative_to(ROOT)}: asks for bemu's crates at {', '.join(sorted(others))}, not {version}")
-    wrong += cpclib_asked()[1] + cpclib_locked()[1]
+    wrong += not_inherited() + cpclib_asked()[1] + cpclib_locked()[1]
     if wrong:
         sys.exit("\n".join(wrong))
     print(version)

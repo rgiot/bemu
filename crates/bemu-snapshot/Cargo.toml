@@ -9,9 +9,9 @@ description = "Part of bemu, an emulator of the Amstrad CPC. The snapshots (SNA,
 repository.workspace = true
 
 [dependencies]
-bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }
-bemu-chips = { path = "../bemu-chips", version = "=1.0.0-rc1" }
-bemu-core = { path = "../bemu-core", version = "=1.0.0-rc1" }
-bemu-debug = { path = "../bemu-debug", version = "=1.0.0-rc1" }
-serde_json = "1"
-cpclib = { version = "0.12.1", default-features = false }
+bemu-base = { workspace = true }
+bemu-chips = { workspace = true }
+bemu-core = { workspace = true }
+bemu-debug = { workspace = true }
+serde_json = { workspace = true }
+cpclib = { workspace = true }
