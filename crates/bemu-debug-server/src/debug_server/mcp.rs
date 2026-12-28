@@ -137,8 +137,9 @@ fn tools() -> Value {
             "Debug API request",
             "Call a route of the HTTP debug API (`api_doc` lists them): pause and resume (`POST /api/config` \
              `{\"paused\":true}`), RAM, breakpoints with counters, the beam and raster breakpoints, the BASIC program \
-             and its debugger, the past of the machine (rewind, step back), the chips' states. The answer is the \
-             route's: JSON or text as it is, a picture as a picture.",
+             and its debugger, the past of the machine (rewind, step back), the chips' states, a recording of the \
+             sound or of a video (`/api/record`). The answer is the route's: JSON or text as it is, a picture as a \
+             picture.",
             json!({
                 "method": { "type": "string", "enum": ["GET", "POST", "DELETE"], "description": "Default GET." },
                 "path": { "type": "string", "description": "The route, as /api/crtc." },

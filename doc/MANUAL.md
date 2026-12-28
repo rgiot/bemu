@@ -1003,6 +1003,22 @@ curl -s -X POST 'http://127.0.0.1:6128/api/basic?run=1' --data-binary @prog.bas
 curl -s -X POST http://127.0.0.1:6128/api/basic_bp -d '20,40'
 ```
 
+`/api/record` (an extension) starts and stops what Audio > Record and Video > Record do, to a file
+of the computer bemu runs on: the sound (`wav`), the registers of the sound chip (`ym`), a video
+(`video`, through `ffmpeg` as `--record`) or screenshots now and then (`screenshots`, a folder, with
+`"every"`: seconds as `"2"`, frames as `"50f"`). It works with the window and without one
+(`--console --debug-server`, `--mcp`), where the picture is the `--display` one. The emulator does it
+at its next turn: `POST` answers it as `pending`, `GET` tells what runs (`recording`), what can be
+recorded (`can`) and what was said lately (`notes`: a file written, `ffmpeg` not found). A recording
+is of the emulated time, so nothing is added while the machine is paused; a video is encoded once
+stopped, and a note tells when its file is written (bemu waits for it before it ends).
+
+```sh
+curl -s -X POST http://127.0.0.1:6128/api/record -d '{"kind":"video","on":true,"path":"demo.mp4"}'
+curl -s -X POST http://127.0.0.1:6128/api/record -d '{"kind":"video","on":false}'
+curl -s http://127.0.0.1:6128/api/record        # "notes": [..., "demo.mp4: 1502 frames (30.0s) written"]
+```
+
 ```sh
 cargo run --release -- --debug-server &
 curl -sN http://127.0.0.1:6128/api/events &                   # follow the events
@@ -1153,7 +1169,7 @@ Its tools:
 | `screenshot` | the CPC's screen as a picture in the shape a monitor gives it, each line twice: the visible part (768x544), or the whole raster (`whole`, 1024x700) |
 | `state` | the Z80, the Gate Array, the CRTC, the sound chip and the emulator, as JSON |
 | `type_text` | a text typed on the CPC's keyboard |
-| `api` | any route of the debug API, by its method, path, query and body: its answer as it is |
+| `api` | any route of the debug API, by its method, path, query and body: its answer as it is (a recording of the sound or of a video is `/api/record`) |
 | `api_doc` | the routes of the API, or one in detail with the types it names |
 
 It also gives two documents to read: the API as OpenAPI (`bemu://api/openapi.json`) and the

@@ -47,6 +47,8 @@ pub(super) const EXAMPLES: &[Example] = &[
     example("POST", "/api/step", "mode=over", ""),
     example("POST", "/api/rewind", "", r#"{"on":true}"#),
     example("POST", "/api/step_back", "grain=line", ""),
+    example("POST", "/api/record", "", r#"{"kind":"video","on":true,"path":"demo.mp4"}"#),
+    example("POST", "/api/record", "", r#"{"kind":"video","on":false}"#),
     example("POST", "/api/branch", "id=1", ""),
     example("POST", "/api/bookmark", "name=intro", ""),
     example("POST", "/api/run_to", "", r#"{"addr":"0x4000"}"#),

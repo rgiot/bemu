@@ -234,6 +234,16 @@ fn typed_routes() -> ApiRouter<Shared> {
             "the machine's past kept", "Whether the past is kept, its checkpoints, the memory they take, how far back.";
         post_with "/api/rewind" (NoInput, DocJson<super::SetRewind>) -> axum::Json<super::RewindState>:
             "keep the machine's past, or forget it", "Keep a checkpoint at every frame and step (on), or forget them.";
+        get_with "/api/record" (NoInput, NoInput) -> axum::Json<super::RecordState>:
+            "what is recorded", "What this bemu can record to a file of its computer, what it records now, and what it said \
+             of its recordings lately (a file written, a failure).";
+        post_with "/api/record" (NoInput, DocJson<super::SetRecord>) -> axum::Json<super::RecordState>:
+            "start or stop a recording",
+            "Record the sound (wav), the registers of the sound chip (ym), a video (video: ffmpeg must be installed) or \
+             screenshots now and then (screenshots), as Audio > Record and Video > Record do, or stop one. The host does it \
+             at its next turn, within a frame: the answer lists it as pending, and GET tells whether it runs (what could \
+             not start is gone, with a note). A recording is of the emulated time: nothing is added while the machine is \
+             paused. A video is encoded once stopped, which takes a while: a note tells when its file is written.";
         post_with "/api/branch" (DocQuery<super::BranchQuery>, NoInput) -> axum::Json<CommandAck>:
             "go to a branch of the machine's past",
             "A change made in the past keeps the future it left as a branch (GET /api/rewind's branches). Go to \
