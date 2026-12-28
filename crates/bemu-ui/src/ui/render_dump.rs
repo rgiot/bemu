@@ -322,7 +322,12 @@ fn render_dump_on() {
         let poke = bemu_commands::pokes::Poke::parse("&4000 9 Infinite lives").unwrap();
         target.2.pokes.push(poke);
         target.2.chosen_keys.push((bemu_core::input::HostKey::Q, bemu_input::keyboard::CpcKey::Joy0Up));
+        for line in ["registers", "break TXT_OUTPUT", "mem c000 c01f", "disass bb5a bb62", "nosuch"] {
+            let typed = Command::with_arg(id!("monitor-run"), Arg::Text(line.into())).unwrap();
+            typed.execute(&mut target).unwrap();
+        }
         let play = |gui: &mut Gui, name: &str, view, size| dump(&dir, name, gui, view, &target, size);
+        play(&mut gui, "monitor", View::Monitor, [760.0, 440.0]);
         play(&mut gui, "profile-map", View::Profile, [640.0, 660.0]);
         gui.windows.get(ViewKey::of(View::Profile)).load(&serde_json::json!({ "tab": "Routines" }));
         play(&mut gui, "profile-routines", View::Profile, [800.0, 660.0]);

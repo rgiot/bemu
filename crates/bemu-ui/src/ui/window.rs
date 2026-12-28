@@ -256,6 +256,7 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::Pokes => Box::<super::pokes::PokesWindow>::default(),
         View::Machine => Box::<super::machine::MachineWindow>::default(),
         View::Log => Box::<super::log::LogWindow>::default(),
+        View::Monitor => Box::<super::monitor::MonitorWindow>::default(),
         #[cfg(not(target_arch = "wasm32"))]
         View::States => Box::<super::states::StatesWindow>::default(),
         #[cfg(not(target_arch = "wasm32"))]

@@ -41,7 +41,7 @@ mod api_doc;
 #[cfg(not(target_arch = "wasm32"))]
 mod http;
 mod monitor;
-pub use monitor::{MonitorAnswer, MonitorCompleter, MonitorCompletion};
+pub use monitor::{MonitorAnswer, MonitorCompleter, MonitorCompletion, MonitorLine, MonitorLineKind};
 #[cfg(not(target_arch = "wasm32"))]
 pub use http::Access;
 
@@ -1200,6 +1200,10 @@ impl DebugServer {
         // (a `step` or a `next` of the monitor with a count: the next one)
         if self.paused {
             self.monitor_repeat(motherboard);
+        }
+        // (still stopped: it is for good, and the Monitor window's console tells it)
+        if self.paused {
+            self.monitor_console_stop(motherboard);
         }
         self.fetched = Some((pc, instruction_bytes(motherboard, pc)));
         self.fetched_at = motherboard.t_state_counter().value();

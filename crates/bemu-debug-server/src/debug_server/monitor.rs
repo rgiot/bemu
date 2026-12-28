@@ -58,6 +58,35 @@ pub(super) struct MonitorState {
     /// A request whose answer waits for the machine to stop: what it printed so far, and since
     /// when it waits.
     waiting: Option<(Sender<ApiResponse>, String, Instant)>,
+    /// The console of the Monitor window: the lines typed there and what was answered, the
+    /// oldest first. Empty until a line is typed in it ([`DebugServer::monitor_typed`]).
+    console: VecDeque<MonitorLine>,
+    /// The lines the console was ever given.
+    console_lines: u64,
+}
+
+/// The lines the console keeps.
+const CONSOLE_LINES: usize = 2000;
+
+/// What a line of the monitor's console is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MonitorLineKind {
+    /// A line typed, after its prompt.
+    Typed,
+    /// What the monitor answered, or told of a machine that ran.
+    Said,
+    /// What was wrong with a line.
+    Wrong,
+}
+
+/// A line of the monitor's console ([`DebugServer::monitor_console`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MonitorLine {
+    /// Its number among all the lines the console was given: it goes on when the oldest are
+    /// forgotten.
+    pub number: u64,
+    pub kind: MonitorLineKind,
+    pub text: String,
 }
 
 /// How long the answer of `POST /api/monitor` waits for a machine that runs to stop (the server
@@ -613,7 +642,9 @@ impl DebugServer {
             Some(access) => accessed(kind, access),
             None => format!("{kind} {:04x}", motherboard.pc()),
         };
-        let _ = writeln!(self.monitor.log, "#{index} (Trace {what})");
+        let told = format!("#{index} (Trace {what})");
+        self.monitor_console_say(MonitorLineKind::Said, &told);
+        let _ = writeln!(self.monitor.log, "{told}");
     }
 
     /// The machine stopped at the end of a step: the next one of a counted `step` or `next`, if
@@ -627,12 +658,67 @@ impl DebugServer {
             return;
         }
         let line = self.monitor_instruction(motherboard, motherboard.pc()).0;
+        self.monitor_console_say(MonitorLineKind::Said, &line);
         let _ = writeln!(self.monitor.log, "{line}");
         self.monitor.repeat = Some((repeat, left - 1));
         match repeat {
             Repeat::Step => self.step(),
             Repeat::Next => self.step_over(motherboard),
         }
+    }
+
+    /// A line typed in the Monitor window: run as [`Self::monitor`] runs it, and kept in the
+    /// console with its answer. What the machine does next (the instructions of a counted step,
+    /// the traces, why and where it stops) is told there too.
+    pub fn monitor_typed(&mut self, line: &str, motherboard: &mut Motherboard) -> MonitorAnswer {
+        let typed = format!("{}{line}", self.monitor_prompt(motherboard));
+        self.monitor_console_push(MonitorLineKind::Typed, &typed);
+        let answer = self.monitor(line, motherboard);
+        self.monitor_console_push(MonitorLineKind::Said, &answer.output);
+        if let Some(error) = &answer.error {
+            self.monitor_console_push(MonitorLineKind::Wrong, error);
+        }
+        answer
+    }
+
+    /// The console of the Monitor window, the oldest line first.
+    pub fn monitor_console(&self) -> impl ExactSizeIterator<Item = &MonitorLine> + '_ {
+        self.monitor.console.iter()
+    }
+
+    /// The lines of `text` at the end of the console.
+    fn monitor_console_push(&mut self, kind: MonitorLineKind, text: &str) {
+        for line in text.lines() {
+            if self.monitor.console.len() >= CONSOLE_LINES {
+                self.monitor.console.pop_front();
+            }
+            self.monitor.console.push_back(MonitorLine {
+                number: self.monitor.console_lines,
+                kind,
+                text: line.to_owned(),
+            });
+            self.monitor.console_lines += 1;
+        }
+    }
+
+    /// What a machine that runs tells: in the console once a line was typed there (a machine
+    /// that traces for hours with no Monitor window fills nothing).
+    fn monitor_console_say(&mut self, kind: MonitorLineKind, text: &str) {
+        if self.monitor.console_lines > 0 {
+            self.monitor_console_push(kind, text);
+        }
+    }
+
+    /// The machine has stopped, after an instruction: the console is told why and where.
+    pub(super) fn monitor_console_stop(&mut self, motherboard: &Motherboard) {
+        if self.monitor.console_lines == 0 {
+            return;
+        }
+        if let Some(why) = self.monitor.stopped.clone() {
+            self.monitor_console_push(MonitorLineKind::Said, &why);
+        }
+        let place = self.monitor_place(motherboard);
+        self.monitor_console_push(MonitorLineKind::Said, &place);
     }
 
     /// The instruction the history takes as the next to run is the one the machine is at: after
@@ -1921,6 +2007,59 @@ mod test {
         // after the file, addresses
         assert_eq!(completer.complete(&format!("bl \"{folder_name}/prog.bin\" .p")).candidates, [".pc"]);
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_console_keeps_what_is_typed_answered_and_met() {
+        let (mut server, mut mb) = machine();
+        let console = |server: &DebugServer| -> Vec<(MonitorLineKind, String)> {
+            server.monitor_console().map(|line| (line.kind, line.text.clone())).collect()
+        };
+        // nothing typed: nothing kept, whatever the machine does
+        typed(&mut server, &mut mb, "> 4000 3e 07 32 00 c0 00 c9\nr pc = 4000\ntr store c000\nz");
+        run(&mut server, &mut mb);
+        assert_eq!(server.monitor_console().len(), 0);
+
+        typed(&mut server, &mut mb, "r pc = 4000");
+        server.monitor_typed("mem 4000 4001", &mut mb);
+        server.monitor_typed("nosuch", &mut mb);
+        assert_eq!(
+            console(&server),
+            [
+                (MonitorLineKind::Typed, "(C:$4000) mem 4000 4001".to_owned()),
+                (MonitorLineKind::Said, ">C:4000  3e 07                                             >.".to_owned()),
+                (MonitorLineKind::Typed, "(C:$4000) nosuch".to_owned()),
+                (MonitorLineKind::Wrong, "nosuch: no such command (help lists them)".to_owned()),
+            ]
+        );
+        // a counted step: its instructions, the trace it crosses, then where it stops
+        server.monitor_typed("step 3", &mut mb);
+        run(&mut server, &mut mb);
+        let lines = console(&server);
+        let told: Vec<&str> = lines[4..].iter().map(|(_, text)| text.as_str()).collect();
+        assert_eq!(told[0], "(C:$4000) step 3");
+        assert!(told[1].starts_with(".C:4002  32 00 c0 "), "{told:?}");
+        assert_eq!(told[2], "#0 (Trace store c000, value 07)");
+        assert!(told[3].starts_with(".C:4005  00 "), "{told:?}");
+        assert!(told[4].starts_with(".C:4006  c9 ") && told[4].contains(" - AF:07"), "{told:?}");
+        assert_eq!(told.len(), 5);
+        // a checkpoint that stops a free run: why, then where
+        server.monitor_typed("r pc = 4000", &mut mb);
+        server.monitor_typed("break 4005", &mut mb);
+        server.monitor_typed("goto", &mut mb);
+        run(&mut server, &mut mb);
+        let lines = console(&server);
+        let last: Vec<&str> = lines[lines.len() - 3..].iter().map(|(_, text)| text.as_str()).collect();
+        assert_eq!(last[0], "#0 (Trace store c000, value 07)");
+        assert_eq!(last[1], "#1 (Stop on exec 4005)");
+        assert!(last[2].starts_with(".C:4005  00 "), "{last:?}");
+        // the oldest lines go, the numbers go on
+        for _ in 0..CONSOLE_LINES {
+            server.monitor_typed("~1", &mut mb);
+        }
+        assert_eq!(server.monitor_console().len(), CONSOLE_LINES);
+        let numbers: Vec<u64> = server.monitor_console().map(|line| line.number).collect();
+        assert!(numbers[0] > 0 && numbers.windows(2).all(|pair| pair[1] == pair[0] + 1));
     }
 
     /// `POST /api/monitor` from a client: the answer to a step waits for the machine to have

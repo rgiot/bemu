@@ -675,6 +675,15 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             debugger.set_recording_history(!debugger.records_history());
             done()
         }
+        id!("monitor-run") => {
+            let arg = arg!(command, "A command of the monitor (help lists them)", ArgKind::Text);
+            let (debugger, mb) = debugger(target)?;
+            debugger.monitor_typed(&arg.text(), mb);
+            // what it answers, or what is wrong with it, is read in the Monitor window (a host
+            // with no windows has the monitor in its terminal)
+            let _ = target.request(HostRequest::Open(View::Monitor));
+            done()
+        }
         id!("history-set-size") => {
             // the size now: what a configuration keeps
             let default = target.debugger().map_or(20, |d| d.history_size() as i64);
@@ -906,6 +915,7 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
         | id!("breakpoint-add-basic")
         | id!("counter-new")
         | id!("counter-between")
+        | id!("monitor-run")
         | id!("symbols-load")
         | id!("source-map-load")
         | id!("history-set-size")

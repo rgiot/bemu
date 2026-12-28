@@ -1007,9 +1007,10 @@ curl -s -X POST http://127.0.0.1:6128/api/config -d '{"paused":false}'
 
 bemu has the machine-language monitor of [VICE](https://vice-emu.sourceforge.io/vice_12.html), the
 Commodore emulator: the same commands under the same letters, on the Z80 and the CPC. It is typed
-in the terminal (`--console`, with no script, no recording and no debug server), or sent to the
-debug server (`POST /api/monitor`). The debugger's windows, the menus and the rest of the API
-act on the same machine and the same breakpoints: the monitor is another way to ask.
+in its window (Debug > Monitor > Show the monitor), in the terminal (`--console`, with no script,
+no recording and no debug server), or sent to the debug server (`POST /api/monitor`). The
+debugger's windows, the menus and the rest of the API act on the same machine and the same
+breakpoints: the monitor is another way to ask.
 
 ```text
 $ bemu --console
@@ -1053,6 +1054,14 @@ lines typed are kept from one session to the next.
 | `reset`, `warp`, `keybuf`, `tapectrl`, `cartfreeze` | the reset button (`reset 1`: off and on), full speed, typing on the CPC, the cassette deck, the Multiface's button |
 | `print expression` (`p`), `convert number` (`~`) | a value; a number in every base |
 | `quit` (`q`) | leave bemu |
+
+The Monitor window is that prompt in the interface: the lines typed and their answers above, the
+prompt below. Enter runs the line, Tab completes the word at the cursor (its candidates are listed
+under the prompt when there are several), the Up and Down arrows bring back the lines typed, which a
+workspace keeps. What the machine does after a command is told there as in the terminal: the
+instructions of `step 3`, the lines of a `trace`, the checkpoint that stopped a run and where.
+Debug > Monitor > Run a monitor command… runs one line from anywhere (the palette, a shortcut
+given to it, the Messages window: `monitor-run step 3`) and opens the window on its answer.
 
 What to know when coming from VICE:
 
