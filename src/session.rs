@@ -305,6 +305,8 @@ struct Window {
     /// The files the reloader watches.
     watched: [Option<String>; 4],
     paced_fps: usize,
+    /// `--pacer`: the shared pacer times the frames, the window's backend none of them.
+    by_pacer: bool,
     /// When the frames paced by the sound device are shown.
     frame_clock: FrameClock,
     /// `BEMU_PACE_DEBUG`: how evenly the frames are shown, said every second.
@@ -783,6 +785,7 @@ impl Window {
     /// speed).
     fn target_fps(&self, settings: &HostSettings) -> usize {
         match settings.speed {
+            _ if self.by_pacer => 0,
             Speed::Max => 0,
             Speed::Factor(factor) if factor == 1.0 && !settings.muted => self.paced_fps,
             // several frames to a picture: the pictures are paced, 50 a second for a whole factor
@@ -861,6 +864,123 @@ impl Window {
         play_frame_audio(audio, &samples, window, &mut self.frame_clock);
     }
 
+    /// The sound of the frame just run: the board's samples, exported where a file takes them,
+    /// with the drive's and the keyboard's.
+    fn frame_sound(&mut self, core: &mut Core) -> Vec<f32> {
+        let mut samples = core.motherboard_mut().take_audio_samples();
+        export_samples(core.motherboard_mut(), &samples);
+        self.hear_drive(core, &mut samples);
+        self.hear_keyboard(core, &mut samples);
+        samples
+    }
+
+    /// The machine (a script's while one plays) to its next picture, the debugger's stops told:
+    /// `None` when it paused before, or the script's frame is not over.
+    fn run_seen(&mut self, core: &mut Core) -> Option<image::RgbImage> {
+        if core.csl.is_some() {
+            return self.csl_frame(core);
+        }
+        let frame = bemu::frame::run_frame(
+            core.motherboard,
+            &mut *self.monitor,
+            Some(&mut core.debugger),
+            self.overlay.as_mut(),
+            2 * FRAME_T_STATES,
+        );
+        if let Some(pc) = core.debugger.take_stop() {
+            eprintln!("debugger: stopped at {pc:#06x}");
+        }
+        if let Some(note) = core.debugger.take_stop_note() {
+            self.notify(note, false);
+        }
+        frame
+    }
+
+    /// The picture of a frame as the window has it: what is drawn over it, kept for the
+    /// screenshots, filtered, and given with its sound to the video and the series recorded.
+    fn dress(&mut self, core: &mut Core, frame: &mut image::RgbImage, samples: &[f32]) {
+        if let Some(overlay) = &mut self.overlay {
+            overlay.draw_and_clear(frame);
+        }
+        if let Some(keys) = &mut self.keys_shown {
+            let mb = CommandTarget::motherboard(&*core);
+            keys.frame(mb.keyboard());
+            keys.draw(frame, mb.keyboard_layout());
+        }
+        match &mut self.last_frame {
+            Some(last) if last.dimensions() == frame.dimensions() => last.copy_from_slice(frame),
+            last => *last = Some(frame.clone()),
+        }
+        if !self.direct || self.recorder.is_some() {
+            self.filter.render(frame, &mut self.buffer);
+        }
+        if let Some((recorder, _)) = &mut self.recorder {
+            let recorded = recorder
+                .samples(samples)
+                .and_then(|()| recorder.frame(&self.buffer));
+            if let Err(e) = recorded {
+                self.notify(format!("recording stopped: {e}"), true);
+                self.stop_recording(Recording::Video, core);
+            }
+        }
+        if let Some(series) = &mut self.series {
+            if series.seen.is_multiple_of(series.every) {
+                let path = series.folder.join(format!("bemu_{:04}.png", series.shot));
+                series.shot += 1;
+                let picture = core.settings.display.filter_on(core.settings.crt_gpu, 0.0, 0.0).render_to_image(frame);
+                if let Err(e) = picture.save(&path) {
+                    eprintln!("{}: {e}", path.display());
+                }
+            }
+            series.seen += 1;
+        }
+    }
+
+    /// The picture on the screen; the monitor draws its next frame in this one.
+    fn show(&mut self, core: &mut Core, frame: image::RgbImage) {
+        if let Some(trace) = &mut self.pace_trace {
+            #[cfg(feature = "audio")]
+            let queued = self.audio.as_ref().map(|audio| audio.buffered());
+            #[cfg(not(feature = "audio"))]
+            let queued = None;
+            trace.frame(queued, self.window.paced_by_refresh());
+        }
+        let shown = if self.direct {
+            self.window.present_frame(&frame, core.settings.display)
+        } else {
+            self.window.present(&self.buffer, self.filter.output_size())
+        };
+        shown.unwrap_or_else(|e| panic!("{e}"));
+        if let Some(renderer) = self.window.renderer() {
+            if core.settings.crt_renderer != renderer {
+                core.settings.crt_renderer = renderer;
+            }
+        }
+        self.monitor.recycle(frame);
+    }
+
+    /// The last picture shown again: a turn of the loop that has no new one still waits for the
+    /// screen's refresh, where the screen paces the window.
+    fn show_again(&mut self, settings: &HostSettings) {
+        let Some(last) = &self.last_frame else { return };
+        let shown = if self.direct {
+            self.window.present_frame(last, settings.display)
+        } else {
+            self.window.present(&self.buffer, self.filter.output_size())
+        };
+        shown.unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    /// Whether every frame must have its picture: something records, draws on or looks at each.
+    fn needs_every_picture(&self, core: &Core) -> bool {
+        core.settings.logs_inputs()
+            || core.csl.is_some()
+            || self.recorder.is_some()
+            || self.series.is_some()
+            || core.debugger.is_active()
+            || !bemu::frame::can_run_unseen(core.motherboard)
+    }
+
     fn audio_stereo(&self) -> bool {
         #[cfg(feature = "audio")]
         return self
@@ -926,6 +1046,160 @@ impl Window {
             self.window.present(&self.buffer, self.filter.output_size())
         };
         shown.unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+/// The window as the shared pacer drives it (`--pacer`): the clock, a frame with or without its
+/// picture, its sound, the picture on the screen.
+struct Paced<'a, 'm> {
+    core: &'a mut Core<'m>,
+    window: &'a mut Window,
+    origin: std::time::Instant,
+    last_turn: std::time::Duration,
+    /// The picture made and not shown yet, and the sound of the last frame run.
+    picture: Option<image::RgbImage>,
+    sound: Vec<f32>,
+    /// A picture went to the screen in this turn.
+    shown: bool,
+}
+
+impl bemu::pacer::Env for Paced<'_, '_> {
+    fn now(&mut self) -> f64 {
+        self.origin.elapsed().as_secs_f64() * 1e3
+    }
+
+    fn run_frame(&mut self, unseen: bool) -> Result<(), String> {
+        let starts = std::time::Instant::now();
+        if unseen && !self.window.needs_every_picture(self.core) {
+            bemu::frame::run_hidden_with(
+                &mut self.core.debugger,
+                self.core.motherboard,
+                &mut *self.window.monitor,
+            );
+            if self.core.settings.speed == Speed::Factor(1.0) {
+                self.core.settings.pictures_skipped += 1;
+            }
+            self.core.settings.frame_times.push(frame_time(starts, self.last_turn, false));
+            self.sound = self.window.frame_sound(self.core);
+            return Ok(());
+        }
+        let frame = self.window.run_seen(self.core);
+        self.sound = self.window.frame_sound(self.core);
+        if let Some(mut frame) = frame {
+            self.core.settings.frame_times.push(frame_time(starts, self.last_turn, true));
+            self.window.dress(self.core, &mut frame, &self.sound);
+            // (a picture made and never shown: the monitor draws in it again)
+            if let Some(replaced) = self.picture.replace(frame) {
+                self.window.monitor.recycle(replaced);
+            }
+        }
+        Ok(())
+    }
+
+    fn take_audio(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.sound)
+    }
+
+    fn draw(&mut self) -> Result<(), String> {
+        match self.picture.take() {
+            Some(frame) => self.window.show(self.core, frame),
+            None => self.window.show_again(&self.core.settings),
+        }
+        self.shown = true;
+        Ok(())
+    }
+
+    fn at_auto_precision(&self) -> bool {
+        CommandTarget::motherboard(&*self.core).precision() == bemu::motherboard::Precision::Auto
+    }
+
+    fn set_fallback(&mut self, fallback: bemu::motherboard::Fallback) {
+        // (a recording and the debugger see the picture of the ticks, as they see every frame)
+        let watched = self.window.recorder.is_some()
+            || self.window.series.is_some()
+            || self.core.debugger.is_active();
+        let fallback = if watched { bemu::motherboard::Fallback::None } else { fallback };
+        CommandTarget::motherboard_mut(self.core).set_fallback(fallback);
+    }
+}
+
+/// A turn of the window's loop under the shared pacer (`--pacer`): the frames it asks for are
+/// run, their sound goes to the device, and the turn lasts a refresh of the screen, or a frame
+/// where no screen paces the window.
+fn paced_turn(
+    pacer: &mut bemu::pacer::Pacer,
+    core: &mut Core,
+    window: &mut Window,
+    origin: std::time::Instant,
+    last_turn: std::time::Duration,
+    sent: &mut f64,
+) {
+    use bemu::pacer::Env as _;
+    let turn_starts = std::time::Instant::now();
+    let speed = match core.settings.speed {
+        Speed::Factor(factor) => f64::from(factor),
+        _ => f64::INFINITY,
+    };
+    let muted = core.settings.muted;
+    let frame_skip = core.settings.frame_skip;
+    let mut env = Paced { core, window, origin, last_turn, picture: None, sound: Vec::new(), shown: false };
+    if pacer.speed() != speed {
+        pacer.set_speed(&mut env, speed);
+    }
+    pacer.set_frame_skip(frame_skip);
+    pacer.start();
+    // the sound device is the pacer's clock at the real speed, as the page's worklet is
+    #[cfg(feature = "audio")]
+    let device = env.window.audio.as_ref().filter(|_| !muted).map(|audio| {
+        let rate = f64::from(audio.config().sample_rate);
+        (rate, audio.buffered().as_secs_f64() * rate, audio.missing_frames() as f64)
+    });
+    #[cfg(not(feature = "audio"))]
+    let device: Option<(f64, f64, f64)> = None;
+    let _ = muted;
+    let mut result = Ok(());
+    match device {
+        Some((rate, queued, missing)) => {
+            if !pacer.has_audio() {
+                pacer.attach_audio(&mut env, rate);
+            }
+            result = pacer.audio_report(&mut env, queued, true, *sent, missing).map(|_| ());
+        }
+        None => pacer.detach_audio(),
+    }
+    let now = env.now();
+    let result = result.and_then(|()| pacer.tick(&mut env, now).map(|_| ()));
+    if let Err(e) = result {
+        eprintln!("pacer: {e}");
+    }
+    let (picture, shown) = (env.picture.take(), env.shown);
+    // (a picture the pacer left for the next refresh is not kept: the next turn makes its own)
+    if let Some(frame) = picture {
+        window.monitor.recycle(frame);
+    }
+    let outgoing = pacer.take_outgoing();
+    #[cfg(feature = "audio")]
+    if let (Some(audio), false) = (&window.audio, outgoing.is_empty()) {
+        let channels = if audio.config().stereo { 2 } else { 1 };
+        let mix = bemu::audio_mix::Mix { stereo: core.settings.stereo, volume: core.settings.volume };
+        let mut samples = outgoing;
+        if !mix.is_neutral(channels) {
+            mix.apply(&mut samples, channels);
+        }
+        *sent += (samples.len() / 2) as f64;
+        audio.push(&samples);
+    }
+    #[cfg(not(feature = "audio"))]
+    let _ = (outgoing, sent);
+    // the turn lasts a refresh: the screen's where it paces the window (a picture shown waits
+    // for it), else a CPC's frame, but at full speed
+    if window.window.paced_by_refresh() {
+        if !shown {
+            window.show_again(&core.settings);
+        }
+    } else if speed.is_finite() {
+        let frame = std::time::Duration::from_secs_f64(bemu::pacer::FRAME_MS / 1e3);
+        std::thread::sleep(frame.saturating_sub(turn_starts.elapsed()));
     }
 }
 
@@ -1050,6 +1324,7 @@ pub fn run_window(
         buffer: vec![0; fw * fh],
         // the audio device's clock paces the emulation, if there is one
         paced_fps: if audio.is_some() { 0 } else { 50 },
+        by_pacer: args.pacer,
         frame_clock: FrameClock::default(),
         pace_trace: std::env::var_os("BEMU_PACE_DEBUG").map(|_| PaceTrace::default()),
         batched: false,
@@ -1160,6 +1435,11 @@ pub fn run_window(
     // the auto precision: whether this host keeps up with the detail of the picture
     let mut auto_precision = bemu::precision::AutoPrecision::default();
 
+    // --pacer: the shared pacer in the place of the window's own timing, its clock's origin
+    // and the sample frames handed to the sound device
+    let mut pacer = args.pacer.then(bemu::pacer::Pacer::new);
+    let pacer_origin = std::time::Instant::now();
+    let mut pacer_sent = 0.0_f64;
     // the host's pointer captured for a mouse plugged (a click on the picture captures it)
     let mut pointer_captured = false;
 
@@ -1325,7 +1605,18 @@ pub fn run_window(
             // the beam where the monitor stopped: for the windows (CRTC, Beam)
             core.debugger.set_beam(Beam::of(&*window.monitor));
             window.show_paused(&core.settings);
+            if let Some(pacer) = &mut pacer {
+                pacer.pause();
+            }
             std::thread::sleep(std::time::Duration::from_millis(15));
+            continue;
+        }
+        // --pacer: the frames of this turn are the shared pacer's to choose
+        if let Some(pacer) = &mut pacer {
+            core.settings.log_inputs(core.motherboard);
+            let last_turn = last_turn_at.elapsed();
+            last_turn_at = std::time::Instant::now();
+            paced_turn(pacer, &mut core, &mut window, pacer_origin, last_turn, &mut pacer_sent);
             continue;
         }
         // At full speed the frames not shown run without any picture (a quarter faster): one
@@ -1415,10 +1706,7 @@ pub fn run_window(
             auto_precision.frame(emulation_starts.elapsed().as_secs_f64() * 1e3, behind);
             core.settings.pictures_skipped += 1;
             core.settings.frame_times.push(frame_time(emulation_starts, last_turn, false));
-            let mut samples = core.motherboard_mut().take_audio_samples();
-            export_samples(core.motherboard_mut(), &samples);
-            window.hear_drive(&mut core, &mut samples);
-            window.hear_keyboard(&core, &mut samples);
+            let samples = window.frame_sound(&mut core);
             window.play(&core.settings, &samples);
             continue;
         }
@@ -1426,70 +1714,17 @@ pub fn run_window(
             core.motherboard.take_audio_samples();
             continue;
         }
-        let frame = if core.csl.is_some() {
-            window.csl_frame(&mut core)
-        } else {
-            let frame = bemu::frame::run_frame(
-                core.motherboard,
-                &mut *window.monitor,
-                Some(&mut core.debugger),
-                window.overlay.as_mut(),
-                2 * FRAME_T_STATES,
-            );
-            if real_time {
-                auto_precision.frame(emulation_starts.elapsed().as_secs_f64() * 1e3, behind);
-            }
-            if let Some(pc) = core.debugger.take_stop() {
-                eprintln!("debugger: stopped at {pc:#06x}");
-            }
-            if let Some(note) = core.debugger.take_stop_note() {
-                window.notify(note, false);
-            }
-            frame
-        };
+        let scripted = core.csl.is_some();
+        let frame = window.run_seen(&mut core);
+        if real_time && !scripted {
+            auto_precision.frame(emulation_starts.elapsed().as_secs_f64() * 1e3, behind);
+        }
         let Some(mut frame) = frame else {
             continue; // paused mid-frame, or the script's frame not over
         };
         core.settings.frame_times.push(frame_time(emulation_starts, last_turn, true));
-        if let Some(overlay) = &mut window.overlay {
-            overlay.draw_and_clear(&mut frame);
-        }
-        if let Some(keys) = &mut window.keys_shown {
-            let mb = CommandTarget::motherboard(&core);
-            keys.frame(mb.keyboard());
-            keys.draw(&mut frame, mb.keyboard_layout());
-        }
-        match &mut window.last_frame {
-            Some(last) if last.dimensions() == frame.dimensions() => last.copy_from_slice(&frame),
-            last => *last = Some(frame.clone()),
-        }
-        if !window.direct || window.recorder.is_some() {
-            window.filter.render(&frame, &mut window.buffer);
-        }
-        let mut samples = core.motherboard_mut().take_audio_samples();
-        export_samples(core.motherboard_mut(), &samples);
-        window.hear_drive(&mut core, &mut samples);
-        window.hear_keyboard(&core, &mut samples);
-        if let Some((recorder, _)) = &mut window.recorder {
-            let recorded = recorder
-                .samples(&samples)
-                .and_then(|()| recorder.frame(&window.buffer));
-            if let Err(e) = recorded {
-                window.notify(format!("recording stopped: {e}"), true);
-                window.stop_recording(Recording::Video, &mut core);
-            }
-        }
-        if let Some(series) = &mut window.series {
-            if series.seen.is_multiple_of(series.every) {
-                let path = series.folder.join(format!("bemu_{:04}.png", series.shot));
-                series.shot += 1;
-                let picture = core.settings.display.filter_on(core.settings.crt_gpu, 0.0, 0.0).render_to_image(&frame);
-                if let Err(e) = picture.save(&path) {
-                    eprintln!("{}: {e}", path.display());
-                }
-            }
-            series.seen += 1;
-        }
+        let samples = window.frame_sound(&mut core);
+        window.dress(&mut core, &mut frame, &samples);
         if turbo {
             // the sound of a fast-forward is dropped, and only some frames are shown
             if last_present.elapsed() < FRAME_SHOWN_EVERY {
@@ -1500,28 +1735,7 @@ pub fn run_window(
         } else {
             window.play(&core.settings, &samples);
         }
-        if let Some(trace) = &mut window.pace_trace {
-            #[cfg(feature = "audio")]
-            let queued = window.audio.as_ref().map(|audio| audio.buffered());
-            #[cfg(not(feature = "audio"))]
-            let queued = None;
-            trace.frame(queued, window.window.paced_by_refresh());
-        }
-        let shown = if window.direct {
-            window.window.present_frame(&frame, core.settings.display)
-        } else {
-            window
-                .window
-                .present(&window.buffer, window.filter.output_size())
-        };
-        shown.unwrap_or_else(|e| panic!("{e}"));
-        if let Some(renderer) = window.window.renderer() {
-            if core.settings.crt_renderer != renderer {
-                core.settings.crt_renderer = renderer;
-            }
-        }
-        // the next frame is drawn in this one
-        window.monitor.recycle(frame);
+        window.show(&mut core, frame);
     }
 
     for recording in core.recording.clone() {
