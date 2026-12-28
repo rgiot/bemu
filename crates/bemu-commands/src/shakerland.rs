@@ -1,7 +1,7 @@
 //! The catalogue of tests published at <https://shaker.logonsystem.eu/tests>:
 //! which SSM code (see `SSM-STANDARD-EN.pdf`) belongs to which named test and
 //! sub-test, on which CRTC types. Fetched from the site's own `/api/tests`
-//! and `/api/archs` and saved verbatim as `validation/Shaker_CSL/shakerland_manifest.json`,
+//! and `/api/archs` and saved verbatim as `crates/bemu-commands/shakerland_manifest.json`,
 //! so a screenshot can be named the way the site names its own
 //! (`<test id>_CRTC<n>_<subtest>.png`) for a direct side-by-side comparison.
 
@@ -43,11 +43,9 @@ pub struct Manifest {
 }
 
 impl Manifest {
-    /// The manifest bundled with the repository (`validation/Shaker_CSL/shakerland_manifest.json`).
+    /// The manifest bundled with the repository (`crates/bemu-commands/shakerland_manifest.json`).
     pub fn bundled() -> Self {
-        Self::parse(include_str!(
-            "../../../validation/Shaker_CSL/shakerland_manifest.json"
-        ))
+        Self::parse(include_str!("../shakerland_manifest.json"))
         .expect("bundled shakerland_manifest.json must parse")
     }
 

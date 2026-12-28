@@ -394,6 +394,33 @@ jobs:
       - name: Check the firmware's names
         run: python3 tools/firmware_names.py --check
 
+  # bemu's crates as crates.io would get them: each is built from its package alone, as
+  # `cargo install bemu` builds them. Nothing is published (tools/publish.py does, for a release).
+  # A crate that reads a file outside its folder, or needs one that is not published, fails here.
+  crates:
+    name: crates.io packages
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: crates
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libasound2-dev libudev-dev libx11-dev libxkbcommon-dev libwayland-dev
+      - name: The crates, in the order to publish them
+        run: python3 tools/publish.py
+      - name: Build each crate from its package
+        run: |
+          cargo package --workspace 2>&1 | tee package.log
+          # a program whose source is not in the package's `include`
+          if grep "ignoring \(binary\|library\)" package.log; then exit 1; fi
+
+
   android:
     name: Android (bemu-droid)
     needs: source
@@ -638,7 +665,7 @@ jobs:
   # after everything above succeeded.
   release:
     name: Publish release
-    needs: [desktop, desktop-tests, libretro, web, licenses, android, android-smoke, cpclib-debugger]
+    needs: [desktop, desktop-tests, libretro, web, licenses, crates, android, android-smoke, cpclib-debugger]
     runs-on: ubuntu-24.04
     if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
     permissions:
