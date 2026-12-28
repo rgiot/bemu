@@ -67,7 +67,9 @@ use bemu_debug::breakpoints::{
 use bemu_input::keyboard::CpcKey;
 use bemu_chips::memory::PhysicalAddress;
 use bemu_core::monitor::AnyMonitor;
-use bemu_core::motherboard::{AccessMaps, BusAccess, BusAccessKind, Motherboard, SyncKind, NOPS_PER_FRAME};
+use bemu_core::motherboard::{
+    AccessMaps, BusAccess, BusAccessKind, InterruptSource, Motherboard, SyncKind, NOPS_PER_FRAME,
+};
 use bemu_chips::z80::{HasValue, InterruptMode, Reg16, Reg8};
 
 /// AMSpiriT's port, the CPC 6128's name.
@@ -604,6 +606,10 @@ pub struct DebugServer {
     pending_basic: Option<PendingBasic>,
     /// Names of addresses, for the breakpoints and the history.
     symbols: bemu_base::symbols::SymbolTable,
+    /// The comments on addresses and the operands kept as numbers.
+    notes: bemu_base::notes::Notes,
+    /// The project file: the names and the notes are written there each time they change.
+    project: Option<String>,
     /// See [`Self::name_firmware`].
     names_firmware: bool,
     /// The source lines of the program in memory.
@@ -624,6 +630,8 @@ pub struct DebugServer {
     /// Stop when a VSYNC does not start 312 lines after the previous one, an HSYNC 64 NOPs after
     /// the previous one (ACE's BadVBL and BadHBL breakpoints).
     break_on_bad_vsync: bool,
+    /// Stop at the first instruction of the handler of each interrupt taken.
+    break_on_interrupt: bool,
     break_on_bad_hsync: bool,
     /// Why the last stop happened, when the breakpoint has more to say than its address.
     stop_note: Option<String>,
@@ -880,6 +888,8 @@ impl DebugServer {
             basic_target: None,
             pending_basic: None,
             symbols: Default::default(),
+            notes: Default::default(),
+            project: None,
             names_firmware: true,
             source_lines: Default::default(),
             run_to: None,
@@ -890,6 +900,7 @@ impl DebugServer {
             step_out_sp: None,
             step_frame: false,
             break_on_bad_vsync: false,
+            break_on_interrupt: false,
             break_on_bad_hsync: false,
             stop_note: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1281,6 +1292,9 @@ impl DebugServer {
         if self.break_on_bad_vsync || self.break_on_bad_hsync {
             self.check_syncs(motherboard);
         }
+        if self.break_on_interrupt && motherboard.cpu().answered_interrupt() {
+            self.stop_on_interrupt(motherboard);
+        }
         if let (Some(before), Some(after)) = (self.previous_beam.take(), self.beam) {
             if let Some(index) = self
                 .raster_breakpoints
@@ -1394,6 +1408,48 @@ impl DebugServer {
             },
         );
         self.stop_note = Some(note);
+    }
+
+    /// An interrupt was just taken: stop on the first instruction of its handler, and tell where
+    /// the program was.
+    fn stop_on_interrupt(&mut self, motherboard: &mut Motherboard) {
+        const NMI: u16 = 0x0066;
+        let (handler, sp) = (motherboard.pc(), motherboard.sp());
+        let from = u16::from_le_bytes([
+            motherboard.read_byte(sp),
+            motherboard.read_byte(sp.wrapping_add(1)),
+        ]);
+        // (the answer to an NMI calls &0066 whatever the mode; in mode 2 a vector may too)
+        let source = if handler == NMI && motherboard.cpu().im() != InterruptMode::Mode2 {
+            "the NMI"
+        } else {
+            match motherboard.interrupts_now().taken {
+                InterruptSource::GateArray => "the Gate Array's",
+                InterruptSource::Raster => "the raster's of the CPC+",
+                InterruptSource::Dma => "a sound channel's of the CPC+",
+            }
+        };
+        self.stop(
+            motherboard,
+            StopInfo {
+                name: Some(format!("interrupt at &{from:04X}")),
+                ..StopInfo::of("interrupt")
+            },
+        );
+        self.stop_note = Some(format!(
+            "interrupt ({source}) taken before &{from:04X}, its handler at &{handler:04X}"
+        ));
+    }
+
+    /// Stop (`true`) or not on the first instruction of the handler of each interrupt taken
+    /// (maskable or not), whatever the mode and wherever the handler is.
+    pub fn set_break_on_interrupt(&mut self, on: bool) {
+        self.break_on_interrupt = on;
+        self.command();
+    }
+
+    pub fn breaks_on_interrupt(&self) -> bool {
+        self.break_on_interrupt
     }
 
     /// Stop (`true`) or not when a VSYNC does not start 312 lines (19968 NOPs) after the previous
@@ -2217,6 +2273,93 @@ impl DebugServer {
         &self.symbols
     }
 
+    /// The comments on addresses and the operands kept as numbers.
+    pub fn notes(&self) -> &bemu_base::notes::Notes {
+        &self.notes
+    }
+
+    /// The project file, when there is one (see [`Self::open_project`]).
+    pub fn project_file(&self) -> Option<&str> {
+        self.project.as_deref()
+    }
+
+    /// Name `address`, in place of the name it had (an empty name: it has none any more).
+    pub fn set_label(&mut self, address: u16, name: &str) -> Result<(), String> {
+        let name = name.trim().trim_start_matches('.').trim_end_matches(':');
+        if !name.is_empty() && !bemu_base::symbols::is_name(name) {
+            return Err(format!("{name}: a name is made of letters, digits, _ . @ and does not start with a digit"));
+        }
+        if let Some(old) = self.symbols.own_name_at(address).map(str::to_owned) {
+            self.symbols.remove(&old);
+        }
+        self.symbols.insert(name, address);
+        self.keep_project()
+    }
+
+    /// Comment `address` (an empty text: no comment any more).
+    pub fn set_comment(&mut self, address: u16, text: &str) -> Result<(), String> {
+        match self.notes.set_comment(address, text) {
+            true => self.keep_project(),
+            false => Ok(()),
+        }
+    }
+
+    /// The operand of the instruction at `address` is kept as a number, or named again.
+    pub fn set_operand_number(&mut self, address: u16, number: bool) -> Result<(), String> {
+        match self.notes.set_number(address, number) {
+            true => self.keep_project(),
+            false => Ok(()),
+        }
+    }
+
+    /// The names and the notes of a project file, as text (see [`bemu_base::notes`]).
+    pub fn project_text(&self) -> String {
+        self.notes.file_text(&self.symbols)
+    }
+
+    /// Add the names and the notes of a project file's text: how many of each.
+    pub fn add_project_text(&mut self, text: &str) -> (usize, usize) {
+        let (symbols, _) = bemu_base::symbols::SymbolTable::parse_file(text);
+        let notes = bemu_base::notes::Notes::parse_file(text);
+        self.symbols.extend(&symbols);
+        self.notes.extend(&notes);
+        (symbols.len(), notes.comments().count() + notes.numbers().count())
+    }
+
+    /// `file` is the project file from now on: its names and notes are added to those known
+    /// when it exists, and it is written each time a name or a note changes. What was read.
+    pub fn open_project(&mut self, file: &str) -> Result<String, String> {
+        let read = match std::fs::read_to_string(file) {
+            Ok(text) => {
+                let (names, notes) = self.add_project_text(&text);
+                format!("{file}: {names} name(s), {notes} note(s)")
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => format!("{file}: a new project"),
+            Err(error) => return Err(format!("{file}: {error}")),
+        };
+        self.project = Some(file.to_owned());
+        Ok(read)
+    }
+
+    /// Write the names and the notes to `file`, the project file from now on.
+    pub fn save_project_as(&mut self, file: &str) -> Result<(), String> {
+        self.project = Some(file.to_owned());
+        self.keep_project()
+    }
+
+    /// No project file any more: the names and the notes stay, written nowhere.
+    pub fn close_project(&mut self) {
+        self.project = None;
+    }
+
+    /// The project file follows the names and the notes.
+    fn keep_project(&self) -> Result<(), String> {
+        match &self.project {
+            Some(file) => std::fs::write(file, self.project_text()).map_err(|error| format!("{file}: {error}")),
+            None => Ok(()),
+        }
+    }
+
     /// Every breakpoint gone: execution, memory / I/O, raster and BASIC ones.
     pub fn clear_breakpoints(&mut self, motherboard: &mut Motherboard) {
         self.exec_breakpoints.clear();
@@ -2226,6 +2369,7 @@ impl DebugServer {
         self.basic_statement_breakpoints.clear();
         self.break_on_bad_vsync = false;
         self.break_on_bad_hsync = false;
+        self.break_on_interrupt = false;
         // (the bus is still watched for what is not a breakpoint: the Access map, a trace)
         motherboard.watch_bus(self.watches_bus());
         motherboard.watch_syncs(false);
@@ -2279,6 +2423,7 @@ impl DebugServer {
             || !self.basic_statement_breakpoints.is_empty()
             || self.break_on_bad_vsync
             || self.break_on_bad_hsync
+            || self.break_on_interrupt
     }
 
     /// The BASIC line breakpoints.
@@ -4882,7 +5027,8 @@ impl StopInfo {
 /// What a `z80_bp` event's `kind` means, in one word: `breakpoint` (an
 /// execution, memory or I/O breakpoint), `raster`, `step`, `step_over`
 /// (its run to the instruction after), `step_out`, `run_to`, `run_to_beam`; `bad_vsync` and
-/// `bad_hsync` (a sync not 312 lines / 64 NOPs after the previous one) are breakpoints.
+/// `bad_hsync` (a sync not 312 lines / 64 NOPs after the previous one) and `interrupt` (one
+/// taken: the handler's first instruction) are breakpoints.
 fn stop_reason(kind: &str) -> StopReason {
     match kind {
         "raster" => StopReason::Raster,

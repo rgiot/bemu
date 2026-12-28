@@ -111,6 +111,12 @@ view-disassembly-new,,added,
 view-history,/api/history,added,
 view-symbols,/api/symbols,added,
 symbols-firmware-toggle,new,new,cpcxray
+label-set,new,new,cpcxray
+comment-set,new,new,cpcxray
+operand-number-toggle,new,new,cpcxray
+project-open,new,new,cpcxray
+project-save-as,new,new,cpcxray
+project-close,new,new,cpcxray
 view-memmap,/api/memmap,added,
 view-memory,monitor peek; /api/ram,added,
 view-memory-new,,added,
@@ -150,6 +156,7 @@ joystick-write,new,added,
 history-record-toggle,,added,
 breakpoint-bad-vsync-toggle,new,added,ACE
 breakpoint-bad-hsync-toggle,new,added,ACE
+breakpoint-interrupt-toggle,new,new,cpcxray
 history-set-size,POST /api/config history_size,added,
 history-bus-toggle,new,new,cpcxray
 history-save,/api/history,new,cpcxray

@@ -425,7 +425,7 @@ fn main() {
                     let mut debugger = bemu::commands::debugger();
                     debugger.set_access(args.debug_access());
                     debugger.set_remote_files(args.debug_files());
-                    prime_debugger(&mut debugger, &breakpoints, &mut motherboard);
+                    prime_debugger(&mut debugger, &breakpoints, args.project.as_deref(), &mut motherboard);
                     Err(debugger)
                 }
             };
@@ -461,7 +461,7 @@ fn main() {
         None => {
             // the debugger of the window and of the API, driven from the terminal
             let mut debugger = bemu::commands::debugger();
-            prime_debugger(&mut debugger, &breakpoints, &mut motherboard);
+            prime_debugger(&mut debugger, &breakpoints, args.project.as_deref(), &mut motherboard);
             run_monitor(&mut motherboard, &mut debugger);
         }
     }
@@ -1071,13 +1071,22 @@ fn run_recording(
 }
 
 /// Start the debug server if asked, with the snapshot's breakpoints set.
-/// The symbols (`--sym`, a snapshot's chunks) and the snapshot's breakpoints, in a debugger.
+/// The symbols (`--sym`, a snapshot's chunks), the project (`--project`) and the snapshot's
+/// breakpoints, in a debugger.
 fn prime_debugger(
     debugger: &mut DebugServer,
     breakpoints: &bemu::snapshot::SnapshotBreakpoints,
+    project: Option<&str>,
     motherboard: &mut Motherboard,
 ) {
     debugger.add_symbols(&breakpoints.symbols);
+    // (--project: its names and notes, and the file they are written in from now on)
+    if let Some(project) = project {
+        match debugger.open_project(project) {
+            Ok(read) => eprintln!("{read}"),
+            Err(error) => eprintln!("{error}"),
+        }
+    }
     debugger.set_source_lines(breakpoints.lines.clone());
     for breakpoint in &breakpoints.exec {
         debugger.add_exec_breakpoint(breakpoint.address, motherboard);
@@ -1115,7 +1124,7 @@ fn start_debug_server(
             std::process::exit(1)
         }
         eprintln!("MCP server on the standard input and output");
-        prime_debugger(&mut server, breakpoints, motherboard);
+        prime_debugger(&mut server, breakpoints, args.project.as_deref(), motherboard);
         if args.debug_paused {
             server.pause();
         }
@@ -1133,7 +1142,7 @@ fn start_debug_server(
                 true => eprintln!("MCP server: http://{address}/mcp (the debug API: http://{address}/api/doc)"),
                 false => eprintln!("debug server: http://{address}/api/doc"),
             }
-            prime_debugger(&mut server, breakpoints, motherboard);
+            prime_debugger(&mut server, breakpoints, args.project.as_deref(), motherboard);
             if args.debug_paused {
                 // Nothing has run yet: the debugger arms its breakpoints,
                 // then resumes (POST /api/config {"paused":false}).

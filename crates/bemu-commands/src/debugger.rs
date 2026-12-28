@@ -90,6 +90,30 @@ mod stand_in {
         pub fn symbols(&self) -> &bemu_base::symbols::SymbolTable {
             match *self {}
         }
+        pub fn notes(&self) -> &bemu_base::notes::Notes {
+            match *self {}
+        }
+        pub fn project_file(&self) -> Option<&str> {
+            match *self {}
+        }
+        pub fn set_label(&mut self, _: u16, _: &str) -> Result<(), String> {
+            match *self {}
+        }
+        pub fn set_comment(&mut self, _: u16, _: &str) -> Result<(), String> {
+            match *self {}
+        }
+        pub fn set_operand_number(&mut self, _: u16, _: bool) -> Result<(), String> {
+            match *self {}
+        }
+        pub fn open_project(&mut self, _: &str) -> Result<String, String> {
+            match *self {}
+        }
+        pub fn save_project_as(&mut self, _: &str) -> Result<(), String> {
+            match *self {}
+        }
+        pub fn close_project(&mut self) {
+            match *self {}
+        }
         pub fn source_lines(&self) -> &std::sync::Arc<bemu_base::source_lines::SourceLines> {
             match *self {}
         }

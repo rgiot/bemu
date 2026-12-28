@@ -169,6 +169,7 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "assembler-open" => SOURCES,
         "build-project-open" => PROJECTS,
         "symbols-load" => &["sym", "lst", "txt", "asm"],
+        "project-open" | "project-save-as" => execute::PROJECT_FILES,
         "source-map-load" => &["json", "map"],
         "pokes-load" => execute::POKES,
         "input-replay" => execute::INPUTS,

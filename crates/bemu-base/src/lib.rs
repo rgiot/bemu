@@ -18,5 +18,6 @@ pub mod audio_mix;
 pub mod source_lines;
 pub mod symbols;
 pub mod numbers;
+pub mod notes;
 pub mod model;
 pub mod shortcut;

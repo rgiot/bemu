@@ -724,6 +724,9 @@ mod machine;
 mod media;
 pub(crate) use media::{PROJECTS, SOURCES};
 pub(crate) use play::{INPUTS, POKES};
+/// A project file of the debugger (the names, the comments, the operands kept as numbers): a
+/// symbol file to other tools.
+pub(crate) const PROJECT_FILES: &[&str] = &["sym", "txt"];
 mod memory;
 mod sound_video;
 mod tools;

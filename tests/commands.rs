@@ -938,6 +938,67 @@ fn a_block_saved_as_a_source_has_code_where_the_program_ran() {
     assert!(text.contains("not used"), "{text}");
 }
 
+/// The names, the comments and the operands kept as numbers are written in the project file each
+/// time one changes, read back from it, and the comments are lines of a block saved as source.
+#[test]
+fn the_notes_of_a_program_are_kept_in_a_project_file() {
+    let folder = std::env::temp_dir().join(format!("bemu-project-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let (project, source) = (folder.join("game.sym"), folder.join("block.asm"));
+    let mut host = Host::new();
+    // nothing to close yet; a file that does not exist starts a project
+    assert!(!state(name!("project-close"), &host).enabled);
+    let said = host.run_with(name!("project-open"), Arg::Path(project.clone())).unwrap();
+    assert!(matches!(&said, Outcome::Done(Some(said)) if said.ends_with("a new project")), "{said:?}");
+    assert!(state(name!("project-close"), &host).enabled && !project.exists());
+
+    host.run_with(name!("label-set"), Arg::Text("&B900 entry".into())).unwrap();
+    host.run_with(name!("comment-set"), Arg::Text("entry the firmware's  way in".into())).unwrap();
+    host.run_with(name!("operand-number-toggle"), Arg::Number(0xb903)).unwrap();
+    let kept = "entry equ #B900\n; comment #B900 the firmware's way in\n; number #B903\n";
+    let text = std::fs::read_to_string(&project).unwrap();
+    assert!(text.starts_with("; bemu project") && text.ends_with(kept), "{text}");
+    // a name in place of the one the address had; what cannot be a name is refused
+    host.run_with(name!("label-set"), Arg::Text("&B900 way_in".into())).unwrap();
+    assert_eq!((host.debugger.symbols().own_name_at(0xb900), host.debugger.symbols().address_of("entry")), (Some("way_in"), None));
+    assert!(host.run_with(name!("label-set"), Arg::Text("&B900 9lives".into())).is_err());
+    assert!(host.run_with(name!("comment-set"), Arg::Text("nowhere a comment".into())).is_err());
+    assert_eq!(host.debugger.symbols().own_name_at(0xb900), Some("way_in"));
+
+    // the comment is a line of the block saved as source, above what it is about
+    host.run_with(name!("memory-block-set"), Arg::Text("&B900 &B90F".into())).unwrap();
+    host.run_with(name!("memory-block-disassemble"), Arg::Path(source.clone())).unwrap();
+    let text = std::fs::read_to_string(&source).unwrap();
+    assert!(text.contains("way_in\n\t; the firmware's way in\n\t"), "{text}");
+
+    // another start: the project read back
+    let mut other = Host::new();
+    let said = other.run_with(name!("project-open"), Arg::Path(project.clone())).unwrap();
+    assert!(matches!(&said, Outcome::Done(Some(said)) if said.ends_with("1 name(s), 2 note(s)")), "{said:?}");
+    assert_eq!(other.debugger.notes(), host.debugger.notes());
+    assert_eq!(other.debugger.symbols().own_name_at(0xb900), Some("way_in"));
+    // the number named again, the comment and the name forgotten: the file follows
+    other.run_with(name!("operand-number-toggle"), Arg::Number(0xb903)).unwrap();
+    other.run_with(name!("comment-set"), Arg::Text("&B900".into())).unwrap();
+    other.run_with(name!("label-set"), Arg::Text("&B900".into())).unwrap();
+    let text = std::fs::read_to_string(&project).unwrap();
+    assert_eq!(text.lines().count(), 1, "{text}");
+
+    // saved elsewhere: that file is the project from then on; closed, nothing is written
+    let elsewhere = folder.join("other.sym");
+    other.run_with(name!("label-set"), Arg::Text("&4000 start".into())).unwrap();
+    other.run_with(name!("project-save-as"), Arg::Path(elsewhere.clone())).unwrap();
+    other.run_with(name!("comment-set"), Arg::Text("start here".into())).unwrap();
+    assert!(std::fs::read_to_string(&elsewhere).unwrap().ends_with("start equ #4000\n; comment #4000 here\n"));
+    assert!(!std::fs::read_to_string(&project).unwrap().contains("here"));
+    other.run(name!("project-close")).unwrap();
+    other.run_with(name!("comment-set"), Arg::Text("start there".into())).unwrap();
+    assert!(std::fs::read_to_string(&elsewhere).unwrap().contains("; comment #4000 here\n"));
+    assert_eq!(other.debugger.notes().comment_at(0x4000), Some("there"));
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
 /// A block saved as a source assembles back (basm) into the bytes of the block: the ROMs and the
 /// system RAM of a 6128, read as code from end to end, then with code told from data.
 #[cfg(feature = "assembler")]

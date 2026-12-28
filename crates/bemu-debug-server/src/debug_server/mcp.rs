@@ -93,7 +93,7 @@ fn tools() -> Value {
              `break <address> [if <condition>]`, `watch store|load <address>`, `trace`, `delete <n>`, `> <address> \
              <bytes>`, `fill`, `hunt`, `a <address> <instructions>` (assembles), `load \"file\" 0 <address>`, \
              `attach \"file\"` and `autostart \"file\"` (a disc, a snapshot, a cartridge, a tape), `add_label`, \
-             `show_labels`, `backtrace`, `io crtc|ga|psg|fdc|asic`, `bank`, `cpuhistory`, `stopwatch`, `keybuf \
+             `show_labels`, `comment <address> <text>`, `backtrace`, `io crtc|ga|psg|fdc|asic`, `bank`, `cpuhistory`, `stopwatch`, `keybuf \
              <text>`, `reset`. `help` lists them all and `help <command>` describes one. Numbers are hexadecimal \
              (`+10` decimal, `%1010` binary); an address is also a label or a register (`.pc`, `.hl`). The lines \
              run in order until one runs the machine. A step is answered once made. After `goto`, call again with \
