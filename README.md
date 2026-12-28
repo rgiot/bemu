@@ -81,6 +81,7 @@ Built into the executable:
 - **Breakpoints** on code, memory, I/O and raster position, with conditions in ACE's language, and NOP counters between two points.
 - **A BASIC debugger**: step by statement, stop at a line.
 - **An HTTP debug API** compatible with AMSpiriT Lite, documented by the emulator itself (OpenAPI).
+- **An MCP server** (`--mcp`): an assistant such as Claude Code reads the machine, sets breakpoints, steps, types on the CPC and looks at its screen. See [the manual](doc/MANUAL.md#mcp-an-assistant-drives-the-debugger).
 - **An assembler and `bndbuild`** in the emulator: edit, assemble into the memory, build a target and run it.
 - **An access map and a profiler**: what runs, reads and writes where, the time of each routine and who calls it.
 - **The events of a frame**: every I/O access and interrupt on a plan of the frame.
@@ -287,6 +288,7 @@ bemu --cart game.cpr                       # a CPC+ cartridge
 bemu --model 464 --ram 128 --ddi           # an expanded 464
 bemu --crtc 1 --dsk demo.dsk --autorun     # choose the CRTC
 bemu --debug-server --sna prog.sna --watch # while you code
+claude mcp add bemu -- bemu --mcp game.dsk # an assistant drives the debugger
 ```
 
 To build from source:
@@ -300,7 +302,7 @@ cd bemu && cargo run --release
 
 On Linux, install the development packages of ALSA, udev, X11, xkbcommon and Wayland first.
 
-The [**manual**](doc/MANUAL.md) covers the machines, discs, menus, debugger, debug API, sound, video capture and keyboard.
+The [**manual**](doc/MANUAL.md) covers the machines, discs, menus, debugger, debug API, [MCP server](doc/MANUAL.md#mcp-an-assistant-drives-the-debugger), sound, video capture and keyboard.
 
 ## Licence
 

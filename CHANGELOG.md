@@ -14,7 +14,8 @@ The first release. Until now there were only development builds.
   Mirage Imager, MultiPlay, Multiface II, Nova, PicoGX, Play2CPC, PlayCity, Willy, X-MASS, X-MEM, three
   speech synthesisers, mice and a light gun.
 - **For developers**: debugger windows, a kept past to step back in, breakpoints with conditions,
-  a profiler, a BASIC debugger, an HTTP debug API, an assembler, `bndbuild` projects, CSL scripts.
+  a profiler, a BASIC debugger, an HTTP debug API, an MCP server for assistants (`--mcp`), an
+  assembler, `bndbuild` projects, CSL scripts.
 - **Programs**: Linux x86-64, macOS ARM64, Windows x86-64 and ARM64, Android, a libretro core, and
   a WebAssembly library for web pages.
 - **Updates**: `--update` and Help > Update replace bemu by its last release.
