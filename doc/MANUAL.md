@@ -294,7 +294,8 @@ mute, volume), the interface (its zoom, its theme, the menu bar), the keyboard m
 layout, the typing speed, where each joystick comes from, File > Autorun, Write modified discs back, Watch files
 for changes, the snapshot version, File > Start with the last session, and the debugger's
 options (the debug server and its port, Record the history and its size, Keep the past, the
-stops on a bad VSYNC or HSYNC). They come back at every start, with or without arguments; an
+stops on a bad VSYNC or HSYNC and on an interrupt). They come back at every start, with or
+without arguments; an
 option given on the command line wins over the one kept, for that run (`--display raw` shows
 the raw picture whatever was chosen last, nothing else changes, and the next start without it
 shows what was chosen: an option is not kept, unless the menus change the same choice during
@@ -357,6 +358,13 @@ commands (`crates/bemu-commands`). Debug > Code and memory and Debug > Chips ope
 windows (registers, disassembly, memory, CRTC, Gate Array, PSG, FDC...); Debug > Breakpoints,
 History and Change do what their names say (File > Load symbols reads a symbol file); breakpoints, stepping (in, over, out, a
 frame) and counters work without the debug server, which Debug > Debug server starts on demand.
+Three stops of Debug > Breakpoints are switches, not addresses: on a bad VSYNC (one that does
+not start 312 lines after the previous one), on a bad HSYNC (not 64 NOPs after), and on an
+interrupt, which stops on the first instruction of the handler of each interrupt taken,
+whatever the mode and wherever the handler is (a breakpoint on `&0038` misses mode 2 and stops
+on an `RST &38` too); the stop tells whose interrupt it was (the Gate Array's, the raster's or a
+sound channel's of a CPC+, the NMI) and the address the program was about to run. A change of
+the upper ROM is the "Upper ROM select" preset of the I/O breakpoints.
 The Code menu opens the windows a source is written in: Assembler, Build, BASIC program, CSL script. The BASIC menu loads and exports a listing, steps a statement, runs to a line or stops at one. A
 command that cannot run now (no disc to flip, no script to stop) is greyed out, its tooltip says
 why.
@@ -367,6 +375,26 @@ name is taken wherever an address is asked (a breakpoint on `KM_WAIT_CHAR`). The
 (those it alone has) and the 6128. A program's own symbols come first, and the names are left out once a
 program has put its code in the jumpblock's place. Debug > Code and memory > Name the firmware's entries
 turns them off.
+
+A program read in the debugger is written about as it is understood. A right click on a row of the
+disassembly names its address (Label…), writes a comment on it (Comment…), shown after the instruction,
+or keeps the operand of its instruction as a number (Operand as a number) where a label happens to have
+its value: a counter, a colour. The same are commands of Debug > Code and memory and of the monitor
+(`add_label`, `comment`, `number`). A comment is told by the monitor's disassembly, and is a line of a
+block saved as source.
+
+They are kept in a project file: Debug > Code and memory > Open project (or `--project FILE`) reads one,
+and from then on writes it each time a name, a comment or a number changes; a file that does not exist
+yet starts a project, Save project as writes one elsewhere, Close project stops writing it. The file is a
+symbol file to every other tool, basm included: the names as `name equ #4000`, the rest in its comments.
+
+```text
+; bemu project: the names, the comments (; comment ADDRESS text) and the operands kept as numbers (; number ADDRESS)
+start equ #4000
+wait equ #4002
+; comment #4002 wait for the frame flyback
+; number #4005
+```
 
 Debug > History > Keep the past (or the Keep the past switch of the debugger's windows) keeps a
 checkpoint of the machine at every frame and every step. It is off until turned on, by hand or
@@ -1149,7 +1177,8 @@ lines typed are kept from one session to the next.
 | `radix [h\|d\|o\|b]` (`rad`) | the base of the numbers typed with nothing before them |
 | `load` (`l`), `bload` (`bl`), `save` (`s`), `bsave` (`bs`) | a file to memory and memory to a file, with an AMSDOS header (`load`, `save`) or without |
 | `dump`, `undump`, `attach`, `autostart`, `screenshot` (`scrsh`) | snapshots, any file File > Open takes, a screenshot |
-| `add_label` (`al`), `delete_label` (`dl`), `load_labels` (`ll`), `save_labels` (`sl`), `show_labels` (`shl`), `clear_labels` (`cl`) | labels: name an address, forget one, read and write a symbol file, list, forget all |
+| `add_label` (`al`), `delete_label` (`dl`), `load_labels` (`ll`), `save_labels` (`sl`), `show_labels` (`shl`), `clear_labels` (`cl`) | labels: name an address, forget one, read and write a symbol file (a project file, with the comments and the numbers), list, forget all |
+| `comment` (`com`) `<address> [text]`, `number` (`num`) `<address> [off]` | a comment on an address, told after its instruction (no text: forgotten); the operand of an instruction kept as a number, not named after a label (`off`: named again) |
 | `stopwatch` (`sw`), `cpuhistory` (`chis`), `io`, `bank` | the time run in NOPs, the last instructions, a chip's state, what each 16K reads and writes |
 | `reset`, `warp`, `keybuf`, `tapectrl`, `cartfreeze` | the reset button (`reset 1`: off and on), full speed, typing on the CPC, the cassette deck, the Multiface's button |
 | `print expression` (`p`), `convert number` (`~`) | a value; a number in every base |

@@ -146,6 +146,11 @@ impl SymbolTable {
         own.or_else(|| self.firmware?.name_at(address))
     }
 
+    /// The name given to exactly `address` (the firmware's own are not given).
+    pub fn own_name_at(&self, address: u16) -> Option<&str> {
+        self.by_address.get(&address).map(String::as_str)
+    }
+
     /// `address` as `label` or `label+offset` (decimal), after the nearest label before it.
     pub fn describe(&self, address: u16) -> Option<String> {
         let nearest = |table: &SymbolTable, range: u16| {
@@ -245,6 +250,11 @@ impl SymbolTable {
         }
         (table, ignored)
     }
+}
+
+/// Whether `word` can name an address: letters, digits, `_`, `.`, `@`, `$`, and no digit first.
+pub fn is_name(word: &str) -> bool {
+    is_identifier(word)
 }
 
 fn is_identifier(word: &str) -> bool {

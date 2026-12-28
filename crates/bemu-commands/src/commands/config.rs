@@ -889,6 +889,7 @@ mod tests {
             #[cfg(feature = "ext-albireo")]
             name!("albireo-mouse-toggle"),
             name!("breakpoint-bad-vsync-toggle"),
+            name!("breakpoint-interrupt-toggle"),
             name!("history-record-toggle"),
         ] {
             Command::new(id).unwrap().execute(&mut host).unwrap_or_else(|e| panic!("{id}: {e}"));
@@ -927,6 +928,7 @@ mod tests {
         assert!(fresh.motherboard.has_expansion::<bemu_core::mice::KempstonMouse>());
         assert_eq!(state(name!("albireo-mouse-toggle"), &fresh).checked, cfg!(feature = "ext-albireo"));
         assert!(fresh.debugger.breaks_on_bad_vsync() && fresh.debugger.records_history());
+        assert!(fresh.debugger.breaks_on_interrupt());
         assert_eq!(fresh.debugger.history_size(), 500);
         assert_eq!(fresh.motherboard.upper_rom(9).map(|rom| rom[0]), Some(0x5a));
         assert_eq!(settings.devices.dmp2000_prefix, Some(prefix));

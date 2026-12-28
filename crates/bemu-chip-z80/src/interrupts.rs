@@ -253,6 +253,14 @@ impl Z80 {
         self.set_pin(Z80Pin::Neg_NMI, level);
     }
 
+    /// The instruction that just ended was followed by the answer to an interrupt (maskable or
+    /// not): the return address is on the stack and PC is the handler's. Told from the end of
+    /// the answer to the first T-state of the handler.
+    #[inline]
+    pub fn answered_interrupt(&self) -> bool {
+        self.interrupt_response
+    }
+
     /// Handcraft a call to let the CPU jump in 0x38
     pub(super) fn simulate_call_0x38_after_fetch(&mut self) {
         self.interrupt_response = true;

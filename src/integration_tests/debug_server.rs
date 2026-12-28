@@ -781,6 +781,52 @@ fn sync_breakpoints_stop_on_an_unusual_vsync_or_hsync() {
     assert!(!server.breaks_on_bad_hsync() && !mb.watches_syncs());
 }
 
+/// The stop on an interrupt: on the handler's first instruction, in mode 1 and in mode 2, and not
+/// on an `RST &38` of the program's own.
+#[test]
+fn the_stop_on_an_interrupt_is_on_its_handler_whatever_the_mode() {
+    let (mut server, mut mb) = (server(), machine());
+    // &4000: IM 1; EI; JR $      the handler at &0038: EI; RET
+    mb.write_buffer(0x4000, &[0xed, 0x56, 0xfb, 0x18, 0xfe]);
+    mb.write_buffer(0x0038, &[0xfb, 0xc9]);
+    paused_at_4000(&mut server, &mut mb);
+    server.set_paused(false);
+    server.set_break_on_interrupt(true);
+    assert!(server.has_breakpoints() && server.is_active());
+    run(&mut server, &mut mb, frames(1));
+    assert!(server.paused() && server.take_stop().is_some());
+    assert_eq!(mb.pc(), 0x0038);
+    let note = server.take_stop_note().unwrap();
+    assert_eq!(
+        note,
+        "interrupt (the Gate Array's) taken before &4003, its handler at &0038"
+    );
+
+    // mode 2: the handler is where the table says (I = &41: the word at &41FF)
+    mb.write_buffer(0x4100, &[0x3e, 0x41, 0xed, 0x47, 0xed, 0x5e, 0xfb, 0x18, 0xfe]);
+    mb.write_buffer(0x41ff, &[0x00, 0x43]);
+    mb.write_buffer(0x4300, &[0xfb, 0xc9]);
+    mb.set_pc(0x4100);
+    server.set_paused(false);
+    run(&mut server, &mut mb, frames(1));
+    assert!(server.paused());
+    assert_eq!(mb.pc(), 0x4300);
+    let note = server.take_stop_note().unwrap();
+    assert!(note.ends_with("taken before &4107, its handler at &4300"), "{note}");
+
+    // an RST &38 of the program is no interrupt: DI; RST &38 (which returns); JR $
+    mb.write_buffer(0x4400, &[0xf3, 0xff, 0x18, 0xfe]);
+    mb.write_buffer(0x0038, &[0xc9]);
+    mb.set_pc(0x4400);
+    server.set_paused(false);
+    run(&mut server, &mut mb, frames(1));
+    assert!(!server.paused(), "{:?}", server.take_stop_note());
+
+    // gone with the other breakpoints
+    server.clear_breakpoints(&mut mb);
+    assert!(!server.breaks_on_interrupt() && !server.has_breakpoints());
+}
+
 /// `/api/command`: the commands of the menus listed and run, one or several a request; the ones
 /// that are a host's are handed to it when there is one.
 #[test]

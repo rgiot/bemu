@@ -77,6 +77,20 @@ pub struct DisassemblyWindow {
     /// since (following the PC, the list moves under an open menu).
     #[serde(skip)]
     menu_at: Option<u16>,
+    /// The label or the comment being written, asked from a row's menu.
+    #[serde(skip)]
+    note: Option<NoteEdit>,
+}
+
+/// A label or a comment of an address, being written in the disassembly window.
+#[derive(Clone, Debug)]
+struct NoteEdit {
+    /// The label (`true`) or the comment.
+    label: bool,
+    at: u16,
+    text: String,
+    /// Its field takes the keyboard, once.
+    focus: bool,
 }
 
 impl MemoryWindow {
@@ -143,6 +157,7 @@ impl Default for DisassemblyWindow {
             paging_open: true,
             restore_paging: None,
             menu_at: None,
+            note: None,
         }
     }
 }
@@ -534,6 +549,7 @@ pub fn disassembly(
         }
     });
     let symbols = all_symbols.filter(|_| !window.no_labels);
+    let notes = target.debugger().map(|d| d.notes());
     let following = window.address.trim().is_empty();
     let anchor = match window.address.trim() {
         "" => pc,
@@ -584,6 +600,34 @@ pub fn disassembly(
             });
         }
     });
+    // the label or the comment a row's menu asked for: written here, RETURN keeps it
+    if let Some(mut note) = window.note.take() {
+        let mut keep = true;
+        ui.horizontal(|ui| {
+            ui.label(format!("{} of &{:04X}", if note.label { "Label" } else { "Comment" }, note.at));
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut note.text)
+                    .desired_width(if note.label { 160.0 } else { 320.0 })
+                    .hint_text(if note.label { "none" } else { "no comment" }),
+            );
+            if std::mem::take(&mut note.focus) {
+                field.request_focus();
+            }
+            let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+            if entered || ui.button("OK").clicked() {
+                let id = if note.label { id!("label-set") } else { id!("comment-set") };
+                bus.push_with(id, Some(Arg::Text(format!("&{:04X} {}", note.at, note.text.trim()))));
+                keep = false;
+            }
+            if ui.button("Cancel").clicked() || ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                keep = false;
+            }
+        });
+        if keep {
+            window.note = Some(note);
+        }
+    }
+    let mut note_asked: Option<(bool, u16)> = None;
     let paging = window.paging.clone();
     let read = |address: u16| paging.read(mb, address);
     let docked = super::widgets::in_pane(ui);
@@ -735,6 +779,7 @@ pub fn disassembly(
         let mut menu = |ui: &mut egui::Ui,
                         at: u16,
                         new_address: &mut Option<u16>,
+                        note_asked: &mut Option<(bool, u16)>,
                         links: &mut Vec<Link>| {
             let marked = target
                 .debugger()
@@ -781,6 +826,24 @@ pub fn disassembly(
                 });
                 ui.close();
             }
+            ui.separator();
+            if ui.button("Label…").on_hover_text("Name this address (Debug > Code and memory > Label)").clicked() {
+                *note_asked = Some((true, at));
+                ui.close();
+            }
+            if ui.button("Comment…").on_hover_text("Write a comment on this address, shown beside its instruction").clicked() {
+                *note_asked = Some((false, at));
+                ui.close();
+            }
+            let number = notes.is_some_and(|notes| notes.keeps_number(at));
+            if ui
+                .button(if number { "Operand as a label" } else { "Operand as a number" })
+                .on_hover_text("The operand of this instruction: a number, where a label happens to have its value")
+                .clicked()
+            {
+                bus.push_with(id!("operand-number-toggle"), Some(Arg::Number(i64::from(at))));
+                ui.close();
+            }
         };
         // the instruction the PC jumped into the middle of: the code is read two ways
         let overlapped = {
@@ -803,7 +866,7 @@ pub fn disassembly(
         if address.secondary_clicked() {
             menu_at = Some(at);
         }
-        address.context_menu(|ui| menu(ui, menu_at.unwrap_or(at), &mut new_address, links));
+        address.context_menu(|ui| menu(ui, menu_at.unwrap_or(at), &mut new_address, &mut note_asked, links));
         // the labels: a column of its own width, a long one scrolling under the pointer (and
         // always on the PC's row while the machine runs)
         let labels = row_labels(at, instruction.bytes.len(), name_at);
@@ -829,7 +892,7 @@ pub fn disassembly(
             if label.secondary_clicked() {
                 menu_at = Some(at);
             }
-            label.context_menu(|ui| menu(ui, menu_at.unwrap_or(at), &mut new_address, links));
+            label.context_menu(|ui| menu(ui, menu_at.unwrap_or(at), &mut new_address, &mut note_asked, links));
         }
         let hex: Vec<String> = instruction
             .bytes
@@ -843,8 +906,11 @@ pub fn disassembly(
                     .color(visuals.weak_text_color()),
             ),
         );
-        let mut text =
-            super::chips::with_labels(&instruction.text, at, &instruction.bytes, operand_name);
+        // (an operand kept as a number names no label)
+        let keeps_number = notes.is_some_and(|notes| notes.keeps_number(at));
+        let mut text = super::chips::with_labels(&instruction.text, at, &instruction.bytes, |address| {
+            operand_name(address).filter(|_| !keeps_number)
+        });
         let branch = super::chips::branch(at, &instruction.bytes, f);
         if let Some((_, Some(taken))) = branch {
             if here {
@@ -852,7 +918,15 @@ pub fn disassembly(
             }
         }
         // (the row of the PC in one colour, on its own background)
-        let pieces = if here { Vec::new() } else { super::listing::instruction(&visuals, &text) };
+        let mut pieces = if here { Vec::new() } else { super::listing::instruction(&visuals, &text) };
+        // the comment written on the address, after the instruction
+        if let Some(comment) = notes.and_then(|notes| notes.comment_at(at)) {
+            let start = text.len();
+            text.push_str(&format!("  ; {comment}"));
+            if !here {
+                pieces.push((start..text.len(), visuals.weak_text_color()));
+            }
+        }
         super::marquee::Marquee::new(text)
             .pieces(pieces)
             .monospace()
@@ -888,6 +962,14 @@ pub fn disassembly(
         }
     }
     window.menu_at = menu_at;
+    if let Some((label, at)) = note_asked {
+        // what it has now, to change
+        let text = match label {
+            true => all_symbols.and_then(|symbols| symbols.own_name_at(at)).unwrap_or_default().to_owned(),
+            false => notes.and_then(|notes| notes.comment_at(at)).unwrap_or_default().to_owned(),
+        };
+        window.note = Some(NoteEdit { label, at, text, focus: true });
+    }
     if !rows_y.is_empty() {
         super::chips::paint_arcs(ui.painter(), gutter, &rows_y, &arcs, pc_row);
     }
@@ -1134,6 +1216,97 @@ mod test {
         }
         bus.run(&mut target);
         assert_eq!(target.0.pc(), 0x8003);
+    }
+
+    /// The menu of a row writes a comment on its address (shown after the instruction), names
+    /// it, and keeps the operand of its instruction as a number.
+    #[test]
+    fn a_row_menu_comments_names_and_keeps_a_number() {
+        let mut target = target();
+        for address in 0x7f00..0x8100 {
+            target.0.write_byte(address, 0);
+        }
+        // LD HL,&8003 at &8000: its operand is the address named below
+        for (at, byte) in [0x21, 0x03, 0x80].into_iter().enumerate() {
+            target.0.write_byte(0x8000 + at as u16, byte);
+        }
+        target.0.set_pc(0x8000);
+        target.1.set_paused(true);
+        let mut bus = CommandBus::default();
+        let mut window = DisassemblyWindow::default();
+        window.restore_registers = Some(false);
+        let ctx = egui::Context::default();
+        let mut links = Vec::new();
+        macro_rules! draw {
+            ($events:expr) => {
+                frame(&ctx, $events, |ui| {
+                    disassembly(ui, &target, &mut bus, &mut window, &mut links, "d")
+                })
+            };
+        }
+        // an item of the menu of the row at `address` clicked, and what it asks typed
+        macro_rules! choose {
+            ($address:expr, $item:expr, $typed:expr) => {{
+                for _ in 0..3 {
+                    draw!(Vec::new());
+                }
+                let output = draw!(Vec::new());
+                let row = texts(&output, $address)[0].0;
+                for events in click(row, egui::PointerButton::Secondary) {
+                    draw!(events);
+                }
+                let output = draw!(Vec::new());
+                let item = texts(&output, $item)[0].0;
+                for events in click(item, egui::PointerButton::Primary) {
+                    draw!(events);
+                }
+                let typed: Option<&str> = $typed;
+                if let Some(typed) = typed {
+                    // (its field has the keyboard once drawn)
+                    draw!(Vec::new());
+                    draw!(vec![egui::Event::Text(typed.to_owned())]);
+                    draw!(vec![egui::Event::Key {
+                        key: egui::Key::Enter,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }]);
+                }
+                bus.run(&mut target);
+            }};
+        }
+        for _ in 0..40 {
+            draw!(Vec::new());
+        }
+        choose!("8003", "Comment…", Some("the loop starts here"));
+        assert_eq!(target.1.notes().comment_at(0x8003), Some("the loop starts here"));
+        assert!(window.note.is_none(), "written: its field is gone");
+        let output = draw!(Vec::new());
+        let shown = |output: &egui::FullOutput, wanted: &str| {
+            fn any(shape: &egui::Shape, wanted: &str) -> bool {
+                match shape {
+                    egui::Shape::Text(text) => text.galley.text().contains(wanted),
+                    egui::Shape::Vec(shapes) => shapes.iter().any(|shape| any(shape, wanted)),
+                    _ => false,
+                }
+            }
+            output.shapes.iter().any(|clipped| any(&clipped.shape, wanted))
+        };
+        assert!(shown(&output, "; the loop starts here"), "the comment is after its instruction");
+
+        choose!("8003", "Label…", Some("again"));
+        assert_eq!(target.1.symbols().own_name_at(0x8003), Some("again"));
+        let output = draw!(Vec::new());
+        assert!(shown(&output, "again:") && shown(&output, "LD HL, again"), "the label, and the operand named after it");
+
+        // the operand of the instruction at &8000: the number it is
+        choose!("8000", "Operand as a number", None);
+        assert!(target.1.notes().keeps_number(0x8000));
+        let output = draw!(Vec::new());
+        assert!(shown(&output, "again:") && !shown(&output, "LD HL, again") && shown(&output, "LD HL, 0x8003"));
+        choose!("8000", "Operand as a label", None);
+        assert!(!target.1.notes().keeps_number(0x8000));
     }
 
     /// A row that gets a branch's button (its bytes changed) leaves the menu open on a row

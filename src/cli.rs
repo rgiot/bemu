@@ -347,6 +347,12 @@ pub struct Args {
     #[arg(long = "sym", value_name = "FILE", help_heading = DEBUG)]
     pub symbols: Vec<String>,
 
+    /// The debugger's project file: the names of addresses, the comments written on them and the
+    /// operands kept as numbers are read from it, and written in it each time one changes (a
+    /// file that does not exist yet starts a project). A symbol file to other tools.
+    #[arg(long, value_name = "FILE", help_heading = DEBUG)]
+    pub project: Option<String>,
+
     /// How the picture is rendered, in the window, the recording and the screenshots (raw: the
     /// monitor's ideal picture; the others CRT approximations). right Alt+F2 cycles them in the window.
     /// The window shows a ctm by default, the headless runs the raw picture.

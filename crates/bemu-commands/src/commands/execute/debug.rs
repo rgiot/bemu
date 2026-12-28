@@ -434,6 +434,58 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 }
             ))
         }
+        id!("label-set") | id!("comment-set") => {
+            let label = id == id!("label-set");
+            let arg = arg!(
+                command,
+                if label { "Label: ADDRESS NAME (the address alone forgets its name)" } else { "Comment: ADDRESS text (the address alone forgets its comment)" },
+                ArgKind::Text
+            );
+            let text = arg.text();
+            let text = text.trim();
+            let (at, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+            let at = address(&Arg::Text(at.to_owned()), target)?;
+            let debugger = debugger(target)?.0;
+            match label {
+                true => debugger.set_label(at, rest),
+                false => debugger.set_comment(at, rest),
+            }
+            .map_err(CommandError::Failed)?;
+            done()
+        }
+        id!("operand-number-toggle") => {
+            let arg = arg!(command, "The instruction whose operand is a number, or a label again", ArgKind::Address);
+            let at = address(&arg, target)?;
+            let debugger = debugger(target)?.0;
+            let number = !debugger.notes().keeps_number(at);
+            debugger.set_operand_number(at, number).map_err(CommandError::Failed)?;
+            said(format!("&{at:04X}: its operand is {}", if number { "a number" } else { "named" }))
+        }
+        id!("project-open") | id!("project-save-as") => {
+            let open = id == id!("project-open");
+            let arg = arg!(
+                command,
+                if open { "Open a project" } else { "Save the project as" },
+                if open { ArgKind::OpenFile(PROJECT_FILES) } else { ArgKind::SaveFile(PROJECT_FILES, "project.sym") }
+            );
+            // (the file is written again at each change: a page has none to write)
+            if !target.has_file_system() || matches!(arg, Arg::Bytes { .. }) {
+                return Err(CommandError::Unavailable("a project is a file of the computer bemu runs on".into()));
+            }
+            let file = arg.text();
+            let debugger = debugger(target)?.0;
+            match open {
+                true => said(debugger.open_project(&file).map_err(CommandError::Failed)?),
+                false => {
+                    debugger.save_project_as(&file).map_err(CommandError::Failed)?;
+                    said(format!("{file} written"))
+                }
+            }
+        }
+        id!("project-close") => {
+            debugger(target)?.0.close_project();
+            done()
+        }
         id!("source-map-load") => {
             let arg = arg!(command, "Load a source map", ArgKind::OpenFile(&["json", "map"]));
             let (name, bytes) = arg.bytes()?;
@@ -617,6 +669,17 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 "stop when a VSYNC is not 312 lines after the previous one"
             } else {
                 "no stop on a bad VSYNC"
+            }
+            .to_owned())
+        }
+        id!("breakpoint-interrupt-toggle") => {
+            let (debugger, _) = debugger(target)?;
+            let on = !debugger.breaks_on_interrupt();
+            debugger.set_break_on_interrupt(on);
+            said(if on {
+                "stop on the handler of each interrupt taken"
+            } else {
+                "no stop on an interrupt"
             }
             .to_owned())
         }
@@ -917,6 +980,11 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
         | id!("counter-between")
         | id!("monitor-run")
         | id!("symbols-load")
+        | id!("label-set")
+        | id!("comment-set")
+        | id!("operand-number-toggle")
+        | id!("project-open")
+        | id!("project-save-as")
         | id!("source-map-load")
         | id!("history-set-size")
         | id!("breakpoint-toggle-basic")
@@ -993,6 +1061,10 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
             enabled: debugger.is_some(),
             checked: debugger.is_some_and(|d| d.breaks_on_bad_vsync()),
         },
+        id!("breakpoint-interrupt-toggle") => CommandState {
+            enabled: debugger.is_some(),
+            checked: debugger.is_some_and(|d| d.breaks_on_interrupt()),
+        },
         id!("breakpoint-bad-hsync-toggle") => CommandState {
             enabled: debugger.is_some(),
             checked: debugger.is_some_and(|d| d.breaks_on_bad_hsync()),
@@ -1012,6 +1084,7 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
             enabled: debugger.is_some(),
             checked: debugger.is_some_and(|d| d.names_firmware()),
         },
+        id!("project-close") => CommandState::enabled(debugger.is_some_and(|d| d.project_file().is_some())),
         id!("basic-break") => CommandState::enabled(
             debugger.is_some_and(|d| !d.paused()) && bemu_basic::basic_program::running(mb),
         ),

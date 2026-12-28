@@ -58,7 +58,7 @@ POST /api/raster_bp?enable=0
 GET /api/beam
 
 # Symbols and the monitor
-POST /api/monitor al 4000 .start\nr\nm 4000 4007\nd 4000 4005\nnosuch
+POST /api/monitor al 4000 .start\ncomment 4000 load the counter\nnumber 4002\nr\nm 4000 4007\nd 4000 4005\nnosuch
 POST /api/monitor_complete disass .s
 GET /api/symbols
 
