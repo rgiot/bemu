@@ -1014,38 +1014,45 @@ act on the same machine and the same breakpoints: the monitor is another way to 
 ```text
 $ bemu --console
 .C:0000  01 89 7f     LD BC, 0x7f89      - AF:ffff BC:0000 DE:0000 HL:0000 IX:0000 IY:0000 SP:ffff SZ5H3PNC
-(C:$0000) bk bb5a
+(C:$0000) break bb5a
 #0: Stop on exec bb5a (0 crossing(s))
-(C:$0000) g
+(C:$0000) goto
 #0 (Stop on exec bb5a)
 .TXT_OUTPUT:
 .C:bb5a  cf           RST 0x8            - AF:209b BC:0120 DE:016f HL:c034 IX:0000 IY:0000 SP:bfec S--H3-NC
-(C:$bb5a) m c000 c00f
+(C:$bb5a) mem c000 c00f
 ```
 
 While the machine runs, Ctrl+C stops it and gives the prompt back. In the terminal it runs as fast
-as the host can, with no picture and no sound (`warp` has nothing to change there; `scrsh` saves the
-last frame drawn). An empty line repeats the last
-command; `help` lists the commands and `help <command>` describes one; the lines typed are kept
-from one session to the next.
+as the host can, with no picture and no sound (`warp` has nothing to change there; `screenshot` saves
+the last frame drawn).
+
+A command is typed as its word (`step`, `registers`, `disass`), as VICE's short form (`z`, `r`,
+`d`), or as the start of its word that no other command shares (`reg`, `dis`). `help` lists them
+and `help <command>` describes one. Tab completes what is being typed, and lists the choices when
+there are several: the command (a short form becomes its word: `z` Tab gives `step`), then what
+the command takes there: its keywords (`break load`, `io crtc`), the registers of `registers`, the
+labels wherever an address goes (the firmware's too once a letter is typed, and `.pc`, `.hl`...
+after a dot), the files of a folder after a `"`. An empty line repeats the last command, and the
+lines typed are kept from one session to the next.
 
 | Commands | For |
 | --- | --- |
-| `g [address]`, `x` | run, from an address or from where the machine is |
-| `z [count]`, `n [count]`, `ret` | one instruction, entering the calls (`z`) or taking them whole (`n`); to the end of the routine |
-| `un address` | run to an address, once |
-| `r`, `r hl = 1234, a = 0` | the Z80's registers, or set some |
-| `m`, `i`, `d` | memory in hexadecimal, as text, disassembled; with no address they go on where they stopped |
-| `> address bytes`, `f`, `h`, `c`, `t` | write, fill, look for (`xx`: any byte), compare, copy |
-| `bk`, `w`, `tr` | checkpoints that stop when an address is run (`bk`), read or written (`w`), or only tell (`tr`); `load`, `store`, `exec`, `in`, `out` choose the access, `if` adds a condition |
-| `del`, `cond`, `ignore` | remove a checkpoint, give it a condition, let its next crossings pass |
-| `l`, `bl`, `s`, `bs` | a file to memory and memory to a file, with an AMSDOS header (`l`, `s`) or without |
-| `dump`, `undump`, `attach`, `autostart`, `scrsh` | snapshots, any file File > Open takes, a screenshot |
-| `al`, `dl`, `ll`, `sl`, `shl`, `cl` | labels: name an address, forget, read and write a symbol file, list |
-| `sw`, `chis`, `io`, `bank` | the time run in NOPs, the last instructions, a chip's state, what each 16K reads and writes |
+| `goto [address]` (`g`), `exit` (`x`) | run, from an address or from where the machine is |
+| `step [count]` (`z`), `next [count]` (`n`), `return` (`ret`) | one instruction, entering the calls (`step`) or taking them whole (`next`); to the end of the routine |
+| `until address` (`un`) | run to an address, once |
+| `registers` (`r`), `r hl = 1234, a = 0` | the Z80's registers, or set some |
+| `mem` (`m`), `text` (`i`), `disass` (`d`) | memory in hexadecimal, as text, disassembled; with no address they go on where they stopped |
+| `write address bytes` (`>`), `fill` (`f`), `hunt` (`h`), `compare` (`c`), `move` (`t`) | write, fill, look for (`xx`: any byte), compare, copy |
+| `break` (`bk`), `watch` (`w`), `trace` (`tr`) | checkpoints that stop when an address is run (`break`), read or written (`watch`), or only tell (`trace`); `load`, `store`, `exec`, `in`, `out` choose the access, `if` adds a condition |
+| `delete` (`del`), `condition` (`cond`), `ignore` | remove a checkpoint, give it a condition, let its next crossings pass |
+| `load` (`l`), `bload` (`bl`), `save` (`s`), `bsave` (`bs`) | a file to memory and memory to a file, with an AMSDOS header (`load`, `save`) or without |
+| `dump`, `undump`, `attach`, `autostart`, `screenshot` (`scrsh`) | snapshots, any file File > Open takes, a screenshot |
+| `add_label` (`al`), `delete_label` (`dl`), `load_labels` (`ll`), `save_labels` (`sl`), `show_labels` (`shl`), `clear_labels` (`cl`) | labels: name an address, forget one, read and write a symbol file, list, forget all |
+| `stopwatch` (`sw`), `cpuhistory` (`chis`), `io`, `bank` | the time run in NOPs, the last instructions, a chip's state, what each 16K reads and writes |
 | `reset`, `warp`, `keybuf`, `tapectrl`, `cartfreeze` | the reset button (`reset 1`: off and on), full speed, typing on the CPC, the cassette deck, the Multiface's button |
-| `p expression`, `~ number` | a value; a number in every base |
-| `q` | leave bemu |
+| `print expression` (`p`), `convert number` (`~`) | a value; a number in every base |
+| `quit` (`q`) | leave bemu |
 
 What to know when coming from VICE:
 
@@ -1072,12 +1079,15 @@ prompt. Lines are run in order until one runs the machine. `z`, `n`, `ret` and `
 the machine has stopped again (after two seconds at most: `"running": true` then); `g` and `x`
 answer at once, and what the run met (the lines of a `tr`, the checkpoint that stopped it and
 where) comes at the head of the next answer: a request with an empty body asks for just that.
+`POST /api/monitor_complete` completes a line as Tab does in the terminal: the body is the line up
+to the cursor, the answer where the word being typed starts and what it may be.
 
 ```sh
 curl -s -X POST http://127.0.0.1:6128/api/monitor -d 'bk bb5a
 g'
 curl -s -X POST http://127.0.0.1:6128/api/monitor -d 'r
 m .sp'
+curl -s -X POST http://127.0.0.1:6128/api/monitor_complete -d 'break TXT_O'  # {"start":6,"candidates":["TXT_OUTPUT","TXT_OUT_ACTION"]}
 ```
 
 ## C4CPC

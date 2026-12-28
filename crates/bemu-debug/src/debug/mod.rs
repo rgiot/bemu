@@ -207,14 +207,50 @@ impl Monitor {
 /// from a run to the next in `history.txt`.
 #[cfg(not(target_arch = "wasm32"))]
 pub struct Prompt {
-    editor: Editor<()>,
+    editor: Editor<Completed>,
     last: Option<String>,
 }
+
+/// What completes a line when Tab is pressed: given the text before the cursor, where the word
+/// being typed starts and what it may be.
+#[cfg(not(target_arch = "wasm32"))]
+pub type Completions = Box<dyn Fn(&str) -> (usize, Vec<String>)>;
+
+/// The editor's helper: the completions of the line being typed.
+#[cfg(not(target_arch = "wasm32"))]
+struct Completed(Completions);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl rustyline::completion::Completer for Completed {
+    type Candidate = String;
+
+    fn complete(&self, line: &str, pos: usize, _: &rustyline::Context<'_>) -> rustyline::Result<(usize, Vec<String>)> {
+        Ok((self.0)(&line[..pos]))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl rustyline::hint::Hinter for Completed {
+    type Hint = String;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl rustyline::highlight::Highlighter for Completed {}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl rustyline::validate::Validator for Completed {}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl rustyline::Helper for Completed {}
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Default for Prompt {
     fn default() -> Self {
-        let mut editor = Editor::<()>::new();
+        // Tab completes as far as the candidates agree, then lists them, as a shell does
+        let config = rustyline::Config::builder()
+            .completion_type(rustyline::CompletionType::List)
+            .build();
+        let mut editor = Editor::<Completed>::with_config(config);
         let _ = editor.load_history("history.txt");
         Self { editor, last: None }
     }
@@ -222,9 +258,11 @@ impl Default for Prompt {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Prompt {
-    /// The line typed after `prompt`: an empty one is the line before again (`help` at first).
-    /// `None`: no more lines (Ctrl+C, Ctrl+D, the end of what is piped in).
-    pub fn line(&mut self, prompt: &str) -> Option<String> {
+    /// The line typed after `prompt`, Tab completing it with `completions`: an empty one is the
+    /// line before again (`help` at first). `None`: no more lines (Ctrl+C, Ctrl+D, the end of
+    /// what is piped in).
+    pub fn line(&mut self, prompt: &str, completions: Completions) -> Option<String> {
+        self.editor.set_helper(Some(Completed(completions)));
         match self.editor.readline(prompt) {
             Ok(line) => {
                 // (a line piped in may keep the end of line a terminal does not give)

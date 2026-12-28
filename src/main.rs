@@ -1112,7 +1112,13 @@ fn run_monitor(motherboard: &mut Motherboard, debugger: &mut DebugServer) {
     debugger.set_paused(true);
     print!("{}", debugger.monitor_stop(motherboard));
     while !debugger.quit_requested() {
-        let Some(line) = prompt.line(&debugger.monitor_prompt(motherboard)) else {
+        // (the completer owns the labels as they are now: the prompt holds it while it waits)
+        let completer = debugger.monitor_completer();
+        let completions = move |line: &str| {
+            let completion = completer.complete(line);
+            (completion.start, completion.candidates)
+        };
+        let Some(line) = prompt.line(&debugger.monitor_prompt(motherboard), Box::new(completions)) else {
             break;
         };
         // (from here to the next prompt: a command that takes its time is not to be killed
