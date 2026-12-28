@@ -928,7 +928,8 @@ extensions to the AMSpiriT API are flagged there, and `ping` answers
 `"frontend":"bemu"`. The API documents itself: `/api/doc?endpoint=ram` gives
 an endpoint's query parameters, body fields, answer and an example,
 `/api/doc?format=openapi` the whole API as OpenAPI 3 (for Swagger UI or client
-generators), and `/api/doc?format=html` a page to read in a browser.
+generators), and `/api/doc?format=html` a page to read in a browser. An assistant drives the
+debugger with `--mcp` (see "MCP: an assistant drives the debugger").
 
 The server answers this computer only: it listens on `127.0.0.1`, and a request made by a web
 page of another site, or sent to a name that is not `localhost` or an address in numbers, gets
@@ -1131,6 +1132,49 @@ curl -s -X POST http://127.0.0.1:6128/api/monitor -d 'r
 m .sp'
 curl -s -X POST http://127.0.0.1:6128/api/monitor_complete -d 'break TXT_O'  # {"start":6,"candidates":["TXT_OUTPUT","TXT_OUT_ACTION"]}
 ```
+
+## MCP: an assistant drives the debugger
+
+`--mcp` makes bemu a [Model Context Protocol](https://modelcontextprotocol.io) server: an
+assistant that speaks it (Claude Code, an editor's) reads the machine, sets its breakpoints,
+steps, types on the CPC and looks at its screen. bemu then has no window: the machine runs in real
+time, and the protocol is spoken on the standard input and output, as a language server's is. The
+assistant starts bemu itself, with the options of any run, and bemu ends with it:
+
+```sh
+claude mcp add bemu -- bemu --mcp game.dsk
+```
+
+Its tools:
+
+| Tool | For |
+| --- | --- |
+| `monitor` | lines of the monitor's commands (the section above): registers, memory, disassembly, steps, checkpoints, labels, the assembler, files. A step is answered once it is made; after `goto`, a call with no line tells what the run met |
+| `screenshot` | the CPC's screen as a picture in the shape a monitor gives it, each line twice: the visible part (768x544), or the whole raster (`whole`, 1024x700) |
+| `state` | the Z80, the Gate Array, the CRTC, the sound chip and the emulator, as JSON |
+| `type_text` | a text typed on the CPC's keyboard |
+| `api` | any route of the debug API, by its method, path, query and body: its answer as it is |
+| `api_doc` | the routes of the API, or one in detail with the types it names |
+
+It also gives two documents to read: the API as OpenAPI (`bemu://api/openapi.json`) and the
+monitor's commands (`bemu://monitor/help`). `--debug-paused` starts the machine stopped. What
+bemu has to say goes to the standard error; on Linux and macOS anything else that would be
+printed on the standard output goes there too, the output being the protocol's alone.
+
+For an assistant that does not start programs, `--mcp --port N` serves the protocol over HTTP
+instead, at `http://127.0.0.1:N/mcp`, still without a window:
+
+```sh
+bemu --mcp --port 6640 game.dsk
+claude mcp add --transport http bemu http://127.0.0.1:6640/mcp
+```
+
+That port is a debug server's, answered to the same callers: this computer only unless
+`--debug-bind`, `--debug-allow` and `--debug-token` say otherwise (the token as a header:
+`--header "Authorization: Bearer s3cret"`). A bemu started with `--debug-server` answers `/mcp`
+on its own port too, window included. Over HTTP the answers are plain JSON: the server sends
+nothing of its own. The revisions of the protocol answered are 2025-06-18, 2025-03-26 and
+2024-11-05.
 
 ## C4CPC
 

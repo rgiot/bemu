@@ -50,6 +50,9 @@
 //! see `bemu::debug_server`: in the window it is driven by it, with
 //! `--console` the machine runs headless in real time (Ctrl+C to quit).
 //!
+//! `--mcp` is that debugger for an assistant, as a Model Context Protocol server: headless, the
+//! protocol on the standard input and output (`--port`: over HTTP), see `bemu::debug_server`.
+//!
 //! `--sna` restores CPU registers, the base 64K of RAM, the CRTC's
 //! registers, the gate array's ink/mode/ROM-paging state and the PSG's
 //! registers (see `bemu::snapshot`); apply it after `--dsk` if the
@@ -1078,6 +1081,21 @@ fn start_debug_server(
         }
     }
     let mut server = bemu::commands::debugger();
+    if args.mcp_on_standard_streams() {
+        // the assistant that started bemu speaks on its standard input and listens to its
+        // standard output; when it is gone (the input ends), so is bemu
+        let ended = || STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Err(e) = server.serve_mcp(std::io::BufReader::new(std::io::stdin()), mcp_output(), ended) {
+            eprintln!("{e}");
+            std::process::exit(1)
+        }
+        eprintln!("MCP server on the standard input and output");
+        prime_debugger(&mut server, breakpoints, motherboard);
+        if args.debug_paused {
+            server.pause();
+        }
+        return Some(server);
+    }
     let access = args.debug_access();
     if !access.bind.is_loopback() && access.token.is_none() {
         eprintln!("debug server: anyone who reaches {} can drive this machine (--debug-token asks for a token)", access.bind);
@@ -1085,10 +1103,11 @@ fn start_debug_server(
     server.set_access(access);
     match server.listen(args.debug_port()).map(|()| server) {
         Ok(mut server) => {
-            eprintln!(
-                "debug server: http://{}/api/doc",
-                std::net::SocketAddr::new(server.access().bind, args.debug_port())
-            );
+            let address = std::net::SocketAddr::new(server.access().bind, args.debug_port());
+            match args.mcp() {
+                true => eprintln!("MCP server: http://{address}/mcp (the debug API: http://{address}/api/doc)"),
+                false => eprintln!("debug server: http://{address}/api/doc"),
+            }
             prime_debugger(&mut server, breakpoints, motherboard);
             if args.debug_paused {
                 // Nothing has run yet: the debugger arms its breakpoints,
@@ -1102,6 +1121,26 @@ fn start_debug_server(
             std::process::exit(1)
         }
     }
+}
+
+/// Where the messages of `--mcp` are written: the standard output, which is then nobody else's.
+/// Whatever the program or a library it uses prints there would be read as a message of the
+/// protocol: on Unix the standard output becomes the standard error's for everything else.
+fn mcp_output() -> Box<dyn std::io::Write + Send> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::{AsFd, AsRawFd};
+        unsafe extern "C" {
+            fn dup2(from: i32, to: i32) -> i32;
+        }
+        if let Ok(own) = std::io::stdout().as_fd().try_clone_to_owned() {
+            // SAFETY: both descriptors are open, and the standard output's number stays one
+            // (it now names what the standard error does).
+            unsafe { dup2(std::io::stderr().as_raw_fd(), std::io::stdout().as_raw_fd()) };
+            return Box::new(std::fs::File::from(own));
+        }
+    }
+    Box::new(std::io::stdout())
 }
 
 /// The monitor in the terminal (`--console`): the commands of VICE's monitor (see

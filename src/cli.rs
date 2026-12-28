@@ -305,6 +305,19 @@ pub struct Args {
     #[arg(long, help_heading = DEBUG)]
     debug_server: bool,
 
+    /// A Model Context Protocol server, for an assistant (Claude Code...) to drive the debugger:
+    /// no window, the machine in real time, the protocol on the standard input and output (the
+    /// assistant starts bemu: claude mcp add bemu -- bemu --mcp game.dsk). --debug-paused
+    /// applies.
+    #[arg(long, help_heading = DEBUG, conflicts_with_all = ["debug_port", "window_flag"])]
+    mcp: bool,
+
+    /// With --mcp: the protocol over HTTP on this port (http://127.0.0.1:PORT/mcp) instead of
+    /// the standard input and output, for an assistant that does not start bemu itself. The
+    /// --debug-bind, --debug-allow and --debug-token options apply.
+    #[arg(long, value_name = "PORT", help_heading = DEBUG, requires = "mcp")]
+    port: Option<u16>,
+
     /// The debug server's port (--debug-server implied).
     #[arg(long, value_name = "PORT", help_heading = DEBUG)]
     debug_port: Option<u16>,
@@ -660,6 +673,8 @@ const PREFERENCES: &[(&str, &str)] = &[
     ("debug_port", "debugServer"),
     ("debug_bind", "debugServer"),
     ("debug_port", "debugPort"),
+    ("mcp", "debugServer"),
+    ("port", "debugPort"),
 ];
 
 const AFTER_HELP: &str = "\
@@ -725,13 +740,23 @@ impl Args {
         )
     }
 
-    /// Whether the live window runs: the default, unless --console.
+    /// Whether the live window runs: the default, unless --console or --mcp.
     pub fn window(&self) -> bool {
-        !self.console
+        !self.console && !self.mcp
     }
 
     pub fn debug_server(&self) -> bool {
-        self.debug_server || self.debug_paused || self.debug_port.is_some() || self.debug_bind.is_some()
+        self.debug_server || self.debug_paused || self.debug_port.is_some() || self.debug_bind.is_some() || self.mcp
+    }
+
+    /// Whether the debug server is there for the Model Context Protocol (--mcp).
+    pub fn mcp(&self) -> bool {
+        self.mcp
+    }
+
+    /// Whether the protocol is spoken on the standard input and output (--mcp without --port).
+    pub fn mcp_on_standard_streams(&self) -> bool {
+        self.mcp && self.port.is_none()
     }
 
     /// The machine the command line describes (its cards without files; the others are plugged
@@ -916,7 +941,9 @@ impl Args {
     }
 
     pub fn debug_port(&self) -> u16 {
-        self.debug_port
+        // (--mcp --port: the port of its HTTP)
+        self.port
+            .or(self.debug_port)
             .unwrap_or(bemu::debug_server::DEFAULT_PORT)
     }
 }
@@ -1107,6 +1134,14 @@ mod tests {
         assert_eq!(args.debug_port(), 7000);
         assert_eq!(args.text.as_deref(), Some("run\"a\n"));
         assert_eq!(args.willy_opl3().as_deref(), Some("&FEBC"));
+        // --mcp: no window, the debugger on the standard streams, or over HTTP on a port given
+        let args = Args::try_parse_from(["bemu", "--mcp"]).unwrap();
+        assert!(args.mcp() && args.mcp_on_standard_streams() && args.debug_server() && !args.window());
+        let args = Args::try_parse_from(["bemu", "--mcp", "--port", "7001"]).unwrap();
+        assert!(args.mcp() && !args.mcp_on_standard_streams() && !args.window());
+        assert_eq!(args.debug_port(), 7001);
+        assert!(Args::try_parse_from(["bemu", "--port", "7001"]).is_err());
+        assert!(Args::try_parse_from(["bemu", "--mcp", "--debug-port", "7001"]).is_err());
         assert!(Args::try_parse_from(["bemu", "--ddi", "--no-disc"]).is_err());
         assert!(Args::try_parse_from(["bemu", "--ram", "100"]).is_err());
     }

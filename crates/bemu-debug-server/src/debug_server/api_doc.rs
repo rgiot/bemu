@@ -125,6 +125,7 @@ pub(super) fn index() -> Value {
         "conventions": CONVENTIONS,
         "formats": ["json", "openapi", "html"],
         "reference": "/api/doc/ui",
+        "mcp": "/mcp",
         "endpoints": endpoints
     })
 }
