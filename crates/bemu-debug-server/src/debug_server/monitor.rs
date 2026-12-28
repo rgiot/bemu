@@ -57,7 +57,7 @@ pub(super) struct MonitorState {
     resumed: bool,
     /// A request whose answer waits for the machine to stop: what it printed so far, and since
     /// when it waits.
-    waiting: Option<(Sender<ApiResponse>, String, Instant)>,
+    waiting: Option<(Sender<ApiResponse>, String, Instant, Option<Value>)>,
     /// The console of the Monitor window: the lines typed there and what was answered, the
     /// oldest first. Empty until a line is typed in it ([`DebugServer::monitor_typed`]).
     console: VecDeque<MonitorLine>,
@@ -1016,6 +1016,16 @@ impl DebugServer {
 
     /// `POST /api/monitor`.
     pub(super) fn monitor_request(&mut self, request: &ApiRequest, motherboard: &mut Motherboard) -> ApiResult {
+        Ok(reply(&self.monitor_asked(&request.text(), motherboard)))
+    }
+
+    /// Whether the lines just run made the machine step: their answer waits for it to stop.
+    pub(super) fn monitor_resumed(&self) -> bool {
+        self.monitor.resumed
+    }
+
+    /// The lines of a request run, their answer headed by the news of the machine.
+    pub(super) fn monitor_asked(&mut self, lines: &str, motherboard: &mut Motherboard) -> MonitorAnswer {
         // what happened since the last answer on a machine the monitor left to run comes first:
         // the lines of its traces, and why and where it stopped if it has (an empty request asks
         // for nothing else)
@@ -1025,26 +1035,30 @@ impl DebugServer {
         } else {
             std::mem::take(&mut self.monitor.log)
         };
-        let mut answer = self.monitor(&request.text(), motherboard);
+        let mut answer = self.monitor(lines, motherboard);
         answer.output.insert_str(0, &news);
-        Ok(reply(&answer))
+        answer
     }
 
     /// The answer to a `POST /api/monitor` just handled: sent now, or kept until the machine
     /// its commands made run has stopped (the instructions stepped and the place reached are
-    /// then part of it).
-    pub(super) fn monitor_send(&mut self, reply: Sender<ApiResponse>, response: ApiResponse, motherboard: &Motherboard) {
+    /// then part of it). `call`: the answer is a tool's of the Model Context Protocol, the
+    /// request's id and what the lines printed.
+    pub(super) fn monitor_send(&mut self, reply: Sender<ApiResponse>, response: ApiResponse, motherboard: &Motherboard, call: Option<(Value, String)>) {
         // one waits at a time: the one before is answered as it stands
         self.monitor_answer_waiting(motherboard, true);
         if !std::mem::take(&mut self.monitor.resumed) || response.status != 200 {
             let _ = reply.send(response);
             return;
         }
-        let output = serde_json::from_slice::<Value>(&response.body)
-            .ok()
-            .and_then(|answer| answer["output"].as_str().map(str::to_owned))
-            .unwrap_or_default();
-        self.monitor.waiting = Some((reply, output, Instant::now()));
+        let (id, output) = match call {
+            Some((id, output)) => (Some(id), output),
+            None => {
+                let answer = serde_json::from_slice::<Value>(&response.body).ok();
+                (None, answer.and_then(|answer| answer["output"].as_str().map(str::to_owned)).unwrap_or_default())
+            }
+        };
+        self.monitor.waiting = Some((reply, output, Instant::now(), id));
     }
 
     /// Answer the request that waits for the machine to stop, once it has, or after
@@ -1055,11 +1069,11 @@ impl DebugServer {
             .monitor
             .waiting
             .as_ref()
-            .is_some_and(|(_, _, since)| since.elapsed() > ANSWER_WAIT);
+            .is_some_and(|(_, _, since, _)| since.elapsed() > ANSWER_WAIT);
         if !(stopped || late || now) {
             return;
         }
-        let Some((reply, mut output, _)) = self.monitor.waiting.take() else {
+        let Some((reply, mut output, _, id)) = self.monitor.waiting.take() else {
             return;
         };
         if stopped {
@@ -1074,7 +1088,10 @@ impl DebugServer {
             prompt: self.monitor_prompt(motherboard),
             cmd_seq: self.cmd_seq,
         };
-        let _ = reply.send(super::reply(&answer));
+        let _ = reply.send(match id {
+            Some(id) => super::mcp::answered(&id, super::mcp::monitor_said(&answer)),
+            None => super::reply(&answer),
+        });
     }
 
     /// One line of the monitor: what it prints goes to `out`.

@@ -428,6 +428,7 @@ fn router(shared: Shared, access: Arc<Access>) -> Router {
     typed_routes()
         .finish_api(&mut api)
         .route("/api/doc/ui", axum::routing::get(doc_page))
+        .route("/mcp", axum::routing::any(mcp))
         // the AMSpiriT answers (a JSON 405 with its Allow), not axum's
         .method_not_allowed_fallback(untyped)
         .fallback(untyped)
@@ -763,7 +764,7 @@ async fn untyped(State(shared): State<Shared>, request: Forwarded) -> Response {
             body: Vec::new(),
             headers: vec![
                 ("access-control-allow-methods".to_owned(), "GET, POST, DELETE".to_owned()),
-                ("access-control-allow-headers".to_owned(), "content-type, authorization".to_owned()),
+                ("access-control-allow-headers".to_owned(), "content-type, authorization, mcp-protocol-version, mcp-session-id".to_owned()),
                 ("access-control-max-age".to_owned(), "86400".to_owned()),
             ],
         });
@@ -774,6 +775,20 @@ async fn untyped(State(shared): State<Shared>, request: Forwarded) -> Response {
 }
 
 /// The page to read the description in.
+/// `/mcp`, the Model Context Protocol (see [`super::mcp`]): the emulation thread's to answer as
+/// any request, once the revision of the protocol the client says it speaks is one answered.
+async fn mcp(State(shared): State<Shared>, request: Request) -> Response {
+    let version = request.headers().get("mcp-protocol-version").and_then(|value| value.to_str().ok());
+    if let Some(version) = version.filter(|version| !super::mcp::VERSIONS.contains(version)) {
+        let supported = super::mcp::VERSIONS.join(", ");
+        return to_response(ApiResponse::json(400, json!({ "error": format!("MCP-Protocol-Version {version}: not one of {supported}") })));
+    }
+    match Forwarded::from_request(request, &()).await {
+        Ok(forwarded) => untyped(State(shared), forwarded).await,
+        Err(refused) => refused,
+    }
+}
+
 async fn doc_page() -> Html<&'static str> {
     static PAGE: OnceLock<String> = OnceLock::new();
     Html(PAGE.get_or_init(|| {
@@ -984,6 +999,26 @@ mod test {
         );
         assert!(answer.starts_with("HTTP/1.1 204"), "{answer}");
         assert!(answer.to_ascii_lowercase().contains("access-control-allow-methods: get, post, delete"), "{answer}");
+    }
+
+    #[test]
+    fn the_model_context_protocol_goes_to_the_emulation_thread_with_a_revision_it_speaks() {
+        let (_listener, port) = serve(|request| ApiResponse::json(200, json!({ "path": request.path, "method": request.method, "body": request.text() })));
+        let post = |headers: &str| {
+            ask(port, &format!("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n{headers}Content-Length: 2\r\nConnection: close\r\n\r\n{{}}"))
+        };
+        for headers in ["", "MCP-Protocol-Version: 2025-06-18\r\n", "Mcp-Protocol-Version: 2024-11-05\r\n"] {
+            let answer = post(headers);
+            assert!(answer.starts_with("HTTP/1.1 200") && answer.contains(r#""body":"{}","method":"POST","path":"/mcp""#), "{answer}");
+        }
+        let answer = post("MCP-Protocol-Version: 1999-01-01\r\n");
+        assert!(answer.starts_with("HTTP/1.1 400") && answer.contains("2025-06-18"), "{answer}");
+        // its GET (a stream of the server's messages) is the emulation thread's to refuse
+        let answer = ask(port, "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+        assert!(answer.contains(r#""method":"GET","path":"/mcp""#), "{answer}");
+        // a page of another site is not answered there either
+        let answer = post("Origin: https://elsewhere.example\r\n");
+        assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
     }
 
     #[test]

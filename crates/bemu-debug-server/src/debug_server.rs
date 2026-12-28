@@ -40,6 +40,7 @@
 mod api_doc;
 #[cfg(not(target_arch = "wasm32"))]
 mod http;
+mod mcp;
 mod monitor;
 pub use monitor::{MonitorAnswer, MonitorCompleter, MonitorCompletion, MonitorLine, MonitorLineKind};
 #[cfg(not(target_arch = "wasm32"))]
@@ -450,6 +451,9 @@ pub struct DebugServer {
     /// drives...); none: those requests fail.
     commands: Option<CommandRunner>,
     assembler: Option<LineAssembler>,
+    /// The call of the monitor's tool just answered made the machine step (`POST /mcp`): its
+    /// id and what it printed, for the answer to wait for the stop.
+    mcp_stepping: Option<(Value, String)>,
     paused: bool,
     /// The monitor's own state (`POST /api/monitor`, the terminal's).
     monitor: monitor::MonitorState,
@@ -718,6 +722,29 @@ impl DebugServer {
         Ok(())
     }
 
+    /// Speak the Model Context Protocol on a pair of streams (its "stdio" transport: the standard
+    /// input and output of `--mcp`), in place of the requests served so far: a message a line.
+    /// `ended` is called when `input` ends: the program that drove the debugger is gone.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn serve_mcp(
+        &mut self,
+        input: impl std::io::BufRead + Send + 'static,
+        output: impl std::io::Write + Send + 'static,
+        ended: impl FnOnce() + Send + 'static,
+    ) -> Result<(), String> {
+        self.stop_listening();
+        let (sender, requests) = mpsc::channel();
+        self.requests = requests;
+        std::thread::Builder::new()
+            .name("mcp".to_owned())
+            .spawn(move || {
+                mcp::serve(&sender, input, output);
+                ended();
+            })
+            .map(drop)
+            .map_err(|e| e.to_string())
+    }
+
     /// Stop serving the API (the debugger stays, breakpoints and all).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn stop_listening(&mut self) {
@@ -740,6 +767,7 @@ impl DebugServer {
             requests,
             commands: None,
             assembler: None,
+            mcp_stepping: None,
             paused: false,
             monitor: Default::default(),
             cmd_seq: 0,
@@ -929,7 +957,15 @@ impl DebugServer {
         while let Ok((request, reply)) = self.requests.try_recv() {
             let response = self.handle_with(&request, motherboard, monitor);
             if request.path == "/api/monitor" {
-                self.monitor_send(reply, response, motherboard);
+                self.monitor_send(reply, response, motherboard, None);
+                continue;
+            }
+            if request.path == "/mcp" {
+                // (the monitor's tool: a step is answered once made, as the route's)
+                match self.mcp_stepping.take() {
+                    Some(call) => self.monitor_send(reply, response, motherboard, Some(call)),
+                    None => drop(reply.send(response)),
+                }
                 continue;
             }
             let _ = reply.send(response);
@@ -2366,6 +2402,10 @@ impl DebugServer {
         motherboard: &mut Motherboard,
         monitor: Option<&dyn AnyMonitor>,
     ) -> ApiResponse {
+        // (the Model Context Protocol: not a route of the API, a way to call them)
+        if request.path == "/mcp" {
+            return self.mcp_request(request, motherboard, monitor);
+        }
         let Some(route) = ROUTES.iter().find(|route| route.path == request.path) else {
             return ApiResponse::json(404, json!({ "error": "not found", "path": request.path }));
         };
