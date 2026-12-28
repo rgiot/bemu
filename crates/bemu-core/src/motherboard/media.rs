@@ -2,12 +2,23 @@
 
 use super::*;
 
+/// The files of the discs in the drives A and B, for the host: no part of the machine's state.
+#[derive(Default)]
+pub(super) struct DiscFiles {
+    /// The files the discs of drives A and B are saved to when the FDC wrote to them (see
+    /// [`Motherboard::set_disc_file`]), and those saved since [`Motherboard::take_saved_disc_files`].
+    pub(super) files: [Option<String>; 2],
+    pub(super) saved: Vec<String>,
+    /// See [`Motherboard::take_changed_discs`].
+    pub(super) changed: [bool; 2],
+}
+
 impl<V: VideoChips> Board<V> {
     /// Save the disc of `drive` to `file` (a DSK, an HFE, or `archive.zip[#entry]`) whenever the
     /// FDC wrote to it: when the motor stops, when another disc replaces it
     /// ([`Motherboard::insert_disc`]), and on [`Motherboard::save_modified_discs`]. None: never.
     pub fn set_disc_file(&mut self, drive: FdcDrive, file: Option<String>) {
-        self.disc_files[drive as usize] = file;
+        self.discs.files[drive as usize] = file;
     }
 
     /// Save the discs the FDC wrote to, to their files (see [`Motherboard::set_disc_file`]).
@@ -22,7 +33,7 @@ impl<V: VideoChips> Board<V> {
         if self.fdc.store_device_disc(drive) {
             return;
         }
-        let Some(file) = self.disc_files[drive as usize].clone() else {
+        let Some(file) = self.discs.files[drive as usize].clone() else {
             return;
         };
         if !self.fdc.is_modified(drive) {
@@ -36,7 +47,7 @@ impl<V: VideoChips> Board<V> {
             Ok(()) => {
                 self.fdc.mark_saved(drive);
                 eprintln!("{file}: saved");
-                self.saved_disc_files.push(file);
+                self.discs.saved.push(file);
             }
             Err(e) => eprintln!("cannot save the disc: {e}"),
         }
@@ -46,7 +57,7 @@ impl<V: VideoChips> Board<V> {
 
     /// The files saved since the last call (a watcher should not take them for outside changes).
     pub fn take_saved_disc_files(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.saved_disc_files)
+        std::mem::take(&mut self.discs.saved)
     }
 
     /// Put `image` in `drive` (None ejects), the disc there saved first if it was written to. It
@@ -55,23 +66,23 @@ impl<V: VideoChips> Board<V> {
     pub fn insert_disc(&mut self, drive: FdcDrive, image: Option<bemu_media::disc_image::DiscImage>) {
         self.host_changed();
         self.save_disc(drive);
-        self.disc_files[drive as usize] = None;
-        self.changed_discs[drive as usize] = true;
+        self.discs.files[drive as usize] = None;
+        self.discs.changed[drive as usize] = true;
         self.fdc.insert_image(drive, image);
     }
 
     /// The drives whose disc was changed since the last call: the names a host has for the discs
     /// are those of others, unless it changed them itself (the debug server does too).
     pub fn take_changed_discs(&mut self) -> [bool; 2] {
-        std::mem::take(&mut self.changed_discs)
+        std::mem::take(&mut self.discs.changed)
     }
 
     /// The discs of the two drives change places, and the files they are saved in with them.
     pub fn swap_discs(&mut self) {
         self.host_changed();
         self.fdc.swap_discs();
-        self.disc_files.swap(0, 1);
-        self.changed_discs = [true; 2];
+        self.discs.files.swap(0, 1);
+        self.discs.changed = [true; 2];
     }
 
     /// Put `tape` in the cassette deck (rewound, PLAY down: it plays when the CPC starts the

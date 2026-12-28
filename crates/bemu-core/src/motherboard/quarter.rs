@@ -116,23 +116,75 @@ impl std::fmt::Display for Precision {
     }
 }
 
+/// How a board is stepped, and what its stepper keeps from a step to the next: the host's
+/// choice and the stepper's own, never saved with the machine's state.
+pub(super) struct Stepper {
+    /// How finely the board is stepped (see [`Precision`]): the host's choice, not a part of
+    /// the machine's state.
+    pub(super) precision: Precision,
+    /// Why a board set to [`Precision::Auto`] gives up the detail of its picture for now, as
+    /// its host says (not machine state).
+    pub(super) fallback: Fallback,
+    /// The last instruction took the short cuts: the picture is in the characters given to
+    /// the Gate Array, not in its own pixels (see `Board::shortcut_take_over`). Not machine
+    /// state: a machine just built or loaded has its picture in the chip's pixels.
+    pub(super) short_cuts_ran: bool,
+    /// Quarters of a microsecond stepped on the Z80's clock since the machine was built (see
+    /// `quarter.rs`): the T-states that were not stepped on the ticks.
+    pub(super) quarters_run: u64,
+    /// Those of them that were quiet: one step, off the ticks (`Board::shortcut_quiet_quarter`).
+    pub(super) quiet_quarters_run: u64,
+    /// What the PSG's bus was last settled on, for the stepper on the Z80's clock (see
+    /// `quarter::PsgBus`).
+    pub(super) psg_bus: PsgBus,
+    /// What the stepper left to do (see `quarter::Lazy`): not a part of the machine's state.
+    pub(super) shortcut_lazy: Lazy,
+}
+
+impl Default for Stepper {
+    fn default() -> Self {
+        Self {
+            precision: Precision::from_env(),
+            fallback: Fallback::None,
+            short_cuts_ran: false,
+            quarters_run: 0,
+            quiet_quarters_run: 0,
+            psg_bus: Default::default(),
+            shortcut_lazy: Default::default(),
+        }
+    }
+}
+
+impl Stepper {
+    /// The stepper of a board moved to other chips: the host's choice and the counts are kept,
+    /// what was left to do on the old chips is not.
+    pub(super) fn moved(self) -> Self {
+        Self {
+            short_cuts_ran: false,
+            psg_bus: Default::default(),
+            shortcut_lazy: Default::default(),
+            ..self
+        }
+    }
+}
+
 impl<V: VideoChips> Board<V> {
     /// How finely the board is stepped.
     pub fn precision(&self) -> Precision {
-        self.precision
+        self.stepper.precision
     }
 
     /// Step the board so from the next instruction on. The machine's state is the same under
     /// each: nothing of it changes here.
     pub fn set_precision(&mut self, precision: Precision) {
-        self.precision = precision;
+        self.stepper.precision = precision;
         self.video.keep_picture_detail(self.detail_kept());
     }
 
     /// Whether the short cuts keep the detail of the ticks: an auto that does not fall back
     /// (see [`Precision::Auto`]).
     fn detail_kept(&self) -> bool {
-        self.precision == Precision::Auto && self.fallback == Fallback::None
+        self.stepper.precision == Precision::Auto && self.stepper.fallback == Fallback::None
     }
 
     /// The first instruction on the short cuts after others on the ticks (or after the
@@ -146,7 +198,7 @@ impl<V: VideoChips> Board<V> {
         /// The period of the Gate Array on which the CRTC counts a character (see
         /// `CHARACTER_PERIOD`): it stands on the character given last until then.
         const CRTC_COUNTS_PERIOD: u8 = 11;
-        self.short_cuts_ran = true;
+        self.stepper.short_cuts_ran = true;
         self.video.keep_picture_detail(self.detail_kept());
         let period = self.video.ga_period();
         let last = (CHARACTER_PERIOD < period && period <= CRTC_COUNTS_PERIOD)
@@ -157,13 +209,13 @@ impl<V: VideoChips> Board<V> {
 
     /// Why a board set to [`Precision::Auto`] runs as [`Precision::Nop`] for now.
     pub fn fallback(&self) -> Fallback {
-        self.fallback
+        self.stepper.fallback
     }
 
     /// The host says why auto has to give up the detail of its picture, or that it has not
     /// (from the next instruction on; nothing of the machine's state changes).
     pub fn set_fallback(&mut self, fallback: Fallback) {
-        self.fallback = fallback;
+        self.stepper.fallback = fallback;
         self.video.keep_picture_detail(self.detail_kept());
     }
 
@@ -173,7 +225,7 @@ impl<V: VideoChips> Board<V> {
     /// the picture unless it falls back (see [`Precision::Auto`]).
     pub fn precision_in_force(&self) -> Precision {
         // (the ticks asked for: nothing else is looked at)
-        if self.precision != Precision::Ga && self.ticks_forced_by().is_none() {
+        if self.stepper.precision != Precision::Ga && self.ticks_forced_by().is_none() {
             Precision::Nop
         } else {
             Precision::Ga
@@ -184,7 +236,7 @@ impl<V: VideoChips> Board<V> {
     /// where something forces the ticks on another ([`Self::ticks_forced_by`]);
     /// `auto, too slow` for an auto whose host does not keep up.
     pub fn precision_shown(&self) -> &'static str {
-        match (self.precision, self.ticks_forced_by(), self.fallback) {
+        match (self.stepper.precision, self.ticks_forced_by(), self.stepper.fallback) {
             (Precision::Ga, ..) => "ga",
             (_, Some("device"), _) => "ga (device)",
             (_, Some(_), _) => "ga (watch)",
@@ -215,13 +267,13 @@ impl<V: VideoChips> Board<V> {
     /// T-states stepped on the Z80's clock since the machine was built: the others were stepped
     /// on the ticks.
     pub fn quarters_run(&self) -> u64 {
-        self.quarters_run
+        self.stepper.quarters_run
     }
 
     /// Those of [`Self::quarters_run`] that were quiet, each one step: the T-states that were
     /// really off the ticks.
     pub fn quiet_quarters_run(&self) -> u64 {
-        self.quiet_quarters_run
+        self.stepper.quiet_quarters_run
     }
 
     /// The permit to take the short cuts of the precision of a NOP (every function named
@@ -273,7 +325,7 @@ impl<V: VideoChips> Board<V> {
             }
             // (a run stops on the instruction its frame ends in: none is left among the ticks
             // whose picture waits)
-            let waiting = usize::from(self.shortcut_lazy.pixels) + 4 * usize::from(flow.quarters);
+            let waiting = usize::from(self.stepper.shortcut_lazy.pixels) + 4 * usize::from(flow.quarters);
             if out.shortcut_frame_may_end(permit, waiting, self.video.sync()) {
                 self.shortcut_chips_catch_up(permit, &mut flow, out);
                 self.shortcut_row_out(permit, out);
@@ -428,7 +480,7 @@ impl<V: VideoChips> Board<V> {
     #[inline(always)]
     fn shortcut_quarters_alone(&mut self, _permit: Shortcuts, flow: &mut Flow, quarters: u8, characters: u8) {
         self.t_states_counted(quarters);
-        self.quarters_run += u64::from(quarters) - 1;
+        self.stepper.quarters_run += u64::from(quarters) - 1;
         flow.characters -= characters;
         flow.quarters = flow.quarters.wrapping_add(u16::from(quarters));
         flow.period = (flow.period + 4 * quarters) & 15;
@@ -458,37 +510,37 @@ impl<V: VideoChips> Board<V> {
         if quarters == 0 {
             return;
         }
-        self.quiet_quarters_run += u64::from(quarters);
+        self.stepper.quiet_quarters_run += u64::from(quarters);
         let mut period = self.video.ga_period();
         for _ in 0..quarters {
             match period {
                 1 => {
                     // (the character is given on the last period but one)
-                    self.shortcut_lazy.pixels += 3;
+                    self.stepper.shortcut_lazy.pixels += 3;
                     self.shortcut_row_out(permit, out);
                     self.shortcut_give_character(permit);
-                    self.shortcut_lazy.pixels = 1;
-                    self.shortcut_lazy.crtc_ticks += 4;
+                    self.stepper.shortcut_lazy.pixels = 1;
+                    self.stepper.shortcut_lazy.crtc_ticks += 4;
                 }
                 CRTC_QUARTER => {
                     self.microsecond_around_the_crtc();
                     self.video.crtc_mut().shortcut_count_plain(permit, 1);
-                    self.shortcut_lazy.pixels += 4;
-                    self.shortcut_lazy.crtc_ticks = 1;
+                    self.stepper.shortcut_lazy.pixels += 4;
+                    self.stepper.shortcut_lazy.crtc_ticks = 1;
                 }
                 _ => {
                     if period == CLOCK_RISES_QUARTER {
                         self.fdc.shortcut_microsecond(permit);
                         self.psg.shortcut_microsecond(permit);
                     }
-                    self.shortcut_lazy.pixels += 4;
-                    self.shortcut_lazy.crtc_ticks += 4;
+                    self.stepper.shortcut_lazy.pixels += 4;
+                    self.stepper.shortcut_lazy.crtc_ticks += 4;
                 }
             }
             period = (period + 4) & 15;
         }
         self.video.shortcut_ga_steady_quarters(permit, quarters);
-        let lazy = &mut self.shortcut_lazy;
+        let lazy = &mut self.stepper.shortcut_lazy;
         lazy.int_n_before = flow.int_n;
         (lazy.wires, lazy.ga, lazy.clocks, lazy.ga_inputs) = (true, true, true, true);
     }
@@ -501,7 +553,7 @@ impl<V: VideoChips> Board<V> {
     /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
     #[inline(always)]
     pub(super) fn shortcut_wires_after_tick(&mut self, permit: Shortcuts) {
-        let lazy = self.shortcut_lazy.shortcut_take(permit);
+        let lazy = self.stepper.shortcut_lazy.shortcut_take(permit);
         self.sync_chips_pins_with(permit, lazy.wires);
         if lazy.wires && self.ram_banking {
             // (the PAL acts on the address a tick after the wires gave it: it has been there
@@ -517,7 +569,7 @@ impl<V: VideoChips> Board<V> {
     #[inline(always)]
     fn shortcut_settle<O: VideoOut>(&mut self, permit: Shortcuts, out: &mut O) {
         self.shortcut_catch_up(permit, out);
-        let lazy = self.shortcut_lazy.shortcut_take(permit);
+        let lazy = self.stepper.shortcut_lazy.shortcut_take(permit);
         if lazy.wires {
             self.wires_from_cpu();
             self.fdc_acts();
@@ -562,7 +614,7 @@ impl<V: VideoChips> Board<V> {
         calm && self.cpu.get_pin(Z80Pin::Neg_IORQ)
             && self.cpu.shortcut_no_io_in_next_t_state(permit)
             && !self.io_write_serviced
-            && self.psg_bus.settled
+            && self.stepper.psg_bus.settled
             && self.video.shortcut_asic_is_idle(permit)
     }
 
@@ -595,7 +647,7 @@ impl<V: VideoChips> Board<V> {
     #[inline(always)]
     fn shortcut_io_is_the_chips_alone(&self, permit: Shortcuts) -> bool {
         // (the first quarter after a reset: the PSG has yet to see its clock as it is)
-        let clocked = self.shortcut_lazy.clocks || self.video.ga_cclk(permit) == self.psg.get_pin(PsgPin::CLOCK);
+        let clocked = self.stepper.shortcut_lazy.clocks || self.video.ga_cclk(permit) == self.psg.get_pin(PsgPin::CLOCK);
         !V::IS_PLUS
             && self.expansion_port.as_ref().is_none_or(|port| port.shortcut_only_takes_outputs(permit))
             && self.probes.bus_log.is_none()
@@ -661,8 +713,8 @@ impl<V: VideoChips> Board<V> {
     #[inline(always)]
     fn shortcut_io_bus_tick(&mut self, permit: Shortcuts, clock_rises: bool) {
         let io_cycle = !self.cpu.get_pin(Z80Pin::Neg_IORQ);
-        if self.psg_bus.io_ticks >= IO_BUS_TICKS
-            && self.psg_bus.settled
+        if self.stepper.psg_bus.io_ticks >= IO_BUS_TICKS
+            && self.stepper.psg_bus.settled
             && !(io_cycle && self.cpu_request_byte_input())
         {
             if clock_rises {
@@ -670,7 +722,7 @@ impl<V: VideoChips> Board<V> {
             }
             return;
         }
-        self.psg_bus.io_ticks = self.psg_bus.io_ticks.saturating_add(1);
+        self.stepper.psg_bus.io_ticks = self.stepper.psg_bus.io_ticks.saturating_add(1);
         if io_cycle {
             self.ppi.tick();
         }
@@ -693,7 +745,7 @@ impl<V: VideoChips> Board<V> {
     #[inline(always)]
     fn shortcut_io_wires(&mut self, _permit: Shortcuts, bus: u64, clock_rises: bool) {
         let moved = (self.cpu.pins_buffer().1 ^ bus) & CPU_BUS_PINS != 0;
-        let copied = std::mem::take(&mut self.shortcut_lazy.wires) || moved;
+        let copied = std::mem::take(&mut self.stepper.shortcut_lazy.wires) || moved;
         if clock_rises {
             // (the pin as the quiet quarters left it: its fall, which the chip does nothing on)
             self.fdc.set_pin(FdcPin::CLK, false);
@@ -702,7 +754,7 @@ impl<V: VideoChips> Board<V> {
         }
         if copied {
             self.wires_from_cpu();
-            self.psg_bus.io_ticks = 0;
+            self.stepper.psg_bus.io_ticks = 0;
         }
         if copied || clock_rises {
             self.fdc_acts();
@@ -781,7 +833,7 @@ impl<V: VideoChips> Board<V> {
             self.shortcut_ga_catch_up(permit, out);
         }
         if CRTC {
-            let ticks = std::mem::take(&mut self.shortcut_lazy.crtc_ticks);
+            let ticks = std::mem::take(&mut self.stepper.shortcut_lazy.crtc_ticks);
             let crtc = self.video.crtc_mut();
             if ticks > 0 {
                 crtc.shortcut_clock_ticked_quiet(permit, ticks);
@@ -818,7 +870,7 @@ impl<V: VideoChips> Board<V> {
             // video left to make and that period's)
             const { assert!(bemu_chips::asic::DATA_READ_PERIOD == CRTC_QUARTER + 1) };
             if character {
-                let sooner = 1 + self.shortcut_lazy.pixels;
+                let sooner = 1 + self.stepper.shortcut_lazy.pixels;
                 self.video.shortcut_asic_data_read(permit, sooner);
             }
         }
@@ -827,7 +879,7 @@ impl<V: VideoChips> Board<V> {
         let mut int_n_before = int_n;
         if was_steady {
             self.video.shortcut_ga_steady_half(permit, true, coasts);
-            self.shortcut_lazy.ga_inputs = true;
+            self.stepper.shortcut_lazy.ga_inputs = true;
         } else {
             self.shortcut_z80_pins_to_ga(permit);
             let (shown, int_n) = self.video.shortcut_ga_half(permit, true, None);
@@ -852,13 +904,13 @@ impl<V: VideoChips> Board<V> {
         let shown_early =
             V::VSYNC_GATED_BY_CRTC && character && was_steady && self.video.ga_monitor_sync().1;
         if shown_early {
-            self.shortcut_lazy.pixels += 2;
+            self.stepper.shortcut_lazy.pixels += 2;
             self.shortcut_row_out(permit, out);
         }
         if character {
             // the CRTC's character clock fell with the second period: the ticks it had to
             // count, then its character
-            let ticks = std::mem::take(&mut self.shortcut_lazy.crtc_ticks) + 2;
+            let ticks = std::mem::take(&mut self.stepper.shortcut_lazy.crtc_ticks) + 2;
             if self.expansion_port.is_some() {
                 // (the cards have their part of this tick before the CRTC)
                 self.shortcut_cards_rested(permit, ticks + 1);
@@ -873,7 +925,7 @@ impl<V: VideoChips> Board<V> {
             crtc.clock_ticked();
             // (the CPC+'s ASIC may raise its interrupt on its Gate Array, which then looks at
             // the Z80's pins)
-            if V::IS_PLUS && self.shortcut_lazy.ga_inputs {
+            if V::IS_PLUS && self.stepper.shortcut_lazy.ga_inputs {
                 self.shortcut_z80_pins_to_ga(permit);
             }
             let raised = self.microsecond();
@@ -893,7 +945,7 @@ impl<V: VideoChips> Board<V> {
                 // a sync on its way: what was left to do, then the two ticks left as the ticks
                 // do them, the CRTC's part of the first being done
                 if was_steady && !shown_early {
-                    self.shortcut_lazy.pixels += 2;
+                    self.stepper.shortcut_lazy.pixels += 2;
                 }
                 self.shortcut_quarter_ends_whole(permit, int_n_wired, out);
                 *calm = self.shortcut_board_is_calm(permit);
@@ -940,7 +992,7 @@ impl<V: VideoChips> Board<V> {
             if was_steady && taken {
                 // the picture up to the period that takes it: the pens of that one already have
                 // their colour from it
-                self.shortcut_lazy.pixels += 2;
+                self.stepper.shortcut_lazy.pixels += 2;
                 row_cut = true;
                 if self.video.shortcut_ga_takes_quietly(permit, byte) {
                     self.shortcut_row_out(permit, out);
@@ -963,12 +1015,12 @@ impl<V: VideoChips> Board<V> {
             if period == 1 {
                 // (the picture up to the character goes out first: 16 ticks of it in a steady
                 // microsecond)
-                self.shortcut_lazy.pixels += 3;
+                self.stepper.shortcut_lazy.pixels += 3;
                 self.shortcut_row_out(permit, out);
                 self.shortcut_give_character(permit);
-                self.shortcut_lazy.pixels = 1;
+                self.stepper.shortcut_lazy.pixels = 1;
             } else {
-                self.shortcut_lazy.pixels += if row_cut { 2 } else { 4 };
+                self.stepper.shortcut_lazy.pixels += if row_cut { 2 } else { 4 };
             }
         } else {
             let given = (period == 1).then(|| self.shortcut_character_bytes(permit));
@@ -993,7 +1045,7 @@ impl<V: VideoChips> Board<V> {
         // (the CPC+'s ASIC looks at its Gate Array's request on every tick: the last of the
         // quarter sees the one of the period before)
         self.video.shortcut_watch_ga_interrupt(permit, int_n_before);
-        let lazy = &mut self.shortcut_lazy;
+        let lazy = &mut self.stepper.shortcut_lazy;
         if !CRTC {
             lazy.crtc_ticks += if character { 1 } else { 4 };
         }
@@ -1020,11 +1072,11 @@ impl<V: VideoChips> Board<V> {
         self.shortcut_wire_clocks_to_z80(permit, int_n_before);
         if self.expansion_port.is_some() {
             // (the last tick of the cards' rest: this one's, before the CRTC's character)
-            let cursor = self.shortcut_lazy.cursor_before;
+            let cursor = self.stepper.shortcut_lazy.cursor_before;
             self.shortcut_cards_pins(permit, cursor, cursor);
         }
-        self.shortcut_lazy = Lazy { wires: true, ga: true, crtc_done: true, ..Lazy::default() };
-        self.psg_bus.io_ticks = 0;
+        self.stepper.shortcut_lazy = Lazy { wires: true, ga: true, crtc_done: true, ..Lazy::default() };
+        self.stepper.psg_bus.io_ticks = 0;
         out.tick(self.tick_at::<Shortcuts, 2>(permit));
         out.tick(self.tick_at::<Shortcuts, 3>(permit));
     }
@@ -1046,7 +1098,7 @@ impl<V: VideoChips> Board<V> {
         }
         let read = asked && answers && !self.memory_read_served;
         if write || read {
-            if self.shortcut_lazy.ga_inputs {
+            if self.stepper.shortcut_lazy.ga_inputs {
                 self.shortcut_z80_pins_to_ga(permit);
             }
             if write {
@@ -1084,7 +1136,7 @@ impl<V: VideoChips> Board<V> {
     #[inline(never)]
     fn shortcut_cards_rested(&mut self, permit: Shortcuts, ticks: u8) {
         let cursor = self.video.crtc().get_pin(CrtcPin::CURSOR);
-        self.shortcut_lazy.cursor_before = cursor;
+        self.stepper.shortcut_lazy.cursor_before = cursor;
         if let Some(port) = self.expansion_port.as_deref_mut() {
             // (CLK4 rises before the T-state, the first tick of a quarter; these end with the
             // third tick of a quarter or with the last)
@@ -1117,7 +1169,7 @@ impl<V: VideoChips> Board<V> {
     ///
     /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
     fn shortcut_cards_pins(&mut self, permit: Shortcuts, cursor_before: bool, cursor: bool) {
-        let moved = std::mem::take(&mut self.shortcut_lazy.cards_before_fall);
+        let moved = std::mem::take(&mut self.stepper.shortcut_lazy.cards_before_fall);
         let before = self.expansion_port.as_deref().filter(|_| moved).map(|port| port.shortcut_pins(permit));
         self.wires_to_expansion_port(permit, cursor);
         if let Some(port) = self.expansion_port.as_deref_mut() {
@@ -1204,7 +1256,7 @@ impl<V: VideoChips> Board<V> {
         flow: &mut Flow,
         out: &mut O,
     ) -> bool {
-        self.quarters_run += 1;
+        self.stepper.quarters_run += 1;
         let quiet = self.shortcut_quarter_is_quiet(permit, flow.calm);
         if quiet && flow.z80_alone {
             if self.shortcut_cycle_alone(permit, flow, out) {
@@ -1216,7 +1268,7 @@ impl<V: VideoChips> Board<V> {
         }
         self.shortcut_chips_catch_up(permit, flow, out);
         if quiet {
-            self.quiet_quarters_run += 1;
+            self.stepper.quiet_quarters_run += 1;
             flow.counted |= self.video.ga_period() == CRTC_QUARTER;
             let inside =
                 self.shortcut_quiet_quarter::<O, false, false>(permit, &mut flow.calm, &mut flow.steady, out);
@@ -1225,7 +1277,7 @@ impl<V: VideoChips> Board<V> {
         }
         flow.z80_alone = false;
         if self.shortcut_quarter_is_io(permit, flow.calm) {
-            self.quiet_quarters_run += 1;
+            self.stepper.quiet_quarters_run += 1;
             flow.counted |= self.video.ga_period() == CRTC_QUARTER;
             let inside = self.shortcut_io_quarter(permit, &mut flow.calm, &mut flow.steady, out);
             if self.cpu.get_pin(Z80Pin::Neg_IORQ) {
@@ -1235,7 +1287,7 @@ impl<V: VideoChips> Board<V> {
             return inside;
         }
         if self.shortcut_quarter_is_crtc_write(permit) {
-            self.quiet_quarters_run += 1;
+            self.stepper.quiet_quarters_run += 1;
             flow.counted = false;
             return self.shortcut_crtc_write_quarter(permit, &mut flow.calm, &mut flow.steady, out);
         }
@@ -1287,7 +1339,7 @@ impl<V: VideoChips> Board<V> {
     fn shortcut_whole_quarter<O: VideoOut>(&mut self, permit: Shortcuts, out: &mut O) -> bool {
         // (what the quiet quarters before this one left to do, first)
         self.shortcut_catch_up(permit, out);
-        self.psg_bus.io_ticks = 0;
+        self.stepper.psg_bus.io_ticks = 0;
         out.tick(self.tick_at::<Shortcuts, 0>(permit));
         let inside = !self.cpu.at_instruction_start();
         out.tick(self.tick_at::<Shortcuts, 1>(permit));
@@ -1301,7 +1353,7 @@ impl<V: VideoChips> Board<V> {
     /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
     #[inline(always)]
     fn shortcut_row_out<O: VideoOut>(&mut self, permit: Shortcuts, out: &mut O) {
-        let periods = usize::from(std::mem::take(&mut self.shortcut_lazy.pixels));
+        let periods = usize::from(std::mem::take(&mut self.stepper.shortcut_lazy.pixels));
         if periods > 0 {
             let mut row = [RgbLevels::BLACK; 16];
             let (one, sync) = self.video.shortcut_ga_row(permit, periods, &mut row);
@@ -1321,7 +1373,7 @@ impl<V: VideoChips> Board<V> {
     #[inline(always)]
     fn shortcut_ga_catch_up<O: VideoOut>(&mut self, permit: Shortcuts, out: &mut O) {
         self.shortcut_row_out(permit, out);
-        if std::mem::take(&mut self.shortcut_lazy.ga_inputs) {
+        if std::mem::take(&mut self.stepper.shortcut_lazy.ga_inputs) {
             self.shortcut_z80_pins_to_ga(permit);
             self.video.shortcut_ga_inputs_settled(permit);
         }
@@ -1338,17 +1390,17 @@ impl<V: VideoChips> Board<V> {
     /// SHORTCUT: only at the precision of a NOP (see `shortcut_permit`), never on the ticks.
     #[inline(always)]
     fn shortcut_catch_up<O: VideoOut>(&mut self, permit: Shortcuts, out: &mut O) {
-        if !std::mem::take(&mut self.shortcut_lazy.clocks) {
+        if !std::mem::take(&mut self.stepper.shortcut_lazy.clocks) {
             return;
         }
         self.shortcut_ga_catch_up(permit, out);
         let cclk = self.video.ga_cclk(permit);
-        let ticks = std::mem::take(&mut self.shortcut_lazy.crtc_ticks);
+        let ticks = std::mem::take(&mut self.stepper.shortcut_lazy.crtc_ticks);
         if self.expansion_port.is_some() {
             // (one tick since the CRTC's character: the tick before saw the CURSOR before it)
-            let before = self.shortcut_lazy.cursor_before;
+            let before = self.stepper.shortcut_lazy.cursor_before;
             self.shortcut_cards_rested(permit, ticks);
-            let cursor = self.shortcut_lazy.cursor_before;
+            let cursor = self.stepper.shortcut_lazy.cursor_before;
             self.shortcut_cards_pins(permit, if ticks == 1 { before } else { cursor }, cursor);
         }
         let crtc = self.video.crtc_mut();
@@ -1359,7 +1411,7 @@ impl<V: VideoChips> Board<V> {
         self.fdc.save_pins_state();
         self.psg.set_pin(PsgPin::CLOCK, cclk);
         self.psg.save_pins_state();
-        let int_n_before = self.shortcut_lazy.int_n_before;
+        let int_n_before = self.stepper.shortcut_lazy.int_n_before;
         self.shortcut_wire_clocks_to_z80(permit, int_n_before);
     }
 
@@ -1407,19 +1459,19 @@ impl<V: VideoChips> Board<V> {
     #[inline(always)]
     pub(super) fn shortcut_sync_psg_when_due(&mut self, _permit: Shortcuts, io_cycle: bool, clock: bool) {
         let asked = io_cycle && !self.ppi.get_pin(PpiPin::Neg_CS);
-        if self.psg_bus.settled
+        if self.stepper.psg_bus.settled
             && self.joystick_port.is_none()
             && clock == self.psg.get_pin(PsgPin::CLOCK)
             // (a cycle of the PPI holds for many ticks, and moves its ports on the first)
-            && (!asked || self.psg_bus.inputs == self.psg_bus_inputs())
+            && (!asked || self.stepper.psg_bus.inputs == self.psg_bus_inputs())
         {
-            debug_assert_eq!(self.psg_bus.inputs, self.psg_bus_inputs(), "the PSG's bus moved");
+            debug_assert_eq!(self.stepper.psg_bus.inputs, self.psg_bus_inputs(), "the PSG's bus moved");
             return;
         }
         self.sync_psg(clock);
         let inputs = self.psg_bus_inputs();
-        self.psg_bus.settled = inputs == self.psg_bus.inputs;
-        self.psg_bus.inputs = inputs;
+        self.stepper.psg_bus.settled = inputs == self.stepper.psg_bus.inputs;
+        self.stepper.psg_bus.inputs = inputs;
     }
 
     /// Before the board's microsecond: a LOAD of the CPC+'s DMA about to drive the PSG's pins
@@ -1430,8 +1482,8 @@ impl<V: VideoChips> Board<V> {
     #[inline(always)]
     pub(super) fn shortcut_psg_bus_taken(&mut self, permit: Shortcuts) {
         if self.video.shortcut_asic_dma_loads_next(permit) {
-            self.psg_bus.settled = false;
-            self.psg_bus.inputs.0 = !self.psg_bus_inputs().0;
+            self.stepper.psg_bus.settled = false;
+            self.stepper.psg_bus.inputs.0 = !self.psg_bus_inputs().0;
         }
     }
 
@@ -1456,9 +1508,9 @@ impl<V: VideoChips> Board<V> {
         let (port_c, driven, bus, line) = inputs;
         let psg = &self.psg;
         let read = psg.driven_byte(PsgPin::DA0);
-        self.psg_bus.inputs = inputs;
-        self.psg_bus.io_ticks = 0;
-        self.psg_bus.settled = !psg.any_pin_changed()
+        self.stepper.psg_bus.inputs = inputs;
+        self.stepper.psg_bus.io_ticks = 0;
+        self.stepper.psg_bus.settled = !psg.any_pin_changed()
             && psg.byte_on_pins(PsgPin::IOA0) == line
             && psg.get_pin(PsgPin::BDIR) == (port_c & 1 << 7 != 0)
             && psg.get_pin(PsgPin::BC1) == (port_c & 1 << 6 != 0)
