@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds plusholes.cpr from plusholes.asm: make_cartridge.py (needs bndbuild, for basm).
+"""Builds plusholes.cpr and plusholes2.cpr from plusholes.asm: make_cartridge.py (needs bndbuild, for basm).
 
 The font of plusholes.asm comes from here too: 5x7 letters, drawn below."""
 import pathlib
@@ -35,13 +35,15 @@ def main():
         rows = GLYPHS.get(chr(code), "00000 " * 7).split()
         lines.append("\tdb " + ",".join(f"&{int(row, 2) << 2:02x}" for row in rows) + ",0")
     (HERE / "font.asm").write_text("\n".join(lines) + "\n")
-    subprocess.run(["bndbuild", "--direct", "basm", "--", "plusholes.asm", "-o", "plusholes.bin"], cwd=HERE, check=True)
-    binary = HERE / "plusholes.bin"
-    page = binary.read_bytes().ljust(0x4000, b"\xff")
-    binary.unlink()
-    assert len(page) == 0x4000
-    chunks = b"AMS!cb00" + struct.pack("<I", len(page)) + page
-    (HERE / "plusholes.cpr").write_bytes(b"RIFF" + struct.pack("<I", len(chunks)) + chunks)
+    # (plusholes2: the same source with its writes, see plusholes2.asm)
+    for name in ("plusholes", "plusholes2"):
+        subprocess.run(["bndbuild", "--direct", "basm", "--", f"{name}.asm", "-o", f"{name}.bin"], cwd=HERE, check=True)
+        binary = HERE / f"{name}.bin"
+        page = binary.read_bytes().ljust(0x4000, b"\xff")
+        binary.unlink()
+        assert len(page) == 0x4000
+        chunks = b"AMS!cb00" + struct.pack("<I", len(page)) + page
+        (HERE / f"{name}.cpr").write_bytes(b"RIFF" + struct.pack("<I", len(chunks)) + chunks)
 
 
 main()
