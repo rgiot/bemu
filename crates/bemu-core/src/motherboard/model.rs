@@ -144,9 +144,7 @@ impl<V: VideoChips> Board<V> {
             video_read,
             psg,
             keyboard,
-            disc_files,
-            saved_disc_files,
-            changed_discs,
+            discs,
             model,
             crtc_before_plus,
             ga_type,
@@ -155,13 +153,7 @@ impl<V: VideoChips> Board<V> {
             keyboard_layout,
             t_state_counter,
             nops_counter,
-            precision,
-            fallback,
-            short_cuts_ran: _,
-            quarters_run,
-            quiet_quarters_run,
-            psg_bus: _,
-            shortcut_lazy: _,
+            stepper,
         } = self;
         let mut video = W::for_crtc(crtc_type);
         video.crtc_restore(&old.crtc_registers(), old.crtc_selected_register(), Some(old.crtc_counters()));
@@ -203,9 +195,7 @@ impl<V: VideoChips> Board<V> {
             video_read,
             psg,
             keyboard,
-            disc_files,
-            saved_disc_files,
-            changed_discs,
+            discs,
             model,
             crtc_before_plus,
             ga_type,
@@ -214,13 +204,7 @@ impl<V: VideoChips> Board<V> {
             keyboard_layout,
             t_state_counter,
             nops_counter,
-            precision,
-            fallback,
-            short_cuts_ran: false,
-            quarters_run,
-            quiet_quarters_run,
-            psg_bus: Default::default(),
-            shortcut_lazy: Default::default(),
+            stepper: stepper.moved(),
         };
         board.fit_crtc_chips();
         board

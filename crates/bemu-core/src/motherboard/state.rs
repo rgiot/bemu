@@ -116,9 +116,7 @@ impl<V: VideoChips> Board<V> {
             write_pending,
             psg,
             keyboard,
-            disc_files: _,
-            saved_disc_files: _,
-            changed_discs: _,
+            discs: _,
             tape_speaker_off: _,
             model,
             crtc_before_plus,
@@ -128,13 +126,7 @@ impl<V: VideoChips> Board<V> {
             keyboard_layout,
             t_state_counter,
             nops_counter,
-            precision: _,
-            fallback: _,
-            short_cuts_ran: _,
-            quarters_run: _,
-            quiet_quarters_run: _,
-            psg_bus: _,
-            shortcut_lazy: _,
+            stepper: _,
             video_read,
         } = saved;
         if let (Some(deck), Some((index, remaining, high, playing, spun, coasting))) =
@@ -159,7 +151,7 @@ impl<V: VideoChips> Board<V> {
         self.video = video;
         self.video.ga_set_video(shown);
         // (the picture is in the chips' own pixels: the short cuts take it over from there)
-        self.short_cuts_ran = false;
+        self.stepper.short_cuts_ran = false;
         self.pal = pal;
         self.ppi = ppi;
         self.rom_selector = rom_selector;

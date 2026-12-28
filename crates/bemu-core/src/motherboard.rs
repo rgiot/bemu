@@ -78,7 +78,9 @@ mod state;
 pub use builder::MotherboardBuilder;
 pub use disasm::{disassemble_bytes, disassemble_from};
 pub use probes::{BusAccess, BusAccessKind, IrregularSync, SyncKind};
+use media::DiscFiles;
 use probes::Probes;
+use quarter::Stepper;
 pub use quarter::{Fallback, Precision};
 pub use facade::{Fit, Motherboard};
 pub use run::{InterruptSource, InterruptsNow, IoWriteNotes, RunEnd};
@@ -158,15 +160,9 @@ pub struct Board<V: VideoChips> {
     psg: Psg,
     keyboard: KeyboardMatrix,
 
-    /// The files the discs of drives A and B are saved to when the FDC wrote to them (see
-    /// [`Motherboard::set_disc_file`]), and those saved since [`Motherboard::take_saved_disc_files`].
+    /// The files of the discs in the drives: where they are saved, which were, which changed.
     #[serde(skip)]
-    disc_files: [Option<String>; 2],
-    #[serde(skip)]
-    saved_disc_files: Vec<String>,
-    /// See [`Motherboard::take_changed_discs`].
-    #[serde(skip)]
-    changed_discs: [bool; 2],
+    discs: DiscFiles,
 
     model: CpcModel,
     /// The CRTC of the CPC before it became a CPC+ ([`Self::change_model`]).
@@ -186,33 +182,10 @@ pub struct Board<V: VideoChips> {
     t_state_counter: Counter,
     // Counter of nops
     nops_counter: Counter,
-    /// How finely the board is stepped (see [`Precision`]): the host's choice, not a part of
-    /// the machine's state.
+    /// How the board is stepped and what its stepper keeps: the host's choice and the
+    /// stepper's own, no part of the machine's state.
     #[serde(skip)]
-    precision: Precision,
-    /// Why a board set to [`Precision::Auto`] gives up the detail of its picture for now, as
-    /// its host says (not machine state).
-    #[serde(skip)]
-    fallback: Fallback,
-    /// The last instruction took the short cuts: the picture is in the characters given to
-    /// the Gate Array, not in its own pixels (see `Board::shortcut_take_over`). Not machine
-    /// state: a machine just built or loaded has its picture in the chip's pixels.
-    #[serde(skip)]
-    short_cuts_ran: bool,
-    /// Quarters of a microsecond stepped on the Z80's clock since the machine was built (see
-    /// `quarter.rs`): the T-states that were not stepped on the ticks.
-    #[serde(skip)]
-    quarters_run: u64,
-    /// Those of them that were quiet: one step, off the ticks (`Board::shortcut_quiet_quarter`).
-    #[serde(skip)]
-    quiet_quarters_run: u64,
-    /// What the PSG's bus was last settled on, for the stepper on the Z80's clock (see
-    /// `quarter::PsgBus`).
-    #[serde(skip)]
-    psg_bus: quarter::PsgBus,
-    /// What the stepper left to do (see `quarter::Lazy`): not a part of the machine's state.
-    #[serde(skip)]
-    shortcut_lazy: quarter::Lazy,
+    stepper: Stepper,
 }
 
 /// What runs at an instruction boundary chosen by its address: [`Motherboard::on_pc`].
@@ -264,9 +237,7 @@ impl<V: VideoChips> Default for Board<V> {
             video_read: 0xff,
             psg: Default::default(),
             keyboard: Default::default(),
-            disc_files: [None, None],
-            saved_disc_files: Vec::new(),
-            changed_discs: [false; 2],
+            discs: DiscFiles::default(),
             model: CpcModel::default(),
             crtc_before_plus: CrtcType::Crtc0,
             ga_type: GateArrayType::default(),
@@ -276,13 +247,7 @@ impl<V: VideoChips> Default for Board<V> {
 
             t_state_counter: Default::default(),
             nops_counter: Default::default(),
-            precision: Precision::from_env(),
-            fallback: Fallback::None,
-            short_cuts_ran: false,
-            quarters_run: 0,
-            quiet_quarters_run: 0,
-            psg_bus: Default::default(),
-            shortcut_lazy: Default::default(),
+            stepper: Stepper::default(),
         };
         motherboard.stabilize_run();
         motherboard
@@ -705,7 +670,7 @@ impl<V: VideoChips> Board<V> {
 
         // (the stepper may have given the cards this tick: see `quarter::Lazy`)
         if self.expansion_port.is_some()
-            && !stepping.shortcuts().is_some_and(|permit| self.shortcut_lazy.shortcut_cards_done(permit))
+            && !stepping.shortcuts().is_some_and(|permit| self.stepper.shortcut_lazy.shortcut_cards_done(permit))
         {
             self.tick_expansion_port(stepping);
         }
@@ -736,7 +701,7 @@ impl<V: VideoChips> Board<V> {
         // (the CRTC counts its phase inside the character from its own CCLK pin)
         // (the stepper may have done the chip's part of this tick: see `quarter::Lazy`)
         let crtc_done =
-            stepping.shortcuts().is_some_and(|permit| self.shortcut_lazy.shortcut_crtc_done(permit));
+            stepping.shortcuts().is_some_and(|permit| self.stepper.shortcut_lazy.shortcut_crtc_done(permit));
         if !crtc_done {
             // (the stepper gave the Gate Array the character the CRTC stands on: a write that
             // moves its DISPEN before the chip takes its bytes is theirs; not on a CPC+, whose
@@ -1486,7 +1451,7 @@ impl<V: VideoChips> Board<V> {
         self.instruction_starts();
         if let Some(permit) = self.shortcut_permit() {
             // on the Z80's clock (see `quarter.rs`)
-            if !self.short_cuts_ran {
+            if !self.stepper.short_cuts_ran {
                 self.shortcut_take_over(permit);
             }
             self.shortcut_instructions_in_quarters(permit, out, |board, out| {
@@ -1498,7 +1463,7 @@ impl<V: VideoChips> Board<V> {
                 last
             });
         } else {
-            self.short_cuts_ran = false;
+            self.stepper.short_cuts_ran = false;
             loop {
                 self.instruction_on_the_ticks(out);
                 self.instruction_ended();
