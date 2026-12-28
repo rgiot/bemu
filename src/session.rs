@@ -16,7 +16,7 @@ use bemu::commands::{
     Speed,
 };
 use bemu::csl_runner::{CslReport, CslRunner};
-use bemu::debug_server::{Beam, DebugServer};
+use bemu::debug_server::{Beam, CommandArg, DebugServer, RecordKind};
 use bemu::display::DisplayMode;
 use bemu::frame::ScriptStep;
 use bemu::input::{HostInput, HostKey, HostKeyboard, KeyboardMapping};
@@ -239,16 +239,26 @@ impl CommandTarget for Core<'_> {
 }
 
 /// Screenshot > series: a PNG every `every` frames in `folder`.
-struct Series {
-    folder: PathBuf,
+pub(crate) struct Series {
+    pub(crate) folder: PathBuf,
     every: u64,
     seen: u64,
-    shot: usize,
+    pub(crate) shot: usize,
 }
 
 impl Series {
+    /// A frame has gone: the file its picture goes to, when it is one to keep.
+    pub(crate) fn due(&mut self) -> Option<PathBuf> {
+        let due = self.seen.is_multiple_of(self.every).then(|| {
+            self.shot += 1;
+            self.folder.join(format!("bemu_{:04}.png", self.shot - 1))
+        });
+        self.seen += 1;
+        due
+    }
+
     /// "FOLDER [every N|Nf]": N seconds apart, or N frames.
-    fn parse(text: &str) -> Self {
+    pub(crate) fn parse(text: &str) -> Self {
         let mut words = text.split_whitespace();
         let folder = PathBuf::from(words.next().unwrap_or("."));
         let mut every = 100;
@@ -320,6 +330,12 @@ struct Window {
 }
 
 impl Window {
+    /// What is said of a recording: shown as any notice, and told by `GET /api/record`.
+    fn record_notify(&mut self, text: String, error: bool) {
+        crate::record_note(text.clone());
+        self.notify(text, error);
+    }
+
     fn notify(&mut self, text: String, error: bool) {
         #[cfg(feature = "gui")]
         if let Some(gui) = &mut self.gui {
@@ -341,7 +357,7 @@ impl Window {
                         eprintln!();
                     }
                     match result {
-                        Ok(frames) => self.notify(
+                        Ok(frames) => self.record_notify(
                             format!(
                                 "{}: {frames} frames ({:.1}s) written",
                                 path.display(),
@@ -349,7 +365,7 @@ impl Window {
                             ),
                             false,
                         ),
-                        Err(e) => self.notify(e, true),
+                        Err(e) => self.record_notify(e, true),
                     }
                 }
                 None => i += 1,
@@ -617,19 +633,19 @@ impl Window {
                     core.settings.record_live,
                 ) {
                     Ok(recorder) => self.recorder = Some((recorder, path)),
-                    Err(e) => return self.notify(e, true),
+                    Err(e) => return self.record_notify(e, true),
                 }
             }
             Recording::ScreenshotSeries => {
                 let series = Series::parse(&text);
                 if let Err(e) = std::fs::create_dir_all(&series.folder) {
-                    return self.notify(format!("{}: {e}", series.folder.display()), true);
+                    return self.record_notify(format!("{}: {e}", series.folder.display()), true);
                 }
                 self.series = Some(series);
             }
         }
         core.recording.insert(recording);
-        self.notify(format!("recording {text}"), false);
+        self.record_notify(format!("recording {text}"), false);
     }
 
     fn stop_recording(&mut self, recording: Recording, core: &mut Core) {
@@ -639,7 +655,7 @@ impl Window {
             Recording::Video => {
                 if let Some((recorder, path)) = self.recorder.take() {
                     // the final file is encoded in the background: see `poll_encodings`
-                    self.notify(format!("{}: encoding the video", path.display()), false);
+                    self.record_notify(format!("{}: encoding the video", path.display()), false);
                     self.encodings.push((recorder.finish(), path));
                 }
                 // back to the display's own filter (the GPU one when chosen)
@@ -648,7 +664,7 @@ impl Window {
             }
             Recording::ScreenshotSeries => {
                 if let Some(series) = self.series.take() {
-                    self.notify(
+                    self.record_notify(
                         format!(
                             "{} screenshot(s) in {}",
                             series.shot,
@@ -919,20 +935,15 @@ impl Window {
                 .samples(samples)
                 .and_then(|()| recorder.frame(&self.buffer));
             if let Err(e) = recorded {
-                self.notify(format!("recording stopped: {e}"), true);
+                self.record_notify(format!("recording stopped: {e}"), true);
                 self.stop_recording(Recording::Video, core);
             }
         }
-        if let Some(series) = &mut self.series {
-            if series.seen.is_multiple_of(series.every) {
-                let path = series.folder.join(format!("bemu_{:04}.png", series.shot));
-                series.shot += 1;
-                let picture = core.settings.display.filter_on(core.settings.crt_gpu, 0.0, 0.0).render_to_image(frame);
-                if let Err(e) = picture.save(&path) {
-                    eprintln!("{}: {e}", path.display());
-                }
+        if let Some(path) = self.series.as_mut().and_then(Series::due) {
+            let picture = core.settings.display.filter_on(core.settings.crt_gpu, 0.0, 0.0).render_to_image(frame);
+            if let Err(e) = picture.save(&path) {
+                self.record_notify(format!("{}: {e}", path.display()), true);
             }
-            series.seen += 1;
         }
     }
 
@@ -1426,6 +1437,9 @@ pub fn run_window(
     if recording_ym() {
         core.recording.insert(Recording::Ym);
     }
+    core.debugger.host_records(&RecordKind::ALL);
+    // (the window is a whole host: any command the debugger cannot run itself)
+    core.debugger.host_takes_commands(|_| true);
     let mut bus = CommandBus::default();
     // at full speed, the frames shown (at most 50 a second)
     let mut last_present = std::time::Instant::now();
@@ -1514,12 +1528,48 @@ pub fn run_window(
                 bus.push(command);
             }
         }
+        // what the API asked of the host (/api/record, /api/command): the menus' own commands
+        for (id, arg) in core.debugger.take_host_commands() {
+            let command = match arg {
+                Some(CommandArg::Number(number)) => commands::Command::with_arg(&id, commands::Arg::Number(number)),
+                Some(CommandArg::Text(text)) => commands::Command::with_arg(&id, commands::Arg::Text(text)),
+                None => commands::Command::new(&id),
+            };
+            match command {
+                Ok(command) => bus.push(command),
+                Err(e) => crate::record_note(format!("{id}: {e}")),
+            }
+        }
         bus.run(&mut core);
         for request in std::mem::take(&mut core.requests) {
             window.request(request, &mut core, &mut bus);
         }
+        // what is recorded now, the commands taken above served
+        let recorded: Vec<_> = RecordKind::ALL
+            .into_iter()
+            .filter(|kind| {
+                core.recording.contains(&match kind {
+                    RecordKind::Wav => Recording::Wav,
+                    RecordKind::Ym => Recording::Ym,
+                    RecordKind::Video => Recording::Video,
+                    RecordKind::Screenshots => Recording::ScreenshotSeries,
+                })
+            })
+            .collect();
+        core.debugger.set_recording(&recorded);
+        for note in crate::take_record_notes() {
+            core.debugger.record_note(note);
+        }
         let reports: Vec<_> = bus.take_reports().collect();
         unkept |= !reports.is_empty();
+        // what the commands said, for the API that handed some over (GET /api/command's notes)
+        for report in &reports {
+            match &report.result {
+                Ok(Some(message)) => core.debugger.record_note(message.clone()),
+                Ok(None) => {}
+                Err(e) => core.debugger.record_note(format!("{}: {e}", report.name())),
+            }
+        }
         #[cfg(feature = "gui")]
         let reports = match &mut window.gui {
             Some(gui) => {

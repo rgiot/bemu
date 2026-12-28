@@ -84,7 +84,32 @@ pub enum CommandArg {
 /// API and the menus do the same thing the same way. The commands are above the debugger (they
 /// drive it), so they are given to it: see [`DebugServer::with_command_runner`].
 pub type CommandRunner =
-    fn(&mut DebugServer, &mut Motherboard, &str, Option<CommandArg>) -> Result<(), String>;
+    fn(&mut DebugServer, &mut Motherboard, &str, Option<CommandArg>) -> Result<Option<String>, CommandFailure>;
+
+/// Why a command of the menus did not run for the API.
+#[derive(Debug, PartialEq)]
+pub enum CommandFailure {
+    /// The debugger and the machine are not enough: it is a host's (its settings, its window,
+    /// its recorders). The host takes it when there is one ([`DebugServer::host_takes_commands`]).
+    Host,
+    /// It failed, or it is no command: why.
+    Failed(String),
+}
+
+/// What reads (`None`) or sets a form of the API, a set of settings that go together
+/// (`/api/machine`, `/api/expansions`): its name, the fields to set; the form as it then is. The
+/// forms are made of commands of the menus, so they are given as the runner is.
+pub type FormRunner = fn(&mut DebugServer, &mut Motherboard, &str, Option<&Value>) -> Result<Value, FormRefusal>;
+
+/// Why a form was not set: the field that is wrong, if it is one's fault.
+#[derive(Debug, PartialEq)]
+pub struct FormRefusal {
+    pub field: Option<String>,
+    pub error: String,
+}
+
+/// What lists the commands of the menus for `GET /api/command`: given as the runner is.
+pub type CommandLister = fn() -> Vec<CommandInfo>;
 
 /// What assembles the instructions of the monitor's `a`: the address they go at and their text
 /// (`:` between two, the labels already replaced by their values); the bytes. The assembler is
@@ -212,6 +237,10 @@ const ROUTES: &[Route] = &[
     Route { path: "/api/monitor_complete", methods: &["POST"], summary: "what may be typed next on a line of the monitor: commands, keywords, registers, labels, files", extension: true },
     Route { path: "/api/history", methods: &["GET"], summary: "last executed instructions (?n=), bytes as fetched and as now", extension: false },
     Route { path: "/api/screenshot", methods: &["GET"], summary: "frame as PNG: crop=1 visible 768x272 | crop=0 whole 1024x350; live=1 the frame being drawn; full=0 over the previous one", extension: false },
+    Route { path: "/api/machine", methods: &["GET", "POST"], summary: "the machine as a whole: model, CRTC, Gate Array, RAM, disc interface, language, brand, precision; POST sets several together, with a reset", extension: true },
+    Route { path: "/api/expansions", methods: &["GET", "POST"], summary: "the expansion cards plugged; POST plugs and unplugs several together, with a reset", extension: true },
+    Route { path: "/api/command", methods: &["GET", "POST"], summary: "the commands of the menus (?q= the ones that hold these words); POST {id, arg} runs one, {commands:[{id, arg}...]} several in order", extension: true },
+    Route { path: "/api/record", methods: &["GET", "POST"], summary: "record the sound (wav), the sound chip's registers (ym), a video or a series of screenshots to a file of the host: what runs; POST {kind, on, path} starts or stops one", extension: true },
     Route { path: "/api/snapshot", methods: &["GET"], summary: "the machine's state as a version 3 .sna file (save it, load it back with /api/media)", extension: true },
     Route { path: "/api/media", methods: &["POST"], summary: "load a .sna/.dsk/.cdt/.wav/.voc/.cpr (by content) or .bin/.amsdos (?name=, ?drive=)", extension: false },
     Route { path: "/api/memmap", methods: &["GET"], summary: "what is mapped in each 16K region (ROM, absolute RAM bank), RMR, MMR", extension: false },
@@ -450,10 +479,24 @@ pub struct DebugServer {
     /// The commands of the menus, for the API's requests that run one (stepping, run to, the
     /// drives...); none: those requests fail.
     commands: Option<CommandRunner>,
+    command_list: Option<CommandLister>,
+    forms: Option<FormRunner>,
+    /// The commands the host runs itself when the debugger cannot ([`Self::host_takes_commands`]).
+    host_takes: Option<fn(&str) -> bool>,
     assembler: Option<LineAssembler>,
     /// The call of the monitor's tool just answered made the machine step (`POST /mcp`): its
     /// id and what it printed, for the answer to wait for the stop.
     mcp_stepping: Option<(Value, String)>,
+    /// What the host records at the API's word ([`Self::host_records`]): nothing, with no host
+    /// that takes its commands.
+    recordable: Vec<RecordKind>,
+    /// What is recorded, as the host last told ([`Self::set_recording`]) and as asked since.
+    recording: Vec<RecordingNow>,
+    /// Commands of the menus only the host can run (a recording is its own), for it to take
+    /// ([`Self::take_host_commands`]).
+    host_commands: Vec<(String, Option<CommandArg>)>,
+    /// What the host said of its recordings lately (a file written, a failure), the last last.
+    record_notes: VecDeque<String>,
     paused: bool,
     /// The monitor's own state (`POST /api/monitor`, the terminal's).
     monitor: monitor::MonitorState,
@@ -766,8 +809,15 @@ impl DebugServer {
         Self {
             requests,
             commands: None,
+            command_list: None,
+            forms: None,
+            host_takes: None,
             assembler: None,
             mcp_stepping: None,
+            recordable: Vec::new(),
+            recording: Vec::new(),
+            host_commands: Vec::new(),
+            record_notes: VecDeque::new(),
             paused: false,
             monitor: Default::default(),
             cmd_seq: 0,
@@ -844,6 +894,18 @@ impl DebugServer {
     /// The commands of the menus the API's requests run (see [`CommandRunner`]).
     pub fn with_command_runner(mut self, runner: CommandRunner) -> Self {
         self.commands = Some(runner);
+        self
+    }
+
+    /// The forms of the API (see [`FormRunner`]).
+    pub fn with_forms(mut self, forms: FormRunner) -> Self {
+        self.forms = Some(forms);
+        self
+    }
+
+    /// The commands of the menus `GET /api/command` lists (see [`CommandLister`]).
+    pub fn with_command_lister(mut self, lister: CommandLister) -> Self {
+        self.command_list = Some(lister);
         self
     }
 
@@ -2437,6 +2499,12 @@ impl DebugServer {
                 self.set_rewind(set.on);
                 Ok(reply(&self.rewind_state(motherboard)))
             }),
+            ("GET" | "POST", "/api/machine") => self.form_request("machine", request, motherboard),
+            ("GET" | "POST", "/api/expansions") => self.form_request("expansions", request, motherboard),
+            ("GET", "/api/command") => self.command_list(request),
+            ("POST", "/api/command") => self.command_request(request, motherboard),
+            ("GET", "/api/record") => Ok(reply(&self.record_state())),
+            ("POST", "/api/record") => self.record_request(request),
             ("POST", "/api/branch") => self.branch_request("history-branch-go", request, motherboard),
             ("DELETE", "/api/branch") => self.branch_request("history-branch-forget", request, motherboard),
             ("POST", "/api/bookmark") => self.bookmark_request(request, motherboard),
@@ -3047,6 +3115,100 @@ impl DebugServer {
         };
         self.run_command(command, Some(CommandArg::Text(arg)), motherboard)?;
         Ok(reply(&CommandAck::new(self.cmd_seq)))
+    }
+
+    /// The host records these at the API's word (`/api/record`): it takes the commands asked
+    /// of it ([`Self::take_host_commands`]) at each of its turns, and tells what runs
+    /// ([`Self::set_recording`]).
+    pub fn host_records(&mut self, kinds: &[RecordKind]) {
+        self.recordable = kinds.to_vec();
+    }
+
+    /// The commands of the menus the API asked of the host since the last call (`wav-start`
+    /// with its file, `video-stop`...): the debugger has no window and no recorder of its own.
+    pub fn take_host_commands(&mut self) -> Vec<(String, Option<CommandArg>)> {
+        std::mem::take(&mut self.host_commands)
+    }
+
+    /// The host tells what it records now, once it has run the commands taken: what was asked
+    /// and does not run has failed (see [`Self::record_note`]).
+    pub fn set_recording(&mut self, running: &[RecordKind]) {
+        if self.recording.len() == running.len() && self.recording.iter().zip(running).all(|(now, kind)| now.kind == *kind && !now.pending) {
+            return;
+        }
+        // (the file is known for the ones the API started)
+        let asked = std::mem::take(&mut self.recording);
+        self.recording = running
+            .iter()
+            .map(|kind| RecordingNow {
+                kind: *kind,
+                path: asked.iter().find(|now| now.kind == *kind).and_then(|now| now.path.clone()),
+                pending: false,
+            })
+            .collect();
+    }
+
+    /// What the host has to say of a recording: its file written, why it stopped.
+    pub fn record_note(&mut self, note: String) {
+        if self.record_notes.len() == RECORD_NOTES {
+            self.record_notes.pop_front();
+        }
+        self.record_notes.push_back(note);
+    }
+
+    /// `GET /api/record`.
+    fn record_state(&self) -> RecordState {
+        RecordState {
+            can: self.recordable.clone(),
+            recording: self.recording.clone(),
+            notes: self.record_notes.iter().cloned().collect(),
+        }
+    }
+
+    /// `POST /api/record`: the command of the menus, handed to the host.
+    fn record_request(&mut self, request: &ApiRequest) -> ApiResult {
+        let set: SetRecord = body_as(request)?;
+        let name = set.kind.name();
+        if !self.recordable.contains(&set.kind) {
+            return Err(ApiError::field("kind", match self.recordable.is_empty() {
+                true => "this bemu records nothing at the API's word".to_owned(),
+                false => format!("this bemu records no {name}"),
+            }));
+        }
+        let now = self.recording.iter().position(|now| now.kind == set.kind);
+        let command = match (set.on, now) {
+            (true, Some(_)) => return Err(ApiError::field("on", format!("{name}: already recorded (stop it first)"))),
+            (false, None) => return Err(ApiError::field("on", format!("{name}: not recorded"))),
+            (false, Some(now)) => {
+                self.recording[now].pending = true;
+                (set.kind.command(false), None)
+            }
+            (true, None) => {
+                let path = set.path.filter(|path| !path.trim().is_empty()).ok_or_else(|| {
+                    ApiError::field("path", "the file to write (a folder for the screenshots), on the computer bemu runs on")
+                })?;
+                let mut text = path.clone();
+                if set.kind == RecordKind::Screenshots {
+                    // (the command's text is "FOLDER every N": words)
+                    if path.contains(char::is_whitespace) {
+                        return Err(ApiError::field("path", "a folder for the screenshots with no space in its name"));
+                    }
+                    if let Some(every) = set.every.as_deref().map(str::trim) {
+                        let number = every.strip_suffix('f').unwrap_or(every);
+                        if !number.parse::<f64>().is_ok_and(|every| every > 0.0) {
+                            return Err(ApiError::field("every", "seconds between two screenshots (2, 0.5), or frames (50f)"));
+                        }
+                        text = format!("{path} every {every}");
+                    }
+                } else if set.every.is_some() {
+                    return Err(ApiError::field("every", "for the screenshots only"));
+                }
+                self.recording.push(RecordingNow { kind: set.kind, path: Some(path), pending: true });
+                (set.kind.command(true), Some(CommandArg::Text(text)))
+            }
+        };
+        self.host_commands.push(command);
+        Ok(reply(&self.record_state()))
     }
 
     /// `GET /api/rewind`.
@@ -4108,10 +4270,120 @@ impl DebugServer {
         arg: Option<CommandArg>,
         motherboard: &mut Motherboard,
     ) -> Result<(), ApiError> {
+        self.run_command_told(id, arg, motherboard).map(|_| ())
+    }
+
+    /// The same, with what the command said. One the debugger cannot run (a host's: its speed,
+    /// its sound, its recorders) is handed to the host when it takes it: run at its next turn.
+    fn run_command_told(
+        &mut self,
+        id: &str,
+        arg: Option<CommandArg>,
+        motherboard: &mut Motherboard,
+    ) -> Result<CommandRan, ApiError> {
         let Some(runner) = self.commands else {
             return Err(ApiError::new(format!("{id}: the commands of the menus are not available")));
         };
-        runner(self, motherboard, id, arg).map_err(ApiError::new)
+        match runner(self, motherboard, id, arg.clone()) {
+            Ok(message) => Ok(CommandRan { id: id.to_owned(), message, handed: false }),
+            Err(CommandFailure::Host) if self.hand_to_host(id, arg) => {
+                Ok(CommandRan { id: id.to_owned(), message: None, handed: true })
+            }
+            Err(CommandFailure::Host) => Err(ApiError::new("not available here")),
+            Err(CommandFailure::Failed(why)) => Err(ApiError::new(why)),
+        }
+    }
+
+    /// `GET` (the form read) or `POST` (some of its fields set, together) `/api/machine` and
+    /// `/api/expansions`.
+    fn form_request(&mut self, name: &str, request: &ApiRequest, motherboard: &mut Motherboard) -> ApiResult {
+        let Some(forms) = self.forms else {
+            return Err(ApiError::new("the commands of the menus are not available"));
+        };
+        // (not `body_as`: the fields are the form's, known where it is made)
+        let set = if request.method == "POST" { Some(parse_body(&request.text())?) } else { None };
+        match forms(self, motherboard, name, set.as_ref()) {
+            Ok(form) => Ok(reply(&form)),
+            Err(FormRefusal { field: Some(field), error }) => Err(ApiError::field(&field, error)),
+            Err(FormRefusal { field: None, error }) => Err(ApiError::new(error)),
+        }
+    }
+
+    /// `GET /api/command[?q=]`: the commands of the menus, the ones that hold `q`.
+    fn command_list(&self, request: &ApiRequest) -> ApiResult {
+        let query: CommandQuery = query_as(request)?;
+        let Some(lister) = self.command_list else {
+            return Err(ApiError::new("the commands of the menus are not available"));
+        };
+        let words: Vec<String> = query.q.unwrap_or_default().split_whitespace().map(str::to_lowercase).collect();
+        let commands = lister()
+            .into_iter()
+            .filter(|command| {
+                let text = format!("{} {} {}", command.id, command.menu.join(" "), command.aim).to_lowercase();
+                words.iter().all(|word| text.contains(word))
+            })
+            .collect();
+        Ok(reply(&CommandList { commands, host: self.host_takes.is_some(), notes: self.record_notes.iter().cloned().collect() }))
+    }
+
+    /// `POST /api/command`: one command, or several in order; the first that fails ends them.
+    fn command_request(&mut self, request: &ApiRequest, motherboard: &mut Motherboard) -> Result<ApiResponse, ApiError> {
+        // (not `body_as`: it looks for a field at any depth, and each command has an `id`)
+        let set: RunCommands = serde_json::from_value(parse_body(&request.text())?).map_err(|e| ApiError::new(e.to_string()))?;
+        let commands = match (set.id, set.commands) {
+            (Some(id), None) => vec![OneCommand { id, arg: set.arg }],
+            (None, Some(commands)) if set.arg.is_none() => commands,
+            _ => return Err(ApiError::new("either id (with its arg), or commands: a list of {id, arg}")),
+        };
+        let mut results = Vec::new();
+        for command in commands {
+            let arg = match command.arg {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(text)) => Ok(Some(CommandArg::Text(text))),
+                Some(Value::Number(number)) => match number.as_i64() {
+                    Some(number) => Ok(Some(CommandArg::Number(number))),
+                    None => Ok(Some(CommandArg::Text(number.to_string()))),
+                },
+                Some(_) => Err(ApiError::field("arg", "a text or a number")),
+            };
+            match arg.and_then(|arg| self.run_command_told(&command.id, arg, motherboard)) {
+                Ok(ran) => results.push(ran),
+                Err(refused) => {
+                    // (what ran before it stays run: it is told)
+                    let mut body = json!({ "error": format!("{}: {}", command.id, refused.error), "results": results });
+                    if let Some(field) = refused.field {
+                        body["field"] = json!(field);
+                    }
+                    return Ok(ApiResponse::json(400, body));
+                }
+            }
+        }
+        Ok(reply(&CommandResults { results }))
+    }
+
+    /// Hand a command the debugger cannot run to the host: `false` when none takes it.
+    pub fn hand_to_host(&mut self, id: &str, arg: Option<CommandArg>) -> bool {
+        let taken = self.host_takes.is_some_and(|takes| takes(id));
+        if taken {
+            self.host_commands.push((id.to_owned(), arg));
+        }
+        taken
+    }
+
+    /// Hand a command to the host when it already has some to run, whoever could run it: what
+    /// comes after a command handed over is done after it. `false`: the host has nothing to do.
+    pub fn hand_to_host_after(&mut self, id: &str, arg: Option<CommandArg>) -> bool {
+        let waiting = !self.host_commands.is_empty();
+        if waiting {
+            self.host_commands.push((id.to_owned(), arg));
+        }
+        waiting
+    }
+
+    /// The host runs these commands itself (its speed, its sound, its recorders): the ones the
+    /// debugger cannot run are handed to it ([`Self::take_host_commands`]).
+    pub fn host_takes_commands(&mut self, takes: fn(&str) -> bool) {
+        self.host_takes = Some(takes);
     }
 }
 
@@ -4797,6 +5069,224 @@ pub struct BranchQuery {
     pub id: Int,
     /// Where on it to go, a T-state (POST only; default: its end).
     pub at: Option<Int>,
+}
+
+/// `POST /api/machine`'s body: the fields to change, together. A value is one of the form's
+/// `choices` for its field.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct MachineForm {
+    /// The model: `cpc464`, `cpc664`, `cpc6128`, `cpc464plus`, `cpc6128plus`, `gx4000`.
+    pub model: Option<String>,
+    /// The Gate Array of a CPC: `40007`, `40010`.
+    pub ga: Option<String>,
+    /// The CRTC: `0`, `1` (the 1A), `1b`, `2`, `3`, `4`.
+    pub crtc: Option<String>,
+    /// The memory in K (`64`, `128`, ... `4160`); `POST` also takes `default`: the model's.
+    pub ram: Option<String>,
+    /// The disc interface: `default` (the model's), `ddi1`, `none`.
+    pub disc_interface: Option<String>,
+    /// The firmware's language: `en`, `fr`, `es`, `dk`.
+    pub language: Option<String>,
+    /// The brand the firmware shows: `amstrad`, `schneider`...
+    pub brand: Option<String>,
+    /// How finely the machine is stepped: `auto`, `ga`, `nop`.
+    pub precision: Option<String>,
+    /// `POST`: once the fields are set, press the reset button (`soft`) or switch off and on (`hard`).
+    pub reset: Option<String>,
+}
+
+/// `GET` and `POST /api/machine`: the machine as it is.
+#[derive(serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct MachineState {
+    #[serde(flatten)]
+    pub form: MachineForm,
+    /// What each field can be.
+    pub choices: std::collections::BTreeMap<String, Vec<String>>,
+    /// `POST`: what the changes said, in the order they were made.
+    pub said: Vec<String>,
+}
+
+/// `GET` and `POST /api/expansions`: each expansion card, plugged or not.
+#[derive(serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct ExpansionsState {
+    /// The cards by name (`m4`, `playcity`, `multiface`...): `true` when plugged. `POST` takes
+    /// the same names at the top of its body, with `reset` (`soft` or `hard`). A card that keeps
+    /// a file (its ROM, its folder) is the host's to plug: done within a frame, as `said` tells.
+    pub cards: std::collections::BTreeMap<String, bool>,
+    /// `POST`: what the changes said, in the order they were made.
+    pub said: Vec<String>,
+}
+
+/// `GET /api/command`'s query.
+#[derive(serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct CommandQuery {
+    /// Only the commands whose name, menu or aim hold each of these words.
+    pub q: Option<String>,
+}
+
+/// A command of the menus.
+#[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct CommandInfo {
+    /// Its name: what `POST /api/command` runs.
+    pub id: String,
+    /// Where it is in the menus, its label last (none: a command with no item).
+    pub menu: Vec<String>,
+    /// `action`, `toggle` (on or off), `radio` (one of the choices of its submenu), `input` (it
+    /// asks an argument), `start_stop` (it runs until its `stop`) or `submenu` (filled as bemu
+    /// runs: the recent discs).
+    pub kind: String,
+    /// What it is for.
+    pub aim: String,
+    /// When it is available, and what it asks: its `arg`.
+    pub note: String,
+    /// The command that stops what it starts.
+    pub stop: Option<String>,
+}
+
+/// `GET /api/command`.
+#[derive(serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct CommandList {
+    pub commands: Vec<CommandInfo>,
+    /// A host takes the commands the debugger cannot run itself (not all of them, without a
+    /// window).
+    pub host: bool,
+    /// What the host said lately, the last last: of the commands handed to it, of its recordings.
+    pub notes: Vec<String>,
+}
+
+/// `POST /api/command`'s body: one command, or several.
+#[derive(serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RunCommands {
+    /// The command to run (`GET /api/command` lists them).
+    pub id: Option<String>,
+    /// What it asks: a text (a file of the computer bemu runs on, an address, a value) or a number.
+    pub arg: Option<Value>,
+    /// Instead of `id`: commands run in order. The first that fails ends them.
+    pub commands: Option<Vec<OneCommand>>,
+}
+
+/// A command and its argument.
+#[derive(serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct OneCommand {
+    pub id: String,
+    pub arg: Option<Value>,
+}
+
+/// `POST /api/command`: what each command did, in order.
+#[derive(serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct CommandResults {
+    pub results: Vec<CommandRan>,
+}
+
+/// A command run.
+#[derive(Debug, serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct CommandRan {
+    pub id: String,
+    /// What it said, if anything.
+    pub message: Option<String>,
+    /// It is the host's (its speed, its sound, its window): handed to it, run at its next turn,
+    /// within a frame. What it says of it is in `GET /api/command`'s notes.
+    pub handed: bool,
+}
+
+/// How many of the host's words on its recordings `GET /api/record` keeps.
+const RECORD_NOTES: usize = 16;
+
+/// What a host records at the API's word (`/api/record`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum RecordKind {
+    /// The sound, in a WAV file.
+    Wav,
+    /// The registers of the sound chip a frame at a time, in a YM file (written when it stops).
+    Ym,
+    /// The picture and the sound, in a video made by ffmpeg (.mp4, .mkv, .webm, .gif), encoded
+    /// once it stops.
+    Video,
+    /// A PNG of the screen now and then, in a folder.
+    Screenshots,
+}
+
+impl RecordKind {
+    pub const ALL: [Self; 4] = [Self::Wav, Self::Ym, Self::Video, Self::Screenshots];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Wav => "wav",
+            Self::Ym => "ym",
+            Self::Video => "video",
+            Self::Screenshots => "screenshots",
+        }
+    }
+
+    /// The command of the menus that starts it, or stops it.
+    pub fn command(self, on: bool) -> String {
+        let what = match self {
+            Self::Screenshots => "screenshot-series",
+            other => other.name(),
+        };
+        format!("{what}-{}", if on { "start" } else { "stop" })
+    }
+
+    /// The recording a command of the menus starts (`true`) or stops.
+    pub fn of_command(id: &str) -> Option<(Self, bool)> {
+        Self::ALL.into_iter().find_map(|kind| {
+            [true, false].into_iter().find(|on| kind.command(*on) == id).map(|on| (kind, on))
+        })
+    }
+}
+
+/// `POST /api/record`'s body.
+#[derive(serde::Deserialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct SetRecord {
+    /// What to record.
+    pub kind: RecordKind,
+    /// Start it, or stop it.
+    pub on: bool,
+    /// The file to write, on the computer bemu runs on (to start; a folder for the
+    /// screenshots). A video's extension chooses its container.
+    pub path: Option<String>,
+    /// Screenshots: the seconds between two (`"2"`, the default; `"0.5"`), or the frames (`"50f"`).
+    pub every: Option<String>,
+}
+
+/// `GET /api/record`: what the host records.
+#[derive(serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct RecordState {
+    /// What this bemu can record at the API's word (none: nothing).
+    pub can: Vec<RecordKind>,
+    /// What is recorded now.
+    pub recording: Vec<RecordingNow>,
+    /// What the host said of its recordings lately, the last last: a file written, a failure
+    /// (ffmpeg not found, a file that cannot be made).
+    pub notes: Vec<String>,
+}
+
+/// A recording under way.
+#[derive(Clone, serde::Serialize)]
+#[cfg_attr(not(target_arch = "wasm32"), derive(schemars::JsonSchema))]
+pub struct RecordingNow {
+    pub kind: RecordKind,
+    /// Its file, when the API started it (the menus' and the command line's are not told).
+    pub path: Option<String>,
+    /// The host has not yet done what was last asked: started it, or stopped it. It does at
+    /// its next turn, within a frame; what could not start is then gone, with a note.
+    pub pending: bool,
 }
 
 /// `POST /api/rewind`'s body.

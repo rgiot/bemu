@@ -34,6 +34,8 @@ fn booted() -> Motherboard {
 #[test]
 fn the_examples_are_accepted() {
     let mut server = crate::commands::debugger();
+    // (a host that records, for the examples of /api/record: nothing here does what they ask)
+    server.host_records(&crate::debug_server::RecordKind::ALL);
     let mut mb = booted();
     server.handle(
         &request("POST", "/api/basic", "", "10 PRINT 1\n20 GOTO 10\n"),

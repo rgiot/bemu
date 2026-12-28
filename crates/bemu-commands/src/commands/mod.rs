@@ -25,6 +25,10 @@ include!(concat!(env!("OUT_DIR"), "/commands_id.rs"));
 pub mod cards;
 pub mod config;
 mod execute;
+#[cfg(feature = "debug")]
+mod forms;
+#[cfg(feature = "debug")]
+pub use forms::form_for_debugger;
 pub(crate) use execute::crtc_choice;
 mod host;
 pub mod palette;
@@ -754,29 +758,59 @@ pub fn run_for_debugger(
     motherboard: &mut Motherboard,
     id: &str,
     arg: Option<crate::debugger::CommandArg>,
-) -> Result<(), String> {
-    use crate::debugger::CommandArg;
+) -> Result<Option<String>, crate::debugger::CommandFailure> {
+    use crate::debugger::{CommandArg, CommandFailure};
     let command = match arg {
         Some(CommandArg::Number(n)) => Command::with_arg(id, Arg::Number(n)),
         Some(CommandArg::Text(text)) => Command::with_arg(id, Arg::Text(text)),
         None => Command::new(id),
     }
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| CommandFailure::Failed(e.to_string()))?;
     let mut target = ServerTarget {
         server,
         motherboard,
     };
     match command.execute(&mut target) {
-        Ok(Outcome::Done(_)) => Ok(()),
-        Ok(Outcome::NeedsArg(prompt)) => Err(format!("{}: missing", prompt.title)),
-        Err(error) => Err(error.to_string()),
+        Ok(Outcome::Done(message)) => Ok(message),
+        Ok(Outcome::NeedsArg(prompt)) => Err(CommandFailure::Failed(format!("{}: missing", prompt.title))),
+        // (the debugger has no window, no settings, no recorder: a host's)
+        Err(CommandError::Unsupported) => Err(CommandFailure::Host),
+        Err(error) => Err(CommandFailure::Failed(error.to_string())),
     }
+}
+
+#[cfg(feature = "debug")]
+/// The commands of the menus, for the debugger's API to list (`GET /api/command`).
+pub fn list_for_debugger() -> Vec<crate::debugger::CommandInfo> {
+    let info = |id: &str, spec: &CommandSpec, stop: Option<&str>| crate::debugger::CommandInfo {
+        id: id.to_owned(),
+        menu: spec.path.iter().map(|part| (*part).to_owned()).collect(),
+        kind: match spec.kind {
+            Kind::Action => "action",
+            Kind::Toggle => "toggle",
+            Kind::Radio => "radio",
+            Kind::Input => "input",
+            Kind::StartStop => "start_stop",
+            Kind::Submenu => "submenu",
+        }
+        .to_owned(),
+        aim: spec.aim.to_owned(),
+        note: spec.note.to_owned(),
+        stop: stop.map(str::to_owned),
+    };
+    COMMANDS
+        .iter()
+        .flat_map(|spec| {
+            // (what stops a command is one too, with the same item)
+            std::iter::once(info(spec.id, spec, spec.stop_id)).chain(spec.stop_id.map(|stop| info(stop, spec, None)))
+        })
+        .collect()
 }
 
 #[cfg(feature = "debug")]
 /// A debugger with the commands of the menus for its API: what every frontend makes.
 pub fn debugger() -> DebugServer {
-    let debugger = DebugServer::offline().with_command_runner(run_for_debugger);
+    let debugger = DebugServer::offline().with_command_runner(run_for_debugger).with_command_lister(list_for_debugger).with_forms(form_for_debugger);
     // (the monitor's `a`)
     #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
     let debugger = debugger.with_assembler(crate::assembler::assemble_at);

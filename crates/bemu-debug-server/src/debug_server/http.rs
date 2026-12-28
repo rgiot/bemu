@@ -234,6 +234,46 @@ fn typed_routes() -> ApiRouter<Shared> {
             "the machine's past kept", "Whether the past is kept, its checkpoints, the memory they take, how far back.";
         post_with "/api/rewind" (NoInput, DocJson<super::SetRewind>) -> axum::Json<super::RewindState>:
             "keep the machine's past, or forget it", "Keep a checkpoint at every frame and step (on), or forget them.";
+        get_with "/api/machine" (NoInput, NoInput) -> axum::Json<super::MachineState>:
+            "the machine as a whole", "The model, the Gate Array, the CRTC, the memory, the disc interface, the firmware's \
+             language and brand, the precision of the emulation, with what each can be (choices).";
+        post_with "/api/machine" (NoInput, DocJson<super::MachineForm>) -> axum::Json<super::MachineState>:
+            "set several of the machine's settings together",
+            "One request for what Machine's submenus do one by one: the fields given are checked first (none is set when \
+             one is wrong), set in an order that suits them (the model first, which brings its own chips and memory), \
+             then the machine is reset if reset says so. A field that already has the value given is left alone. The \
+             answer is the machine as it then is, with what the changes said.";
+        get_with "/api/expansions" (NoInput, NoInput) -> axum::Json<super::ExpansionsState>:
+            "the expansion cards", "Each expansion card bemu has, plugged or not.";
+        post_with "/api/expansions" (NoInput, DocJson<std::collections::BTreeMap<String, serde_json::Value>>) -> axum::Json<super::ExpansionsState>:
+            "plug and unplug several expansion cards together",
+            "The cards named are plugged (true) or unplugged (false) in one request, {\"m4\": true, \"playcity\": false, \
+             \"reset\": \"hard\"}: the names are checked first, then each card that is not as asked is changed, then the \
+             machine is reset if reset says so. The files a card needs (its ROM, its folder) are commands of their \
+             own: POST /api/command.";
+        get_with "/api/command" (DocQuery<super::CommandQuery>, NoInput) -> axum::Json<super::CommandList>:
+            "the commands of the menus", "Every command of the menus with its place there, what it is for and what it asks \
+             (q keeps the ones whose name, menu or aim hold each of its words: q=crtc, q=tape), and what the host said \
+             lately of the ones handed to it.";
+        post_with "/api/command" (NoInput, DocJson<super::RunCommands>) -> axum::Json<super::CommandResults>:
+            "run commands of the menus",
+            "Run a command of the menus as a click does ({id, arg}), or several in order in one request ({commands: [{id, \
+             arg}...]}): the machine's model, CRTC and memory, the drives and the tape, the ROMs and the expansions, the \
+             debugger. A command that asks something takes it as arg (a file of the computer bemu runs on, a value); \
+             with none it is refused, the question told. The first command that fails ends the request: a 400 with \
+             the error and the results of the ones before it, which stay done. A command that is the host's (the \
+             speed, the sound, the display, a recording) is handed to it and runs within a frame: with the window \
+             any of them, without one the speed and the recordings.";
+        get_with "/api/record" (NoInput, NoInput) -> axum::Json<super::RecordState>:
+            "what is recorded", "What this bemu can record to a file of its computer, what it records now, and what it said \
+             of its recordings lately (a file written, a failure).";
+        post_with "/api/record" (NoInput, DocJson<super::SetRecord>) -> axum::Json<super::RecordState>:
+            "start or stop a recording",
+            "Record the sound (wav), the registers of the sound chip (ym), a video (video: ffmpeg must be installed) or \
+             screenshots now and then (screenshots), as Audio > Record and Video > Record do, or stop one. The host does it \
+             at its next turn, within a frame: the answer lists it as pending, and GET tells whether it runs (what could \
+             not start is gone, with a note). A recording is of the emulated time: nothing is added while the machine is \
+             paused. A video is encoded once stopped, which takes a while: a note tells when its file is written.";
         post_with "/api/branch" (DocQuery<super::BranchQuery>, NoInput) -> axum::Json<CommandAck>:
             "go to a branch of the machine's past",
             "A change made in the past keeps the future it left as a branch (GET /api/rewind's branches). Go to \

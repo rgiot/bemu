@@ -58,7 +58,7 @@
 //! registers (see `bemu::snapshot`); apply it after `--dsk` if the
 //! software expects a particular disc already in the drive.
 
-use bemu::debug_server::DebugServer;
+use bemu::debug_server::{DebugServer, RecordKind};
 use bemu::disc_image::load_disc_file;
 use bemu::display::DisplayFilter;
 use bemu::fdc::FdcDrive;
@@ -439,7 +439,7 @@ fn main() {
         }
         None if args.debug_server() => {
             let mut server = start_debug_server(&args, &breakpoints, &mut motherboard).unwrap();
-            run_debug_server(&mut motherboard, &mut server, &mut typist, &mut reloader)
+            run_debug_server(&mut motherboard, &mut server, &mut typist, &mut reloader, filter.as_mut(), args.record_live)
         }
         None if args.record.is_some() => run_recording(
             &mut motherboard,
@@ -491,6 +491,29 @@ struct SoundExport {
 
 thread_local! {
     static SOUND_EXPORT: std::cell::RefCell<Option<SoundExport>> = const { std::cell::RefCell::new(None) };
+    /// What was said of the recordings since [`take_record_notes`], for `GET /api/record`.
+    static RECORD_NOTES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Something said of a recording (a file written, a failure), kept for `GET /api/record` to tell.
+fn record_note(text: String) {
+    RECORD_NOTES.with(|notes| {
+        let mut notes = notes.borrow_mut();
+        // (no debugger takes them in the runs without one)
+        if notes.len() < 64 {
+            notes.push(text);
+        }
+    });
+}
+
+/// The same, on the terminal too.
+fn record_said(text: String) {
+    eprintln!("{text}");
+    record_note(text);
+}
+
+fn take_record_notes() -> Vec<String> {
+    RECORD_NOTES.with(|notes| std::mem::take(&mut *notes.borrow_mut()))
 }
 /// Whether the WAV export runs: checked first, as the loops call [`poll_sound_export`] often.
 static WAV_EXPORT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -568,14 +591,14 @@ fn export_samples(motherboard: &Motherboard, samples: &[f32]) {
             match opened {
                 Ok(wav) => export.wav = Some(wav),
                 Err(e) => {
-                    eprintln!("{path}: {e}");
+                    record_said(format!("{path}: {e}"));
                     WAV_EXPORT.store(false, std::sync::atomic::Ordering::Relaxed);
                     return;
                 }
             }
         }
         if let Some(Err(e)) = export.wav.as_mut().map(|wav| wav.samples(samples)) {
-            eprintln!("WAV export stopped: {e}");
+            record_said(format!("WAV export stopped: {e}"));
             WAV_EXPORT.store(false, std::sync::atomic::Ordering::Relaxed);
         }
     });
@@ -626,8 +649,8 @@ fn finish_wav(motherboard: &mut Motherboard) {
     let (wav, path) = with_sound_export(|export| (export.wav.take(), export.wav_path.take()));
     if let (Some(wav), Some(path)) = (wav, path) {
         match wav.finish() {
-            Ok(_) => eprintln!("sound saved: {path}"),
-            Err(e) => eprintln!("{path}: {e}"),
+            Ok(_) => record_said(format!("sound saved: {path}")),
+            Err(e) => record_said(format!("{path}: {e}")),
         }
     }
 }
@@ -643,8 +666,8 @@ fn finish_ym(motherboard: &mut Motherboard) {
         .file_stem()
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
     match std::fs::write(&path, bemu::sound_export::ym6(&frames, 50, &song)) {
-        Ok(()) => eprintln!("{path}: {} frames of AY registers", frames.len()),
-        Err(e) => eprintln!("{path}: {e}"),
+        Ok(()) => record_said(format!("{path}: {} frames of AY registers", frames.len())),
+        Err(e) => record_said(format!("{path}: {e}")),
     }
     // the cards' AYs (a PlayCity's: file.right.ym and file.left.ym)
     for (side, chip) in motherboard.expansion_sound_chips() {
@@ -1207,6 +1230,268 @@ fn run_monitor(motherboard: &mut Motherboard, debugger: &mut DebugServer) {
     }
 }
 
+/// What the debug server without a window records at the API's word (`/api/record`), as the
+/// window does for its menus: the sound by the export of `--record-wav` and `--record-ym`, the
+/// video and the screenshots here, through the `--display` filter.
+struct ServerRecordings<'f> {
+    filter: &'f mut dyn DisplayFilter,
+    /// `--record-live`: a video encoded while the machine runs.
+    live: bool,
+    buffer: Vec<u32>,
+    video: Option<(recorder::Recorder, std::path::PathBuf)>,
+    /// Videos stopped whose final file is being encoded (in the background).
+    encodings: Vec<(recorder::Encoding, std::path::PathBuf)>,
+    series: Option<session::Series>,
+    /// Of a host's settings, the speed is followed here (see [`server_takes`]).
+    settings: bemu::commands::HostSettings,
+}
+
+/// The commands the debug server without a window runs as a host: its speed, its recordings,
+/// and the cards and ROM sets that keep their files in a host's settings. The others the
+/// debugger cannot run itself need the window (the sound, the display, the keyboard).
+fn server_takes(id: &str) -> bool {
+    if id.starts_with("speed-") || RecordKind::of_command(id).is_some() {
+        return true;
+    }
+    let of_a_card = bemu::commands::spec(id).is_some_and(|spec| {
+        matches!(
+            spec.path,
+            ["Machine", "Expansions" | "ROMs", ..] | ["File", "Albireo" | "M4" | "Cartridge" | "C4CPC" | "PicoGX" | "Dandanator", ..]
+        )
+    });
+    of_a_card && !id.starts_with("view-") && !id.ends_with("-window")
+}
+
+/// The commands' receiver of the debug server without a window: the machine, the debugger, and
+/// of a host its settings and its recordings.
+struct ServerHost<'a> {
+    motherboard: &'a mut Motherboard,
+    server: &'a mut DebugServer,
+    settings: &'a mut bemu::commands::HostSettings,
+    requests: &'a mut Vec<bemu::commands::HostRequest>,
+    recording: &'a [RecordKind],
+}
+
+/// The recording of the menus as the API names it.
+fn record_kind(recording: bemu::commands::Recording) -> RecordKind {
+    use bemu::commands::Recording;
+    match recording {
+        Recording::Wav => RecordKind::Wav,
+        Recording::Ym => RecordKind::Ym,
+        Recording::Video => RecordKind::Video,
+        Recording::ScreenshotSeries => RecordKind::Screenshots,
+    }
+}
+
+impl bemu::commands::CommandTarget for ServerHost<'_> {
+    fn motherboard(&self) -> &Motherboard {
+        self.motherboard
+    }
+    fn motherboard_mut(&mut self) -> &mut Motherboard {
+        self.motherboard
+    }
+    fn debugger(&self) -> Option<&DebugServer> {
+        Some(self.server)
+    }
+    fn debugger_mut(&mut self) -> Option<&mut DebugServer> {
+        Some(self.server)
+    }
+    fn debugger_and_motherboard(&mut self) -> Option<(&mut DebugServer, &mut Motherboard)> {
+        Some((self.server, self.motherboard))
+    }
+    fn settings(&self) -> Option<&bemu::commands::HostSettings> {
+        Some(self.settings)
+    }
+    fn settings_mut(&mut self) -> Option<&mut bemu::commands::HostSettings> {
+        Some(self.settings)
+    }
+    fn request(&mut self, request: bemu::commands::HostRequest) -> Result<(), bemu::commands::CommandError> {
+        if !self.can(&request) {
+            return Err(bemu::commands::CommandError::Unsupported);
+        }
+        self.requests.push(request);
+        Ok(())
+    }
+    fn can(&self, request: &bemu::commands::HostRequest) -> bool {
+        use bemu::commands::HostRequest;
+        matches!(request, HostRequest::StartRecording(..) | HostRequest::StopRecording(_))
+    }
+    fn is_recording(&self, recording: bemu::commands::Recording) -> bool {
+        self.recording.contains(&record_kind(recording))
+    }
+}
+
+impl ServerRecordings<'_> {
+    fn running(&self) -> Vec<RecordKind> {
+        RecordKind::ALL
+            .into_iter()
+            .filter(|kind| match kind {
+                RecordKind::Wav => recording_wav(),
+                RecordKind::Ym => recording_ym(),
+                RecordKind::Video => self.video.is_some(),
+                RecordKind::Screenshots => self.series.is_some(),
+            })
+            .collect()
+    }
+
+    /// A turn of the server has gone: the commands it handed over are run as the menus' are,
+    /// and it is told what is recorded.
+    fn serve(&mut self, server: &mut DebugServer, motherboard: &mut Motherboard) {
+        use bemu::commands::{Arg, Command, HostRequest, Outcome};
+        use bemu::debug_server::CommandArg;
+        let mut requests = Vec::new();
+        for (id, arg) in server.take_host_commands() {
+            let command = match arg {
+                Some(CommandArg::Number(number)) => Command::with_arg(&id, Arg::Number(number)),
+                Some(CommandArg::Text(text)) => Command::with_arg(&id, Arg::Text(text)),
+                None => Command::new(&id),
+            };
+            let recording = self.running();
+            let mut host = ServerHost { motherboard, server, settings: &mut self.settings, requests: &mut requests, recording: &recording };
+            match command.and_then(|command| command.execute(&mut host)) {
+                Ok(Outcome::Done(Some(message))) => record_said(message),
+                Ok(Outcome::Done(None)) => {}
+                Ok(Outcome::NeedsArg(prompt)) => record_said(format!("{id}: {}: missing", prompt.title)),
+                Err(e) => record_said(format!("{id}: {e}")),
+            }
+        }
+        for request in requests {
+            match request {
+                HostRequest::StartRecording(recording, path) => {
+                    let text = path.map_or_else(String::new, |path| path.to_string_lossy().into_owned());
+                    self.start(record_kind(recording), &text, motherboard);
+                }
+                HostRequest::StopRecording(recording) => self.stop(record_kind(recording), motherboard),
+                _ => {}
+            }
+        }
+        self.encodings.retain_mut(|(encoding, path)| match encoding.poll() {
+            Some(Ok(frames)) => {
+                record_said(format!("{}: {frames} frames ({:.1}s) written", path.display(), frames as f64 * 312.0 / 15625.0));
+                false
+            }
+            Some(Err(e)) => {
+                record_said(e);
+                false
+            }
+            None => true,
+        });
+        server.set_recording(&self.running());
+        // (a WAV file that could not be made: its sound is no longer taken)
+        if motherboard.psg().audio_config().is_some() {
+            self.quieten(motherboard);
+        }
+        for note in take_record_notes() {
+            server.record_note(note);
+        }
+    }
+
+    fn start(&mut self, kind: RecordKind, text: &str, motherboard: &mut Motherboard) {
+        match kind {
+            RecordKind::Wav => start_wav(text, motherboard),
+            RecordKind::Ym => start_ym(text, motherboard),
+            RecordKind::Video => {
+                let config = motherboard.psg().audio_config().unwrap_or_else(|| {
+                    motherboard.set_audio_output(Some(RECORD_AUDIO()));
+                    RECORD_AUDIO()
+                });
+                let (width, height) = self.filter.output_size();
+                self.buffer = vec![0; width * height];
+                let path = std::path::PathBuf::from(text);
+                match recorder::Recorder::start(&path, width, height, Some(config), motherboard.asic().is_some(), self.live) {
+                    Ok(recorder) => self.video = Some((recorder, path)),
+                    Err(e) => {
+                        self.quieten(motherboard);
+                        return record_said(e);
+                    }
+                }
+            }
+            RecordKind::Screenshots => {
+                let series = session::Series::parse(text);
+                if let Err(e) = std::fs::create_dir_all(&series.folder) {
+                    return record_said(format!("{}: {e}", series.folder.display()));
+                }
+                self.series = Some(series);
+            }
+        }
+        record_said(format!("recording {text}"));
+    }
+
+    fn stop(&mut self, kind: RecordKind, motherboard: &mut Motherboard) {
+        match kind {
+            RecordKind::Wav => finish_wav(motherboard),
+            RecordKind::Ym => finish_ym(motherboard),
+            RecordKind::Video => {
+                if let Some((recorder, path)) = self.video.take() {
+                    record_said(format!("{}: encoding the video", path.display()));
+                    self.encodings.push((recorder.finish(), path));
+                }
+            }
+            RecordKind::Screenshots => {
+                if let Some(series) = self.series.take() {
+                    record_said(format!("{} screenshot(s) in {}", series.shot, series.folder.display()));
+                }
+            }
+        }
+        self.quieten(motherboard);
+    }
+
+    /// No device plays the sound here: it is made for a recording only, and with none left its
+    /// samples would pile up.
+    fn quieten(&mut self, motherboard: &mut Motherboard) {
+        if self.video.is_none() && !recording_wav() {
+            motherboard.set_audio_output(None);
+        }
+    }
+
+    /// A whole frame has been drawn: into the video with its sound, and among the screenshots.
+    fn frame(&mut self, frame: &image::RgbImage, motherboard: &mut Motherboard) {
+        if let Some((recorder, _)) = &mut self.video {
+            self.filter.render(frame, &mut self.buffer);
+            let samples = motherboard.take_audio_samples();
+            export_samples(motherboard, &samples);
+            if let Err(e) = recorder.samples(&samples).and_then(|()| recorder.frame(&self.buffer)) {
+                record_said(format!("recording stopped: {e}"));
+                self.stop(RecordKind::Video, motherboard);
+            }
+        }
+        if let Some(path) = self.series.as_mut().and_then(session::Series::due) {
+            if let Err(e) = self.filter.render_to_image(frame).save(&path) {
+                record_said(format!("{}: {e}", path.display()));
+            }
+        }
+    }
+
+    /// bemu ends: the video is written first (the sound's files are the export's, see `main`).
+    fn finish(&mut self, motherboard: &mut Motherboard) {
+        self.stop(RecordKind::Video, motherboard);
+        self.stop(RecordKind::Screenshots, motherboard);
+        for (encoding, path) in std::mem::take(&mut self.encodings) {
+            match recorder::wait_on_terminal(encoding, &path) {
+                Ok(frames) => eprintln!("{}: {frames} frames written", path.display()),
+                Err(e) => eprintln!("{e}"),
+            }
+        }
+    }
+}
+
+/// A frame has been made at `now`, the one before it due at `deadline`: when this one is due at
+/// `speed`, and how long to wait for it. A machine that is late does not catch up.
+fn paced(
+    deadline: std::time::Instant,
+    now: std::time::Instant,
+    frame: std::time::Duration,
+    speed: bemu::commands::Speed,
+) -> (std::time::Instant, std::time::Duration) {
+    match speed {
+        bemu::commands::Speed::Max => (now, std::time::Duration::ZERO),
+        bemu::commands::Speed::Factor(factor) => {
+            let due = deadline + frame.div_f32(factor.max(0.01));
+            if due > now { (due, due - now) } else { (now, std::time::Duration::ZERO) }
+        }
+    }
+}
+
 /// `--debug-server` without a window: run in real time, driven by the
 /// debug API (Ctrl+C to quit).
 fn run_debug_server(
@@ -1214,14 +1499,28 @@ fn run_debug_server(
     server: &mut DebugServer,
     typist: &mut Option<Typist>,
     reloader: &mut Option<Reloader>,
+    filter: &mut dyn DisplayFilter,
+    record_live: bool,
 ) {
     ctrlc::set_handler(|| STOP.store(true, std::sync::atomic::Ordering::Relaxed)).ok();
     let mut monitor = exact_monitor();
+    let mut recordings = ServerRecordings {
+        filter,
+        live: record_live,
+        buffer: Vec::new(),
+        video: None,
+        encodings: Vec::new(),
+        series: None,
+        settings: bemu::commands::HostSettings::default(),
+    };
+    server.host_records(&RecordKind::ALL);
+    server.host_takes_commands(server_takes);
     let frame_duration = std::time::Duration::from_micros(19_968);
     let mut deadline = std::time::Instant::now();
     while !stop_requested() && !server.quit_requested() {
         let turn = bemu::frame::turn(server, motherboard, &mut *monitor);
         turn.notices.iter().for_each(|notice| eprintln!("{notice}"));
+        recordings.serve(server, motherboard);
         if server.paused() {
             std::thread::sleep(std::time::Duration::from_millis(2));
             deadline = std::time::Instant::now();
@@ -1231,7 +1530,10 @@ fn run_debug_server(
             reloader.poll(motherboard, typist);
         }
         type_due_keys(typist, motherboard);
-        poll_sound_export(motherboard);
+        // (a video takes the sound of each of its frames itself)
+        if recordings.video.is_none() {
+            poll_sound_export(motherboard);
+        }
         let frame = bemu::frame::run_frame(
             motherboard,
             &mut *monitor,
@@ -1239,6 +1541,9 @@ fn run_debug_server(
             None,
             2 * FRAME_T_STATES,
         );
+        if let Some(frame) = &frame {
+            recordings.frame(frame, motherboard);
+        }
         if let Some(pc) = server.take_stop() {
             eprintln!("debug server: breakpoint at {pc:#06x}");
         }
@@ -1246,16 +1551,13 @@ fn run_debug_server(
             eprintln!("debug server: {note}");
         }
         if frame.is_some() {
-            // The CPC's own pace.
-            deadline += frame_duration;
-            let now = std::time::Instant::now();
-            if deadline > now {
-                std::thread::sleep(deadline - now);
-            } else {
-                deadline = now;
-            }
+            // The CPC's own pace, or the speed asked (Machine > Speed, by /api/command).
+            let (next, wait) = paced(deadline, std::time::Instant::now(), frame_duration, recordings.settings.speed);
+            deadline = next;
+            std::thread::sleep(wait);
         }
     }
+    recordings.finish(motherboard);
 }
 
 /// T-states of a CPC frame (312 lines of 64 µs at 4 MHz).
@@ -1409,6 +1711,112 @@ mod tests {
             later = FrameClock::spun_after(later, Duration::ZERO);
         }
         assert!(later < spun * 2 / 3 && later > spun / 2, "{later:?} a second later");
+    }
+
+    /// Without a window, the debug server's recordings (`/api/record`) are made here: the sound
+    /// by the export, the screenshots through the display's filter, each told to the server.
+    #[test]
+    fn the_server_without_a_window_records_at_the_api_s_word() {
+        use bemu::debug_server::ApiRequest;
+        let dir = std::env::temp_dir().join(format!("bemu_api_record_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (wav, ym, shots) = (dir.join("a.wav"), dir.join("a.ym"), dir.join("shots"));
+        let mut motherboard = bemu::motherboard::MotherboardBuilder::default().build();
+        let mut server = bemu::commands::debugger();
+        let mut monitor = exact_monitor();
+        let mut filter = bemu::display::RawFilter;
+        let mut recordings = ServerRecordings {
+            filter: &mut filter,
+            live: false,
+            buffer: Vec::new(),
+            video: None,
+            encodings: Vec::new(),
+            series: None,
+            settings: bemu::commands::HostSettings::default(),
+        };
+        server.host_records(&RecordKind::ALL);
+        let ask = |server: &mut DebugServer, motherboard: &mut Motherboard, body: String| {
+            let request = ApiRequest { method: "POST".into(), path: "/api/record".into(), query: Vec::new(), body: body.into_bytes() };
+            let response = server.handle(&request, motherboard);
+            assert_eq!(response.status, 200, "{}", String::from_utf8_lossy(&response.body));
+        };
+        let told = |server: &mut DebugServer, motherboard: &mut Motherboard| {
+            let request = ApiRequest { method: "GET".into(), path: "/api/record".into(), query: Vec::new(), body: Vec::new() };
+            String::from_utf8(server.handle(&request, motherboard).body).unwrap()
+        };
+        let path = |path: &std::path::Path| serde_json::to_string(path.to_str().unwrap()).unwrap();
+        ask(&mut server, &mut motherboard, format!(r#"{{"kind":"wav","on":true,"path":{}}}"#, path(&wav)));
+        ask(&mut server, &mut motherboard, format!(r#"{{"kind":"ym","on":true,"path":{}}}"#, path(&ym)));
+        ask(&mut server, &mut motherboard, format!(r#"{{"kind":"screenshots","on":true,"path":{},"every":"2f"}}"#, path(&shots)));
+        recordings.serve(&mut server, &mut motherboard);
+        let state = told(&mut server, &mut motherboard);
+        assert!(!state.contains(r#""pending":true"#) && state.matches(r#""pending":false"#).count() == 3, "{state}");
+        assert!(motherboard.psg().audio_config().is_some());
+        for _ in 0..4 {
+            poll_sound_export(&mut motherboard);
+            let frame = bemu::frame::run_frame(&mut motherboard, &mut *monitor, Some(&mut server), None, 2 * FRAME_T_STATES);
+            recordings.frame(&frame.expect("a frame"), &mut motherboard);
+        }
+        for kind in ["wav", "ym", "screenshots"] {
+            ask(&mut server, &mut motherboard, format!(r#"{{"kind":"{kind}","on":false}}"#));
+        }
+        recordings.serve(&mut server, &mut motherboard);
+        let state = told(&mut server, &mut motherboard);
+        assert!(state.contains(r#""recording":[]"#) && state.contains("sound saved") && state.contains("2 screenshot(s)"), "{state}");
+        // the sound was made for the recording only
+        assert!(motherboard.psg().audio_config().is_none());
+        assert_eq!(&std::fs::read(&wav).unwrap()[..4], b"RIFF");
+        assert_eq!(&std::fs::read(&ym).unwrap()[..4], b"YM6!");
+        // (the raw display: each line twice)
+        assert_eq!(image::open(shots.join("bemu_0001.png")).unwrap().to_rgb8().dimensions(), (768, 544));
+        assert!(!shots.join("bemu_0002.png").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Without a window, the server's loop follows the speed the commands set, and runs them as
+    /// a host: `speed-200` halves the wait for a frame, `speed-max` waits for none.
+    #[test]
+    fn the_server_without_a_window_follows_the_speed() {
+        use bemu::commands::Speed;
+        use std::time::{Duration, Instant};
+        let (start, frame) = (Instant::now(), Duration::from_micros(19_968));
+        // made in 5 ms: the rest of the frame is waited for
+        let now = start + Duration::from_millis(5);
+        assert_eq!(paced(start, now, frame, Speed::Factor(1.0)), (start + frame, frame - Duration::from_millis(5)));
+        let (due, wait) = paced(start, now, frame, Speed::Factor(2.0));
+        assert_eq!((due, wait), (start + frame / 2, frame / 2 - Duration::from_millis(5)));
+        assert_eq!(paced(start, now, frame, Speed::Max), (now, Duration::ZERO));
+        // late: no wait, and no catching up
+        let late = start + Duration::from_millis(50);
+        assert_eq!(paced(start, late, frame, Speed::Factor(1.0)), (late, Duration::ZERO));
+
+        let mut motherboard = bemu::motherboard::MotherboardBuilder::default().build();
+        let mut server = bemu::commands::debugger();
+        let mut filter = bemu::display::RawFilter;
+        let mut recordings = ServerRecordings {
+            filter: &mut filter,
+            live: false,
+            buffer: Vec::new(),
+            video: None,
+            encodings: Vec::new(),
+            series: None,
+            settings: bemu::commands::HostSettings::default(),
+        };
+        server.host_takes_commands(server_takes);
+        assert!(server_takes("speed-max") && server_takes("video-stop") && !server_takes("audio-mute-toggle"));
+        assert!(server_takes("expansion-multiface-toggle") && server_takes("m4-select-folder") && !server_takes("view-expansions"));
+        let mut run = |server: &mut DebugServer, motherboard: &mut Motherboard, id: &str| {
+            let body = format!(r#"{{"id":"{id}"}}"#).into_bytes();
+            let request = bemu::debug_server::ApiRequest { method: "POST".into(), path: "/api/command".into(), query: Vec::new(), body };
+            assert_eq!(server.handle(&request, motherboard).status, 200, "{id}");
+            recordings.serve(server, motherboard);
+            recordings.settings.speed
+        };
+        assert_eq!(run(&mut server, &mut motherboard, "speed-max"), Speed::Max);
+        assert_eq!(run(&mut server, &mut motherboard, "speed-200"), Speed::Factor(2.0));
+        assert_eq!(run(&mut server, &mut motherboard, "speed-max-toggle"), Speed::Max);
+        assert_eq!(run(&mut server, &mut motherboard, "speed-normal"), Speed::Factor(1.0));
     }
 
     /// A snapshot of bemu's brings the time its machine had: `--seconds`, `--from` and `--every` are

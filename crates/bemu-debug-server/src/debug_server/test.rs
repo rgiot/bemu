@@ -1655,3 +1655,59 @@ fn a_counter_times_each_way_between_two_breakpoints() {
     call(&mut server, &mut mb, "POST", "/api/counters", r#"{"name":"wait","action":"reset"}"#);
     assert_eq!(server.laps("wait"), Laps::default());
 }
+
+/// A recording is the host's: the route hands it the command of the menus, lists what was asked
+/// as pending, and tells what runs once the host has said so.
+#[test]
+fn a_recording_is_asked_of_the_host() {
+    let (mut server, mut mb) = (server(), machine());
+    // no host that records: nothing can be asked
+    let (status, reply) = call(&mut server, &mut mb, "POST", "/api/record", r#"{"kind":"wav","on":true,"path":"a.wav"}"#);
+    assert_eq!((status, reply["field"].as_str()), (400, Some("kind")), "{reply}");
+    server.host_records(&[RecordKind::Wav, RecordKind::Screenshots]);
+    let (_, reply) = call(&mut server, &mut mb, "GET", "/api/record", "");
+    assert_eq!(reply, json!({ "can": ["wav", "screenshots"], "recording": [], "notes": [] }));
+    for (body, field) in [
+        (r#"{"kind":"video","on":true,"path":"a.mp4"}"#, "kind"),
+        (r#"{"kind":"wav","on":true}"#, "path"),
+        (r#"{"kind":"wav","on":false}"#, "on"),
+        (r#"{"kind":"wav","on":true,"path":"a.wav","every":"2"}"#, "every"),
+        (r#"{"kind":"screenshots","on":true,"path":"my shots"}"#, "path"),
+        (r#"{"kind":"screenshots","on":true,"path":"shots","every":"often"}"#, "every"),
+    ] {
+        let (status, reply) = call(&mut server, &mut mb, "POST", "/api/record", body);
+        assert_eq!((status, reply["field"].as_str()), (400, Some(field)), "{body}: {reply}");
+    }
+    assert!(server.take_host_commands().is_empty());
+
+    let (status, reply) = call(&mut server, &mut mb, "POST", "/api/record", r#"{"kind":"wav","on":true,"path":"a.wav"}"#);
+    assert_eq!((status, &reply["recording"]), (200, &json!([{ "kind": "wav", "path": "a.wav", "pending": true }])));
+    call(&mut server, &mut mb, "POST", "/api/record", r#"{"kind":"screenshots","on":true,"path":"shots","every":"25f"}"#);
+    // (asked twice: refused while the first is pending too)
+    let (status, _) = call(&mut server, &mut mb, "POST", "/api/record", r#"{"kind":"wav","on":true,"path":"b.wav"}"#);
+    assert_eq!(status, 400);
+    let asked = server.take_host_commands();
+    assert!(matches!(&asked[..], [(wav, Some(CommandArg::Text(file))), (shots, Some(CommandArg::Text(folder)))]
+        if wav == "wav-start" && file == "a.wav" && shots == "screenshot-series-start" && folder == "shots every 25f"));
+    assert_eq!(RecordKind::of_command("screenshot-series-start"), Some((RecordKind::Screenshots, true)));
+    assert_eq!((RecordKind::of_command("video-stop"), RecordKind::of_command("video-record-live-toggle")), (Some((RecordKind::Video, false)), None));
+
+    // the host: the sound is recorded, the folder of the screenshots could not be made
+    server.set_recording(&[RecordKind::Wav]);
+    server.record_note("shots: read-only".to_owned());
+    let (_, reply) = call(&mut server, &mut mb, "GET", "/api/record", "");
+    assert_eq!(reply["recording"], json!([{ "kind": "wav", "path": "a.wav", "pending": false }]));
+    assert_eq!(reply["notes"], json!(["shots: read-only"]));
+
+    let (_, reply) = call(&mut server, &mut mb, "POST", "/api/record", r#"{"kind":"wav","on":false}"#);
+    assert_eq!(reply["recording"][0]["pending"], json!(true));
+    assert!(matches!(&server.take_host_commands()[..], [(stop, None)] if stop == "wav-stop"));
+    // one started from the menus is told too, its file unknown
+    server.set_recording(&[RecordKind::Ym]);
+    let (_, reply) = call(&mut server, &mut mb, "GET", "/api/record", "");
+    assert_eq!(reply["recording"], json!([{ "kind": "ym", "path": null, "pending": false }]));
+    // the notes kept are the last ones
+    (0..40).for_each(|n| server.record_note(n.to_string()));
+    let (_, reply) = call(&mut server, &mut mb, "GET", "/api/record", "");
+    assert_eq!((reply["notes"].as_array().unwrap().len(), &reply["notes"][15]), (16, &json!("39")));
+}
