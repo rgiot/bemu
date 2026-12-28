@@ -294,6 +294,20 @@ mod test {
         assert!(made.said.iter().any(|said| said.line == Some(3)), "{:?}", made.said);
     }
 
+    /// A relative jump too far is an error with its line, not a jump of 0 (basm assembled it so
+    /// when every symbol was known at the first pass, and its listing pass then stopped the
+    /// program).
+    #[test]
+    fn a_relative_jump_too_far_is_an_error() {
+        for jump in ["jr &14", "djnz &14", "jr nz,&4200"] {
+            let made = assemble(&source("basm", &format!(" org &4000\n nop\n {jump}\n")));
+            assert!(made.program.is_err(), "{jump}");
+            assert!(made.said.iter().any(|said| said.line == Some(3)), "{jump}: {:?}", made.said);
+        }
+        let made = assemble(&source("basm", " org &4000\nback\n nop\n jr back\n"));
+        assert_eq!(made.program.unwrap().bytes, [0x00, 0x18, 0xfd]);
+    }
+
     /// The other files of its folder are found.
     #[test]
     fn a_file_includes_its_neighbours() {
