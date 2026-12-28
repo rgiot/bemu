@@ -1507,6 +1507,30 @@ mod test {
         assert_eq!(FIRED.load(Ordering::Relaxed), 1);
     }
 
+    /// The bus traced, each instruction is followed even with nothing else asking for it (no
+    /// breakpoint, the history not recorded): the board's accesses are taken as they are made,
+    /// in the history, and do not pile up unread. Not traced any more, the machine runs free.
+    #[test]
+    fn the_bus_traced_is_read_after_each_instruction() {
+        let mut machine = Motherboard::default();
+        let mut monitor = Monitor::default();
+        let mut debugger = DebugServer::offline();
+        assert!(!debugger.is_active());
+        debugger.set_history_size(5_000);
+        debugger.set_tracing_bus(true, &mut machine);
+        assert!(debugger.is_active() && !debugger.records_history());
+        frames(&mut machine, &mut monitor, &mut debugger, 3);
+        assert!(machine.take_bus_accesses().is_empty(), "read by the debugger");
+        assert_eq!(debugger.history_bus().count(), debugger.history().count());
+        let traced = debugger.history_bus().filter(|accesses| !accesses.is_empty()).count();
+        assert!(traced > 100, "{traced} instructions with their accesses");
+
+        debugger.set_tracing_bus(false, &mut machine);
+        assert!(!debugger.is_active());
+        frames(&mut machine, &mut monitor, &mut debugger, 3);
+        assert!(machine.take_bus_accesses().is_empty(), "not logged any more");
+    }
+
     /// After frames the debugger did not see (inactive), a step back of an instruction goes to
     /// the instruction before the machine's, not to the last one the history has.
     #[test]
