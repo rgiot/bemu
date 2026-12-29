@@ -7,6 +7,8 @@
 //! bytes at a time), as its datasheet describes. The sectors of a folder are read only.
 //!
 //! `BEMU_CH376_TRACE=1` prints the commands and their parameters as they come.
+//!
+//! The chip's other interface, its serial link, is [`crate::serial`].
 
 use std::any::Any;
 use std::collections::VecDeque;
@@ -20,6 +22,7 @@ use crate::usb_mouse::UsbMouse;
 use bemu_media::volume::{self, short_bytes, Volume};
 
 const CMD_GET_IC_VER: u8 = 0x01;
+const CMD_SET_BAUDRATE: u8 = 0x02;
 const CMD_RESET_ALL: u8 = 0x05;
 const CMD_CHECK_EXIST: u8 = 0x06;
 const CMD_READ_VAR8: u8 = 0x0a;
@@ -79,6 +82,8 @@ const CMD_RET_SUCCESS: u8 = 0x51;
 const IC_VERSION: u8 = 0x43;
 /// What a file transfer gives at a time, and a sector transfer.
 const CHUNK: usize = 64;
+/// What the chip's buffer holds: the most a file transfer gives at a time ([`Ch376::whole_chunks`]).
+const BUFFER: usize = 255;
 const SECTOR: u64 = 512;
 
 /// A transfer under way.
@@ -157,6 +162,9 @@ pub struct Ch376 {
     retry: u8,
     /// A question to the device that waits for its answer.
     asked: bool,
+    /// See [`Self::whole_chunks`]: how the chip is used, not a state.
+    #[serde(skip)]
+    whole: bool,
 }
 
 impl Ch376 {
@@ -183,6 +191,7 @@ impl Ch376 {
             mouse: None,
             retry: RETRY,
             asked: false,
+            whole: false,
         };
         chip.plug(volume);
         chip
@@ -192,6 +201,45 @@ impl Ch376 {
     pub fn plug(&mut self, volume: Option<Box<dyn Volume>>) {
         self.volume = volume;
         self.reset();
+    }
+
+    /// The state of `saved` in place of this one's. The key stays: it is the host's, and so is
+    /// what was written on it since.
+    pub fn restore_from(&mut self, mut saved: Ch376) {
+        saved.volume = self.volume.take();
+        (saved.host_writes, saved.whole) = (self.host_writes, self.whole);
+        *self = saved;
+    }
+
+    /// A file of the key is open: what a replay reads or writes in it is no more what the run
+    /// did.
+    pub fn has_file_open(&self) -> bool {
+        self.open.as_ref().is_some_and(|entry| !entry.directory)
+    }
+
+    /// The key plugged, for the card around the chip that reads it itself (the ULIfAC's disc
+    /// images).
+    pub fn volume_mut(&mut self) -> Option<&mut (dyn Volume + 'static)> {
+        self.volume.as_deref_mut()
+    }
+
+    pub fn has_volume(&self) -> bool {
+        self.volume.is_some()
+    }
+
+    /// The changes made to the key's files (see `DeviceState::host_writes`).
+    pub fn host_writes(&self) -> u64 {
+        self.host_writes
+    }
+
+    /// One more change, made around the chip.
+    pub fn count_host_write(&mut self) {
+        self.host_writes += 1;
+    }
+
+    /// What was not written, for the user to know, said once.
+    pub fn take_notice(&mut self) -> Option<String> {
+        self.notice.take()
     }
 
     pub fn reset(&mut self) {
@@ -210,6 +258,46 @@ impl Ch376 {
         self.open = None;
         self.enumeration = None;
         self.transfer = Transfer::None;
+    }
+
+    /// A file transfer gives all that fits the chip's buffer at a time (255 bytes), not 64: a
+    /// program that asks for 128 bytes and reads them in one go, as the ULIfAC's ROM, gets them.
+    pub fn whole_chunks(&mut self, whole: bool) {
+        self.whole = whole;
+    }
+
+    fn chunk(&self) -> usize {
+        if self.whole {
+            BUFFER
+        } else {
+            CHUNK
+        }
+    }
+
+    /// Whether the command under way still takes bytes: its parameters, a name, the data asked
+    /// for. (The serial link tells so a byte of the next command from one of this one.)
+    pub(crate) fn expects_data(&self) -> bool {
+        let got = self.input.len();
+        match self.command {
+            CMD_READ_VAR8 | CMD_CHECK_EXIST | CMD_GET_FILE_SIZE | CMD_SET_USB_MODE | CMD_SET_USB_ADDR
+            | CMD_SET_ADDRESS | CMD_SET_CONFIG | CMD_FILE_CLOSE | CMD_DIR_INFO_READ => got < 1,
+            CMD_SET_BAUDRATE | CMD_SET_RETRY | CMD_ISSUE_TKN_X | CMD_BYTE_READ | CMD_BYTE_WRITE => got < 2,
+            CMD_BYTE_LOCATE => got < 4,
+            CMD_DISK_READ | CMD_DISK_WRITE => got < 5,
+            CMD_SET_FILE_NAME => self.input.last() != Some(&0) && got <= 14,
+            CMD_WR_REQ_DATA => self.buffer.len() < self.requested,
+            CMD_WR_HOST_DATA => got == 0 || got < 1 + usize::from(self.input[0]),
+            CMD_WR_OFS_DATA => got < 2 || got < 2 + usize::from(self.input[1]),
+            _ => false,
+        }
+    }
+
+    /// What the chip has to give, taken: the answer of the command, then the status of the
+    /// interrupt it raised. (A serial link sends both by itself.)
+    pub(crate) fn take_answer(&mut self) -> Vec<u8> {
+        let mut answer: Vec<u8> = self.output.drain(..).collect();
+        answer.extend(self.interrupt.take());
+        answer
     }
 
     /// The status port: bit 7 low while an interrupt is pending (INT#).
@@ -231,7 +319,7 @@ impl Ch376 {
     }
 
     /// A command written.
-    pub(crate) fn write_command(&mut self, command: u8) {
+    pub fn write_command(&mut self, command: u8) {
         self.command = command;
         self.input.clear();
         self.output.clear();
@@ -266,6 +354,8 @@ impl Ch376 {
         match self.command {
             CMD_GET_IC_VER if needs(0) => self.give(&[IC_VERSION]),
             CMD_RESET_ALL if needs(0) => self.reset(),
+            // (the speed of its serial link: the answer comes at the new one)
+            CMD_SET_BAUDRATE if needs(2) => self.give(&[CMD_RET_SUCCESS]),
             CMD_READ_VAR8 if needs(1) => self.give(&[0]),
             CMD_CHECK_EXIST if needs(1) => self.give(&[!input[0]]),
             // (it writes a variable of the chip: &25 is this one, &17 the speed of the USB)
@@ -302,6 +392,7 @@ impl Ch376 {
                 self.buffer.push(*input.last().unwrap());
                 if self.buffer.len() == self.requested {
                     self.store_written();
+                    self.requested = 0;
                 }
             }
             CMD_WR_HOST_DATA if !input.is_empty() && input.len() == 1 + usize::from(input[0]) => {
@@ -714,7 +805,7 @@ impl Ch376 {
         };
         let size = self.open_size().unwrap_or(0);
         let count = u64::from(left)
-            .min(CHUNK as u64)
+            .min(self.chunk() as u64)
             .min(size.saturating_sub(open.position));
         if count == 0 {
             self.transfer = Transfer::None;
@@ -745,7 +836,7 @@ impl Ch376 {
     /// How many bytes WR_REQ_DATA asks for.
     fn request_size(&self) -> usize {
         match self.transfer {
-            Transfer::ByteWrite { left } => (left as usize).min(CHUNK),
+            Transfer::ByteWrite { left } => (left as usize).min(self.chunk()),
             Transfer::Disk { write: true, .. } => CHUNK,
             _ => 0,
         }

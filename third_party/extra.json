@@ -67,6 +67,30 @@
   },
   {
    "kind": "rom",
+   "name": "ULIfAC firmware",
+   "version": "revision 5",
+   "license": "Owner's terms (see the text)",
+   "owner": "ikonsgr; AMSDOS: Amstrad; PARADOS: its authors",
+   "builds": [
+    "desktop"
+   ],
+   "text": "Copyright ikonsgr, with AMSDOS (Amstrad) and PARADOS (its authors) inside. Distributed with bemu, unmodified, to emulate the ULIfAC; it remains its owners' property. Its owners can ask for its removal.",
+   "note": "ulifac5.hex"
+  },
+  {
+   "kind": "rom",
+   "name": "Games of the ULIfAC",
+   "version": "1984 to 1986",
+   "license": "Owner's terms (see the text)",
+   "owner": "Chip (Carlo Perconti); T and T; Micro Power",
+   "builds": [
+    "desktop"
+   ],
+   "text": "Galachip: copyright Chip (Carlo Perconti), 1985. Pac-Man: T and T, 1986. Killer Gorilla: copyright Micro Power, 1984. Distributed with bemu to emulate the ULIfAC, which holds them; they remain their owners' property. Their owners can ask for their removal.",
+   "note": "ulifac-galachip, ulifac-pacman, ulifac-kgor"
+  },
+  {
+   "kind": "rom",
    "name": "SP0256-AL2 allophones",
    "version": "",
    "license": "Owner's terms (see the text)",

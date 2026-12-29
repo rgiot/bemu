@@ -106,12 +106,29 @@ pub fn fit_vortex(mb: &mut Motherboard, files: &DeviceFiles) -> Result<String, S
     Ok(said)
 }
 
-/// The ULIfAC as the settings have it: its mode, its slots filled from their files, its lower ROM.
+/// The USB key of the ULIfAC: a folder of the host or a FAT image.
+#[cfg(feature = "ext-ulifac")]
+pub fn ulifac_key(path: &std::path::Path) -> Result<Box<dyn bemu_media::volume::Volume>, String> {
+    use bemu_media::volume;
+    volume::open(path, volume::FolderWrites::Refused)
+}
+
+/// The ULIfAC as the settings have it: its mode, its slots filled from their files, its lower
+/// ROM, its USB key, the program of its microcontroller.
 #[cfg(feature = "ext-ulifac")]
 pub fn ulifac(files: &DeviceFiles) -> Result<bemu_ext_ulifac::ulifac::Ulifac, String> {
+    use bemu_ext_ulifac::firmware::Firmware;
     use bemu_ext_ulifac::ulifac::{RomMode, Ulifac};
     let chosen = if files.ulifac_dual { RomMode::Dual } else { RomMode::Rom32 };
     let mut card = Ulifac::new(chosen, files.ulifac_board);
+    if let Some(file) = &files.ulifac_firmware {
+        let hex = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+        let firmware = Firmware::from_hex(&hex).map_err(|e| format!("{file}: {e}"))?;
+        card.set_firmware(std::sync::Arc::new(firmware));
+    }
+    if let Some(key) = &files.ulifac_usb {
+        card.plug_key(Some(ulifac_key(key)?));
+    }
     for (slot, name) in &files.ulifac_roms {
         card.set_rom(*slot, Some(&bemu_base::roms::load_rom(name)?)).map_err(|e| format!("{name}: {e}"))?;
     }
@@ -132,18 +149,96 @@ pub fn fit_ulifac_ram(mb: &mut Motherboard) -> Result<(), String> {
 /// of the card's mode. Refused beside Vortex's RAM card, which goes with no memory expansion.
 #[cfg(feature = "ext-ulifac")]
 pub fn fit_ulifac(mb: &mut Motherboard, files: &DeviceFiles) -> Result<String, String> {
-    use bemu_ext_ulifac::ulifac::Ulifac;
-    let card = ulifac(files)?;
+    use bemu_ext_ulifac::ulifac::{is_464_mode, Ulifac};
+    let mut card = ulifac(files)?;
+    card.set_basic_464(is_464_mode(mb.model()));
     #[cfg(feature = "ext-vortex")]
     if mb.has_expansion::<bemu_ext_vortex::vortex::VortexRam>() {
         return Err("the ULIfAC does not go with the Vortex RAM card: take that one out first".to_owned());
     }
-    let said = format!("the ULIfAC is plugged, without its firmware: {}", card.mode().name());
+    let key = match &files.ulifac_usb {
+        Some(key) => format!(", its USB key {}", key.display()),
+        None => String::new(),
+    };
+    let said = format!("the ULIfAC is plugged: {}{key}", card.mode().name());
+    eject_ulifac_disc(mb);
     mb.unplug_expansion::<Ulifac>();
     mb.try_plug_expansion(Box::new(card))?;
     fit_ulifac_ram(mb)?;
     mb.restart();
     Ok(said)
+}
+
+/// The disc image the ULIfAC put in drive A, given back to its file of the key if it was written.
+/// Whether it is in the drive.
+#[cfg(feature = "ext-ulifac")]
+fn store_ulifac_disc(mb: &mut Motherboard) -> bool {
+    use bemu_chips::fdc::FdcDrive;
+    use bemu_ext_ulifac::ulifac::Ulifac;
+    let swaps = mb.fdc().disc_swaps();
+    let written = mb.fdc().is_modified(FdcDrive::A).then(|| mb.fdc().image(FdcDrive::A).cloned()).flatten();
+    let Some(card) = mb.expansion_port_mut().and_then(|port| port.device_mut::<Ulifac>()) else {
+        return false;
+    };
+    if !card.image_mounted(swaps) {
+        return false;
+    }
+    if let Some(disc) = written {
+        match card.store_image(&disc) {
+            Ok(()) => mb.fdc_mut().mark_saved(FdcDrive::A),
+            Err(error) => eprintln!("{error}"),
+        }
+    }
+    true
+}
+
+/// The disc image the ULIfAC put in drive A taken out, what was written on it kept: before the card
+/// or its key goes.
+#[cfg(feature = "ext-ulifac")]
+pub fn eject_ulifac_disc(mb: &mut Motherboard) {
+    if store_ulifac_disc(mb) {
+        mb.insert_disc(bemu_chips::fdc::FdcDrive::A, None);
+    }
+}
+
+/// What the ULIfAC asks of the machine it is plugged in, done: a frame's worth of it. The reset of
+/// its |SW (and of control &C8), with the RAM of the mode it went to; the disc image of its FDC
+/// emulation put in drive A, taken out when the emulation is off, and what the FDC wrote on it
+/// given back to the card for its file, once the motor has stopped or before the disc leaves.
+#[cfg(feature = "ext-ulifac")]
+pub fn serve_ulifac(mb: &mut Motherboard) {
+    use bemu_chips::fdc::FdcDrive;
+    use bemu_ext_ulifac::ulifac::{Request, Ulifac};
+    fn card(mb: &mut Motherboard) -> Option<&mut Ulifac> {
+        mb.expansion_port_mut()?.device_mut::<Ulifac>()
+    }
+    let swaps = mb.fdc().disc_swaps();
+    let Some(ulifac) = card(mb) else {
+        return;
+    };
+    let (mounted, keeps) = (ulifac.image_mounted(swaps), ulifac.keeps_image());
+    if mounted && !(keeps && mb.fdc().motor()) {
+        store_ulifac_disc(mb);
+    }
+    for request in card(mb).map(Ulifac::take_requests).unwrap_or_default() {
+        match request {
+            Request::Reset => {
+                if let Err(error) = fit_ulifac_ram(mb) {
+                    eprintln!("the ULIfAC: {error}");
+                }
+                mb.restart();
+            }
+            // (a disc put in the drive since is not the card's to take out)
+            Request::Disc(None) if !mounted => {}
+            Request::Disc(disc) => {
+                mb.insert_disc(FdcDrive::A, disc.map(|disc| *disc));
+                let swaps = mb.fdc().disc_swaps();
+                if let Some(ulifac) = card(mb) {
+                    ulifac.image_given(swaps);
+                }
+            }
+        }
+    }
 }
 
 /// The Play2CPC: with the cartridge of its file, or none.

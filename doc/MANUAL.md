@@ -305,7 +305,7 @@ shows what was chosen: an option is not kept, unless the menus change the same c
 the run). The session is the machine (platform, CRTC,
 Gate Array, RAM, disc interface, drives, ROM language, brand, speed), its cards and its media.
 The cards: the AMX mouse, the Gunstick, the Kempston mouse, the Digiblaster, the AmDrum, the PlayCity, the
-Play2CPC (and its cartridge), the speech synthesisers, the Multiface II and the Mirage Imager (and their ROMs), Hackit (its ROM and switch), the Vortex RAM card (its size and ROM), the ULIfAC (its mode and the ROMs of its slots), Willy's OPL3LPT and S2P (their bases, the SoundFont), the Booster
+Play2CPC (and its cartridge), the speech synthesisers, the Multiface II and the Mirage Imager (and their ROMs), Hackit (its ROM and switch), the Vortex RAM card (its size and ROM), the ULIfAC (its mode, the ROMs of its slots, its key and firmware), Willy's OPL3LPT and S2P (their bases, the SoundFont), the Booster
 (its UART and files), the Albireo's USB key, the M4 (its folder, ROM, slot and WiFi), the Nova's
 NVRAM file, the DMP2000 (its printout's prefix, character set and real-time printing), the
 Dandanator (its romset, writable or not), the C4CPC (its folder and switches) and the PicoGX (its
@@ -1476,10 +1476,18 @@ BOS 1.0's `|PEEK` reads the bank.
 ## ULIfAC
 
 `--ulifac`, or Machine > Expansions > Memory and ROMs > ULIfAC > Plugged: ikonsgr's "Ultimate Interface for
-Amstrad CPC", a card of the expansion port that is a RAM expansion, a ROM board or both, with a serial port.
-bemu has neither the card's own ROM nor the program of its microcontroller: what they do is not there (the
-USB stick, the disc images and the disc controller they stand for, the file manager, `|MROM`, `|SW`, `|6128`
-and the other commands, the EEPROM). What its user guide tells of the hardware is.
+Amstrad CPC", a card of the expansion port that is a RAM expansion, a ROM board or both, with a USB key and
+disc images behind its microcontroller. The card's own ROM runs as it is (`|HELP` lists its commands), out of
+the author's firmware file, revision 5, which bemu comes with; `--ulifac-firmware FILE.hex`, or Firmware… in
+its menu, takes another file of the same layout. The microcontroller's program is not run: bemu does what it does.
+
+Its USB key is a folder or a FAT image: `--ulifac-usb DIR|IMAGE`, or USB key… in its menu. The card looks for
+it when the CPC starts (or `|USB`); then `CAT`, `LOAD`, `RUN` and `SAVE` are about its files (`SAVE"NAME"`
+adds no `.BAS`: the card does so), `|CD,"FOLDER"` goes in a folder and `|CD` back. `|MG,"DISC.DSK"` names a disc image of the key and `|FDC` gives it to the disc
+controller: the image is put in drive A of the machine, and what is written on it goes back to the file once
+the motor has stopped. `|EN` leaves the disc for the key's files. `|MROM,"FILE.ROM",6` puts a ROM of the key
+in slot 6, and `|SW` goes to the ROM board (the RAM/ROM button). `|6128` fills the slots with the 6128's
+firmware and BASIC. `|GALA`, `|PACMAN` and `|KGOR` start Galachip, Pac-Man and Killer Gorilla.
 
 The card is in one of three modes. `--ulifac` (or `--ulifac ram`): 512K of RAM, a standard expansion (576K in
 all). `--ulifac rom`: 32 ROMs of 16K, and the machine's own RAM. `--ulifac dual`: 16 ROMs beside 256K of RAM
@@ -1495,7 +1503,7 @@ embedded ROM (`inner://NAME`); `5=none` empties the slot. An upper ROM whose num
 the card, the others from the CPC. `--ulifac-lower`, or Slot 0 is the lower ROM, puts slot 0 in the firmware's
 place; upper ROM 0 is then read from slot 1. So `--model 464 --ulifac dual --ulifac-lower --ulifac-rom
 0=inner://os6128 --ulifac-rom 1=inner://basic6128` starts a 464 as a 6128, which is what `|6128` does on the
-real card. The mode, the lower ROM and the names of the ROMs are kept with the session.
+real card. The mode, the lower ROM, the names of the ROMs, the key and the firmware chosen are kept with the session.
 
 Port `&EF00` configures the board, as the guide lists: 0-31 enable a slot, 100-131 disable it, 61 and 60 all
 of them, 51 and 50 the lower ROM, 151-181 the slot (1-31) upper ROM 0 is read from while the lower ROM is on,
@@ -1506,15 +1514,15 @@ board on), 194 (the RAM: 100 or 0), 191 and 192. A reset leaves the board as it 
 mode of a 464; here it has.
 
 The serial port: `OUT &FBD0,x` sends a byte, `INP(&FBD1)` is 255 when one was received and 1 when none,
-`INP(&FBD0)` reads it. `OUT &FBD1,x` is a command: 0 resets the interface, 1 empties what was received, 10 to
-23 set the speed (`INP(&FBDD)` reads it back); the burst mode (2, 3) and the firmware's own switches (4, 5,
-65, 66, 92, 93) are kept and nothing else. `OUT &FBD2,x` is the number of the card's ROM (5), which is not
-there. Nothing is at the other end of the port yet: what the CPC sends is kept in the card, for the library
-(`Ulifac::take_sent`, `Ulifac::receive`).
+`INP(&FBD0)` reads it; `OUT &FBD1,x` is a command of the interface, `OUT &FBD2,x` the number of the card's
+ROM (5). With the key connected, the USB chip is at its other end. Without, nothing is: what the CPC sends is
+kept in the card, for the library (`Ulifac::take_sent`, `Ulifac::receive`); the link to a PC (`|EN2`, `|2PC`,
+`|2CPC`) and the WiFi module are not there. The card's EEPROM is erased when the card is plugged: what
+`|WROM` or a ROM number writes in it is not kept from a run to the next.
 
 Its buttons are in its menu: Reset (the CPC is reset), Pause (the emulation is paused, or runs again), and
-Disc swap, which does nothing without the firmware. The Expansions window shows the mode, the slots enabled,
-the lower ROM and the serial port.
+Disc swap, which goes to the next of the four images named (`|MG`, `|MG2`, `|MG3`, `|MG4`). The Expansions
+window shows the mode, the slots enabled, the lower ROM, the key and the disc image.
 
 ## Multiface II
 

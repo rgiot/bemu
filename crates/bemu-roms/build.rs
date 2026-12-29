@@ -1,5 +1,6 @@
-//! Packs the ROMs of `roms/` (lz4) into `$OUT_DIR/NAME.lz4`, for `src/lib.rs` to embed: the
-//! executable carries them packed and unpacks one when it is first used.
+//! Packs the files of `roms/` (lz4: the ROMs, the cartridges, a card's firmware and its programs)
+//! into `$OUT_DIR/NAME.lz4`, for `src/lib.rs` to embed: the executable carries them packed and
+//! unpacks one when it is first used.
 
 use std::path::PathBuf;
 
@@ -9,7 +10,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", roms.display());
     for entry in std::fs::read_dir(&roms).expect("roms/") {
         let path = entry.expect("roms/").path();
-        let packed = matches!(path.extension().and_then(|e| e.to_str()), Some("rom" | "cpr"));
+        let packed = matches!(path.extension().and_then(|e| e.to_str()), Some("rom" | "cpr" | "hex" | "bin"));
         if !packed {
             continue;
         }

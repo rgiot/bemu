@@ -314,7 +314,7 @@ ext-picogx = ["dep:bemu-ext-picogx", "bemu-commands/ext-picogx", "bemu-ui?/ext-p
 ext-xmem = ["dep:bemu-ext-xmem", "bemu-commands/ext-xmem", "bemu-ui?/ext-xmem"]
 # Vortex's RAM expansions for the 464 and the 664 (SP 64 to SP 512), with their BOS ROM
 ext-vortex = ["dep:bemu-ext-vortex", "bemu-commands/ext-vortex", "bemu-ui?/ext-vortex"]
-# the ULIfAC (a ROM board of 32 slots, a RAM expansion, a serial port), without its firmware
+# the ULIfAC (a ROM board of 32 slots, a RAM expansion, a USB key), its firmware and its three games
 ext-ulifac = ["dep:bemu-ext-ulifac", "bemu-commands/ext-ulifac", "bemu-ui?/ext-ulifac"]
 # a Gotek with the HxC firmware in place of a disc drive (its USB key a host folder)
 ext-gotek = ["dep:bemu-ext-gotek", "bemu-commands/ext-gotek", "bemu-ui?/ext-gotek"]

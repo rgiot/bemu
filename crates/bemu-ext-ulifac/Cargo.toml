@@ -1,14 +1,19 @@
-# The ULIfAC (ikonsgr): a ROM board, a RAM expansion and a serial port on the expansion port.
+# The ULIfAC (ikonsgr): a ROM board, a RAM expansion, a USB key and disc images behind its microcontroller.
 [package]
 name = "bemu-ext-ulifac"
 version.workspace = true
 edition = "2021"
 license = "MIT OR Apache-2.0"
-description = "Part of bemu, an emulator of the Amstrad CPC. The ULIfAC (ikonsgr): a ROM board, a RAM expansion and a serial port on the expansion port."
+description = "Part of bemu, an emulator of the Amstrad CPC. The ULIfAC (ikonsgr): a ROM board, a RAM expansion, a USB key and disc images behind its microcontroller."
 repository.workspace = true
 
 [dependencies]
 # its state in the snapshots and the rewind
 serde = { workspace = true, features = ["derive"] }
-bemu-base = { workspace = true }
+# (the card's firmware and the games of its second chip, which bemu comes with)
+bemu-base = { workspace = true, features = ["ext-ulifac"] }
 bemu-chips = { workspace = true }
+# its USB module is the Albireo's chip, behind a serial link
+bemu-ext-albireo = { workspace = true }
+# the USB key (a folder, a FAT image) and the disc images in it
+bemu-media = { workspace = true }

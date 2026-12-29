@@ -1065,6 +1065,8 @@ version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "bemu-chips",
+ "bemu-ext-albireo",
+ "bemu-media",
  "serde",
 ]
 

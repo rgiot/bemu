@@ -330,19 +330,30 @@ fn the_ulifac_is_plugged_with_its_mode_and_its_roms() {
     host.run(name!("ulifac-lower-toggle")).unwrap();
     assert!(state(name!("ulifac-lower-toggle"), &host).checked);
     host.run(name!("ulifac-lower-toggle")).unwrap();
-    // its buttons: the disc swap is the firmware's, the pause holds the machine, the reset frees it
-    assert!(matches!(host.run(name!("ulifac-disc-swap")), Ok(Outcome::Done(Some(said))) if said.contains("firmware")));
+    // its buttons: the disc swap goes round the images named, the pause holds the machine, the reset frees it
+    assert!(matches!(host.run(name!("ulifac-disc-swap")), Ok(Outcome::Done(Some(said))) if said.contains("no other disc image")));
     host.run(name!("ulifac-pause")).unwrap();
     assert!(state(name!("debug-pause-toggle"), &host).checked);
     host.run(name!("ulifac-reset")).unwrap();
     assert!(!state(name!("debug-pause-toggle"), &host).checked);
 
-    // the settings keep the card, its mode and its ROMs: another machine is made the same
+    // a key, found by the card: ejected, then plugged again
+    let has_key = |host: &Host| host.motherboard.expansion_port().and_then(|port| port.device::<Ulifac>()).is_some_and(Ulifac::has_key);
+    assert!(!state(name!("ulifac-eject-usb"), &host).enabled && !has_key(&host));
+    host.run_with(name!("ulifac-select-usb"), Arg::Text(dir.display().to_string())).unwrap();
+    assert!(has_key(&host));
+    host.run(name!("ulifac-eject-usb")).unwrap();
+    assert!(!has_key(&host));
+    host.run_with(name!("ulifac-select-usb"), Arg::Text(dir.display().to_string())).unwrap();
+    assert!(host.run_with(name!("ulifac-select-firmware"), Arg::Text(rom.display().to_string())).is_err(), "not a HEX file");
+
+    // the settings keep the card, its mode, its key and its ROMs: another machine is made the same
     let kept = commands::config::save(&mut host);
     let mut other = Host::new();
     let notes = commands::config::load(&mut other, &kept).unwrap();
     assert!(notes.is_empty(), "{notes:?}");
     assert_eq!((card(&other), other.motherboard.total_ram_kb()), (Some(Mode::Rom32), 128));
+    assert!(has_key(&other));
     assert_eq!(read(&mut other), 0x42);
     // the same file loaded again changes nothing; without the slot, it is emptied
     assert!(commands::config::load(&mut other, &kept).unwrap().is_empty());

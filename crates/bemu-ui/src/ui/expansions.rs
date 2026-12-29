@@ -225,7 +225,17 @@ fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
                 ("Upper ROMs enabled", if slots.is_empty() { "none".into() } else { slots.join(" ") }),
                 ("Lower ROM", lower),
                 ("Serial port", format!("{} bps, {} waiting", card.speed(), widgets::fmt::plural(card.waiting(), "byte"))),
-                ("Its own ROM", format!("number {}, not there: bemu has no firmware of the card", card.rom_number())),
+                ("Its own ROM", format!("number {}", card.rom_number())),
+                ("USB key", match (card.has_key(), card.usb()) {
+                    (false, _) => "none".into(),
+                    (true, false) => "plugged, not connected (|USB)".into(),
+                    (true, true) => format!("connected, in {}", if card.folder().is_empty() { "/".into() } else { card.folder() }),
+                }),
+                ("Direct mode", on(card.direct()).into()),
+                ("FDC emulation", match (card.fdc(), card.image()) {
+                    (false, _) => "off".into(),
+                    (true, (number, name)) => format!("on, image {number}: {name}"),
+                }),
             ])
         }
         #[cfg(feature = "ext-multiface")]

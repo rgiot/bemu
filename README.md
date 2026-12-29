@@ -52,7 +52,7 @@
 - M4 board, with Wi-Fi
 - Multiface II, Mirage Imager and Hackit (with your dump of its ROM)
 - Vortex RAM card (SP 64 to SP 512, in a 464 or a 664), with BOS 1.0 and 2.1
-- ULIfAC (its 512K of RAM, its board of 32 ROMs, its serial port; without its firmware)
+- ULIfAC (512K of RAM, a board of 32 ROMs, a USB key: a folder or a disc image, its DSK images in the drive)
 - MultiPlay (two more joysticks, or mice)
 - Nova, on this computer's time
 - PlayCity

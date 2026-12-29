@@ -558,8 +558,8 @@ pub struct Args {
     #[arg(long, value_name = "ROM", requires = "vortex", help_heading = EXPANSIONS)]
     pub vortex_rom: Option<String>,
 
-    /// A ULIfAC (ikonsgr's card, without its firmware): ram (512K of RAM, the default), rom (a board
-    /// of 32 ROMs) or dual (16 ROMs beside 256K of RAM, 192K on a 464), and its serial port (&FBD0).
+    /// A ULIfAC (ikonsgr's card, with its own ROM: |HELP): ram (512K of RAM, the default), rom (a
+    /// board of 32 ROMs) or dual (16 ROMs beside 256K of RAM, 192K on a 464).
     #[arg(long, value_name = "MODE", num_args = 0..=1, default_missing_value = "ram", value_parser = ["ram", "rom", "dual"], help_heading = EXPANSIONS)]
     pub ulifac: Option<String>,
 
@@ -571,6 +571,16 @@ pub struct Args {
     /// Slot 0 of --ulifac is the lower ROM, in the firmware's place; upper ROM 0 is then slot 1.
     #[arg(long, requires = "ulifac", help_heading = EXPANSIONS)]
     pub ulifac_lower: bool,
+
+    /// The USB key of --ulifac, a folder or a FAT image: |USB finds it (the card looks for it when
+    /// the CPC starts), then CAT, LOAD, RUN and SAVE are its files, |MG and |FDC its disc images.
+    #[arg(long, value_name = "DIR|IMAGE", requires = "ulifac", help_heading = EXPANSIONS)]
+    pub ulifac_usb: Option<String>,
+
+    /// Another program for the microcontroller of --ulifac than the revision 5 bemu comes with:
+    /// the Intel HEX file as the card's author distributes it (the same layout).
+    #[arg(long, value_name = "FILE.hex", requires = "ulifac", help_heading = EXPANSIONS)]
+    pub ulifac_firmware: Option<String>,
 
     /// A Play2CPC (FM sound, 512K of V-ROM, an NMI at any line). With a cartridge in it (.cpr, or .xpr:
     /// one a program can write, in memory), the CPC boots on it.
@@ -931,6 +941,8 @@ impl Args {
         };
         devices.ulifac_roms = args.ulifac_roms.iter().cloned().collect();
         devices.ulifac_lower = args.ulifac_lower;
+        devices.ulifac_usb = args.ulifac_usb.as_ref().map(PathBuf::from);
+        devices.ulifac_firmware = args.ulifac_firmware.clone();
         #[cfg(feature = "ext-willy")]
         {
             use bemu::willy::{parse_base, S2P_BASE};

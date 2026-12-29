@@ -11,7 +11,7 @@ The first release. Until now there were only development builds.
 - **Media**: discs (DSK, HFE), cartridges (CPR, XPR), snapshots, tapes (CDT, WAV, VOC), BASIC and
   binary files, straight from an archive.
 - **Expansions**: Albireo, C4CPC, CPC Booster+, Dandanator, Digiblaster, DMP2000, Gotek, Hackit, M4,
-  Mirage Imager, MultiPlay, Multiface II, Nova, PicoGX, Play2CPC, PlayCity, ULIfAC (without its firmware),
+  Mirage Imager, MultiPlay, Multiface II, Nova, PicoGX, Play2CPC, PlayCity, ULIfAC,
   Vortex's RAM card (SP 64 to SP 512), Willy, X-MASS, X-MEM, three speech synthesisers, mice and a light gun.
 - **For developers**: debugger windows, a kept past to step back in, breakpoints with conditions,
   a profiler, a BASIC debugger, an HTTP debug API, an MCP server for assistants (`--mcp`), an

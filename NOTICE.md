@@ -55,12 +55,14 @@ CPC+ system cartridges, five bytes of which start BASIC without their menu.
 | `multiface2` | The Multiface II's 8K ROM, its 1986 version | Romantic Robot |
 | `mirageimager` | The Mirage Imager's 8K ROM. No permission was found. | Mirage Microcomputers |
 | `bos21`, `bos21_664`, `bos10` | BOS 2.1 (1987, for the CPC 464 and for the 664) and BOS 1.0 (1985), the ROM of Vortex's RAM expansions SP 64 to SP 512 (the images published on CPCWiki's page of the card). No permission was found. | vortex Computersysteme GmbH |
+| `ulifac5.hex` | The firmware of the ULIfAC, revision 5, as its author distributes it: the program of its microcontroller, with the card's Z80 ROM, and AMSDOS and PARADOS. No licence is stated. | ikonsgr; AMSDOS is Amstrad's, PARADOS its authors' |
+| `ulifac-galachip.bin`, `ulifac-pacman.bin`, `ulifac-kgor.bin` | The three games in the ULIfAC (`\|GALA`, `\|PACMAN`, `\|KGOR`): Galachip (1985, <https://cpcrulez.fr/GamesTest/galachip.htm>, the zeros at its end cut), Pac-Man (1986, <https://cpcrulez.fr/GamesTest/pac-man-t_and_t.htm>), Killer Gorilla (1984, <https://cpcrulez.fr/GamesTest/killer_gorilla.htm>), without their AMSDOS headers. No permission was found. | Chip (Carlo Perconti); T and T; Micro Power |
 | `sp0256-al2` | The 2K of allophones inside the SP0256-AL2, the speech chip of the SSA-1 and of dk'tronics' synthesiser. No permission was found. | General Instrument (now Microchip Technology) |
 | `rulezcharge` | RulezCharge 0.9b3m4 for the M4 | CPCrulez (<https://cpcrulez.fr>); its licence is unknown. |
 | `symbos-a`, `symbos-b`, `symbos-c`, `symbos-d`, `symbos-plus.cpr` | SymbOS 4.0 for the CPC: its four ROMs, from the preview "4.0 (improved)" of 4 March 2025 (<https://www.symbos.org/store/get.php?file=14>, `symbos-d` padded to 16K with zeros), and its CPC Plus cartridge, from `SymbOS-CPC40-ROM.zip` of <http://www.symbos.de/download/20250131-V40/symbos-cpc40.zip>. Its applications for a mass storage are not here: bemu downloads them from the same site when they are asked for. | Prodatron / SymbiosiS (<http://www.symbos.org>) |
 
 Anyone who owns one of these and does not want it here can ask for its removal. Each sits behind
-a Cargo feature (`os-unidos`, `os-symbos`, `app-orgams`, `app-hxc`, `ext-m4`, `ext-m4-wifi`, `ext-multiface`, `ext-speech`, `ext-vortex`), so a build can also leave it out.
+a Cargo feature (`os-unidos`, `os-symbos`, `app-orgams`, `app-hxc`, `ext-m4`, `ext-m4-wifi`, `ext-multiface`, `ext-speech`, `ext-ulifac`, `ext-vortex`), so a build can also leave it out.
 
 ### The disc drive's sounds
 

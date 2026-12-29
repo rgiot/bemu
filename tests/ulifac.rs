@@ -7,6 +7,7 @@ use bemu::commands::{cards, DeviceFiles};
 use bemu::motherboard::{CpcModel, Motherboard, MotherboardBuilder, Precision};
 use bemu::ulifac::{Mode, Ulifac};
 use bemu::z80::{HasValue, Reg16};
+use bemu_ext_ulifac::streams::Stream;
 
 /// A `model` with the card as `files` have it.
 fn machine(model: CpcModel, files: &DeviceFiles) -> Motherboard {
@@ -69,7 +70,8 @@ fn a_rom_of_the_board_is_found_when_the_6128_starts() {
     std::fs::write(&file, rom()).unwrap();
     for (mode, found) in [(Mode::Rom32, true), (Mode::Dual, true), (Mode::Ram, false)] {
         let mut files = in_mode(mode);
-        files.ulifac_roms.insert(5, file.display().to_string());
+        // (5 is the card's own)
+        files.ulifac_roms.insert(6, file.display().to_string());
         let mut screens = Vec::new();
         for precision in [Precision::Ga, Precision::Nop] {
             let mut mb = machine(CpcModel::Cpc6128, &files);
@@ -288,4 +290,205 @@ stay
         assert_eq!(noted, [170, 2, b'K', 1], "{precision:?}");
         assert_eq!(card(&mut mb).take_sent(), b"K", "{precision:?}: sent back");
     }
+}
+
+/// The machine runs for `us`, what the card asks of it done at each frame's time, as a host does.
+fn run(mb: &mut Motherboard, us: u64) {
+    for _ in 0..us.div_ceil(20_000) {
+        cards::serve_ulifac(mb);
+        common::run_us(mb, 20_000);
+    }
+}
+
+/// `text` typed at the keyboard, then the machine runs for `then_us`.
+fn typed(mb: &mut Motherboard, text: &str, then_us: u64) {
+    let mut typist = bemu::typist::Typist::new(text, 0.0, Default::default());
+    while !typist.is_done() {
+        typist.update(mb);
+        run(mb, 5_000);
+    }
+    run(mb, then_us);
+}
+
+/// `text` typed, then the machine runs until `done` says so, for `at_most_us`.
+fn typed_until(mb: &mut Motherboard, text: &str, at_most_us: u64, done: impl Fn(&Motherboard) -> bool) {
+    typed(mb, text, 0);
+    for _ in 0..at_most_us / 200_000 {
+        if done(mb) {
+            return;
+        }
+        run(mb, 200_000);
+    }
+    panic!("{text}: {}", screen(mb));
+}
+
+/// A 6128 with the card in RAM mode, started.
+fn started(files: &DeviceFiles) -> Motherboard {
+    let mut mb = machine(CpcModel::Cpc6128, files);
+    run(&mut mb, 3_000_000);
+    mb
+}
+
+/// A folder of the host with `files`, as the card's USB key.
+fn key(name: &str, files: &[(&str, &[u8])]) -> (std::path::PathBuf, DeviceFiles) {
+    let folder = std::env::temp_dir().join(format!("bemu-ulifac-it-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    for (file, content) in files {
+        std::fs::write(folder.join(file), content).unwrap();
+    }
+    let mut devices = DeviceFiles::default();
+    devices.ulifac_usb = Some(folder.clone());
+    (folder, devices)
+}
+
+/// The card's own ROM starts with the CPC, and its commands answer: |HELP is an overlay the
+/// microcontroller brings, |STAT its report.
+#[test]
+fn the_cards_rom_says_what_it_is() {
+    let mut mb = started(&DeviceFiles::default());
+    let banner = screen(&mb);
+    assert!(banner.contains("ULIfAC Enhanced (5)") && banner.contains("512Kb Ram"), "{banner}");
+    typed(&mut mb, "MODE 2\n|STAT\n", 1_000_000);
+    let report = screen(&mb);
+    for line in ["Interface Rom Number:5", "765 FDC Emulation:OFF", "DOS Emulation:AMSDOS"] {
+        assert!(report.contains(line), "{line}: {report}");
+    }
+    typed(&mut mb, "MODE 2\n|HELP\n", 2_000_000);
+    let help = screen(&mb);
+    assert!(help.contains("|CAT") && help.contains("|FDC"), "{help}");
+}
+
+/// The key is found when the CPC starts: CAT, RUN, SAVE and |CD are about the folder of the host.
+#[test]
+fn the_files_of_the_key_are_catalogued_run_and_saved() {
+    let (folder, files) = key("files", &[("HELLO.BAS", b"10 PRINT \"FROM\";\" THE KEY\"\r\n")]);
+    std::fs::create_dir_all(folder.join("GAMES")).unwrap();
+    std::fs::write(folder.join("GAMES").join("INSIDE.BAS"), b"10 PRINT 1\r\n").unwrap();
+    let mut mb = started(&files);
+    assert!(card(&mut mb).usb() && card(&mut mb).direct(), "{}", screen(&mb));
+    typed(&mut mb, "MODE 2\nCAT\n", 2_000_000);
+    let root = screen(&mb);
+    assert!(root.contains("HELLO") && root.contains("GAMES"), "{root}");
+    typed(&mut mb, "RUN\"HELLO\n", 3_000_000);
+    assert!(screen(&mb).contains("FROM THE KEY"), "{}", screen(&mb));
+    // (the card's AMSDOS writes the name as it is typed, without the extension of BASIC)
+    typed(&mut mb, "SAVE\"KEPT\n", 3_000_000);
+    let kept = std::fs::read(folder.join("KEPT")).unwrap_or_else(|e| panic!("{e}: {}", screen(&mb)));
+    // (an AMSDOS header, the tokens after it)
+    assert!(kept.len() > 0x80 && kept.windows(8).any(|text| text == b" THE KEY"), "{kept:02x?}");
+    typed(&mut mb, "NEW\nLOAD\"KEPT\nLIST\n", 3_000_000);
+    assert!(screen(&mb).contains("10 PRINT"), "{}", screen(&mb));
+    typed(&mut mb, "|CD,\"GAMES\"\nMODE 2\nCAT\n", 2_000_000);
+    assert_eq!(card(&mut mb).folder(), "/GAMES");
+    let inside = screen(&mb);
+    assert!(inside.contains("INSIDE") && !inside.contains("HELLO"), "{inside}");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// |MG names a disc image of the key and |FDC gives it to the FDC: the CPC's own AMSDOS reads it,
+/// and what it writes is in the file of the key.
+#[test]
+fn a_disc_image_of_the_key_is_the_fdcs() {
+    let mut disc = bemu::disc_image::DiscImage::formatted_data();
+    bemu_media::amsdos::add_file(&mut disc, "ONDISC.BAS", b"10 PRINT \"FROM\";\" THE DISC\"\r\n", false).unwrap();
+    let before = disc.to_bytes();
+    let (folder, files) = key("disc", &[("DISC.DSK", &before)]);
+    let mut mb = started(&files);
+    typed(&mut mb, "MODE 2\n|MG,\"DISC.DSK\"\n|FDC\n", 2_000_000);
+    assert!(card(&mut mb).fdc() && card(&mut mb).has_image_mounted(), "{}", screen(&mb));
+    typed_until(&mut mb, "CAT\n", 8_000_000, |mb| screen(mb).contains("free"));
+    let catalogue = screen(&mb);
+    assert!(catalogue.contains("Drive A") && catalogue.contains("ONDISC"), "{catalogue}");
+    typed_until(&mut mb, "RUN\"ONDISC\n", 8_000_000, |mb| screen(mb).contains("FROM THE DISC"));
+    let image = || std::fs::read(folder.join("DISC.DSK")).unwrap();
+    // (the file is written once the motor has stopped)
+    typed_until(&mut mb, "SAVE\"WRITTEN\n", 15_000_000, |_| image() != before);
+    assert!(image().windows(8).any(|name| name == b"WRITTEN "), "{}", screen(&mb));
+    // turned off, the drive is left empty and the files are the key's again
+    typed(&mut mb, "|EN\nMODE 2\nCAT\n", 3_000_000);
+    assert!(!card(&mut mb).has_image_mounted() && screen(&mb).contains("DISC"), "{}", screen(&mb));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// An image that is not on the key: the emulation does not start.
+#[test]
+fn a_disc_image_that_is_not_there_is_refused() {
+    let (folder, files) = key("nodisc", &[("HELLO.TXT", b"hello")]);
+    let mut mb = started(&files);
+    typed(&mut mb, "MODE 2\n|MG,\"NONE.DSK\"\n|FDC\n", 2_000_000);
+    assert!(screen(&mb).contains("Image file not found"), "{}", screen(&mb));
+    assert!(!card(&mut mb).fdc() && !card(&mut mb).has_image_mounted());
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// |MROM writes a ROM file in a slot through the RAM, |SW goes to the ROM mode and resets the CPC,
+/// whose firmware starts the ROM.
+#[test]
+fn a_rom_put_in_a_slot_by_mrom_starts_after_sw() {
+    let mut file = rom();
+    file.resize(0x4000, 0);
+    let (folder, files) = key("mrom", &[("TEST.ROM", &file)]);
+    let mut mb = started(&files);
+    typed(&mut mb, "MODE 2\n|MROM,\"TEST.ROM\",6\n", 6_000_000);
+    assert!(card(&mut mb).rom(6) == &file[..], "{}", screen(&mb));
+    typed(&mut mb, "|SW\n", 5_000_000);
+    assert_eq!(card(&mut mb).mode(), Mode::Rom32);
+    assert_eq!(mb.total_ram_kb(), 128);
+    assert!(screen(&mb).contains("A ROM of the board"), "{}", screen(&mb));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// A game of the second chip started by its command: its bytes are where it goes, the CPC runs in it.
+fn plays(command: &str, stream: Stream, at: u16) {
+    let mut mb = started(&DeviceFiles::default());
+    let mut typist = bemu::typist::Typist::new(&format!("{command}\n"), 0.0, Default::default());
+    while !typist.is_done() {
+        typist.update(&mut mb);
+        run(&mut mb, 5_000);
+    }
+    let game = stream.bytes();
+    let entry = &game[..16];
+    // (a game may move itself: its first bytes are looked for as soon as it is loaded)
+    let mut loaded = false;
+    let mut entered = false;
+    for _ in 0..100_000 {
+        common::run_us(&mut mb, 20);
+        loaded |= (0..16).all(|i| mb.read_byte(at + i) == entry[usize::from(i)]);
+        let pc = mb.cpu().reg16(Reg16::Pc).value();
+        entered |= loaded && (at..at + game.len() as u16).contains(&pc);
+        if entered {
+            break;
+        }
+    }
+    assert!(loaded && entered, "{command}: loaded {loaded}, {}", screen(&mb));
+    // the three of them play in mode 0, where BASIC does not come back by itself
+    run(&mut mb, 5_000_000);
+    assert_eq!(mb.ga_mode() & 3, 0, "{command} plays");
+}
+
+#[test]
+fn gala_starts_galachip() {
+    plays("|GALA", Stream::Galachip, 0x1388);
+}
+
+#[test]
+fn pacman_starts_pac_man() {
+    plays("|PACMAN", Stream::Pacman, 0x7f00);
+}
+
+#[test]
+fn kgor_starts_killer_gorilla() {
+    plays("|KGOR", Stream::KillerGorilla, 0x4100);
+}
+
+/// |6128 on a 464: the firmware and the BASIC of the 6128 in the slots, and the 464 starts as one.
+#[test]
+fn the_command_6128_makes_a_6128_of_a_464() {
+    let mut mb = machine(CpcModel::Cpc464, &DeviceFiles::default());
+    run(&mut mb, 3_000_000);
+    assert!(screen(&mb).contains("BASIC 1.0") && screen(&mb).contains("ULIfAC"), "{}", screen(&mb));
+    typed(&mut mb, "|6128\n", 10_000_000);
+    let started = screen(&mb);
+    assert!(started.contains("128K") && started.contains("BASIC 1.1"), "{:?}: {started}", card(&mut mb).mode());
 }

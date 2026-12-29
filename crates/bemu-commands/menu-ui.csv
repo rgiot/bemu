@@ -299,18 +299,21 @@ Machine,Expansions,Memory and ROMs > Vortex RAM,,,,,,sep,,
 Machine,Expansions,Memory and ROMs > Vortex RAM,BOS 2.1,vortex-rom-bos21,,"The card's last ROM (1987): the 464's, or the 664's on a 664",Radio; default,rad,,23:machine.vortexBos*
 Machine,Expansions,Memory and ROMs > Vortex RAM,BOS 1.0,vortex-rom-bos10,,"The card's first ROM (1985), the one of the English handbook: for the 464",Radio,rad,,23:machine.vortexBos
 Machine,Expansions,Memory and ROMs > Vortex RAM,ROM…,vortex-select-rom,,Another ROM for the card: a 16K dump (with or without an AMSDOS header),Fits the card,inp,,
-Machine,Expansions,Memory and ROMs > ULIfAC,Plugged,expansion-ulifac-toggle,,"Plug / unplug the ULIfAC (ikonsgr): 512K of RAM, or a board of 32 ROMs, or 16 ROMs beside 256K of RAM (192K on a 464), and a serial port at &FBD0","Checkable; the CPC restarts, with the RAM of the card's mode. Without the card's firmware: no USB stick, no disc image, no RSX command",tog,,machine.ulifac
+Machine,Expansions,Memory and ROMs > ULIfAC,Plugged,expansion-ulifac-toggle,,"Plug / unplug the ULIfAC (ikonsgr): 512K of RAM, or a board of 32 ROMs, or 16 ROMs beside 256K of RAM (192K on a 464), and a serial port at &FBD0","Checkable; the CPC restarts, with the RAM of the card's mode. The card's own ROM runs (|HELP)",tog,,machine.ulifac
 Machine,Expansions,Memory and ROMs > ULIfAC,,,,,,sep,,
 Machine,Expansions,Memory and ROMs > ULIfAC,ROM board on (RAM/ROM button),ulifac-ram-rom-toggle,,"The card's RAM/ROM button: from the 512K of RAM to the ROM mode chosen below, and back",Checkable; the CPC restarts when the card is plugged,tog,,machine.ulifacRomBoard
 Machine,Expansions,Memory and ROMs > ULIfAC,32 ROMs,ulifac-mode-rom32,,"The ROM mode the button goes to: 32 ROMs and no RAM (OUT &EF00,71)",Radio; default,rad,,24:machine.ulifacRomMode*
 Machine,Expansions,Memory and ROMs > ULIfAC,16 ROMs and RAM (dual),ulifac-mode-dual,,"The ROM mode the button goes to: 16 ROMs beside 256K of RAM, or 192K on a 464 with the configuration &C3 (OUT &EF00,72)",Radio,rad,,24:machine.ulifacRomMode
 Machine,Expansions,Memory and ROMs > ULIfAC,,,,,,sep,,
 Machine,Expansions,Memory and ROMs > ULIfAC,Load a ROM…,ulifac-set-rom,,"Put a ROM file in a slot of the card, which enables it, as |MROM does: SLOT=FILE (0 to 31, the first 16 in dual mode)",5=none empties the slot; kept with the card,inp,,
+Machine,Expansions,Memory and ROMs > ULIfAC,USB key…,ulifac-select-usb,,"Choose the card's USB key: a folder, or a FAT image","Plugs the card if it is not; found when the CPC starts, or by |USB; kept with the card",inp,,
+Machine,Expansions,Memory and ROMs > ULIfAC,Eject USB key,ulifac-eject-usb,,"Remove the USB key (the card stays plugged, with no key)",Enable only when a key is plugged,act,,
+Machine,Expansions,Memory and ROMs > ULIfAC,Firmware…,ulifac-select-firmware,,"Another program for the card's microcontroller than the revision 5 bemu comes with: the Intel HEX file its author distributes","The same layout only, else refused; the CPC restarts; kept with the card",inp,,
 Machine,Expansions,Memory and ROMs > ULIfAC,Slot 0 is the lower ROM,ulifac-lower-toggle,,"The card's lower ROM (OUT &EF00,51 and 50): slot 0 in the firmware's place, upper ROM 0 read from slot 1 then",Checkable,tog,,machine.ulifacLower
 Machine,Expansions,Memory and ROMs > ULIfAC,,,,,,sep,,
 Machine,Expansions,Memory and ROMs > ULIfAC,Reset button,ulifac-reset,,The card's reset button: the CPC is reset,Enable only when plugged,act,,
 Machine,Expansions,Memory and ROMs > ULIfAC,Pause switch,ulifac-pause,,"The card's pause switch: the CPC is held, or runs again",Enable only when plugged; the emulation is paused,act,,
-Machine,Expansions,Memory and ROMs > ULIfAC,Disc swap button,ulifac-disc-swap,,"The card's disc swap button: the next of the four disc images of its firmware",Enable only when plugged; does nothing: bemu does not have the card's firmware,act,,
+Machine,Expansions,Memory and ROMs > ULIfAC,Disc swap button,ulifac-disc-swap,,"The card's disc swap button: the next of the four disc images named (|MG) is the one its FDC emulation reads",Enable only when plugged,act,,
 Machine,Expansions,Stop buttons > Multiface II,Plugged,expansion-multiface-toggle,,"Plug / unplug Romantic Robot's Multiface II (its 8K ROM, 8K RAM, stop button)",Checkable; the ROM bemu comes with unless another was chosen (multiface-select-rom),tog,,machine.multiface
 Machine,Expansions,Stop buttons > Multiface II,ROM…,multiface-select-rom,,Another ROM for the Multiface II: a dump of Romantic Robot's 8K program (with or without an AMSDOS header),Plugs it,inp,,
 Machine,Expansions,Stop buttons > Multiface II,,,,,,sep,,

@@ -182,6 +182,8 @@ fn run_frame_once(
 ) -> Option<RgbImage> {
     let start = motherboard.t_state_counter().value();
     let end = start.saturating_add(max_t_states);
+    #[cfg(feature = "ext-ulifac")]
+    crate::commands::cards::serve_ulifac(motherboard);
     if let Some(debugger) = debugger.as_deref_mut() {
         debugger.before_running(motherboard);
     }
