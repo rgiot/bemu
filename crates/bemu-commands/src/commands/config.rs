@@ -1295,6 +1295,8 @@ mod tests {
         (name!("audio-channel-c-toggle"), "as channel A"),
         (name!("audio-extra-toggle"), "as channel A"),
         (name!("vn96-switch-toggle"), "off when the device is plugged: on, a CPC at BASIC's prompt holds the wire"),
+        (name!("drive-a-write-protect-toggle"), "the tab of the disc that is in: a disc comes in with it closed"),
+        (name!("drive-b-write-protect-toggle"), "as drive A"),
     ];
 
     /// Whether a configuration keeps the command `id` by a `Config` key.
