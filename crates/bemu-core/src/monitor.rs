@@ -334,6 +334,20 @@ const VSYNC_COLOR: Rgb<u8> = Rgb([0, 0, 0]);
 /// of a full green, read through the CRT's gamma of 2: 255 * sqrt(0.16)).
 const GT65_BLACK_LEVEL: u8 = 100;
 
+/// How a monitor's picture moves when a line has another sync pulse than its own, or none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineSync {
+    /// The other pulses do nothing.
+    Alone,
+    /// As a CTM 644's (see `discriminate`).
+    Ctm644,
+    /// As a CM14's (see [`cm14`]).
+    Cm14,
+    /// As that of the monitor sold with the machine it is plugged into: a CM14's on a CPC+, a
+    /// CTM 644's on a CPC (see [`MonitorOf::plugged_into`]).
+    OfMachine,
+}
+
 /// Which monitor the CPC is plugged into: how it takes the sync pulses and how dark its black is.
 ///
 /// A type, not a value: [`MonitorOf`] is compiled once for each model, so what a model decides
@@ -342,10 +356,8 @@ const GT65_BLACK_LEVEL: u8 = 100;
 pub trait MonitorModel: Copy + Default + std::fmt::Debug + Send + 'static {
     /// Its name, for the interface and to tell two models apart.
     const NAME: &'static str;
-    /// The other sync pulses of a line pull the picture (see `discriminate`).
-    const PULLED_BY_OTHER_SYNCS: bool;
-    /// Its picture moves with those pulses, and without any, as a CM14's does (see [`cm14`]).
-    const BENDS_AS_CM14: bool = false;
+    /// What the other sync pulses of a line, or none at all, do to its picture.
+    const LINE_SYNC: LineSync;
     /// The sync comes on the video: any pulse is blacker than black and cuts the beam, where
     /// with a separate sync only the pulses the line oscillator listens to do.
     const SYNC_ON_VIDEO: bool;
@@ -382,11 +394,27 @@ pub struct Ctm644;
 
 impl MonitorModel for Ctm644 {
     const NAME: &'static str = "CTM 644";
-    const PULLED_BY_OTHER_SYNCS: bool = true;
+    const LINE_SYNC: LineSync = LineSync::Ctm644;
     const SYNC_ON_VIDEO: bool = false;
 
     fn black_level(knob: u8) -> u8 {
         knob
+    }
+}
+
+/// No monitor in particular: the raw picture, what the beam draws, shown without a tube. The colours are
+/// the Gate Array's, and the lines are where the monitor sold with the machine puts them, so the
+/// deformations are those of the [`Ctm644`] on a CPC and of the [`Cm14Krusty`] on a CPC+.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Raw;
+
+impl MonitorModel for Raw {
+    const NAME: &'static str = "raw";
+    const LINE_SYNC: LineSync = LineSync::OfMachine;
+    const SYNC_ON_VIDEO: bool = Ctm644::SYNC_ON_VIDEO;
+
+    fn black_level(knob: u8) -> u8 {
+        Ctm644::black_level(knob)
     }
 }
 
@@ -401,7 +429,7 @@ pub struct Gt65;
 
 impl MonitorModel for Gt65 {
     const NAME: &'static str = "GT65";
-    const PULLED_BY_OTHER_SYNCS: bool = false;
+    const LINE_SYNC: LineSync = LineSync::Alone;
     const SYNC_ON_VIDEO: bool = true;
 
     /// Never below its lit green.
@@ -430,7 +458,7 @@ pub const KRUSTY_EXPONENT: f32 = 2.5;
 
 impl MonitorModel for CtmKrusty {
     const NAME: &'static str = "CTM 644 (Krusty)";
-    const PULLED_BY_OTHER_SYNCS: bool = Ctm644::PULLED_BY_OTHER_SYNCS;
+    const LINE_SYNC: LineSync = Ctm644::LINE_SYNC;
     const SYNC_ON_VIDEO: bool = Ctm644::SYNC_ON_VIDEO;
 
     fn black_level(knob: u8) -> u8 {
@@ -454,8 +482,7 @@ pub struct Cm14Krusty;
 
 impl MonitorModel for Cm14Krusty {
     const NAME: &'static str = "CM14 (Krusty)";
-    const BENDS_AS_CM14: bool = true;
-    const PULLED_BY_OTHER_SYNCS: bool = CtmKrusty::PULLED_BY_OTHER_SYNCS;
+    const LINE_SYNC: LineSync = LineSync::Cm14;
     const SYNC_ON_VIDEO: bool = CtmKrusty::SYNC_ON_VIDEO;
 
     fn black_level(knob: u8) -> u8 {
@@ -476,7 +503,7 @@ pub struct Mm12;
 
 impl MonitorModel for Mm12 {
     const NAME: &'static str = "MM12";
-    const PULLED_BY_OTHER_SYNCS: bool = Ctm644::PULLED_BY_OTHER_SYNCS;
+    const LINE_SYNC: LineSync = Ctm644::LINE_SYNC;
     const SYNC_ON_VIDEO: bool = Ctm644::SYNC_ON_VIDEO;
 
     fn black_level(knob: u8) -> u8 {
@@ -491,7 +518,7 @@ pub struct Trinitron;
 
 impl MonitorModel for Trinitron {
     const NAME: &'static str = "Trinitron";
-    const PULLED_BY_OTHER_SYNCS: bool = Ctm644::PULLED_BY_OTHER_SYNCS;
+    const LINE_SYNC: LineSync = Ctm644::LINE_SYNC;
     const SYNC_ON_VIDEO: bool = Ctm644::SYNC_ON_VIDEO;
 
     fn black_level(knob: u8) -> u8 {
@@ -506,7 +533,7 @@ pub struct AtariColor;
 
 impl MonitorModel for AtariColor {
     const NAME: &'static str = "Atari colour";
-    const PULLED_BY_OTHER_SYNCS: bool = Ctm644::PULLED_BY_OTHER_SYNCS;
+    const LINE_SYNC: LineSync = Ctm644::LINE_SYNC;
     const SYNC_ON_VIDEO: bool = Ctm644::SYNC_ON_VIDEO;
 
     fn black_level(knob: u8) -> u8 {
@@ -535,7 +562,7 @@ pub struct Lcd;
 
 impl MonitorModel for Lcd {
     const NAME: &'static str = "LCD";
-    const PULLED_BY_OTHER_SYNCS: bool = false;
+    const LINE_SYNC: LineSync = LineSync::Alone;
     const SYNC_ON_VIDEO: bool = false;
     // the unblanked picture is 12 ticks left of the CTM's and 6 lines above (800 ticks from tick
     // 135 of the line, 287 lines from line 25 of the frame, on the firmware's screen): the
@@ -662,12 +689,12 @@ impl FullFrame for Whole {
     }
 }
 
-/// A CTM 644, its visible picture only: the monitor of the tests and of the validation suites.
-pub type Monitor = MonitorOf<Ctm644>;
+/// The raw picture, what a monitor shows of it only: that of the tests and of the validation suites.
+pub type Monitor = MonitorOf<Raw>;
 /// A GT64/GT65.
 pub type GreenMonitor = MonitorOf<Gt65>;
-/// A CTM 644 that keeps its whole frames (the debug server's).
-pub type ExactMonitor = MonitorOf<Ctm644, Whole>;
+/// The raw picture, its whole frames (the debug server's).
+pub type ExactMonitor = MonitorOf<Raw, Whole>;
 
 /// A monitor of model `M` (see [`MonitorModel`]) that keeps `F` of its frames (see
 /// [`FullFrame`]). Whoever does not know the model at compile time holds it as a
@@ -744,6 +771,8 @@ pub struct MonitorOf<M: MonitorModel, F: FullFrame = Cropped> {
     ahead: AheadPull,
     /// Where the picture of a CM14 is, which has a way of its own.
     bend: cm14::Bend,
+    /// The machine is a CPC+ (see [`Self::plugged_into`]).
+    plus: bool,
     /// The knobs on the back of the monitor (`with_holds`): -100 to 100, 0 the set position.
     hhold: i8,
     vhold: i8,
@@ -815,6 +844,11 @@ impl<M: MonitorModel, F: FullFrame> crate::video_out::VideoOut for MonitorOf<M, 
         self.receive(levels, sync);
     }
 
+    #[inline(always)]
+    fn machine(&mut self, plus: bool) {
+        self.plugged_into(plus);
+    }
+
     // SHORTCUT: only at the precision of a NOP, never on the ticks.
     #[inline(always)]
     fn shortcut_row(&mut self, permit: Shortcuts, row: &[RgbLevels], sync: Sync) {
@@ -842,6 +876,30 @@ impl<M: MonitorModel, F: FullFrame> crate::video_out::VideoOut for MonitorOf<M, 
 }
 
 impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
+    /// The machine whose picture comes is a CPC+, or a CPC: the raw picture has the deformations of its
+    /// monitor (see [`LineSync::OfMachine`]). A machine that runs with its picture on this monitor
+    /// says it itself; for who hands over the ticks ([`Self::receive`]) to say.
+    #[inline(always)]
+    pub fn plugged_into(&mut self, plus: bool) {
+        if self.plus != plus {
+            self.plus = plus;
+            if M::LINE_SYNC == LineSync::OfMachine {
+                self.bend = cm14::Bend::default();
+                self.train_lines = 0;
+                self.shift = 0;
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn bends_as_cm14(&self) -> bool {
+        match M::LINE_SYNC {
+            LineSync::Cm14 => true,
+            LineSync::OfMachine => self.plus,
+            LineSync::Alone | LineSync::Ctm644 => false,
+        }
+    }
+
     fn with_colors(vsync_color: Rgb<u8>, hsync_color: Rgb<u8>) -> Self {
         MonitorOf {
             texture: RgbImage::new(M::ACTIVE_PIXELS as u32, M::HEIGHT as u32),
@@ -879,6 +937,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             aiming: 0,
             ahead: AheadPull::default(),
             bend: cm14::Bend::default(),
+            plus: false,
             hhold: 0,
             vhold: 0,
             line_length: RASTER_LINE_LENGTH,
@@ -1401,7 +1460,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
                 self.discriminate(start);
                 self.last_sync_start = Some(start);
                 self.pulses.clear();
-            } else if M::PULLED_BY_OTHER_SYNCS && self.pulses.len() < 8 {
+            } else if M::LINE_SYNC != LineSync::Alone && self.pulses.len() < 8 {
                 // (a GT65 keeps none: its line sync is not pulled by them)
                 self.pulses.push((start, hsync_pulse as i32));
             }
@@ -1445,7 +1504,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             }
             // (a flat panel has no line oscillator of a tube's kind)
             let silent = !std::mem::take(&mut self.pulse_in_line);
-            if M::BENDS_AS_CM14 {
+            if self.bends_as_cm14() {
                 if silent {
                     self.shift = self.bend.line(cm14::Syncs::None);
                 }
@@ -1635,16 +1694,14 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
     /// pulse that came since the previous one (the discriminator answers to
     /// exactly one) and let the beam follow it.
     fn discriminate(&mut self, start: u64) {
-        if M::BENDS_AS_CM14 {
-            let syncs = match (self.last_sync_start, self.pulses.last()) {
-                (Some(previous), Some(&(other, width))) => cm14::Syncs::Two {
-                    after: (other - previous) as i64,
-                    before: (start - other) as i64,
-                    width,
-                },
-                _ => cm14::Syncs::One,
-            };
-            self.shift = self.bend.line(syncs);
+        if self.bends_as_cm14() {
+            let previous = self.last_sync_start.unwrap_or(start);
+            let others = self.pulses.iter().map(|&(other, width)| cm14::Other {
+                after: other.saturating_sub(previous) as i64,
+                before: (start - other) as i64,
+                width,
+            });
+            self.shift = self.bend.line(cm14::Syncs::of(others));
             return;
         }
         let mut target = 0i32;
@@ -2650,6 +2707,49 @@ mod test {
             shifts.push(mon.shift);
         }
         assert_eq!(shifts, [-14, -8, -5, -3, -2, -1, 0]);
+    }
+
+    /// Where each line is on a monitor of model `M` plugged into a CPC+ or a CPC, on lines of every kind:
+    /// one sync, two of them (near, far, short), eight, none.
+    fn bends<M: MonitorModel>(plus: bool) -> Vec<(usize, i32)> {
+        let mut monitor = MonitorOf::<M>::default();
+        monitor.plugged_into(plus);
+        let pulses: [&[(usize, usize)]; 9] = [
+            &[(736, 64)],
+            &[(736, 32), (816, 32)],
+            &[(736, 64), (848, 64)],
+            &[(736, 64), (176, 64)],
+            &[(736, 64), (192, 64)],
+            &[(736, 64), (528, 64)],
+            &[(736, 64), (624, 64)],
+            &[(736, 64), (96, 64), (224, 64), (352, 64), (480, 64), (608, 64), (864, 64), (992, 32)],
+            &[],
+        ];
+        let mut lines = Vec::new();
+        for kind in pulses {
+            for line in 0..90 {
+                let kind = if line < 50 { kind } else { pulses[0] };
+                for tick in 0..RASTER_LINE_LENGTH {
+                    let hsync = kind.iter().any(|&(start, width)| (start..start + width).contains(&tick));
+                    monitor.receive((100., 0., 0.).into(), Sync { vsync: false, hsync });
+                }
+                lines.push((monitor.x, monitor.shift));
+            }
+        }
+        lines
+    }
+
+    /// The raw picture has the deformations of the monitor sold with the machine.
+    #[test]
+    fn the_raw_picture_bends_as_the_machines_monitor() {
+        let (cpc, plus) = (bends::<Raw>(false), bends::<Raw>(true));
+        assert_eq!(cpc, bends::<Ctm644>(false));
+        assert_eq!(cpc, bends::<CtmKrusty>(false));
+        assert_eq!(plus, bends::<Cm14Krusty>(true));
+        assert_ne!(cpc, plus);
+        // a monitor in particular is itself on any machine
+        assert_eq!(cpc, bends::<Ctm644>(true));
+        assert_eq!(plus, bends::<Cm14Krusty>(false));
     }
 
     #[test]

@@ -5,7 +5,7 @@
 use crate::common::{press_and_release, run_us};
 use bemu::asic::Cartridge;
 use bemu::keyboard::CpcKey;
-use bemu::monitor::{Cm14Krusty, MonitorOf};
+use bemu::monitor::{Cm14Krusty, MonitorModel, MonitorOf, Raw};
 use bemu::motherboard::{CpcModel, Motherboard, MotherboardBuilder};
 
 const DIR: &str = concat!(
@@ -14,24 +14,21 @@ const DIR: &str = concat!(
 );
 
 /// Where the card's left edge is on each line of the picture shown, from its place.
-fn edges(mb: &mut Motherboard) -> Vec<i32> {
-    let mut monitor = MonitorOf::<Cm14Krusty>::default();
+fn edges<M: MonitorModel>(mb: &mut Motherboard) -> Vec<i32> {
+    let mut monitor = MonitorOf::<M>::default();
     let mut frame = None;
     // (the first frames lock it)
     for _ in 0..3 {
         frame = None;
         while frame.is_none() {
-            for (rgb, sync) in mb.execute_next_opcode() {
-                monitor.receive(rgb, sync);
-            }
-            frame = monitor.take_frame();
+            frame = mb.step_video(&mut monitor);
         }
     }
     let frame = frame.expect("a frame");
     if let Ok(folder) = std::env::var("BEMU_MONSYNC_SHOTS") {
         let at = mb.t_state_counter().value();
         frame
-            .save(format!("{folder}/{at:012}.png"))
+            .save(format!("{folder}/{}-{at:012}.png", M::NAME))
             .expect("the picture is saved");
     }
     // (the frame shows 48 usec of the lines, 40 before the card's first one)
@@ -67,7 +64,12 @@ fn the_pictures_bend_as_on_the_real_cm14() {
     run_us(&mut mb, 1_000_000);
     let mut report = Vec::new();
     for picture in 1..=10 {
-        let bent = edges(&mut mb);
+        let bent = edges::<Cm14Krusty>(&mut mb);
+        assert_eq!(
+            bent,
+            edges::<Raw>(&mut mb),
+            "{picture}: the raw picture is a CM14's on a CPC+"
+        );
         // the lines where the real picture is not on its way: there a line more or less is 8 ticks
         let (mut worst, mut sum, mut count) = ((0., 0), 0., 0);
         for row in &real {

@@ -147,7 +147,7 @@ pub fn render_screen(motherboard: &mut Motherboard, out_path: &str) {
     let start = motherboard.t_state_counter().value() as u64;
     // (two frames of 20 ms: 80000 T-states)
     while (motherboard.t_state_counter().value() as u64).wrapping_sub(start) < 2 * 80_000 {
-        motherboard.execute_next_opcode_with_video(|(rgb, sync)| monitor.receive(rgb, sync));
+        motherboard.execute_next_opcode_into(&mut monitor);
     }
     monitor.image().save(out_path).unwrap();
 }

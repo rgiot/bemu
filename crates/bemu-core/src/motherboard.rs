@@ -1461,6 +1461,7 @@ impl<V: VideoChips> Board<V> {
             self.cpu.at_instruction_start(),
             "We have to start by a new opcode"
         );
+        out.machine(V::IS_PLUS);
         self.instruction_starts();
         if let Some(permit) = self.shortcut_permit() {
             // on the Z80's clock (see `quarter.rs`)

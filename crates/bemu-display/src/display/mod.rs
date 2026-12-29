@@ -107,14 +107,15 @@ impl DisplayMode {
 
     /// A monitor the picture is of, one model for each tube (see
     /// [`bemu_core::monitor::MonitorModel`]: a GT64/GT65 takes its sync and black on the LUM
-    /// output). The raw picture is no monitor of its own: it is what the beam of a CTM 644
-    /// draws, shown without its tube. The model is chosen here, once: the monitor made is
+    /// output). The raw picture is what the beam of the machine's own monitor draws, a CTM 644's
+    /// or a CM14's, shown without its tube. The model is chosen here, once: the monitor made is
     /// compiled for it.
     pub fn monitor(self) -> Box<dyn bemu_core::monitor::AnyMonitor> {
-        use bemu_core::monitor::{AtariColor, Cm14Krusty, Ctm644, CtmKrusty, Gt65, Lcd, Mm12, MonitorOf, Trinitron};
+        use bemu_core::monitor::{AtariColor, Cm14Krusty, Ctm644, CtmKrusty, Gt65, Lcd, Mm12, MonitorOf, Raw, Trinitron};
         match self {
             Self::Lcd => Box::new(MonitorOf::<Lcd>::default()),
-            Self::Raw | Self::Crt(CrtProfile::Ctm644) => Box::new(MonitorOf::<Ctm644>::default()),
+            Self::Raw => Box::new(MonitorOf::<Raw>::default()),
+            Self::Crt(CrtProfile::Ctm644) => Box::new(MonitorOf::<Ctm644>::default()),
             Self::Crt(CrtProfile::CtmKrusty) => Box::new(MonitorOf::<CtmKrusty>::default()),
             Self::Crt(CrtProfile::Cm14Krusty) => Box::new(MonitorOf::<Cm14Krusty>::default()),
             Self::Crt(CrtProfile::Trinitron) => Box::new(MonitorOf::<Trinitron>::default()),
@@ -126,10 +127,11 @@ impl DisplayMode {
 
     /// The name of [`Self::monitor`]'s model: two displays of the same name share a monitor.
     pub fn monitor_name(self) -> &'static str {
-        use bemu_core::monitor::{AtariColor, Cm14Krusty, Ctm644, CtmKrusty, Gt65, Lcd, Mm12, MonitorModel, Trinitron};
+        use bemu_core::monitor::{AtariColor, Cm14Krusty, Ctm644, CtmKrusty, Gt65, Lcd, Mm12, MonitorModel, Raw, Trinitron};
         match self {
             Self::Lcd => Lcd::NAME,
-            Self::Raw | Self::Crt(CrtProfile::Ctm644) => Ctm644::NAME,
+            Self::Raw => Raw::NAME,
+            Self::Crt(CrtProfile::Ctm644) => Ctm644::NAME,
             Self::Crt(CrtProfile::CtmKrusty) => CtmKrusty::NAME,
             Self::Crt(CrtProfile::Cm14Krusty) => Cm14Krusty::NAME,
             Self::Crt(CrtProfile::Trinitron) => Trinitron::NAME,
@@ -524,7 +526,7 @@ mod test {
     }
 
     #[test]
-    fn each_tube_has_its_monitor_and_raw_is_the_ctm() {
+    fn each_tube_has_its_monitor_and_raw_is_the_machine_s() {
         let mut names = Vec::new();
         let mut mode = DisplayMode::Raw.next();
         while mode != DisplayMode::Raw {
@@ -536,8 +538,8 @@ mod test {
         // seven tubes and the flat panel
         assert_eq!(names.len(), 8);
         assert!(names.contains(&"LCD"));
-        assert_eq!(DisplayMode::Raw.monitor_name(), "CTM 644");
-        assert_eq!(DisplayMode::Raw.monitor().model_name(), "CTM 644");
+        assert_eq!(DisplayMode::Raw.monitor_name(), "raw");
+        assert_eq!(DisplayMode::Raw.monitor().model_name(), "raw");
     }
 
     #[test]
