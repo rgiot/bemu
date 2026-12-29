@@ -1,0 +1,14 @@
+# The ULIfAC (ikonsgr): a ROM board, a RAM expansion and a serial port on the expansion port.
+[package]
+name = "bemu-ext-ulifac"
+version.workspace = true
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Part of bemu, an emulator of the Amstrad CPC. The ULIfAC (ikonsgr): a ROM board, a RAM expansion and a serial port on the expansion port."
+repository.workspace = true
+
+[dependencies]
+# its state in the snapshots and the rewind
+serde = { workspace = true, features = ["derive"] }
+bemu-base = { workspace = true }
+bemu-chips = { workspace = true }

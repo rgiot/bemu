@@ -322,6 +322,16 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         | id!("vortex-ram-256")
         | id!("vortex-ram-320")
         | id!("vortex-ram-512") => vortex(command, target),
+        #[cfg(feature = "ext-ulifac")]
+        id!("expansion-ulifac-toggle")
+        | id!("ulifac-ram-rom-toggle")
+        | id!("ulifac-mode-rom32")
+        | id!("ulifac-mode-dual")
+        | id!("ulifac-lower-toggle")
+        | id!("ulifac-set-rom")
+        | id!("ulifac-reset")
+        | id!("ulifac-pause")
+        | id!("ulifac-disc-swap") => ulifac(command, target),
         #[cfg(feature = "ext-play2cpc")]
         id!("expansion-play2cpc-toggle") | id!("play2cpc-select-cartridge") | id!("play2cpc-eject") => play2cpc(command, target),
         id!("expansion-nova-toggle") | id!("nova-select-file") => {
@@ -724,6 +734,128 @@ fn vortex(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     said(message)
 }
 
+/// The commands of the ULIfAC: plugged or not, its RAM/ROM button and the ROM mode it goes to, its
+/// slots and its lower ROM, its other buttons. The machine starts again when the card's mode
+/// changes, with the RAM of the mode; what is chosen with the card out is kept for when it is
+/// plugged. The card plugged is the one asked (a program of the CPC may have configured it since).
+#[cfg(feature = "ext-ulifac")]
+fn ulifac(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
+    use bemu_ext_ulifac::ulifac::{Mode, RomMode, Ulifac, SLOTS};
+    fn card(target: &mut dyn CommandTarget) -> Option<&mut Ulifac> {
+        target.motherboard_mut().expansion_port_mut()?.device_mut::<Ulifac>()
+    }
+    // the machine starts again in the card's mode
+    fn restart(target: &mut dyn CommandTarget) -> CommandResult {
+        let mb = target.motherboard_mut();
+        cards::fit_ulifac_ram(mb).map_err(failed)?;
+        mb.restart();
+        let mode = card(target).map_or(Mode::Ram, |card| card.mode());
+        said(format!("the ULIfAC: {}", mode.name()))
+    }
+    let id = command.id;
+    let plugged = card(target).is_some();
+    let buttons = [id!("ulifac-reset"), id!("ulifac-pause"), id!("ulifac-disc-swap")];
+    if buttons.contains(&id) && !plugged {
+        return Err(CommandError::Unavailable("no ULIfAC: plug it (Machine > Expansions)".into()));
+    }
+    match id {
+        id!("expansion-ulifac-toggle") if plugged => {
+            let mb = target.motherboard_mut();
+            mb.unplug_expansion::<Ulifac>();
+            // its RAM goes with it
+            cards::fit_ulifac_ram(mb).map_err(failed)?;
+            mb.restart();
+            said("the ULIfAC is unplugged")
+        }
+        id!("expansion-ulifac-toggle") => {
+            let files = devices(target)?;
+            said(cards::fit_ulifac(target.motherboard_mut(), &files).map_err(failed)?)
+        }
+        id!("ulifac-reset") => execute_one(Command::new(id!("machine-reset-soft"))?, target),
+        id!("ulifac-pause") => execute_one(Command::new(id!("debug-pause-toggle"))?, target),
+        id!("ulifac-disc-swap") => said(
+            "the ULIfAC's disc swap button goes round the disc images of its firmware, which bemu does not have: nothing changes",
+        ),
+        id!("ulifac-ram-rom-toggle") => {
+            let board = match card(target) {
+                Some(card) => card.press_ram_rom() != Mode::Ram,
+                None => !devices(target)?.ulifac_board,
+            };
+            settings(target)?.devices.ulifac_board = board;
+            if plugged {
+                return restart(target);
+            }
+            said(format!("the ULIfAC will be plugged {}", if board { "as a ROM board" } else { "in RAM mode" }))
+        }
+        id!("ulifac-mode-rom32") | id!("ulifac-mode-dual") => {
+            let dual = id == id!("ulifac-mode-dual");
+            settings(target)?.devices.ulifac_dual = dual;
+            let chosen = if dual { RomMode::Dual } else { RomMode::Rom32 };
+            let Some(card) = card(target) else {
+                return done();
+            };
+            let (before, in_ram) = (card.rom_mode(), card.mode() == Mode::Ram);
+            card.set_rom_mode(chosen);
+            // (in RAM mode it is for the next press of the button)
+            if in_ram || before == chosen {
+                return done();
+            }
+            restart(target)
+        }
+        id!("ulifac-lower-toggle") => {
+            let lower = match card(target) {
+                Some(card) => {
+                    card.set_lower(!card.lower());
+                    card.lower()
+                }
+                None => !devices(target)?.ulifac_lower,
+            };
+            settings(target)?.devices.ulifac_lower = lower;
+            said(if lower {
+                "the ULIfAC's slot 0 is the lower ROM, upper ROM 0 the slot mapped for it (slot 1 unless a program moved it)"
+            } else {
+                "the ULIfAC's slot 0 is upper ROM 0"
+            })
+        }
+        _ => {
+            let title = "A ROM of the ULIfAC: SLOT=FILE (5=game.rom, 0=os.rom; 5=none empties it)";
+            let text = arg!(command, title, ArgKind::Text).text();
+            // the file chosen for the slot asked (`5=`, below)
+            let asked = target.settings_mut().and_then(|settings| settings.devices.ulifac_slot.take());
+            let (slot, file) = slot_and_file(&text, asked)
+                .filter(|(slot, _)| *slot < SLOTS)
+                .ok_or_else(|| CommandError::Invalid("SLOT=FILE, a slot from 0 to 31".into()))?;
+            let name = match file.trim() {
+                "" => {
+                    settings(target)?.devices.ulifac_slot = Some(slot);
+                    return ask(id, "ROM file", ArgKind::OpenFile(&["rom", "bin"]));
+                }
+                "none" => None,
+                file => Some(rom_name(target, file)),
+            };
+            let rom = name.as_deref().map(bemu_base::roms::load_rom).transpose().map_err(failed)?;
+            // (a file that is no ROM is kept out of the settings too)
+            match card(target) {
+                Some(card) => card.set_rom(slot, rom.as_deref()),
+                None => rom.as_deref().map(bemu_chips::memory::rom_image).transpose().map(drop),
+            }
+            .map_err(failed)?;
+            let roms = &mut settings(target)?.devices.ulifac_roms;
+            said(match name {
+                Some(name) => {
+                    let said = format!("the ULIfAC's slot {slot}: {name}. Reset the CPC to have it found");
+                    roms.insert(slot, name);
+                    said
+                }
+                None => {
+                    roms.remove(&slot);
+                    format!("the ULIfAC's slot {slot} is empty")
+                }
+            })
+        }
+    }
+}
+
 /// The commands of the Play2CPC: with a cartridge put in it or taken out, the machine restarts.
 #[cfg(feature = "ext-play2cpc")]
 fn play2cpc(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
@@ -904,6 +1036,35 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
                 enabled: has_settings,
                 checked: settings.is_some_and(|s| Some(s.devices.vortex_kb) == vortex_kb(id)),
             }
+        }
+        #[cfg(feature = "ext-ulifac")]
+        id!("expansion-ulifac-toggle") => CommandState {
+            enabled: has_settings,
+            checked: mb.has_expansion::<bemu_ext_ulifac::ulifac::Ulifac>(),
+        },
+        #[cfg(feature = "ext-ulifac")]
+        id!("ulifac-set-rom") => needs_settings,
+        // (the card's own, which a program of the CPC may have changed; the settings' with the card out)
+        #[cfg(feature = "ext-ulifac")]
+        id!("ulifac-ram-rom-toggle") | id!("ulifac-mode-rom32") | id!("ulifac-mode-dual") | id!("ulifac-lower-toggle") => {
+            use bemu_ext_ulifac::ulifac::{Mode, RomMode, Ulifac};
+            let card = mb.expansion_port().and_then(|port| port.device::<Ulifac>());
+            let kept = settings.map(|s| &s.devices);
+            let board = card.map_or(kept.is_some_and(|files| files.ulifac_board), |card| card.mode() != Mode::Ram);
+            let dual = card.map_or(kept.is_some_and(|files| files.ulifac_dual), |card| card.rom_mode() == RomMode::Dual);
+            let lower = card.map_or(kept.is_some_and(|files| files.ulifac_lower), Ulifac::lower);
+            CommandState {
+                enabled: has_settings,
+                checked: match id {
+                    id!("ulifac-ram-rom-toggle") => board,
+                    id!("ulifac-lower-toggle") => lower,
+                    _ => dual == (id == id!("ulifac-mode-dual")),
+                },
+            }
+        }
+        #[cfg(feature = "ext-ulifac")]
+        id!("ulifac-reset") | id!("ulifac-pause") | id!("ulifac-disc-swap") => {
+            CommandState::enabled(mb.has_expansion::<bemu_ext_ulifac::ulifac::Ulifac>())
         }
         #[cfg(feature = "ext-multiface")]
         id!("expansion-multiface-toggle") => expansion(mb.has_expansion::<bemu_ext_multiface::multiface::Multiface2>()),
@@ -1215,12 +1376,8 @@ fn xmem(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             let text = arg!(command, title, ArgKind::Text).text();
             // the file chosen for the place asked (`5=`, below)
             let asked = target.settings_mut().and_then(|settings| settings.devices.xmem_place.take());
-            let named = text.split_once('=').and_then(|(place, file)| Some((place.trim().parse().ok()?, file)));
-            let (place, file): (u8, &str) = match (named, asked) {
-                (Some(named), _) => named,
-                (None, Some(place)) => (place, &text),
-                (None, None) => return Err(CommandError::Invalid("PLACE=FILE, a place from 0 to 31".into())),
-            };
+            let (place, file) = slot_and_file(&text, asked)
+                .ok_or_else(|| CommandError::Invalid("PLACE=FILE, a place from 0 to 31".into()))?;
             if place >= PLACES {
                 return Err(CommandError::Invalid(format!("{place}: a place from 0 to 31")));
             }

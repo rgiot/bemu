@@ -2107,6 +2107,7 @@ null
     "playcity": false,
     "ssa1": false,
     "techni_musique": false,
+    "ulifac": false,
     "vortex": false,
     "xmass": false,
     "xmem": false
@@ -2137,6 +2138,7 @@ null
     "playcity": true,
     "ssa1": false,
     "techni_musique": false,
+    "ulifac": false,
     "vortex": false,
     "xmass": false,
     "xmem": false
@@ -2147,7 +2149,7 @@ null
 >>> POST /api/expansions {"nosuch":true}
 400 application/json
 {
-  "error": "no such card: playcity, digiblaster, amdrum, ssa1, dk_speech, techni_musique, play2cpc, c4cpc, picogx, dandanator, albireo, m4, xmass, xmem, nova, vortex, multiface, imager, hackit, kempston_mouse, multiplay, dmp2000",
+  "error": "no such card: playcity, digiblaster, amdrum, ssa1, dk_speech, techni_musique, play2cpc, c4cpc, picogx, dandanator, albireo, m4, xmass, xmem, nova, vortex, ulifac, multiface, imager, hackit, kempston_mouse, multiplay, dmp2000",
   "field": "nosuch"
 }
 

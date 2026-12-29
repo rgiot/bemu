@@ -32,6 +32,8 @@ pub use bemu_ext_xmem::{xmass, xmem};
 pub use bemu_ext_gotek::gotek;
 #[cfg(feature = "ext-vortex")]
 pub use bemu_ext_vortex::vortex;
+#[cfg(feature = "ext-ulifac")]
+pub use bemu_ext_ulifac::ulifac;
 #[cfg(feature = "ext-picogx")]
 pub use bemu_ext_picogx::picogx;
 #[cfg(feature = "ext-dandanator")]

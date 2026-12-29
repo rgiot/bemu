@@ -419,6 +419,14 @@ pub struct DeviceFiles {
     pub vortex_rom: Option<(String, Arc<[u8]>)>,
     pub vortex_first_bos: bool,
     pub vortex_kb: usize,
+    /// The ULIfAC: the ROM mode its RAM/ROM button goes to (dual, else the 32 ROMs), whether it is
+    /// in it, whether its slot 0 is the lower ROM, the ROMs of its slots by name (a file, or
+    /// `inner://NAME`); the slot a ROM file is being chosen for.
+    pub ulifac_dual: bool,
+    pub ulifac_board: bool,
+    pub ulifac_lower: bool,
+    pub ulifac_roms: std::collections::BTreeMap<u8, String>,
+    pub ulifac_slot: Option<u8>,
     /// The cartridge of the Play2CPC, a file.
     pub play2cpc: Option<String>,
     /// The upper ROMs fitted by name (Machine > ROMs: a file, or `inner://NAME`), by slot: what
@@ -496,6 +504,11 @@ impl Default for DeviceFiles {
             vortex_rom: None,
             vortex_first_bos: false,
             vortex_kb: 512,
+            ulifac_dual: false,
+            ulifac_board: false,
+            ulifac_lower: false,
+            ulifac_roms: Default::default(),
+            ulifac_slot: None,
             play2cpc: None,
             roms: Default::default(),
         }

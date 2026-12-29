@@ -87,6 +87,9 @@ const DEVICES: &str = "devices";
 
 const PRINTER_CHARSET: &str = "printer-charset-";
 
+/// The key of the ROMs in the ULIfAC's slots, by slot, in the cards' files.
+const ULIFAC_ROMS: &str = "ulifacRoms";
+
 /// The drives as `devices.gotek` names them, and the commands of their Goteks' USB keys.
 const GOTEKS: [(&str, &str, &str); 2] = [
     ("driveA", name!("drive-a-gotek-key"), name!("drive-a-gotek-key-remove")),
@@ -114,6 +117,17 @@ fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
         .collect();
     if !roms.is_empty() {
         devices.insert("roms".to_owned(), Value::Object(roms));
+    }
+    // the ULIfAC's slots, as the upper ROMs
+    let ulifac: serde_json::Map<String, Value> = files
+        .ulifac_roms
+        .iter()
+        .filter(|_| plugged(name!("expansion-ulifac-toggle")))
+        .filter(|(_, name)| host_files || name.starts_with("inner://"))
+        .map(|(slot, name)| (slot.to_string(), json!(name)))
+        .collect();
+    if !ulifac.is_empty() {
+        devices.insert(ULIFAC_ROMS.to_owned(), Value::Object(ulifac));
     }
     if let Some((opl3, s2p)) = files.willy_bases() {
         let defaults = super::DeviceFiles::default().willy_bases();
@@ -199,7 +213,7 @@ fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
 /// The jumpers and the files of the cards that `devices` names, before the cards are plugged
 /// by their radio items and switches (which plug them with what the settings say): the
 /// Booster's link and files, Willy's bases, the M4's ROM, slot and WiFi, the Dandanator
-/// writable or not, the C4CPC's switches. Left out: as by default.
+/// writable or not, the C4CPC's switches, the ROMs of the ULIfAC's slots. Left out: as by default.
 fn load_device_settings(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec<String>) {
     let Some(now) = target.settings().map(|s| s.devices.clone()) else {
         return;
@@ -218,8 +232,21 @@ fn load_device_settings(target: &mut dyn CommandTarget, devices: &Value, notes: 
         booster_eeprom: file(&booster["eeprom"]),
         booster_flash: file(&booster["flash"]),
         booster_adc: file(&booster["adc"]),
+        ulifac_roms: devices[ULIFAC_ROMS]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(slot, name)| Some((slot.parse().ok()?, name.as_str()?.to_owned())))
+            .collect(),
         ..now.clone()
     };
+    // a ULIfAC plugged with other ROMs: plugged again with these (its switch finds it in)
+    #[cfg(feature = "ext-ulifac")]
+    if wanted.ulifac_roms != now.ulifac_roms && state(name!("expansion-ulifac-toggle"), target).checked {
+        if let Err(error) = super::cards::fit_ulifac(target.motherboard_mut(), &wanted) {
+            notes.push(format!("{ULIFAC_ROMS}: {error}"));
+        }
+    }
     if let Some(settings) = target.settings_mut() {
         settings.devices = wanted;
     }

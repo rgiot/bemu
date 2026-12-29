@@ -558,6 +558,20 @@ pub struct Args {
     #[arg(long, value_name = "ROM", requires = "vortex", help_heading = EXPANSIONS)]
     pub vortex_rom: Option<String>,
 
+    /// A ULIfAC (ikonsgr's card, without its firmware): ram (512K of RAM, the default), rom (a board
+    /// of 32 ROMs) or dual (16 ROMs beside 256K of RAM, 192K on a 464), and its serial port (&FBD0).
+    #[arg(long, value_name = "MODE", num_args = 0..=1, default_missing_value = "ram", value_parser = ["ram", "rom", "dual"], help_heading = EXPANSIONS)]
+    pub ulifac: Option<String>,
+
+    /// A ROM in a slot of --ulifac (0 to 31, the first 16 in dual mode): a file, or a ROM
+    /// embedded in the executable (--list-roms). The option can be given several times.
+    #[arg(long = "ulifac-rom", value_name = "SLOT=FILE", value_parser = parse_rom, requires = "ulifac", help_heading = EXPANSIONS)]
+    pub ulifac_roms: Vec<(u8, String)>,
+
+    /// Slot 0 of --ulifac is the lower ROM, in the firmware's place; upper ROM 0 is then slot 1.
+    #[arg(long, requires = "ulifac", help_heading = EXPANSIONS)]
+    pub ulifac_lower: bool,
+
     /// A Play2CPC (FM sound, 512K of V-ROM, an NMI at any line). With a cartridge in it (.cpr, or .xpr:
     /// one a program can write, in memory), the CPC boots on it.
     #[arg(long, value_name = "CARTRIDGE", num_args = 0..=1, default_missing_value = "", help_heading = EXPANSIONS)]
@@ -857,6 +871,7 @@ impl Args {
             "--mirage-imager" => self.mirage_imager.is_some(),
             "--play2cpc" => self.play2cpc.is_some(),
             "--vortex" => self.vortex.is_some(),
+            "--ulifac" => self.ulifac.is_some(),
             "--booster" => self.booster,
             "--miniboster" => self.miniboster,
             "--willy-opl3" => self.willy_opl3().is_some(),
@@ -909,6 +924,13 @@ impl Args {
             Some("1.0") => devices.vortex_first_bos = true,
             Some(_) => devices.vortex_rom = own_rom("--vortex-rom", &args.vortex_rom)?,
         }
+        (devices.ulifac_board, devices.ulifac_dual) = match args.ulifac.as_deref() {
+            Some("rom") => (true, false),
+            Some("dual") => (true, true),
+            _ => (false, false),
+        };
+        devices.ulifac_roms = args.ulifac_roms.iter().cloned().collect();
+        devices.ulifac_lower = args.ulifac_lower;
         #[cfg(feature = "ext-willy")]
         {
             use bemu::willy::{parse_base, S2P_BASE};

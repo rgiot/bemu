@@ -210,6 +210,24 @@ fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
                 ("BOS ROM", on(card.has_rom()).into()),
             ])
         }
+        #[cfg(feature = "ext-ulifac")]
+        "ULIfAC" => {
+            use bemu_ext_ulifac::ulifac::{RomMode, SLOTS};
+            let card = port?.device::<bemu_ext_ulifac::ulifac::Ulifac>()?;
+            let slots: Vec<String> = (0..SLOTS).filter(|&slot| card.enabled(slot)).map(|slot| slot.to_string()).collect();
+            let lower = if card.lower() { format!("slot 0, upper ROM 0 from slot {}", card.mapping()) } else { "the CPC's".into() };
+            Some(vec![
+                ("Mode", card.mode().name().into()),
+                ("RAM/ROM button", match card.rom_mode() {
+                    RomMode::Rom32 => "to the 32 ROMs",
+                    RomMode::Dual => "to the dual mode",
+                }.into()),
+                ("Upper ROMs enabled", if slots.is_empty() { "none".into() } else { slots.join(" ") }),
+                ("Lower ROM", lower),
+                ("Serial port", format!("{} bps, {} waiting", card.speed(), widgets::fmt::plural(card.waiting(), "byte"))),
+                ("Its own ROM", format!("number {}, not there: bemu has no firmware of the card", card.rom_number())),
+            ])
+        }
         #[cfg(feature = "ext-multiface")]
         "Hackit" => {
             let card = port?.device::<bemu_ext_multiface::hackit::Hackit>()?;
@@ -324,9 +342,9 @@ mod test {
         let names: Vec<&str> = cards().map(|(_, name, _)| name).collect();
         for name in ["Printer", "PlayCity", "C4CPC", "PicoGX", "Multiface II", "Kempston mouse", "M4", "Booster",
             "Dandanator", "Willy", "Nova", "Albireo", "Digiblaster", "AmDrum", "X-MEM", "X-MASS", "MultiPlay",
-            "SSA-1", "DK'Tronics speech", "Techni-Musique speech", "Play2CPC", "Mirage Imager", "Hackit", "Vortex RAM"] {
+            "SSA-1", "DK'Tronics speech", "Techni-Musique speech", "Play2CPC", "Mirage Imager", "Hackit", "Vortex RAM", "ULIfAC"] {
             assert!(names.contains(&name), "{name}");
         }
-        assert!(names.len() == 24, "a card with no facts: {names:?}");
+        assert!(names.len() == 25, "a card with no facts: {names:?}");
     }
 }

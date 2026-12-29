@@ -507,6 +507,16 @@ fn replug<T: bemu_chips::expansion_port::ExpansionDevice>(
     Ok(())
 }
 
+/// `SLOT=FILE` as it is typed: the number before the `=`, and what follows it. Without one, the
+/// file chosen for the slot `asked` before (`5=`).
+#[cfg(any(feature = "ext-xmem", feature = "ext-ulifac"))]
+fn slot_and_file(text: &str, asked: Option<u8>) -> Option<(u8, &str)> {
+    let named = text
+        .split_once('=')
+        .and_then(|(slot, file)| Some((u8::try_from(bemu_base::numbers::parse(slot)?).ok()?, file)));
+    named.or(asked.map(|slot| (slot, text)))
+}
+
 fn devices(target: &mut dyn CommandTarget) -> Result<super::DeviceFiles, CommandError> {
     Ok(settings(target)?.devices.clone())
 }

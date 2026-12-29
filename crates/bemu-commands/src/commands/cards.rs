@@ -106,6 +106,46 @@ pub fn fit_vortex(mb: &mut Motherboard, files: &DeviceFiles) -> Result<String, S
     Ok(said)
 }
 
+/// The ULIfAC as the settings have it: its mode, its slots filled from their files, its lower ROM.
+#[cfg(feature = "ext-ulifac")]
+pub fn ulifac(files: &DeviceFiles) -> Result<bemu_ext_ulifac::ulifac::Ulifac, String> {
+    use bemu_ext_ulifac::ulifac::{RomMode, Ulifac};
+    let chosen = if files.ulifac_dual { RomMode::Dual } else { RomMode::Rom32 };
+    let mut card = Ulifac::new(chosen, files.ulifac_board);
+    for (slot, name) in &files.ulifac_roms {
+        card.set_rom(*slot, Some(&bemu_base::roms::load_rom(name)?)).map_err(|e| format!("{name}: {e}"))?;
+    }
+    card.set_lower(files.ulifac_lower);
+    Ok(card)
+}
+
+/// The RAM of the machine as the ULIfAC plugged in it brings it in its mode: its own without a
+/// card, or with one that is a ROM board only.
+#[cfg(feature = "ext-ulifac")]
+pub fn fit_ulifac_ram(mb: &mut Motherboard) -> Result<(), String> {
+    use bemu_ext_ulifac::ulifac::{ram_kb, Ulifac};
+    let mode = mb.expansion_port().and_then(|port| port.device::<Ulifac>()).map(Ulifac::mode);
+    mb.set_total_ram_kb(mode.and_then(|mode| ram_kb(mode, mb.model())))
+}
+
+/// The ULIfAC plugged in the machine (in place of the one there), which starts again with the RAM
+/// of the card's mode. Refused beside Vortex's RAM card, which goes with no memory expansion.
+#[cfg(feature = "ext-ulifac")]
+pub fn fit_ulifac(mb: &mut Motherboard, files: &DeviceFiles) -> Result<String, String> {
+    use bemu_ext_ulifac::ulifac::Ulifac;
+    let card = ulifac(files)?;
+    #[cfg(feature = "ext-vortex")]
+    if mb.has_expansion::<bemu_ext_vortex::vortex::VortexRam>() {
+        return Err("the ULIfAC does not go with the Vortex RAM card: take that one out first".to_owned());
+    }
+    let said = format!("the ULIfAC is plugged, without its firmware: {}", card.mode().name());
+    mb.unplug_expansion::<Ulifac>();
+    mb.try_plug_expansion(Box::new(card))?;
+    fit_ulifac_ram(mb)?;
+    mb.restart();
+    Ok(said)
+}
+
 /// The Play2CPC: with the cartridge of its file, or none.
 #[cfg(feature = "ext-play2cpc")]
 pub fn play2cpc(files: &DeviceFiles) -> Result<bemu_core::sound_cards::Play2Cpc, String> {
@@ -555,6 +595,15 @@ pub const CARDS: &[Card] = &[
         toggle: id!("expansion-vortex-toggle"),
         unplug: id!("expansion-vortex-toggle"),
         plug: built!("ext-vortex", fit_vortex),
+        kept: None,
+    },
+    Card {
+        name: "ULIfAC",
+        flag: "--ulifac",
+        feature: "ulifac",
+        toggle: id!("expansion-ulifac-toggle"),
+        unplug: id!("expansion-ulifac-toggle"),
+        plug: built!("ext-ulifac", fit_ulifac),
         kept: None,
     },
     Card {
