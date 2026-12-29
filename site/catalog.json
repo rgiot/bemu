@@ -152,6 +152,22 @@
   }
  },
  {
+  "id": "tactical-transmissions",
+  "title": "Tactical Transmissions (Pattern Syndicate, CPC+ version by asic79)",
+  "category": "Demos",
+  "description": "A 39 minute Amiga music demo of 2024 on a CPC+ cartridge of 1.5 MB by asic79 (2026): its music streamed by the three channels of the sound DMA, 15,600 values a second on each, under a tracker. Cursor right and left: the next and the previous pattern.",
+  "files": [
+   "validation/demos/tactical_transmissions/tactical_tracker.xpr"
+  ],
+  "config": {
+   "model": "6128plus"
+  },
+  "start": {
+   "kind": "cartridge",
+   "cartridge": "validation/demos/tactical_transmissions/tactical_tracker.xpr"
+  }
+ },
+ {
   "id": "crtc-robots",
   "title": "Can Robots Take Control? (Benediction)",
   "category": "Demos",
