@@ -139,6 +139,30 @@ impl FileInfo {
     pub fn key(&self) -> String {
         format!("{}:{}", self.user, self.name)
     }
+
+    /// Whether `RUN"` starts it. `None`: it is not a program (data, a screen, a text). `Err`: it
+    /// is one that cannot be started, and why.
+    pub fn runnable(&self) -> Option<Result<(), &'static str>> {
+        // an ASCII file is BASIC when its name says so
+        let listing = self.name.ends_with(".BAS");
+        let exec = match &self.header {
+            None if listing => None,
+            None => return None,
+            Some(h) => match (h.file_type >> 1) & 7 {
+                0 => None,
+                1 => Some(h.exec),
+                3 if listing => None,
+                _ => return None,
+            },
+        };
+        Some(if exec == Some(0) {
+            Err("No execution address (Properties sets it)")
+        } else if !self.name.chars().all(|c| c.is_ascii_graphic() && c != '"' && c != '\\') {
+            Err("Its name cannot be typed")
+        } else {
+            Ok(())
+        })
+    }
 }
 
 /// The catalogue of a disc: its format and files.
@@ -372,6 +396,26 @@ mod tests {
         let error = add_file(&mut disc, "huge", &vec![0; 178 * 1024], false).unwrap_err();
         assert!(error.contains("free"), "{error}");
         assert_eq!(catalogue(&disc).unwrap().files.len(), 1, "nothing written");
+    }
+
+    /// BASIC and binary files start, a binary if it says where; data does not.
+    #[test]
+    fn the_programs_of_a_disc() {
+        let mut disc = data_disc();
+        add_file(&mut disc, "GAME.BIN", &[0xc9], true).unwrap();
+        set_header(&mut disc, "GAME.BIN", 2, 0x4000, 0x4000).unwrap();
+        add_file(&mut disc, "DATA.BIN", &[0xc9], true).unwrap();
+        add_file(&mut disc, "LIST.BAS", b"10 CLS\r\n\x1a", false).unwrap();
+        add_file(&mut disc, "README", b"hello", false).unwrap();
+        add_file(&mut disc, "SCREEN.SCR", &[1], true).unwrap();
+        set_header(&mut disc, "SCREEN.SCR", 4, 0xc000, 0).unwrap();
+        let files = catalogue(&disc).unwrap().files;
+        let of = |name: &str| files.iter().find(|f| f.name == name).unwrap().runnable();
+        assert_eq!(of("GAME.BIN"), Some(Ok(())));
+        assert!(matches!(of("DATA.BIN"), Some(Err(_))), "no execution address");
+        assert_eq!(of("LIST.BAS"), Some(Ok(())));
+        assert_eq!(of("README"), None);
+        assert_eq!(of("SCREEN.SCR"), None);
     }
 
     /// A DSK made by cpclib's own manager reads the same here.

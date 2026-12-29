@@ -27,6 +27,7 @@ mod crtc_variants;
 mod csl_runner;
 mod dandanator;
 mod disassembler;
+mod disc_editor_run;
 mod dmp2000;
 mod fdc;
 mod fdc_commands;
