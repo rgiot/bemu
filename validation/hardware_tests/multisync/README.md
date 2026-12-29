@@ -25,7 +25,7 @@ its pulse starts 2 usec after its left edge.
 
 The writes to R2 are 8 usec apart and made at the same place of every line, R3 is written once a picture,
 and the interrupts are off: the picture stands still. In bemu the pulses of picture 2 are those of Shaker
-AT F, 88 lines of them (`examples/probe_hsync.rs`); the loop may start 3 usec earlier or 1 later without
+AT F, 88 lines of them (`examples/probe_hsync.rs`); the loop may start 2 usec earlier or 1 later without
 any pulse being lost.
 
 `bemu.png` has the seven pictures on bemu's CM14, `acedl.png` in ACE-DL, left to right then down. The black
