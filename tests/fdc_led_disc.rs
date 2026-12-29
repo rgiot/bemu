@@ -10,7 +10,13 @@ const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/validation/demos/bigchee
 /// The PSG's register of channel C's volume.
 const VOLUME_C: u8 = 10;
 
-/// The LED, as every front end shows it, is lit on the frames of the loudest notes and on no other.
+/// What the demo writes to the FDC's data register on a loud note: Read Track, on drive A (it
+/// writes 0 or 1, invalid commands, on the others).
+const LIGHT: (u16, u8) = (0xfb7f, 0x02);
+
+/// The LED, as every front end shows it, flashes each time an OUT of the demo asks for it and
+/// never else, and one does on the loudest notes. (It reads the volume once a frame: a note may slip between
+/// two reads.)
 #[test]
 fn big_cheese_2_lights_the_led_with_its_music() {
     let mut runner = CslRunner::new(std::env::temp_dir().join("bemu_big_cheese_2"));
@@ -24,22 +30,33 @@ fn big_cheese_2_lights_the_led_with_its_music() {
     );
     runner.set_precision(Precision::Nop);
     run(&mut runner, "wait 14000000\nkey_output ' '\nwait 24000000\n");
+    runner.motherboard_mut().watch_io_writes(true);
     let mut meter = LedMeter::default();
     meter.look(runner.motherboard().fdc());
-    let (mut loud, mut lit) = (Vec::new(), Vec::new());
+    let (mut loud, mut asked, mut lit) = (Vec::new(), Vec::new(), Vec::new());
     for _ in 0..400 {
-        run(&mut runner, "wait 19968\n");
+        // (a note is at its loudest for less than a frame)
+        let mut loudest = false;
+        for _ in 0..8 {
+            run(&mut runner, "wait 2496\n");
+            loudest |= runner.motherboard().psg().register(VOLUME_C) & 0x1f == 15;
+        }
+        asked.push(runner.motherboard_mut().take_io_writes().any(|write| write == LIGHT));
         let machine = runner.motherboard();
         assert!(!machine.fdc().motor(), "the motor is off");
-        loud.push(machine.psg().register(VOLUME_C) & 0x1f == 15);
+        loud.push(loudest);
         lit.push(meter.look(machine.fdc())[0] > 0.8);
     }
     let shown = |frames: &[bool]| frames.iter().map(|&on| if on { '#' } else { '.' }).collect::<String>();
-    println!("loud {}\nlit  {}", shown(&loud), shown(&lit));
-    let flashes = lit.windows(2).filter(|pair| !pair[0] && pair[1]).count();
-    assert!(flashes >= 20, "{flashes} flashes in 8 s");
-    // the demo reads the volume in one frame and sends the command in the same one or the next
-    let differ = |late: usize| loud.iter().zip(&lit[late..]).filter(|(loud, lit)| loud != lit).count();
-    let least = (0..=2).map(differ).min().unwrap_or(usize::MAX);
-    assert!(least <= 2, "{least} frames of 400 are not as the music is");
+    println!("loud  {}\nasked {}\nlit   {}", shown(&loud), shown(&asked), shown(&lit));
+    let starts = |frames: &[bool]| -> Vec<usize> { (1..frames.len()).filter(|&i| frames[i] && !frames[i - 1]).collect() };
+    let (notes, asked, flashes) = (starts(&loud), starts(&asked), starts(&lit));
+    assert!(flashes.len() >= 20, "{} flashes in 8 s", flashes.len());
+    // (one asked at the very end may show after it)
+    assert!((0..=1).contains(&(asked.len() as i64 - flashes.len() as i64)), "{asked:?} {flashes:?}");
+    for (asked, flash) in asked.iter().zip(&flashes) {
+        assert!((*asked..=asked + 2).contains(flash), "asked at {asked}, lit at {flash}");
+        assert!(notes.iter().any(|note| (*note..=note + 2).contains(asked)), "no loud note at {asked}");
+    }
+    assert!(notes.len() <= flashes.len() + 3, "{} notes, {} flashes", notes.len(), flashes.len());
 }

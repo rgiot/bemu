@@ -10,7 +10,7 @@ use bemu::csl_runner::{CslReport, CslRunner, MemFiles, ScreenshotSink};
 use bemu::frame::{ScriptStep, FRAME_T_STATES};
 use bemu::disc_image::{load_disc_bytes, DiscImage};
 use bemu::display::{CrtProfile, DisplayMode};
-use bemu::fdc::FdcDrive;
+use bemu::fdc::{DriveKind, FdcDrive};
 use bemu::input::{HostInput, HostKey, HostKeyboard};
 use bemu::monitor::Monitor;
 use bemu::pacer::{Env, Pacer};
@@ -30,7 +30,7 @@ const MAX_FRAME_T_STATES: usize = 2 * FRAME_T_STATES;
 
 type Callback = Rc<RefCell<Option<Function>>>;
 
-/// The configured machine, its drives 3.5" ones: they read both sides of any disc image.
+/// The configured machine.
 fn build_machine(config: &Config) -> Result<Motherboard, JsError> {
     let kinds = config.drive_kinds().map_err(|e| JsError::new(&e))?;
     let mut motherboard = config.machine().map_err(|e| JsError::new(&e))?.build();
@@ -38,6 +38,16 @@ fn build_machine(config: &Config) -> Result<Motherboard, JsError> {
         motherboard.fdc_mut().set_drive_kind(drive, kind);
     }
     Ok(motherboard)
+}
+
+/// `image` goes in the drive `unit`. A 3" drive nobody `asked` for becomes a 3.5" one if the disc has
+/// two sides, as in bemu's window when a disc starts by itself.
+fn insert_fitting(machine: &mut Motherboard, unit: usize, image: DiscImage, asked: bool) {
+    let (drive, fdc) = (fdc_drive(unit), machine.fdc_mut());
+    if !asked && image.is_double_sided() && fdc.drive_kind(drive) == DriveKind::ThreeInch {
+        fdc.set_drive_kind(drive, DriveKind::ThreeAndHalfInch);
+    }
+    fdc.insert_image(drive, Some(image));
 }
 
 #[wasm_bindgen]
@@ -288,18 +298,14 @@ impl Emulator {
     /// one named `entry`).
     pub fn insert_disc(&mut self, drive: u8, bytes: &[u8], entry: Option<String>) -> Result<(), JsError> {
         let image = load_disc_bytes(bytes, "disc", entry.as_deref()).map_err(|e| JsError::new(&e))?;
-        let unit = usize::from(drive.min(1));
-        self.machine().fdc_mut().insert_image(fdc_drive(unit), Some(image.clone()));
-        self.discs[unit] = Some(image);
+        self.put_disc(usize::from(drive.min(1)), image);
         Ok(())
     }
 
     /// Changes the disc of a running machine at once: the program sees the new disc on its next access.
     pub fn swap_disc(&mut self, drive: u8, bytes: &[u8], entry: Option<String>) -> Result<(), JsError> {
         let image = load_disc_bytes(bytes, "disc", entry.as_deref()).map_err(|e| JsError::new(&e))?;
-        let unit = usize::from(drive.min(1));
-        self.machine().fdc_mut().insert_image(fdc_drive(unit), Some(image.clone()));
-        self.discs[unit] = Some(image);
+        self.put_disc(usize::from(drive.min(1)), image);
         Ok(())
     }
 
@@ -1193,6 +1199,13 @@ impl Emulator {
         }
     }
 
+    /// A disc goes in the drive `unit` of the machine that runs, and of the next ones.
+    fn put_disc(&mut self, unit: usize, image: DiscImage) {
+        let asked = self.config.drive_is_asked(unit);
+        insert_fitting(self.machine(), unit, image.clone(), asked);
+        self.discs[unit] = Some(image);
+    }
+
     /// `motherboard` replaces the machine: the discs, the cartridge and the ROMs go in, the sound goes on.
     fn replace_machine(&mut self, mut motherboard: Motherboard) {
         motherboard.psg_mut().take_audio_output_from(self.motherboard.psg_mut());
@@ -1200,7 +1213,9 @@ impl Emulator {
             motherboard.set_audio_output(Some(AudioConfig::stereo(rate)));
         }
         for (unit, disc) in self.discs.iter().enumerate() {
-            motherboard.fdc_mut().insert_image(fdc_drive(unit), disc.clone());
+            if let Some(disc) = disc {
+                insert_fitting(&mut motherboard, unit, disc.clone(), self.config.drive_is_asked(unit));
+            }
         }
         // the cards on the expansion port stay plugged, with what they hold (the Nova's NVRAM, the
         // Albireo's key, the Dandanator's flash), but those the new machine comes with

@@ -28,8 +28,9 @@ pub struct Config {
     pub ram_kb: Option<usize>,
     /// A disc interface fitted (a DDI-1 on a 464) or removed; the model's own if unset.
     pub disc_interface: Option<bool>,
-    /// The drives: "3" (a CPC's own: one head, the disc turned by hand), "3.5" (double sided,
-    /// its side chosen by the FDC: the default, which reads every disc image) or "gotek".
+    /// The drives: "3" (a CPC's own: one head, the disc turned by hand), "3.5" (double sided, its
+    /// side chosen by the FDC; it forces the READY line of both drives) or "gotek". Unset, a 3"
+    /// one, that a double-sided disc makes a 3.5" one.
     pub drive_a: Option<String>,
     pub drive_b: Option<String>,
     /// A PlayCity plugged (two more AYs and a CTC).
@@ -203,12 +204,17 @@ impl Config {
     pub fn drive_kinds(&self) -> Result<[bemu::fdc::DriveKind; 2], String> {
         use bemu::fdc::DriveKind;
         let kind = |name: &Option<String>, drive: &str| match name.as_deref() {
-            None | Some("3.5") => Ok(DriveKind::ThreeAndHalfInch),
-            Some("3") => Ok(DriveKind::ThreeInch),
+            Some("3.5") => Ok(DriveKind::ThreeAndHalfInch),
+            None | Some("3") => Ok(DriveKind::ThreeInch),
             Some("gotek") => Ok(DriveKind::Gotek),
             Some(other) => Err(format!("{drive} must be \"3\", \"3.5\" or \"gotek\", not {other:?}"))
         };
         Ok([kind(&self.drive_a, "driveA")?, kind(&self.drive_b, "driveB")?])
+    }
+
+    /// Whether drive `unit` (0 = A, 1 = B) is the one asked, whatever the disc.
+    pub fn drive_is_asked(&self, unit: usize) -> bool {
+        [&self.drive_a, &self.drive_b][unit].is_some()
     }
 
     pub fn black_level(&self) -> u8 {
@@ -264,11 +270,12 @@ mod test {
     }
 
     #[test]
-    fn the_drives_are_3_5_unless_asked() {
+    fn the_drives_are_a_cpcs_unless_asked() {
         use bemu::fdc::DriveKind::*;
-        assert_eq!(config("{}").unwrap().drive_kinds().unwrap(), [ThreeAndHalfInch, ThreeAndHalfInch]);
+        assert_eq!(config("{}").unwrap().drive_kinds().unwrap(), [ThreeInch, ThreeInch]);
         let asked = config(r#"{"driveA": "3", "driveB": "gotek"}"#).unwrap();
         assert_eq!(asked.drive_kinds().unwrap(), [ThreeInch, Gotek]);
+        assert!(asked.drive_is_asked(1) && !config("{}").unwrap().drive_is_asked(0));
         assert!(config(r#"{"driveA": "5.25"}"#).unwrap().drive_kinds().is_err());
     }
 

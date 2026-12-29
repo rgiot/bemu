@@ -77,7 +77,7 @@ slower.
   | `precision` | how finely the machine is stepped: `'ga'` (16 MHz: every tick of the Gate Array, the reference), `'nop'` (4 MHz: on the Z80's clock, by short cuts; the same program about three times faster, with a picture that may differ where something moves inside a character of the CRTC) or `'auto'` (as `'ga'`; as `'nop'` above real time and while the page does not keep up). Not part of the machine's state: `setPrecision()` changes it while the machine runs. A mouse or a light gun on the joystick port keeps the machine at 16 MHz | `'auto'` |
   | `ramKb` | `64`, `128`, … `576` (standard extra banks), or `4160` (a 4 MB expansion) | the model's |
   | `discInterface` | `true` / `false` | the model's |
-  | `driveA`, `driveB` | `'3'` (a CPC's own drive: one head, a double-sided disc turned by hand), `'3.5'` (double sided, the FDC chooses the side: every disc image reads) or `'gotek'` | `'3.5'` |
+  | `driveA`, `driveB` | `'3'` (a CPC's own drive: one head, a double-sided disc turned by hand), `'3.5'` (double sided, the FDC chooses the side: every disc image reads) or `'gotek'`. A 3.5" drive forces READY, as on a CPC: a command on it with its motor off never ends | `'3'`, that a double-sided disc makes `'3.5'` |
   | `speech` | a speech synthesiser: `'ssa1'` (Amstrad's), `'dktronics'` or `'technimusique'` | none |
   | `dmp2000` | `true` plugs an Amstrad DMP2000 printer on the printer port (read what it printed with `printout()`); `dmp2000Charset`: `'usa'` (default), `'france'`, `'germany'`, `'uk'`, `'denmark'`, `'sweden'`, `'italy'`, `'spain'` or `'japan'` | `false` |
   | `playcity` | `true` plugs a PlayCity: two more AYs (right, left) and a CTC (raster NMI, timer interrupts) | `false` |
