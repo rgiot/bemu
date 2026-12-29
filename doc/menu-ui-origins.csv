@@ -210,6 +210,7 @@ rom-load,--rom SLOT=FILE,added,"WinAPE, ACE, RVM"
 rom-remove,new,added,
 rom-set-orgams,--orgams,added,
 rom-set-hxc,--hxc,added,
+rom-set-catrun,--catrun,added,
 rom-set-futureos,new,new,
 futureos-nova,new,new,
 futureos-nova-mouse,new,new,

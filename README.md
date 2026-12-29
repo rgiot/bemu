@@ -75,6 +75,7 @@ Built into the executable:
 
 - Orgams, the assembler
 - The HxC manager, which chooses the discs of a Gotek
+- CATRUN, which lists the files of a disc and runs the one you choose
 
 ### For developers
 

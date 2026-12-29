@@ -109,6 +109,7 @@ drive-sounds = ["dep:ureq"]
 keyboard-sounds = []
 app-orgams = ["bemu-base/app-orgams"]
 app-hxc = ["bemu-base/app-hxc"]
+app-catrun = ["bemu-base/app-catrun"]
 # the songs a player program is made of (cpclib-bndbuild: Arkos Tracker 3, CHIPNSFX, the YM
 # players, downloaded the first time they are needed); not in a web page
 music = ["bndbuild"]

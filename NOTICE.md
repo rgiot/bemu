@@ -51,6 +51,7 @@ CPC+ system cartridges, five bytes of which start BASIC without their menu.
 | `unidos`, `unidos-nova`, `unidos-albireo`, `unidos-m4`, `unitools` | UniDOS 1.51, its nodes, UniTools | Futurs' |
 | `orgams`, `orgext`, `monogams`, `bricbrac`, `orgass` | The Orgams assembler and its ROMs | The Orgams authors |
 | `hxc` | The HxC manager 5.1 for the CPC (`HXC51.ROM` of `HxC_Manager_V51.zip`, 2026-12-01, <https://www.norecess464.com/productions/hxc-manager-v4/index.html>; its source is published there). No licence is stated. | Arnaud Storq (NoRecess), after Jean-François Del Nero's |
+| `catrun` | CATRUN 2.0 for the CPC (`CATRUN20.ROM` of <https://www.norecess464.com/assets/downloads/CATRUN20.zip>, 2026-12-01; its source is published there too, `CATRUN_SourceCode.zip`). No licence is stated. | Arnaud Storq (NoRecess) |
 | `dmp2000` | The EPROM of the Amstrad DMP2000 printer (its characters; the Spanish version, dumped by the CPC community and published on CPCWiki's DMP2000 page) | Amstrad |
 | `multiface2` | The Multiface II's 8K ROM, its 1986 version | Romantic Robot |
 | `mirageimager` | The Mirage Imager's 8K ROM. No permission was found. | Mirage Microcomputers |
@@ -62,7 +63,7 @@ CPC+ system cartridges, five bytes of which start BASIC without their menu.
 | `symbos-a`, `symbos-b`, `symbos-c`, `symbos-d`, `symbos-plus.cpr` | SymbOS 4.0 for the CPC: its four ROMs, from the preview "4.0 (improved)" of 4 March 2025 (<https://www.symbos.org/store/get.php?file=14>, `symbos-d` padded to 16K with zeros), and its CPC Plus cartridge, from `SymbOS-CPC40-ROM.zip` of <http://www.symbos.de/download/20250131-V40/symbos-cpc40.zip>. Its applications for a mass storage are not here: bemu downloads them from the same site when they are asked for. | Prodatron / SymbiosiS (<http://www.symbos.org>) |
 
 Anyone who owns one of these and does not want it here can ask for its removal. Each sits behind
-a Cargo feature (`os-unidos`, `os-symbos`, `app-orgams`, `app-hxc`, `ext-m4`, `ext-m4-wifi`, `ext-multiface`, `ext-speech`, `ext-ulifac`, `ext-vortex`), so a build can also leave it out.
+a Cargo feature (`os-unidos`, `os-symbos`, `app-orgams`, `app-hxc`, `app-catrun`, `ext-m4`, `ext-m4-wifi`, `ext-multiface`, `ext-speech`, `ext-ulifac`, `ext-vortex`), so a build can also leave it out.
 
 ### The disc drive's sounds
 
