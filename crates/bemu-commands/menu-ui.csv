@@ -20,15 +20,15 @@ File,Drive A,Disc of the archive,,drive-a-insert-from-archive,,"Submenu of the d
 File,Drive A,,,,,,,sep,,
 File,Drive A,Kind,"3""",drive-a-original,,"Drive A is an original CPC 3"" drive",Radio. Default for 664/6128 (drive A),rad,,8:machine.driveA*
 File,Drive A,Kind,"3""5",drive-a-pc,,"Drive A is a double-sided 3.5"" PC drive (80 tracks, FDC side select)",Radio,rad,,8:machine.driveA
-File,Drive A,Kind,Gotek,drive-a-gotek,,Drive A is a Gotek (USB floppy emulator),"Radio. Double sided, 84 tracks, instant seek (no head to move or settle); with the USB key it had, or none (Gotek > USB key folder)",rad,,8:machine.driveA
-File,Drive A,Gotek,USB key folder…,drive-a-gotek-key,,"Make drive A a Gotek with the HxC firmware, with this USB key: a folder of disc images (DSK, HFE)","The HxC manager (Machine > ROMs, or AUTOBOOT.HFE on the key) fills its slots",inp,,
-File,Drive A,Gotek,USB key image…,drive-a-gotek-image,,"Make drive A a Gotek whose USB key is a file: the image of a FAT disc (a key copied sector by sector)","The CPC reads and writes its sectors as those of a real key",inp,,
-File,Drive A,Gotek,Next disc,drive-a-gotek-next,,The right button: the next slot that has an image,Enable only with a USB key,act,,
-File,Drive A,Gotek,Previous disc,drive-a-gotek-previous,,The left button: the previous slot that has an image,Enable only with a USB key,act,,
-File,Drive A,Gotek,First slot,drive-a-gotek-first,,"The two buttons together: the slot 0, where the HxC manager is",Enable only with a USB key,act,,
-File,Drive A,Gotek,Show an image of the key…,drive-a-gotek-show-file,,"Show any disc image of the key, until a button is pressed",Enable only with a USB key; the Window browses it,inp,,
-File,Drive A,Gotek,Window,drive-a-gotek-window,,"Open the Gotek of drive A: its digits, its buttons, its slots, and a browser of its key",,act,,
-File,Drive A,Gotek,Take the USB key out,drive-a-gotek-key-remove,,"Take the USB key out: the drive is still a Gotek, empty",Enable only with a USB key,act,,
+File,Drive A,Kind,Gotek,drive-a-gotek,,Drive A is a Gotek (USB floppy emulator),"Radio. Double sided, 84 tracks, instant seek (no head to move or settle); with the USB key it had, or none (Gotek > USB key folder)",rad,,8:machine.driveA,ext-gotek
+File,Drive A,Gotek,USB key folder…,drive-a-gotek-key,,"Make drive A a Gotek with the HxC firmware, with this USB key: a folder of disc images (DSK, HFE)","The HxC manager (Machine > ROMs, or AUTOBOOT.HFE on the key) fills its slots",inp,,,ext-gotek
+File,Drive A,Gotek,USB key image…,drive-a-gotek-image,,"Make drive A a Gotek whose USB key is a file: the image of a FAT disc (a key copied sector by sector)","The CPC reads and writes its sectors as those of a real key",inp,,,ext-gotek
+File,Drive A,Gotek,Next disc,drive-a-gotek-next,,The right button: the next slot that has an image,Enable only with a USB key,act,,,ext-gotek
+File,Drive A,Gotek,Previous disc,drive-a-gotek-previous,,The left button: the previous slot that has an image,Enable only with a USB key,act,,,ext-gotek
+File,Drive A,Gotek,First slot,drive-a-gotek-first,,"The two buttons together: the slot 0, where the HxC manager is",Enable only with a USB key,act,,,ext-gotek
+File,Drive A,Gotek,Show an image of the key…,drive-a-gotek-show-file,,"Show any disc image of the key, until a button is pressed",Enable only with a USB key; the Window browses it,inp,,,ext-gotek
+File,Drive A,Gotek,Window,drive-a-gotek-window,,"Open the Gotek of drive A: its digits, its buttons, its slots, and a browser of its key",,act,,,ext-gotek
+File,Drive A,Gotek,Take the USB key out,drive-a-gotek-key-remove,,"Take the USB key out: the drive is still a Gotek, empty",Enable only with a USB key,act,,,ext-gotek
 File,Drive B,Insert disc image,,drive-b-select-disc,,Select a disc to insert in drive B (open a file browser if no file is provided),"DSK, HFE, zip, or archive.zip#name.dsk. Opens the browser unless a path is given",inp,,
 File,Drive B,New blank disc,,drive-b-new-disc,,Create a new disc in drive B (open a file browser if no file is provided),"Ask for the file to create and the format (DSK / HFE; data 178K, system, 40/80 tracks)",inp,,
 File,Drive B,,,,,,,sep,,
@@ -45,15 +45,15 @@ File,Drive B,Disc of the archive,,drive-b-insert-from-archive,,"Submenu of the d
 File,Drive B,,,,,,,sep,,
 File,Drive B,Kind,"3""",drive-b-original,,"Drive B is an original CPC 3"" drive",Radio. Default for 664/6128 (drive A),rad,,9:machine.driveB*
 File,Drive B,Kind,"3""5",drive-b-pc,,"Drive B is a double-sided 3.5"" PC drive (80 tracks, FDC side select)",Radio,rad,,9:machine.driveB
-File,Drive B,Kind,Gotek,drive-b-gotek,,Drive B is a Gotek (USB floppy emulator),"Radio. Double sided, 84 tracks, instant seek (no head to move or settle); with the USB key it had, or none (Gotek > USB key folder)",rad,,9:machine.driveB
-File,Drive B,Gotek,USB key folder…,drive-b-gotek-key,,"Make drive B a Gotek with the HxC firmware, with this USB key: a folder of disc images (DSK, HFE)","The HxC manager (Machine > ROMs, or AUTOBOOT.HFE on the key) fills its slots",inp,,
-File,Drive B,Gotek,USB key image…,drive-b-gotek-image,,"Make drive B a Gotek whose USB key is a file: the image of a FAT disc (a key copied sector by sector)","The CPC reads and writes its sectors as those of a real key",inp,,
-File,Drive B,Gotek,Next disc,drive-b-gotek-next,,The right button: the next slot that has an image,Enable only with a USB key,act,,
-File,Drive B,Gotek,Previous disc,drive-b-gotek-previous,,The left button: the previous slot that has an image,Enable only with a USB key,act,,
-File,Drive B,Gotek,First slot,drive-b-gotek-first,,"The two buttons together: the slot 0, where the HxC manager is",Enable only with a USB key,act,,
-File,Drive B,Gotek,Show an image of the key…,drive-b-gotek-show-file,,"Show any disc image of the key, until a button is pressed",Enable only with a USB key; the Window browses it,inp,,
-File,Drive B,Gotek,Window,drive-b-gotek-window,,"Open the Gotek of drive B: its digits, its buttons, its slots, and a browser of its key",,act,,
-File,Drive B,Gotek,Take the USB key out,drive-b-gotek-key-remove,,"Take the USB key out: the drive is still a Gotek, empty",Enable only with a USB key,act,,
+File,Drive B,Kind,Gotek,drive-b-gotek,,Drive B is a Gotek (USB floppy emulator),"Radio. Double sided, 84 tracks, instant seek (no head to move or settle); with the USB key it had, or none (Gotek > USB key folder)",rad,,9:machine.driveB,ext-gotek
+File,Drive B,Gotek,USB key folder…,drive-b-gotek-key,,"Make drive B a Gotek with the HxC firmware, with this USB key: a folder of disc images (DSK, HFE)","The HxC manager (Machine > ROMs, or AUTOBOOT.HFE on the key) fills its slots",inp,,,ext-gotek
+File,Drive B,Gotek,USB key image…,drive-b-gotek-image,,"Make drive B a Gotek whose USB key is a file: the image of a FAT disc (a key copied sector by sector)","The CPC reads and writes its sectors as those of a real key",inp,,,ext-gotek
+File,Drive B,Gotek,Next disc,drive-b-gotek-next,,The right button: the next slot that has an image,Enable only with a USB key,act,,,ext-gotek
+File,Drive B,Gotek,Previous disc,drive-b-gotek-previous,,The left button: the previous slot that has an image,Enable only with a USB key,act,,,ext-gotek
+File,Drive B,Gotek,First slot,drive-b-gotek-first,,"The two buttons together: the slot 0, where the HxC manager is",Enable only with a USB key,act,,,ext-gotek
+File,Drive B,Gotek,Show an image of the key…,drive-b-gotek-show-file,,"Show any disc image of the key, until a button is pressed",Enable only with a USB key; the Window browses it,inp,,,ext-gotek
+File,Drive B,Gotek,Window,drive-b-gotek-window,,"Open the Gotek of drive B: its digits, its buttons, its slots, and a browser of its key",,act,,,ext-gotek
+File,Drive B,Gotek,Take the USB key out,drive-b-gotek-key-remove,,"Take the USB key out: the drive is still a Gotek, empty",Enable only with a USB key,act,,,ext-gotek
 File,Swap disc A and B,,,drives-swap,,Exchange the discs of drive A and drive B,Enabled when at least one drive holds a disc,act,,
 File,Write modified discs back automatically,,,discs-save-automatically-toggle,,"Write a disc back to its file when the drive motor stops, when it is replaced and at exit",Checkable; off by default,tog,,host.writeDiscs
 File,,,,,,,,sep,,
@@ -69,25 +69,25 @@ File,Tape,Previous block,,tape-block-previous,,"Wind the tape back to the start 
 File,Tape,Next block,,tape-block-next,,Wind the tape to the start of the next block,"Enable only when the tape has blocks; PLAY stays as it is",act,,
 File,Tape,Wind to…,,tape-seek,,"Wind the tape to a position, in seconds from its start (Debug > Chips > Tape: drag its bar)","PLAY stays as it is; enable only when a tape is inserted",inp,,
 File,Tape,Heard on the 464's speaker,,tape-speaker-toggle,,"The tape's sound on the speaker while it runs, under the music: the 464's deck is wired to it through its preamplifier","Checkable; on by default, as on the real machine (it has no such switch); a 464 or a 464 Plus only (their deck is built in): the deck of a 664 or a 6128 is external, it is not heard",tog,,machine.tapeSpeaker*
-File,Albireo,Select USB path,,albireo-select-path,,"Choose the USB key of the Albireo: a folder, or a FAT image (whole or partitioned)",Plugs the Albireo if it is not (see machine-expansion-albireo-toggle),inp,,
-File,Albireo,Eject USB key,,albireo-eject,,"Remove the USB key (the Albireo stays plugged, with no key)",Enable only when a key is selected,act,,
-File,M4,Select SD card folder,,m4-select-folder,,Choose the folder that is the M4's SD card,Plugs the M4 if it is not,inp,,
-File,M4,Eject SD card,,m4-eject,,Unplug the SD card folder,Enable only when an SD folder is set,act,,
+File,Albireo,Select USB path,,albireo-select-path,,"Choose the USB key of the Albireo: a folder, or a FAT image (whole or partitioned)",Plugs the Albireo if it is not (see machine-expansion-albireo-toggle),inp,,,ext-albireo
+File,Albireo,Eject USB key,,albireo-eject,,"Remove the USB key (the Albireo stays plugged, with no key)",Enable only when a key is selected,act,,,ext-albireo
+File,M4,Select SD card folder,,m4-select-folder,,Choose the folder that is the M4's SD card,Plugs the M4 if it is not,inp,,,ext-m4
+File,M4,Eject SD card,,m4-eject,,Unplug the SD card folder,Enable only when an SD folder is set,act,,,ext-m4
 File,Cartridge,Insert cartridge,,cartridge-insert,,Insert a CPC+ cartridge (.cpr .xpr or zip) in place of the system cartridge,Enabled only on Amstrad Plus (the machine restarts),inp,,
 File,Cartridge,Remove cartridge,,cartridge-remove,,"Go back to the system cartridge (firmware, BASIC, AMSDOS)",Enabled only when there is a cartridge,act,,
-File,C4CPC,Select SD card folder,,c4cpc-select-folder,,"Put a C4CPC in the cartridge slot: the folder that is its micro SD card, its cartridges in _C4CPC/0 to _C4CPC/F",The machine becomes a CPC+ if it is not and restarts,inp,,
-File,C4CPC,Switches…,,c4cpc-set-switches,,"Set its four switches: the slot, 0 to F, it loads at power on or with its reset button",Enable only with a C4CPC,inp,,
-File,C4CPC,Reset button,,c4cpc-button,,The cartridge's reset button: load the slot of the switches and restart,Enable only with a C4CPC,act,,
-File,C4CPC,Start a cartridge of the card…,,c4cpc-start,,"Load a cartridge of the card, wherever it is, and restart, as the card's menu does",Enable only with a C4CPC; File > C4CPC > Window browses the card,inp,,
-File,C4CPC,Window,,c4cpc-window,,"Open the C4CPC: its DIP switches, its reset button, and a browser of its card",,act,,
-File,C4CPC,Remove C4CPC,,c4cpc-remove,,Take it out: the system cartridge is back,Enable only with a C4CPC,act,,
-File,PicoGX,Select SD card folder,,picogx-select-folder,,"Put a PicoGX in the cartridge slot: the folder that is its micro SD card, its cartridges anywhere in it","The machine becomes a CPC+ if it is not and restarts; its firmware, which has its menu, is downloaded there when no .uf2 file is",inp,,
-File,PicoGX,Menu,,picogx-menu,,"Switch the cartridge off and on: its menu, or without its firmware the last cartridge",Enable only with a PicoGX,act,,
-File,PicoGX,Start a cartridge of the card…,,picogx-start,,"Load a cartridge of the card, wherever it is, and restart, as the menu does",Enable only with a PicoGX; File > PicoGX > Window browses the card,inp,,
-File,PicoGX,Window,,picogx-window,,"Open the PicoGX: a browser of its card, and its menu",,act,,
-File,PicoGX,Remove PicoGX,,picogx-remove,,Take it out: the system cartridge is back,Enable only with a PicoGX,act,,
-File,Dandanator,Select romset,,dandanator-select-romset,,Choose the 512K romset of a CPC Dandanator Mini (boots in place of the firmware),Plugs the Dandanator; the machine restarts,inp,,
-File,Dandanator,Eject romset,,dandanator-eject,,Unplug the Dandanator,Enable only when plugged,act,,
+File,C4CPC,Select SD card folder,,c4cpc-select-folder,,"Put a C4CPC in the cartridge slot: the folder that is its micro SD card, its cartridges in _C4CPC/0 to _C4CPC/F",The machine becomes a CPC+ if it is not and restarts,inp,,,ext-c4cpc
+File,C4CPC,Switches…,,c4cpc-set-switches,,"Set its four switches: the slot, 0 to F, it loads at power on or with its reset button",Enable only with a C4CPC,inp,,,ext-c4cpc
+File,C4CPC,Reset button,,c4cpc-button,,The cartridge's reset button: load the slot of the switches and restart,Enable only with a C4CPC,act,,,ext-c4cpc
+File,C4CPC,Start a cartridge of the card…,,c4cpc-start,,"Load a cartridge of the card, wherever it is, and restart, as the card's menu does",Enable only with a C4CPC; File > C4CPC > Window browses the card,inp,,,ext-c4cpc
+File,C4CPC,Window,,c4cpc-window,,"Open the C4CPC: its DIP switches, its reset button, and a browser of its card",,act,,,ext-c4cpc
+File,C4CPC,Remove C4CPC,,c4cpc-remove,,Take it out: the system cartridge is back,Enable only with a C4CPC,act,,,ext-c4cpc
+File,PicoGX,Select SD card folder,,picogx-select-folder,,"Put a PicoGX in the cartridge slot: the folder that is its micro SD card, its cartridges anywhere in it","The machine becomes a CPC+ if it is not and restarts; its firmware, which has its menu, is downloaded there when no .uf2 file is",inp,,,ext-picogx
+File,PicoGX,Menu,,picogx-menu,,"Switch the cartridge off and on: its menu, or without its firmware the last cartridge",Enable only with a PicoGX,act,,,ext-picogx
+File,PicoGX,Start a cartridge of the card…,,picogx-start,,"Load a cartridge of the card, wherever it is, and restart, as the menu does",Enable only with a PicoGX; File > PicoGX > Window browses the card,inp,,,ext-picogx
+File,PicoGX,Window,,picogx-window,,"Open the PicoGX: a browser of its card, and its menu",,act,,,ext-picogx
+File,PicoGX,Remove PicoGX,,picogx-remove,,Take it out: the system cartridge is back,Enable only with a PicoGX,act,,,ext-picogx
+File,Dandanator,Select romset,,dandanator-select-romset,,Choose the 512K romset of a CPC Dandanator Mini (boots in place of the firmware),Plugs the Dandanator; the machine restarts,inp,,,ext-dandanator
+File,Dandanator,Eject romset,,dandanator-eject,,Unplug the Dandanator,Enable only when plugged,act,,,ext-dandanator
 File,,,,,,,,sep,,
 File,Autorun,,,autorun-toggle,,"A disc or a tape inserted starts by itself: the machine restarts, then RUN"" of the disc's program (or |TAPE and RUN"") is typed when BASIC is ready","Checkable; on by default; a CSL script's disk_insert never autoruns",tog,,autorun*
 File,Start with the last session,Nothing,,restore-off,,Start with the machine the defaults make,"Radio; applies when the emulator starts with no argument",rad,,15:restore
@@ -247,72 +247,72 @@ Machine,Joystick,Gunstick,,joystick-gunstick-toggle,,"A Gunstick (light gun) on 
 Machine,,,,,,,,sep,,
 Machine,Expansions,Expansions window,,view-expansions,,"Open the expansions: every card, plugged or not, what it is doing and its settings",,act,,
 Machine,Expansions,,,,,,,sep,,
-Machine,Expansions,Sound > PlayCity,Plugged,expansion-playcity-toggle,,Two more AYs and a CTC on the expansion port,Checkable,tog,,machine.playCity
-Machine,Expansions,Sound > Digiblaster,Plugged,expansion-digiblaster-toggle,,DAC on the printer port (&EFxx),Checkable,tog,,machine.digiblaster
-Machine,Expansions,Sound > AmDrum,Plugged,expansion-amdrum-toggle,,Cheetah's drum kit: a DAC on the expansion port (&FFxx),Checkable,tog,,machine.amdrum
-Machine,Expansions,Sound > Willy,OPL3LPT,willy-opl3-toggle,,Plug / unplug Willy's OPL3LPT (OPL3 at &FEBC …),Checkable,tog,,machine.willyOpl3
-Machine,Expansions,Sound > Willy,OPL3LPT base address…,willy-opl3-set-address,,"Willy's jumper: &FEBC, &FEAC, &FEA4, &FE9C, &FE94, &FE8C, &FE84",Radio list of the 7 values (single command with an argument),inp,,
+Machine,Expansions,Sound > PlayCity,Plugged,expansion-playcity-toggle,,Two more AYs and a CTC on the expansion port,Checkable,tog,,machine.playCity,ext-playcity
+Machine,Expansions,Sound > Digiblaster,Plugged,expansion-digiblaster-toggle,,DAC on the printer port (&EFxx),Checkable,tog,,machine.digiblaster,ext-digiblaster
+Machine,Expansions,Sound > AmDrum,Plugged,expansion-amdrum-toggle,,Cheetah's drum kit: a DAC on the expansion port (&FFxx),Checkable,tog,,machine.amdrum,ext-digiblaster
+Machine,Expansions,Sound > Willy,OPL3LPT,willy-opl3-toggle,,Plug / unplug Willy's OPL3LPT (OPL3 at &FEBC …),Checkable,tog,,machine.willyOpl3,ext-willy
+Machine,Expansions,Sound > Willy,OPL3LPT base address…,willy-opl3-set-address,,"Willy's jumper: &FEBC, &FEAC, &FEA4, &FE9C, &FE94, &FE8C, &FE84",Radio list of the 7 values (single command with an argument),inp,,,ext-willy
 Machine,Expansions,Sound > Willy,,,,,,sep,,
-Machine,Expansions,Sound > Willy,S2P (General MIDI),willy-s2p-toggle,,Plug / unplug Willy's S2P,Checkable; plugging asks the SoundFont,tog,,
-Machine,Expansions,Sound > Willy,S2P SoundFont…,willy-s2p-select-soundfont,,Choose the .sf2 file,,inp,,
-Machine,Expansions,Sound > Willy,S2P base address…,willy-s2p-set-address,,Willy's jumper for the S2P (as the OPL3LPT),,inp,,
-Machine,Expansions,Sound > SSA-1,Plugged,expansion-ssa1-toggle,,"Amstrad's speech synthesiser: an SP0256-AL2 on the expansion port (&FBEE)",Checkable,tog,,machine.ssa1
-Machine,Expansions,Sound > DK'Tronics speech,Plugged,expansion-dk-speech-toggle,,"dk'tronics' speech synthesiser: an SP0256-AL2 on the expansion port (&FBFE)",Checkable,tog,,machine.dkSpeech
-Machine,Expansions,Sound > Techni-Musique speech,Plugged,expansion-techni-musique-toggle,,"Techni-Musique's speech synthesiser: an MEA 8000 on the expansion port (&FBFE, &FBFF)",Checkable,tog,,machine.techniMusique
-Machine,Expansions,Cartridges > Play2CPC,Plugged,expansion-play2cpc-toggle,,"Plug / unplug the Play2CPC: a CPC+'s cartridge on a CPC, 512K of V-ROM, a sound chip, an NMI on the CRTC's CURSOR",Checkable; with no cartridge the CPC starts as without it,tog,,machine.play2cpc
-Machine,Expansions,Cartridges > Play2CPC,Cartridge…,play2cpc-select-cartridge,,"Another cartridge in the Play2CPC (.cpr; .xpr: one the CPC can write, in memory only)",Plugs it; the CPC restarts,inp,,
-Machine,Expansions,Cartridges > Play2CPC,Eject the cartridge,play2cpc-eject,,The Play2CPC without a cartridge,Enable only with one; the CPC restarts,act,,
-Machine,Expansions,Cartridges > C4CPC,Plugged,expansion-c4cpc-toggle,,"Plug / unplug the C4CPC, a CPC+ cartridge filled from a micro SD card (the card it had, or else one to choose)",Same as c4cpc-select-folder / -remove,tog,,
-Machine,Expansions,Cartridges > PicoGX,Plugged,expansion-picogx-toggle,,"Plug / unplug the PicoGX, a CPC+ cartridge filled from a micro SD card (the card it had, or else one to choose)",Same as picogx-select-folder / -remove,tog,,
-Machine,Expansions,Cartridges > Dandanator,Writable,dandanator-writable-toggle,,What the CPC programs into the flash goes back to the romset file,Checkable; enable only with a romset,tog,,
-Machine,Expansions,Cartridges > Dandanator,Plugged,expansion-dandanator-toggle,,Plug / unplug the Dandanator,Same as dandanator-select-romset / -eject,tog,,
-Machine,Expansions,Storage > Albireo,Plugged,expansion-albireo-toggle,,Plug / unplug the Albireo (CH376 at &FE80),Checkable; plugging asks the USB path (albireo-select-path),tog,,
+Machine,Expansions,Sound > Willy,S2P (General MIDI),willy-s2p-toggle,,Plug / unplug Willy's S2P,Checkable; plugging asks the SoundFont,tog,,,ext-willy
+Machine,Expansions,Sound > Willy,S2P SoundFont…,willy-s2p-select-soundfont,,Choose the .sf2 file,,inp,,,ext-willy
+Machine,Expansions,Sound > Willy,S2P base address…,willy-s2p-set-address,,Willy's jumper for the S2P (as the OPL3LPT),,inp,,,ext-willy
+Machine,Expansions,Sound > SSA-1,Plugged,expansion-ssa1-toggle,,"Amstrad's speech synthesiser: an SP0256-AL2 on the expansion port (&FBEE)",Checkable,tog,,machine.ssa1,ext-speech
+Machine,Expansions,Sound > DK'Tronics speech,Plugged,expansion-dk-speech-toggle,,"dk'tronics' speech synthesiser: an SP0256-AL2 on the expansion port (&FBFE)",Checkable,tog,,machine.dkSpeech,ext-speech
+Machine,Expansions,Sound > Techni-Musique speech,Plugged,expansion-techni-musique-toggle,,"Techni-Musique's speech synthesiser: an MEA 8000 on the expansion port (&FBFE, &FBFF)",Checkable,tog,,machine.techniMusique,ext-speech
+Machine,Expansions,Cartridges > Play2CPC,Plugged,expansion-play2cpc-toggle,,"Plug / unplug the Play2CPC: a CPC+'s cartridge on a CPC, 512K of V-ROM, a sound chip, an NMI on the CRTC's CURSOR",Checkable; with no cartridge the CPC starts as without it,tog,,machine.play2cpc,ext-play2cpc
+Machine,Expansions,Cartridges > Play2CPC,Cartridge…,play2cpc-select-cartridge,,"Another cartridge in the Play2CPC (.cpr; .xpr: one the CPC can write, in memory only)",Plugs it; the CPC restarts,inp,,,ext-play2cpc
+Machine,Expansions,Cartridges > Play2CPC,Eject the cartridge,play2cpc-eject,,The Play2CPC without a cartridge,Enable only with one; the CPC restarts,act,,,ext-play2cpc
+Machine,Expansions,Cartridges > C4CPC,Plugged,expansion-c4cpc-toggle,,"Plug / unplug the C4CPC, a CPC+ cartridge filled from a micro SD card (the card it had, or else one to choose)",Same as c4cpc-select-folder / -remove,tog,,,ext-c4cpc
+Machine,Expansions,Cartridges > PicoGX,Plugged,expansion-picogx-toggle,,"Plug / unplug the PicoGX, a CPC+ cartridge filled from a micro SD card (the card it had, or else one to choose)",Same as picogx-select-folder / -remove,tog,,,ext-picogx
+Machine,Expansions,Cartridges > Dandanator,Writable,dandanator-writable-toggle,,What the CPC programs into the flash goes back to the romset file,Checkable; enable only with a romset,tog,,,ext-dandanator
+Machine,Expansions,Cartridges > Dandanator,Plugged,expansion-dandanator-toggle,,Plug / unplug the Dandanator,Same as dandanator-select-romset / -eject,tog,,,ext-dandanator
+Machine,Expansions,Storage > Albireo,Plugged,expansion-albireo-toggle,,Plug / unplug the Albireo (CH376 at &FE80),Checkable; plugging asks the USB path (albireo-select-path),tog,,,ext-albireo
 Machine,Expansions,Storage > Albireo,USB mouse,albireo-mouse-toggle,,"A mouse in the Albireo's USB port, moved by the host's (SymbOS uses it): a click on the CPC's screen captures the pointer, Ctrl+Alt gives it back","Checkable; plugs the Albireo (&FE80) if it is not. Its key, if there is one, is then on a second Albireo (&FE40)",tog,,machine.albireoMouse,ext-albireo
-Machine,Expansions,Storage > M4,Plugged,expansion-m4-toggle,,Plug / unplug the M4 board,Checkable; plugging asks the SD folder (m4-select-folder),tog,,
-Machine,Expansions,Storage > M4,WiFi,m4-wifi-toggle,,The M4's WiFi on / off (the host's network),Checkable; on by default,tog,,
+Machine,Expansions,Storage > M4,Plugged,expansion-m4-toggle,,Plug / unplug the M4 board,Checkable; plugging asks the SD folder (m4-select-folder),tog,,,ext-m4
+Machine,Expansions,Storage > M4,WiFi,m4-wifi-toggle,,The M4's WiFi on / off (the host's network),Checkable; on by default,tog,,,ext-m4-wifi
 Machine,Expansions,Storage > M4,,,,,,sep,,
-Machine,Expansions,Storage > M4,ROM…,m4-select-rom,,Another ROM than the bundled v2.0.8,,inp,,
-Machine,Expansions,Storage > M4,ROM slot…,m4-set-slot,,The slot of the M4's ROM (6 by default),,inp,,
-Machine,Expansions,Storage > M4,Hack button,m4-hack,,"The hack button: stops the program, the M4's hack menu takes over (an NMI): snapshots, pokes, memory",Enable only when plugged and the menu does not run; the menu is NMIROM.BIN at the root of the SD card,act,,
-Machine,Expansions,Storage > M4,Reset button,m4-reset,,"The board's reset button: the board starts again (the SD card's root) and resets the CPC",Enable only when plugged,act,,
-Machine,Expansions,Storage > X-MASS,Plugged,expansion-xmass-toggle,,"Plug / unplug the X-MASS: an IDE disc of 512 MB at &FD06-&FD0F, as the SYMBiFACE II's (the file it had, or else one to choose)",Checkable,tog,,
-Machine,Expansions,Storage > X-MASS,Disc file…,xmass-select-file,,"Choose the file that is the X-MASS's disc: a raw image, which grows as it is written",,inp,,
-Machine,Expansions,Memory and ROMs > X-MEM,Plugged,expansion-xmem-toggle,,"Plug / unplug the X-MEM: 512K of RAM, 32 ROMs in 512K of flash memory (the file it had, or else one to choose)",Checkable; the CPC restarts,tog,,
+Machine,Expansions,Storage > M4,ROM…,m4-select-rom,,Another ROM than the bundled v2.0.8,,inp,,,ext-m4
+Machine,Expansions,Storage > M4,ROM slot…,m4-set-slot,,The slot of the M4's ROM (6 by default),,inp,,,ext-m4
+Machine,Expansions,Storage > M4,Hack button,m4-hack,,"The hack button: stops the program, the M4's hack menu takes over (an NMI): snapshots, pokes, memory",Enable only when plugged and the menu does not run; the menu is NMIROM.BIN at the root of the SD card,act,,,ext-m4
+Machine,Expansions,Storage > M4,Reset button,m4-reset,,"The board's reset button: the board starts again (the SD card's root) and resets the CPC",Enable only when plugged,act,,,ext-m4
+Machine,Expansions,Storage > X-MASS,Plugged,expansion-xmass-toggle,,"Plug / unplug the X-MASS: an IDE disc of 512 MB at &FD06-&FD0F, as the SYMBiFACE II's (the file it had, or else one to choose)",Checkable,tog,,,ext-xmem
+Machine,Expansions,Storage > X-MASS,Disc file…,xmass-select-file,,"Choose the file that is the X-MASS's disc: a raw image, which grows as it is written",,inp,,,ext-xmem
+Machine,Expansions,Memory and ROMs > X-MEM,Plugged,expansion-xmem-toggle,,"Plug / unplug the X-MEM: 512K of RAM, 32 ROMs in 512K of flash memory (the file it had, or else one to choose)",Checkable; the CPC restarts,tog,,,ext-xmem
 Machine,Expansions,Memory and ROMs > X-MEM,,,,,,sep,,
-Machine,Expansions,Memory and ROMs > X-MEM,Flash file…,xmem-select-file,,Choose the file that keeps the X-MEM's flash memory,Made when the flash is first written,inp,,
-Machine,Expansions,Memory and ROMs > X-MEM,Load a ROM…,xmem-set-rom,,"Put a ROM in a place of the flash: PLACE=FILE. 7 is the firmware (32K: with its BASIC) and 0 the BASIC it boots with",Enable only with an X-MEM,inp,,
-Machine,Expansions,Memory and ROMs > X-MEM,Boot from the X-MEM,xmem-boot-toggle,,"Its BOOT switch on ROM: the firmware and the BASIC are those of its flash",The CPC restarts,tog,,
-Machine,Expansions,Memory and ROMs > X-MEM,Flash can be written,xmem-free-toggle,,Its ROM LOCK/FREE switch: whether a program of the CPC can write its flash,,tog,,
-Machine,Expansions,Memory and ROMs > X-MEM,Hide its ROMs,xmem-hidden-toggle,,"Its READ ROM switch on NO: the CPC sees none of its ROMs, to start one they stop",The CPC restarts,tog,,
-Machine,Expansions,Memory and ROMs > X-MEM,Window,xmem-window,,"Open the X-MEM: its switches, and the ROMs in its flash",,act,,
-Machine,Expansions,Memory and ROMs > Nova,Plugged,expansion-nova-toggle,,"Plug / unplug the Nova (32K NVRAM, a clock)",Checkable; plugging asks the NVRAM file,tog,,
+Machine,Expansions,Memory and ROMs > X-MEM,Flash file…,xmem-select-file,,Choose the file that keeps the X-MEM's flash memory,Made when the flash is first written,inp,,,ext-xmem
+Machine,Expansions,Memory and ROMs > X-MEM,Load a ROM…,xmem-set-rom,,"Put a ROM in a place of the flash: PLACE=FILE. 7 is the firmware (32K: with its BASIC) and 0 the BASIC it boots with",Enable only with an X-MEM,inp,,,ext-xmem
+Machine,Expansions,Memory and ROMs > X-MEM,Boot from the X-MEM,xmem-boot-toggle,,"Its BOOT switch on ROM: the firmware and the BASIC are those of its flash",The CPC restarts,tog,,,ext-xmem
+Machine,Expansions,Memory and ROMs > X-MEM,Flash can be written,xmem-free-toggle,,Its ROM LOCK/FREE switch: whether a program of the CPC can write its flash,,tog,,,ext-xmem
+Machine,Expansions,Memory and ROMs > X-MEM,Hide its ROMs,xmem-hidden-toggle,,"Its READ ROM switch on NO: the CPC sees none of its ROMs, to start one they stop",The CPC restarts,tog,,,ext-xmem
+Machine,Expansions,Memory and ROMs > X-MEM,Window,xmem-window,,"Open the X-MEM: its switches, and the ROMs in its flash",,act,,,ext-xmem
+Machine,Expansions,Memory and ROMs > Nova,Plugged,expansion-nova-toggle,,"Plug / unplug the Nova (32K NVRAM, a clock)",Checkable; plugging asks the NVRAM file,tog,,,ext-nova
 Machine,Expansions,Memory and ROMs > Nova,,,,,,sep,,
-Machine,Expansions,Memory and ROMs > Nova,NVRAM file…,nova-select-file,,Choose the file that keeps the NVRAM,,inp,,
-Machine,Expansions,Memory and ROMs > Vortex RAM,Fitted,expansion-vortex-toggle,,"Fit / take out Vortex's RAM card (SP 64 to SP 512), inside a CPC 464 or 664: 64K blocks of RAM seen by halves, and the BOS ROM (upper ROM 6) with its banked BASIC, RAM disc and monitor","Checkable; the CPC restarts. Only a 464 or a 664 with a socketed Gate Array, and no other memory expansion",tog,,machine.vortex
+Machine,Expansions,Memory and ROMs > Nova,NVRAM file…,nova-select-file,,Choose the file that keeps the NVRAM,,inp,,,ext-nova
+Machine,Expansions,Memory and ROMs > Vortex RAM,Fitted,expansion-vortex-toggle,,"Fit / take out Vortex's RAM card (SP 64 to SP 512), inside a CPC 464 or 664: 64K blocks of RAM seen by halves, and the BOS ROM (upper ROM 6) with its banked BASIC, RAM disc and monitor","Checkable; the CPC restarts. Only a 464 or a 664 with a socketed Gate Array, and no other memory expansion",tog,,machine.vortex,ext-vortex
 Machine,Expansions,Memory and ROMs > Vortex RAM,,,,,,sep,,
-Machine,Expansions,Memory and ROMs > Vortex RAM,SP 64 (64K),vortex-ram-64,,"The card with 64K of RAM, one block",Radio; the CPC restarts when the card is fitted,rad,,22:machine.vortexRam
-Machine,Expansions,Memory and ROMs > Vortex RAM,SP 128 (128K),vortex-ram-128,,"The card with 128K of RAM, two blocks",Radio,rad,,22:machine.vortexRam
-Machine,Expansions,Memory and ROMs > Vortex RAM,SP 256 (256K),vortex-ram-256,,"The card with 256K of RAM, four blocks",Radio,rad,,22:machine.vortexRam
-Machine,Expansions,Memory and ROMs > Vortex RAM,SP 320 (320K),vortex-ram-320,,"The card with 320K of RAM, five blocks",Radio,rad,,22:machine.vortexRam
-Machine,Expansions,Memory and ROMs > Vortex RAM,SP 512 (512K),vortex-ram-512,,"The card with 512K of RAM, eight blocks",Radio; default,rad,,22:machine.vortexRam*
+Machine,Expansions,Memory and ROMs > Vortex RAM,SP 64 (64K),vortex-ram-64,,"The card with 64K of RAM, one block",Radio; the CPC restarts when the card is fitted,rad,,22:machine.vortexRam,ext-vortex
+Machine,Expansions,Memory and ROMs > Vortex RAM,SP 128 (128K),vortex-ram-128,,"The card with 128K of RAM, two blocks",Radio,rad,,22:machine.vortexRam,ext-vortex
+Machine,Expansions,Memory and ROMs > Vortex RAM,SP 256 (256K),vortex-ram-256,,"The card with 256K of RAM, four blocks",Radio,rad,,22:machine.vortexRam,ext-vortex
+Machine,Expansions,Memory and ROMs > Vortex RAM,SP 320 (320K),vortex-ram-320,,"The card with 320K of RAM, five blocks",Radio,rad,,22:machine.vortexRam,ext-vortex
+Machine,Expansions,Memory and ROMs > Vortex RAM,SP 512 (512K),vortex-ram-512,,"The card with 512K of RAM, eight blocks",Radio; default,rad,,22:machine.vortexRam*,ext-vortex
 Machine,Expansions,Memory and ROMs > Vortex RAM,,,,,,sep,,
-Machine,Expansions,Memory and ROMs > Vortex RAM,BOS 2.1,vortex-rom-bos21,,"The card's last ROM (1987): the 464's, or the 664's on a 664",Radio; default,rad,,23:machine.vortexBos*
-Machine,Expansions,Memory and ROMs > Vortex RAM,BOS 1.0,vortex-rom-bos10,,"The card's first ROM (1985), the one of the English handbook: for the 464",Radio,rad,,23:machine.vortexBos
-Machine,Expansions,Memory and ROMs > Vortex RAM,ROM…,vortex-select-rom,,Another ROM for the card: a 16K dump (with or without an AMSDOS header),Fits the card,inp,,
-Machine,Expansions,Stop buttons > Multiface II,Plugged,expansion-multiface-toggle,,"Plug / unplug Romantic Robot's Multiface II (its 8K ROM, 8K RAM, stop button)",Checkable; the ROM bemu comes with unless another was chosen (multiface-select-rom),tog,,machine.multiface
-Machine,Expansions,Stop buttons > Multiface II,ROM…,multiface-select-rom,,Another ROM for the Multiface II: a dump of Romantic Robot's 8K program (with or without an AMSDOS header),Plugs it,inp,,
+Machine,Expansions,Memory and ROMs > Vortex RAM,BOS 2.1,vortex-rom-bos21,,"The card's last ROM (1987): the 464's, or the 664's on a 664",Radio; default,rad,,23:machine.vortexBos*,ext-vortex
+Machine,Expansions,Memory and ROMs > Vortex RAM,BOS 1.0,vortex-rom-bos10,,"The card's first ROM (1985), the one of the English handbook: for the 464",Radio,rad,,23:machine.vortexBos,ext-vortex
+Machine,Expansions,Memory and ROMs > Vortex RAM,ROM…,vortex-select-rom,,Another ROM for the card: a 16K dump (with or without an AMSDOS header),Fits the card,inp,,,ext-vortex
+Machine,Expansions,Stop buttons > Multiface II,Plugged,expansion-multiface-toggle,,"Plug / unplug Romantic Robot's Multiface II (its 8K ROM, 8K RAM, stop button)",Checkable; the ROM bemu comes with unless another was chosen (multiface-select-rom),tog,,machine.multiface,ext-multiface
+Machine,Expansions,Stop buttons > Multiface II,ROM…,multiface-select-rom,,Another ROM for the Multiface II: a dump of Romantic Robot's 8K program (with or without an AMSDOS header),Plugs it,inp,,,ext-multiface
 Machine,Expansions,Stop buttons > Multiface II,,,,,,sep,,
-Machine,Expansions,Stop buttons > Multiface II,Window,multiface-window,,"Open the Multiface II: its Stop and Reset buttons, and whether it is hidden, paged in, a program stopped",,act,,
-Machine,Expansions,Stop buttons > Multiface II,Stop button,multiface-stop,,"The red button: stops the program, the Multiface's menu takes over (an NMI)",Enable only when plugged; does nothing until the program stopped is given back,act,Emu+Shift+F8,
-Machine,Expansions,Stop buttons > Mirage Imager,Plugged,expansion-imager-toggle,,"Plug / unplug the Mirage Imager (its 8K ROM, 8K RAM, red button)",Checkable; the ROM bemu comes with unless another was chosen (imager-select-rom),tog,,machine.imager
-Machine,Expansions,Stop buttons > Mirage Imager,ROM…,imager-select-rom,,Another ROM for the Mirage Imager: a dump of its 8K program (with or without an AMSDOS header),Plugs it,inp,,
+Machine,Expansions,Stop buttons > Multiface II,Window,multiface-window,,"Open the Multiface II: its Stop and Reset buttons, and whether it is hidden, paged in, a program stopped",,act,,,ext-multiface
+Machine,Expansions,Stop buttons > Multiface II,Stop button,multiface-stop,,"The red button: stops the program, the Multiface's menu takes over (an NMI)",Enable only when plugged; does nothing until the program stopped is given back,act,Emu+Shift+F8,,ext-multiface
+Machine,Expansions,Stop buttons > Mirage Imager,Plugged,expansion-imager-toggle,,"Plug / unplug the Mirage Imager (its 8K ROM, 8K RAM, red button)",Checkable; the ROM bemu comes with unless another was chosen (imager-select-rom),tog,,machine.imager,ext-multiface
+Machine,Expansions,Stop buttons > Mirage Imager,ROM…,imager-select-rom,,Another ROM for the Mirage Imager: a dump of its 8K program (with or without an AMSDOS header),Plugs it,inp,,,ext-multiface
 Machine,Expansions,Stop buttons > Mirage Imager,,,,,,sep,,
-Machine,Expansions,Stop buttons > Mirage Imager,Window,imager-window,,"Open the Mirage Imager: its red button and the CPC's reset, and whether its ROM is there, a program stopped",,act,,
-Machine,Expansions,Stop buttons > Mirage Imager,Stop button,imager-stop,,"The red button: stops the program, the Imager's menu takes over (an NMI)",Enable only when plugged; does nothing until the program stopped is given back,act,,
-Machine,Expansions,Stop buttons > Hackit,Plugged,expansion-hackit-toggle,,"Plug / unplug Siren Software's Hackit (Le Hacker): a 16K ROM in BASIC's place while its switch is on, for a reset to start it with the memory as the program left it",Checkable; bemu comes without its ROM: plugging asks for it the first time,tog,,
-Machine,Expansions,Stop buttons > Hackit,ROM…,hackit-select-rom,,Hackit's ROM: a dump of its 16K program (with or without an AMSDOS header),Plugs it,inp,,
+Machine,Expansions,Stop buttons > Mirage Imager,Window,imager-window,,"Open the Mirage Imager: its red button and the CPC's reset, and whether its ROM is there, a program stopped",,act,,,ext-multiface
+Machine,Expansions,Stop buttons > Mirage Imager,Stop button,imager-stop,,"The red button: stops the program, the Imager's menu takes over (an NMI)",Enable only when plugged; does nothing until the program stopped is given back,act,,,ext-multiface
+Machine,Expansions,Stop buttons > Hackit,Plugged,expansion-hackit-toggle,,"Plug / unplug Siren Software's Hackit (Le Hacker): a 16K ROM in BASIC's place while its switch is on, for a reset to start it with the memory as the program left it",Checkable; bemu comes without its ROM: plugging asks for it the first time,tog,,,ext-multiface
+Machine,Expansions,Stop buttons > Hackit,ROM…,hackit-select-rom,,Hackit's ROM: a dump of its 16K program (with or without an AMSDOS header),Plugs it,inp,,,ext-multiface
 Machine,Expansions,Stop buttons > Hackit,,,,,,sep,,
-Machine,Expansions,Stop buttons > Hackit,Switch on,hackit-switch-toggle,,"Hackit's switch: on, a reset (Machine > Reset, the card's button) starts Hackit; off, BASIC",Checkable; enable only when plugged,tog,,
+Machine,Expansions,Stop buttons > Hackit,Switch on,hackit-switch-toggle,,"Hackit's switch: on, a reset (Machine > Reset, the card's button) starts Hackit; off, BASIC",Checkable; enable only when plugged,tog,,,ext-multiface
 Machine,Expansions,Joysticks and mice > Kempston mouse,Plugged,expansion-kempston-mouse-toggle,,"A Kempston mouse on the expansion port (&FBEE, &FBEF, &FAEF), moved by the host's mouse over the CPC's screen",Checkable,tog,,machine.kempstonMouse
 Machine,Expansions,Joysticks and mice > MultiPlay,Plugged,expansion-multiplay-toggle,,"A MultiPlay on the expansion port (&F990 to &F995): two more ports, with the third and the fourth joysticks of the computer (the first or the second when Machine > Joystick does not use it)",Checkable,tog,,machine.multiplay
 Machine,Expansions,Joysticks and mice > MultiPlay,Mouse in the port A,multiplay-mouse-a-toggle,,"The switch of its port A: a mouse, moved by the host's, not a joystick",Checkable; enable only with a MultiPlay,tog,,machine.multiplayMouseA
@@ -337,14 +337,14 @@ Machine,Expansions,Printer and serial > Virtual Net 96,Plugged,expansion-vn96-to
 Machine,Expansions,Printer and serial > Virtual Net 96,,,,,,sep,,
 Machine,Expansions,Printer and serial > Virtual Net 96,Switch on,vn96-switch-toggle,,"The device's switch: on, the CPC is on the wire (once a program of the network runs: at BASIC's prompt it would hold the wire at zero)",Checkable; enable only when plugged,tog,,,ext-link
 Machine,Expansions,Printer and serial > Link cable,Plugged,expansion-link-cable-toggle,,"Plug / unplug an end of the crossed cable of two CPCs on the printer port: D0 of each on BUSY of the other, for Power Tetris and Rubik's Race (nothing at its other end yet: a window runs one CPC)",Checkable,tog,,machine.cable,ext-link
-Machine,Expansions,Printer and serial > Booster,None,booster-none,,No CPC Booster,Radio; default,rad,,19:machine.booster*
-Machine,Expansions,Printer and serial > Booster,Booster+,booster-plus,,CPC Booster+ at &FF00-&FF27,Radio,rad,,19:machine.booster
-Machine,Expansions,Printer and serial > Booster,MiniBooster,booster-mini,,The Booster+'s variant (&FF01 reads 238),Radio,rad,,19:machine.booster
+Machine,Expansions,Printer and serial > Booster,None,booster-none,,No CPC Booster,Radio; default,rad,,19:machine.booster*,ext-booster
+Machine,Expansions,Printer and serial > Booster,Booster+,booster-plus,,CPC Booster+ at &FF00-&FF27,Radio,rad,,19:machine.booster,ext-booster
+Machine,Expansions,Printer and serial > Booster,MiniBooster,booster-mini,,The Booster+'s variant (&FF01 reads 238),Radio,rad,,19:machine.booster,ext-booster
 Machine,Expansions,Printer and serial > Booster,,,,,,sep,,
-Machine,Expansions,Printer and serial > Booster,UART…,booster-set-uart,,"Loopback, or a TCP null modem (listen:ADDR, connect:ADDR)",Enable only with a Booster,inp,,
-Machine,Expansions,Printer and serial > Booster,EEPROM file…,booster-select-eeprom,,File that keeps the 512 bytes of EEPROM,Enable only with a Booster,inp,,
-Machine,Expansions,Printer and serial > Booster,Program memory file…,booster-select-flash,,File of the 16K program memory (a dump of the BIOS),Enable only with a Booster,inp,,
-Machine,Expansions,Printer and serial > Booster,ADC input file…,booster-select-adc,,"What the ADC samples (WAV or raw bytes), looped",Enable only with a Booster,inp,,
+Machine,Expansions,Printer and serial > Booster,UART…,booster-set-uart,,"Loopback, or a TCP null modem (listen:ADDR, connect:ADDR)",Enable only with a Booster,inp,,,ext-booster
+Machine,Expansions,Printer and serial > Booster,EEPROM file…,booster-select-eeprom,,File that keeps the 512 bytes of EEPROM,Enable only with a Booster,inp,,,ext-booster
+Machine,Expansions,Printer and serial > Booster,Program memory file…,booster-select-flash,,File of the 16K program memory (a dump of the BIOS),Enable only with a Booster,inp,,,ext-booster
+Machine,Expansions,Printer and serial > Booster,ADC input file…,booster-select-adc,,"What the ADC samples (WAV or raw bytes), looped",Enable only with a Booster,inp,,,ext-booster
 BASIC,Load listing…,,,basic-load,,Put a BASIC listing (text) in memory and RUN it,,inp,,
 BASIC,Export listing…,,,basic-export,,Save the BASIC program in RAM as text,,inp,,
 BASIC,,,,,,,,sep,,
@@ -449,7 +449,7 @@ Debug,Chips,Beam position,,view-beam,,Show the beam position and the CPU / CRTC 
 Debug,Chips,Gate Array,,view-ga,,"Open the Gate Array state (mode, pens, ROM / RAM banking)",A CPC only: a CPC+ or a GX4000 has the ASIC (view-asic),act,,
 Debug,Chips,ASIC (CPC+),,view-asic,,"Open the CPC+ ASIC: the Gate Array's part (mode, registers), its 12-bit palette, lock, raster interrupt, split, soft scroll, RMR2, DMA, hardware sprites",A CPC+ or a GX4000 only,act,,
 Debug,Chips,PSG,,view-psg,,"Open the PSG registers, decoded",,act,,
-Debug,Chips,PlayCity,,view-playcity,,"Open the PlayCity card: its two AYs (registers, notes, envelope, levels, at the clock its CTC gives them) and its CTC's four channels",A PlayCity has to be plugged (Expansions > Sound > PlayCity),act,,
+Debug,Chips,PlayCity,,view-playcity,,"Open the PlayCity card: its two AYs (registers, notes, envelope, levels, at the clock its CTC gives them) and its CTC's four channels",A PlayCity has to be plugged (Expansions > Sound > PlayCity),act,,,ext-playcity
 Debug,Chips,PPI,,view-ppi,,"Open the PPI: its ports decoded (VSYNC, brand, cassette, motor, PSG control) and the keyboard matrix",,act,,
 Debug,Chips,FDC,,view-fdc,,"Open the FDC status, motor, heads",,act,,
 Debug,Chips,Tape,,view-tape,,"Open the cassette deck: its keys (PLAY lit while down), the tape's bar (click or drag it to wind the tape), motor, level, the recording, and on a 464 or a 464 Plus the tape heard on the speaker",,act,,
@@ -484,8 +484,8 @@ Audio,Heard,Channel A,,audio-channel-a-toggle,,"Hear channel A of the sound chip
 Audio,Heard,Channel B,,audio-channel-b-toggle,,"Hear channel B of the sound chip, or not",Checkable; checked by default. Not kept,tog,,
 Audio,Heard,Channel C,,audio-channel-c-toggle,,"Hear channel C of the sound chip, or not",Checkable; checked by default. Not kept,tog,,
 Audio,Heard,Cards and tape,,audio-extra-toggle,,"Hear the sound cards and the tape, or not",Checkable; checked by default. Not kept,tog,,
-Audio,Disc drive,,,audio-drive-toggle,,"Hear the disc drive too: its motor, its head (a recording of a CPC 6128's by Thomas Bressel, CC BY-NC 4.0, downloaded the first time)","Checkable; off by default. In the window and its videos, not in a WAV",tog,,host.driveSounds
-Audio,Keyboard,,,audio-keyboard-toggle,,"Hear the keys of the CPC too, as they go down and come up (recorded on a real keyboard)","Checkable; off by default. In the window and its videos, not in a WAV",tog,,host.keyboardSounds
+Audio,Disc drive,,,audio-drive-toggle,,"Hear the disc drive too: its motor, its head (a recording of a CPC 6128's by Thomas Bressel, CC BY-NC 4.0, downloaded the first time)","Checkable; off by default. In the window and its videos, not in a WAV",tog,,host.driveSounds,drive-sounds
+Audio,Keyboard,,,audio-keyboard-toggle,,"Hear the keys of the CPC too, as they go down and come up (recorded on a real keyboard)","Checkable; off by default. In the window and its videos, not in a WAV",tog,,host.keyboardSounds,keyboard-sounds
 Audio,Sound window,,,view-sound,,"Open the sound: the waveform of each channel, its note, whether it is heard; one alone with a click",,act,,
 Audio,,,,,,,,sep,,
 Audio,Save WAV,,,wav-start,wav-stop,Record the sound in a WAV file (asks the file),Checkable: selected when running; another click stops the capture. The sound of full speed is not kept,ss,,
@@ -559,7 +559,7 @@ Tools,Disc tools,Convert disc image…,,tools-disc-convert,,Convert a DSK to HFE
 ,,,,program-start,,"Put an AMSDOS binary in memory and start it, once the firmware waits for a key",No menu item: the Assembler window's Run,inp,,
 ,,,,compare-file-b,,"Compare a snapshot as B in the Compare states window",No menu item: the B side of the Compare states window; asks the file,inp,,
 Tools,Disc tools,Disc editor,,view-disc,,"Open the disc editor: the files of the disc of a drive (import, export, copy, rename, delete, attributes, header) and its sectors (bytes, IDs, flags, copies)",,act,,
-Tools,cpclib's tools,Download now,,cpclib-tools-download,,"Download cpclib-lsp (the colours and errors of the sources) and bndbuild from cpclib's release, or what replaced them since",Kept in bemu's folder; those of the PATH are used first,act,,
+Tools,cpclib's tools,Download now,,cpclib-tools-download,,"Download cpclib-lsp (the colours and errors of the sources) and bndbuild from cpclib's release, or what replaced them since",Kept in bemu's folder; those of the PATH are used first,act,,,assembler
 Tools,cpclib's tools,Download when needed,,cpclib-tools-automatically-toggle,,"Download cpclib-lsp and bndbuild when the Assembler or the Build window needs one that is not on this machine, then look for a newer one once a day","Checkable; on by default",tog,,host.downloadTools*
 Tools,Compare snapshots…,,,compare-file-a,,"Compare a snapshot with the machine now, or with another snapshot or a bookmark of its past: the chips' fields and the RAM bytes that differ","Opens the Compare states window, the snapshot as A; asks the file",inp,,
 ,,,,disc-edit,,"Change the disc of a drive: JSON {op, drive, ...} (write, sector, add-copy, remove-copy, delete, rename, attributes, header, copy, export)","No menu item: the disc editor's changes, for the palette and the debug API too",inp,,

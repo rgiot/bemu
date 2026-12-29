@@ -348,7 +348,9 @@ real time). Its `Config` column is the key it is kept
 under in `session.json` and the configuration files (`order:key` for the items of a radio group,
 a `*` after the default; `machine.key` for the machine's, `host.key` for a preference no
 configuration file holds): a radio item or a switch without one must be listed, with the reason,
-in the test that guards them (`crates/bemu-commands/src/commands/config.rs`). Where each command came from (the options
+in the test that guards them (`crates/bemu-commands/src/commands/config.rs`). Its `Feature` column is the
+Cargo feature the command is of (`ext-m4`...): a build without that feature has not the command, nor its
+item in the menus. Where each command came from (the options
 and API routes it replaced, the emulators that have it) is kept in `doc/menu-ui-origins.csv`.
 
 The machine changes while it runs: another CRTC takes over the registers and counters of the

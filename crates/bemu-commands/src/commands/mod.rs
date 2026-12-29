@@ -936,6 +936,26 @@ mod tests {
         );
     }
 
+    /// A build without a card does not show it: every item of Machine > Expansions names the
+    /// feature it is of, but those of what every build has.
+    #[test]
+    fn every_card_of_the_menu_names_its_feature() {
+        const IN_EVERY_BUILD: [&str; 3] =
+            ["Expansions window", "Joysticks and mice >", "Printer and serial > Printer"];
+        let mut without = Vec::new();
+        for line in include_str!("../../menu-ui.csv").lines() {
+            let Some(place) = line.strip_prefix("Machine,Expansions,") else {
+                continue;
+            };
+            let separator = line.ends_with(",sep") || line.contains(",sep,");
+            let named = line.rsplit(',').next().is_some_and(|feature| feature.starts_with("ext-"));
+            if !separator && !named && !IN_EVERY_BUILD.iter().any(|always| place.starts_with(always)) {
+                without.push(place.split(',').take(3).collect::<Vec<_>>().join(" "));
+            }
+        }
+        assert!(without.is_empty(), "no Feature in crates/bemu-commands/menu-ui.csv: {without:?}");
+    }
+
     /// Every command of the registry has its typed name, which reads back as it is written.
     #[test]
     fn every_command_has_its_typed_name() {
@@ -952,13 +972,11 @@ mod tests {
 
     #[test]
     fn every_command_has_a_behaviour() {
-        for spec in COMMANDS {
-            assert!(
-                execute::is_known(spec.id),
-                "{}: no behaviour (see src/commands/execute.rs)",
-                spec.id
-            );
-        }
+        let without: Vec<&str> = COMMANDS.iter().map(|spec| spec.id).filter(|id| !execute::is_known(id)).collect();
+        assert!(
+            without.is_empty(),
+            "no behaviour (see src/commands/execute.rs), or no Feature in menu-ui.csv: {without:?}"
+        );
     }
 
     #[test]
