@@ -642,3 +642,65 @@ fn shoulder_dash_is_played_by_two_cpcs() {
     assert_ne!(place(cpcs[0]), from, "the dasher moved");
     assert_eq!(place(cpcs[1]), place(cpcs[0]), "and the other CPC saw it");
 }
+
+/// Shoulder Dash again, its two CPCs in two bemus that only have the network between them: the
+/// game of both starts by the key of one, and each bemu has the same table of the dashers.
+#[cfg(feature = "ext-link-net")]
+#[test]
+#[ignore = "long: two CPCs load the game"]
+fn shoulder_dash_is_played_over_the_network() {
+    use bemu::link::net::{Ran, Session};
+    use bemu::monitor::Monitor;
+    use bemu::motherboard::Precision;
+    // (see `shoulder_dash_is_played_by_two_cpcs`)
+    const DASHERS: u16 = 0x967d;
+    const TABLE: u16 = 0x9680;
+    let mut cpcs = [0, 1].map(|nth| {
+        let device = Box::<Vn96>::default();
+        let mut mb = cpc_with_disc("shoulder_dash.dsk", device, late(nth), "RUN\"SD\n", 6_000_000);
+        mb.set_precision(Precision::Nop);
+        type_text(&mut mb, "1");
+        common::run_us(&mut mb, 20_000_000);
+        let device = mb.printer_port_mut().and_then(|port| port.device_as_mut::<Vn96>());
+        device.unwrap().set_on(true);
+        mb
+    });
+    let host = Session::host(&cpcs[0], 0).unwrap();
+    let address = format!("127.0.0.1:{}", host.port().unwrap());
+    let mut sessions = [host, Session::join(&cpcs[1], &address).unwrap()];
+    let mut monitors = [(); 2].map(|()| Monitor::debug());
+    let mut notes = Vec::new();
+    // both to their next `frames` frames, each its turn as its own window would
+    let mut play = |cpcs: &mut [Motherboard; 2], frames: usize| {
+        let give_up = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let mut ran = [0; 2];
+        while ran.iter().any(|ran| *ran < frames) {
+            for nth in 0..2 {
+                match sessions[nth].run_frame(&mut cpcs[nth], &mut monitors[nth]) {
+                    Ran::Frame(_) => ran[nth] += 1,
+                    Ran::Alone => common::run_us(&mut cpcs[nth], 20_000),
+                    Ran::Waiting => {}
+                }
+                notes.extend(sessions[nth].take_notes());
+            }
+            assert!(std::time::Instant::now() < give_up, "{ran:?} of {frames} frames: {notes:?}");
+        }
+        assert!(!notes.iter().any(|note| note.contains("not the same")), "{notes:?}");
+        assert!(sessions.iter().all(|session| session.players() == 2), "{notes:?}");
+    };
+    play(&mut cpcs, 10);
+    for (nth, key) in [(0, CpcKey::A), (1, CpcKey::B), (0, CpcKey::Return), (1, CpcKey::Return), (0, CpcKey::Space)] {
+        for pressed in [true, false] {
+            cpcs[nth].keyboard_mut().set_pressed(key, pressed);
+            play(&mut cpcs, 10);
+        }
+        play(&mut cpcs, 50);
+    }
+    play(&mut cpcs, 150);
+    assert_eq!(cpcs.each_ref().map(|cpc| cpc.read_byte(DASHERS)), [2, 2], "each knows of both");
+    let table = |cpc: &Motherboard| [0, 1].map(|nth| bytes(cpc, TABLE + nth * 32, 16));
+    assert_eq!(table(&cpcs[0]), table(&cpcs[1]), "the same table in both bemus");
+    let mut names = table(&cpcs[0]).map(|dasher| dasher[0]);
+    names.sort_unstable();
+    assert_eq!(names, [b'A', b'B']);
+}

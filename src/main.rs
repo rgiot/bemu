@@ -251,6 +251,9 @@ fn main() {
         #[cfg(not(feature = "ext-link"))]
         without_feature("--link-cable", "link");
     }
+    if (args.link_host.is_some() || args.link_join.is_some()) && !args.window() {
+        eprintln!("--link-host and --link-join need the window");
+    }
     #[cfg(feature = "ext-albireo")]
     if args.albireo_mouse {
         let port = motherboard.expansion_port_mut();
