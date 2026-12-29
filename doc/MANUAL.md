@@ -259,7 +259,8 @@ cargo run --release -- --dsk validation/Benediction/bnd4_package.dsk --autorun
 ```
 
 Machine > ROMs > ParaDOS puts ParaDOS 1.2+ in place of AMSDOS (slot 7): it reads AMSDOS's formats and its own,
-up to 400K (10 sectors a track, numbered from &91). Choosing it again gives AMSDOS back.
+up to 400K (10 sectors a track, numbered from &91). ParaDOS is for 3.5" drives, so drives A and B become such
+(a Gotek stays one). Choosing it again gives AMSDOS and the 3" drives back.
 
 ### Tapes
 
