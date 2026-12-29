@@ -1,0 +1,32 @@
+csl_version 1.4
+cpc_model 4
+rom_config C 0 'multisync.cpr'
+key_delay 200000
+reset
+wait 1500000
+screenshot_name 'multisync1'
+screenshot
+key_output ' '
+wait 700000
+screenshot_name 'multisync2'
+screenshot
+key_output ' '
+wait 700000
+screenshot_name 'multisync3'
+screenshot
+key_output ' '
+wait 700000
+screenshot_name 'multisync4'
+screenshot
+key_output ' '
+wait 700000
+screenshot_name 'multisync5'
+screenshot
+key_output ' '
+wait 700000
+screenshot_name 'multisync6'
+screenshot
+key_output ' '
+wait 700000
+screenshot_name 'multisync7'
+screenshot
