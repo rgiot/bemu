@@ -71,3 +71,21 @@ Lister ensuite les fichiers dans un `screens.txt` placé dans leur dossier (`fic
 L'outil demande numpy et OpenCV. Il affiche ses mesures et les écrit dans `krusty2/measures.json` : la courbe de réponse de l'appareil, la lumière de chaque canon pour les 27 couleurs, le demi-niveau, le blanc, la baisse de lumière vers les bords, le halo autour d'une bordure blanche et l'extinction des luminophores. Ajouter `--cache DOSSIER` pour ne décoder les vidéos qu'une fois, `--sheets DOSSIER` pour obtenir des images montrant où chaque carré a été lu.
 
 Ses limites : l'appareil rend les couleurs plus vives qu'elles ne sont et met à zéro les canaux sombres, donc les carrés gris et blancs sont plus fiables que les couleurs saturées ; et c'est sa balance des blancs qui décide de ce qu'est le « blanc ».
+
+## Le CM14 des Plus
+
+`cm14/` contient sept photos d'un autre moniteur du même propriétaire, le CM14 d'un CPC+, montrant les
+27 couleurs de la cartouche de diagnostic d'Amstrad (`../plus_arnold5/arnold5.cpr`, « 27 Color Palette
+Test »). `python3 measure_cm14.py` les mesure (une demi-minute ; résultats dans `cm14/measures.json`).
+Prises à la main, sans indication d'exposition, elles donnent les formes mais pas les couleurs :
+
+| | Mesuré | Fiabilité |
+|---|---|---|
+| La vitre | bombé de 0,042 en largeur et 0,068 en hauteur, coins de 0,125 ; elle montre 47,6 µs sur 266 lignes | cinq photos concordent à quelques centièmes près |
+| Le bombé de l'image | 0,010 en largeur, 0,027 en hauteur | bonne en largeur ; en hauteur, de 0,007 à 0,065 |
+| Les lignes de balayage | 14 % de la lumière du gris, 16 à 19 % des demi-bleu, rouge et magenta, 2 à 3 % des couleurs vives | une seule photo nette ; le flou et l'accentuation du téléphone sont inconnus |
+| La lumière du demi-niveau, le blanc, le halo | non mesurables : le traitement du téléphone est inconnu et beaucoup de couleurs sont saturées | le CM14 de bemu reprend ceux du CTM mesuré plus haut |
+
+Pour les mesurer aussi : les écrans de calibration ci-dessus, sur le CM14, en rafale, exposition verrouillée.
+
+Dans bemu : `--display cm14`, ou Video > Monitor > Rendering > CM14 Krusty.

@@ -257,17 +257,14 @@ fn asic_lock() {
 #[test]
 #[ignore = "slow: minutes of emulated time"]
 fn asic_rom_mapping() {
-    check_plus(
-        "asicrom.bin",
-        300,
-        3,
-        &[
-            // one check reads &5000 with the register page mapped, where no register is, and
-            // expects the last byte of the bus: bemu shows the RAM below, which Barbar needs
-            // (see validation/hardware_tests/plusholes)
-            "RMR2 configs (bit 3,4)",
-        ],
-    );
+    check_plus("asicrom.bin", 300, 3, &[]);
+}
+
+/// The parts of the register page without a register: the last byte of the bus is read there.
+#[test]
+#[ignore = "slow: minutes of emulated time"]
+fn asic_holes() {
+    check_plus("asicfloat.bin", 300, 1, &[]);
 }
 
 #[test]

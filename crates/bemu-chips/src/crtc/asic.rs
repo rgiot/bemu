@@ -26,6 +26,8 @@ pub struct Asic {
     crtc_type: CrtcType,
     /// Register writes waiting for the next character edge (ticks left, register, value).
     pending: Vec<(u8, u8, u8, bool)>,
+    /// The CPC+'s screen split took VMA' on this line (see [`CrtcChip::reload_vma`]).
+    split_taken: bool,
 }
 
 impl Asic {
@@ -33,6 +35,7 @@ impl Asic {
         Asic {
             crtc_type,
             pending: Vec::new(),
+            split_taken: false,
         }
     }
 }
@@ -363,6 +366,7 @@ impl CrtcChip for Asic {
         if let Some((line, address)) = core.plus_split {
             if ((core.vcc.value() & 0x1f) << 3) | (core.vlc.value() & 7) == line {
                 core.crtc_vma_prime = address & 0x3fff;
+                self.split_taken = true;
                 return;
             }
         }
@@ -375,6 +379,18 @@ impl CrtcChip for Asic {
         if last && !core.in_vertical_adjust {
             core.crtc_vma_prime = core.crtc_vma;
         }
+    }
+
+    /// A split on the frame's last line gives the next frame its address, not R12/R13. The line
+    /// number has 8 bits: with the 312 lines of the firmware's screen, SPLT = 55 splits line 311
+    /// too, and the next frame begins at SSA (a real GX4000, test HW-105 of asic79's Desert Dream;
+    /// ACE-DL takes R12/R13).
+    fn reload_vma(&mut self, core: &mut Core) {
+        let split = std::mem::take(&mut self.split_taken);
+        if core.vcc == 0 && core.vlc == 0 && !split {
+            core.crtc_vma_prime = core.base_address();
+        }
+        core.crtc_vma = core.crtc_vma_prime;
     }
 
     // ---- BORDER ----

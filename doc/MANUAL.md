@@ -945,7 +945,7 @@ waits it says, then the pictures it asks for with `screenshot` (or SSM codes). T
 stepped as `--precision` says (`ga` without it) from the first instruction to the last, through
 every `reset` and `csl_load` of the script. They are rendered as
 `--display`, `--curvature` and `--black-level` say, so a CRT's look is kept (`--display gt64` or
-`gt65` is the green monitor, `mm12` the grey one; `--brightness` is `--black-level`, and `--hhold` and
+`gt65` is the green monitor, `mm12` the grey one, `cm14` the colour one of the CPC+; `--brightness` is `--black-level`, and `--hhold` and
 `--vhold`, -100 to 100, are the hold knobs of the monitor: 0 is steady, the picture slides, tears or
 rolls away from it):
 

@@ -64,6 +64,7 @@ mod picogx;
 mod play_demo;
 mod playcity;
 mod plus_arnold5;
+mod plus_real_machine;
 mod plus_roudoudou;
 mod plus_sprite_ram;
 mod ppirace_probe;

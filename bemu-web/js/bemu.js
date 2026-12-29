@@ -427,7 +427,7 @@ export class Bemu {
      */
     async setFrameSkip(mode) { return this.#transport.call('setFrameSkip', [checkedFrameSkip(mode)]); }
     reset() { return this.#transport.call('reset'); }
-    /** 'raw', 'ctm', 'trinitron', 'gt65', 'gt64', 'mm12' or 'atari'. */
+    /** 'raw', 'ctm', 'cm14', 'trinitron', 'gt65', 'gt64', 'mm12' or 'atari'. */
     setDisplay(name) { return this.#transport.call('setDisplay', [name]); }
 
     /** How curved a CRT's glass is, times its profile's bulge: 0 (flat) to 4, 1 by default. */

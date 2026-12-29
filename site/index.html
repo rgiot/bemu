@@ -111,7 +111,7 @@
     <tr><td><code>playcity</code>, <code>digiblaster</code>, <code>dmp2000</code></td><td><code>true</code> plugs the card or the printer</td></tr>
     <tr><td><code>mouse</code></td><td><code>'kempston'</code>, <code>'amx'</code> or <code>'gunstick'</code> (the light gun)</td></tr>
     <tr><td><code>precision</code></td><td><code>'ga'</code> (16 MHz: every tick of the Gate Array, the reference), <code>'nop'</code> (4 MHz: the Z80's clock, about three times faster) or <code>'auto'</code> (default)</td></tr>
-    <tr><td><code>display</code></td><td><code>'raw'</code> (the pixels), or a CRT drawn on the GPU: <code>'ctm'</code>, <code>'trinitron'</code>, <code>'gt65'</code>, <code>'mm12'</code>, <code>'atari'</code></td></tr>
+    <tr><td><code>display</code></td><td><code>'raw'</code> (the pixels), or a CRT drawn on the GPU: <code>'ctm'</code>, <code>'cm14'</code> (the CPC+'s), <code>'trinitron'</code>, <code>'gt65'</code>, <code>'mm12'</code>, <code>'atari'</code></td></tr>
     <tr><td><code>menu</code></td><td><code>false</code> hides the menu bar, the command palette and the debugger windows</td></tr>
     <tr><td><code>keyboard</code></td><td><code>'symbolic'</code> (for typing) or <code>'positional'</code> (for games)</td></tr>
   </table></div>
@@ -211,7 +211,7 @@ emu.start();</code></pre>
       <h3>Picture and sound</h3>
       <label class="block">Monitor
         <select name="display"><option value="raw" selected>raw pixels</option><option value="ctm">CTM 644 (colour CRT)</option>
-          <option value="trinitron">Trinitron</option><option value="gt65">GT65 (green)</option><option value="mm12">MM12 (grey)</option></select></label>
+          <option value="cm14">CM14 (CPC+)</option><option value="trinitron">Trinitron</option><option value="gt65">GT65 (green)</option><option value="mm12">MM12 (grey)</option></select></label>
       <label class="block">Volume <input type="range" name="volume" min="0" max="1" step="0.05" value="0.8"></label>
       <div class="row">
         <label><input type="checkbox" name="mute"> Mute</label>
