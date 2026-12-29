@@ -47,6 +47,7 @@ mod keyboard_matrix_rom;
 mod keyboard_psg;
 mod large_ram_expansion;
 mod ld_indexed_immediate;
+mod link;
 mod lossless_state;
 mod m4;
 mod maths;

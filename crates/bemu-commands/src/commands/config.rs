@@ -1285,6 +1285,7 @@ mod tests {
         (name!("audio-channel-b-toggle"), "as channel A"),
         (name!("audio-channel-c-toggle"), "as channel A"),
         (name!("audio-extra-toggle"), "as channel A"),
+        (name!("vn96-switch-toggle"), "off when the device is plugged: on, a CPC at BASIC's prompt holds the wire"),
     ];
 
     /// Whether a configuration keeps the command `id` by a `Config` key.

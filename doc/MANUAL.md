@@ -305,7 +305,7 @@ shows what was chosen: an option is not kept, unless the menus change the same c
 the run). The session is the machine (platform, CRTC,
 Gate Array, RAM, disc interface, drives, ROM language, brand, speed), its cards and its media.
 The cards: the AMX mouse, the Gunstick, the Kempston mouse, the Digiblaster, the AmDrum, the PlayCity, the
-Play2CPC (and its cartridge), the speech synthesisers, the Multiface II and the Mirage Imager (and their ROMs), Hackit (its ROM and switch), the Vortex RAM card (its size and ROM), the ULIfAC (its mode, the ROMs of its slots, its key, serial port, EEPROM and firmware), Willy's OPL3LPT and S2P (their bases, the SoundFont), the Booster
+Play2CPC (and its cartridge), the speech synthesisers, the Multiface II and the Mirage Imager (and their ROMs), Hackit (its ROM and switch), the Vortex RAM card (its size and ROM), the ULIfAC (its mode, the ROMs of its slots, its key, serial port, EEPROM and firmware), the Virtual Net 96's device, the link cable, Willy's OPL3LPT and S2P (their bases, the SoundFont), the Booster
 (its UART and files), the Albireo's USB key, the M4 (its folder, ROM, slot and WiFi), the Nova's
 NVRAM file, the DMP2000 (its printout's prefix, character set and real-time printing), the
 Dandanator (its romset, writable or not), the C4CPC (its folder and switches) and the PicoGX (its
@@ -1518,15 +1518,16 @@ The serial port: `OUT &FBD0,x` sends a byte, `INP(&FBD1)` is 255 when one was re
 ROM (5). With the USB key connected (`|USB`), the USB chip is at its other end. Without, it is what
 `--ulifac-serial`, or the card's menu, puts there:
 
-- `pc=FOLDER`, or PC folder…: the author's PC program, serving that folder. `|EN` (or `|EN2`), then `CAT`, `LOAD`, `RUN`,
-  `SAVE`, `|CD` and `|DEL` are about its files, and `|MG,"DISC.DSK"` with `|FDC` puts one of its disc images in
-  the drive (`|CAT,1` lists them). `|2PC` copies files of a floppy to the folder once Receive files
-  from the CPC is ticked in the menu (hold RETURN to send); `|2CPC` and `|DSK` write to the floppy the files, or
-  the disc image, chosen with Send a file to the CPC….
-- `wifi`, or WiFi module: an ESP8266 module, with its AT commands, on the network of the computer: `AT+CIPSTART` connects,
-  `AT+CIPSERVER` serves. It joins any access point, whatever its name and password. `|COM` and `|TER` talk to
-  it, `|WF,1` configures it and connects to a host, `|WF` does it again.
-- `listen:ADDRESS:PORT` or `connect:ADDRESS:PORT`, or TCP null modem…: a TCP socket, one byte of it a byte of the port.
+- `pc=FOLDER`, or PC folder…: the author's PC program, serving that folder. `|EN` (or `|EN2`), then `CAT`,
+  `LOAD`, `RUN`, `SAVE`, `|CD` and `|DEL` are about its files, and `|MG,"DISC.DSK"` with `|FDC` puts one of its
+  disc images in the drive (`|CAT,1` lists them). `|2PC` copies files of a floppy to the folder once Receive
+  files from the CPC is ticked in the menu (hold RETURN to send); `|2CPC` and `|DSK` write to the floppy the
+  files, or the disc image, chosen with Send a file to the CPC….
+- `wifi`, or WiFi module: an ESP8266 module, with its AT commands, on the network of the computer: `AT+CIPSTART`
+  connects, `AT+CIPSERVER` serves. It joins any access point, whatever its name and password. `|COM` and `|TER`
+  talk to it, `|WF,1` configures it and connects to a host, `|WF` does it again.
+- `listen:ADDRESS:PORT` or `connect:ADDRESS:PORT`, or TCP null modem…: a TCP socket, one byte of it a byte of
+  the port.
 
 A USB key is connected before the serial port is: with one, `OUT &FBD1,93` stops the card from looking for it
 at each start (`OUT &FBD1,92` starts again), and `|USB` lets it go.
@@ -1537,6 +1538,47 @@ USB") is kept with the session. `|WF,1` saves the password it was given there, a
 Its buttons are in its menu: Reset (the CPC is reset), Pause (the emulation is paused, or runs again), and
 Disc swap, which goes to the next of the four images named (`|MG`, `|MG2`, `|MG3`, `|MG4`). The Expansions
 window shows the mode, the slots enabled, the lower ROM, the key and the disc image.
+
+## Links between CPCs: Virtual Net 96 and the crossed cable
+
+Two ways the printer ports of several CPCs were wired together to play. They are different wirings: a
+program written for one does not work on the other unless it was made for both.
+
+### Virtual Net 96
+
+`--vn96`, or Machine > Expansions > Printer and serial > Virtual Net 96 > Plugged: the device of the network
+Hage and Steve of Wizcat made in 1996, on the printer port. It is a transistor: it pulls the network's one
+data wire to zero while the CPC's /STROBE is high (a byte with bit 7 at 0 written to `&EFxx`, as after a
+reset) and lets it go with bit 7 at 1 (`OUT &EF00,128`); the CPC reads the wire on BUSY (bit 6 of `&F5xx`:
+1 with the wire at one). The wire is at one only when every CPC lets it go, and the programs send their bits
+on it themselves, one every 16 to 23 microseconds. Any number of CPCs share the wire.
+
+The device has a switch, off when it is plugged: Switch on, in the same menu, puts the CPC on the wire. As
+on the real one, switch it on once the program of the network runs: before, the CPC holds the wire at zero
+and the others cannot talk. Off, BUSY follows the CPC's own transistor.
+
+### The crossed cable
+
+`--link-cable`, or Machine > Expansions > Printer and serial > Link cable > Plugged: an end of the cable of
+"The CPC Connection" (Andreas Stroiczek's Power Tetris, CPC Amstrad International, 1990), which Rubik's Race
+asks for too: D0 of each CPC (bit 0 of what it writes to `&EFxx`) on BUSY of the other, and the grounds
+together. Two CPCs, each reading only what the other writes. With nothing at the other end BUSY reads one,
+as the pin left alone.
+
+### Several CPCs
+
+bemu's window runs one CPC, so a wire or a cable has nothing at its other end yet: on the Virtual Net a
+program reads back what it writes. In the library, CPCs share a wire (`bemu::link::Wire`, `Vn96::on(&wire)`)
+or a cable (`bemu::link::Cable`, `CableEnd::on(&cable)`), each device given to `plug_printer`, and see one
+another to the microsecond when they are run together, a tick each in turn, from `Wire::align` or
+`Cable::align` on. `tests/link.rs` does so: routines written from the documentation send bytes both ways,
+Wizcat's chat program, DIALOG, talks between two CPCs, and the games of `validation/link` (Shoulder Dash on
+the Virtual Net, Power Tetris and Rubik's Race on the cable) are played by two machines.
+`examples/link.rs` runs several linked CPCs from a script of keys and saves their screens
+(`cargo run --profile test --example link -- --help`; `validation/link/README.md` has a script for each
+game). Start the CPCs at different times, as it does: twins draw the same random numbers, and the programs
+of the Virtual Net order the CPCs by them. What a device holds is part of a saved state; a CPC wired to
+others is not one whose run can be played again.
 
 ## Multiface II
 

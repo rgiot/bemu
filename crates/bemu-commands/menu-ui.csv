@@ -354,6 +354,10 @@ Machine,Expansions,Printer and serial > Printer,Real-time printing,printer-realt
 Machine,Expansions,Printer and serial > Printer,Alternate EPROM…,printer-select-rom,,Another 16K EPROM for the printer's characters,,inp,,
 Machine,Expansions,Printer and serial > Printer,,,,,,sep,,
 Machine,Expansions,Printer and serial > Printer,Save printout now,printer-save-printout,,"Write what was printed (text, bytes, sheets) without waiting for the end",Enable only when printed,act,,
+Machine,Expansions,Printer and serial > Virtual Net 96,Plugged,expansion-vn96-toggle,,"Plug / unplug the device of Wizcat's Virtual Net 96 on the printer port: a transistor between /STROBE and BUSY, and the wire to the other CPCs",Checkable; its switch is off when plugged,tog,,machine.vn96
+Machine,Expansions,Printer and serial > Virtual Net 96,,,,,,sep,,
+Machine,Expansions,Printer and serial > Virtual Net 96,Switch on,vn96-switch-toggle,,"The device's switch: on, the CPC is on the wire (once a program of the network runs: at BASIC's prompt it would hold the wire at zero)",Checkable; enable only when plugged,tog,,
+Machine,Expansions,Printer and serial > Link cable,Plugged,expansion-link-cable-toggle,,"Plug / unplug an end of the crossed cable of two CPCs on the printer port: D0 of each on BUSY of the other (Power Tetris, Rubik's Race)",Checkable,tog,,machine.cable
 Machine,Expansions,Printer and serial > Booster,None,booster-none,,No CPC Booster,Radio; default,rad,,19:machine.booster*
 Machine,Expansions,Printer and serial > Booster,Booster+,booster-plus,,CPC Booster+ at &FF00-&FF27,Radio,rad,,19:machine.booster
 Machine,Expansions,Printer and serial > Booster,MiniBooster,booster-mini,,The Booster+'s variant (&FF01 reads 238),Radio,rad,,19:machine.booster
