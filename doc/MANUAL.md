@@ -1577,8 +1577,9 @@ on it themselves, one every 16 to 23 microseconds. Any number of CPCs share the 
 
 The device has a switch, off when it is plugged: Switch on, in the same menu, puts the CPC on the wire. As
 on the real one, switch it on once the program of the network runs: before, the CPC holds the wire at zero
-and the others cannot talk. Off, BUSY follows the CPC's own transistor. Plug the device before the program
-starts: on a port that had nothing plugged, bemu does not know what was written before, and takes it as 0.
+and the others cannot talk: Shoulder Dash then says "GAME RUNS ALREADY!" on one CPC and "DATA ERROR!" on the
+other, until the CPC that holds the wire is reset with its switch off, or runs the game too. Off, BUSY follows
+the CPC's own transistor. The device may be plugged before the program starts or after.
 
 ### The crossed cable
 

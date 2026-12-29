@@ -248,6 +248,38 @@ fn a_reset_puts_the_printer_port_back_to_zero() {
     assert!(!wire.level(), "after a reset the CPC pulls it");
 }
 
+/// The latch of the printer port is the CPC's: a device plugged while a program runs has what the
+/// program wrote before, as one unplugged and plugged again, and zero after a reset.
+#[test]
+fn a_device_plugged_late_has_what_the_cpc_wrote() {
+    use bemu::motherboard::Precision;
+    let conducts = |mb: &mut Motherboard| {
+        mb.plug_printer(Box::<Vn96>::default());
+        let port = mb.printer_port().unwrap();
+        port.device_as::<Vn96>().unwrap().conducts()
+    };
+    for precision in [Precision::Ga, Precision::Nop, Precision::Auto] {
+        let mut mb = MotherboardBuilder::default().build();
+        mb.set_precision(precision);
+        // di : ld bc,&EF80 : out (c),c : ld b,&FF : out (c),b : jr $
+        let program = [
+            0xf3, 0x01, 0x80, 0xef, 0xed, 0x49, 0x06, 0xff, 0xed, 0x41, 0x18, 0xfe,
+        ];
+        mb.write_buffer(0x4000, &program);
+        mb.cpu_mut().reg16_mut(Reg16::Pc).set(0x4000);
+        common::run_us(&mut mb, 100);
+        assert!(
+            !conducts(&mut mb),
+            "{precision:?}: the program let the wire go"
+        );
+        mb.unplug_printer();
+        assert!(!conducts(&mut mb), "{precision:?}: plugged again");
+        mb.unplug_printer();
+        mb.reset();
+        assert!(conducts(&mut mb), "{precision:?}: zero after a reset");
+    }
+}
+
 /// The crossed cable between two whole CPCs: what one writes on its D0 is on BUSY of the other,
 /// a microsecond later at most, and not on its own.
 #[test]
@@ -643,6 +675,48 @@ fn shoulder_dash_is_played_by_two_cpcs() {
     assert_eq!(place(cpcs[1]), place(cpcs[0]), "and the other CPC saw it");
 }
 
+/// Shoulder Dash, the devices plugged and switched on once the game shows its menu: the wire is at
+/// one, as the game left its CPC, and the start key of one starts the game of both. (With the wire
+/// held at zero one says GAME RUNS ALREADY! and the other DATA ERROR!, for ever.)
+#[test]
+#[ignore = "long: two CPCs load the game and run a tick each in turn"]
+fn shoulder_dash_is_played_with_devices_plugged_late() {
+    // (see `shoulder_dash_is_played_by_two_cpcs`)
+    const DASHERS: u16 = 0x967d;
+    let wire = Wire::default();
+    let mut both = [0, 1].map(|nth| {
+        let nothing = Box::<Vn96>::default();
+        let mut mb = cpc_with_disc("shoulder_dash.dsk", nothing, late(nth), "", 0);
+        mb.unplug_printer();
+        type_text(&mut mb, "RUN\"SD\n");
+        common::run_us(&mut mb, 6_000_000);
+        type_text(&mut mb, "1");
+        common::run_us(&mut mb, 20_000_000);
+        let mut device = Vn96::on(&wire);
+        device.set_on(true);
+        mb.plug_printer(Box::new(device));
+        mb
+    });
+    let [a, b] = &mut both;
+    let cpcs = &mut [a, b];
+    wire.align();
+    for (nth, name) in [CpcKey::A, CpcKey::B].into_iter().enumerate() {
+        press(cpcs, nth, name, 150);
+        press(cpcs, nth, CpcKey::Return, 150);
+    }
+    run_together(cpcs, 2_000_000);
+    press(cpcs, 0, CpcKey::Space, 150);
+    let met = until(cpcs, 3_000, |cpcs| {
+        cpcs.iter().all(|cpc| cpc.read_byte(DASHERS) == 2)
+    });
+    shots(cpcs, "shoulder_late");
+    assert!(
+        met,
+        "each CPC knows of {:?} dashers",
+        cpcs.each_ref().map(|cpc| cpc.read_byte(DASHERS))
+    );
+}
+
 /// Shoulder Dash again, its two CPCs in two bemus that only have the network between them: the
 /// game of both starts by the key of one, and each bemu has the same table of the dashers.
 #[cfg(feature = "ext-link-net")]
@@ -657,11 +731,19 @@ fn shoulder_dash_is_played_over_the_network() {
     const TABLE: u16 = 0x9680;
     let mut cpcs = [0, 1].map(|nth| {
         let device = Box::<Vn96>::default();
-        let mut mb = cpc_with_disc("shoulder_dash.dsk", device, late(nth), "RUN\"SD\n", 6_000_000);
+        let mut mb = cpc_with_disc(
+            "shoulder_dash.dsk",
+            device,
+            late(nth),
+            "RUN\"SD\n",
+            6_000_000,
+        );
         mb.set_precision(Precision::Nop);
         type_text(&mut mb, "1");
         common::run_us(&mut mb, 20_000_000);
-        let device = mb.printer_port_mut().and_then(|port| port.device_as_mut::<Vn96>());
+        let device = mb
+            .printer_port_mut()
+            .and_then(|port| port.device_as_mut::<Vn96>());
         device.unwrap().set_on(true);
         mb
     });
@@ -683,13 +765,28 @@ fn shoulder_dash_is_played_over_the_network() {
                 }
                 notes.extend(sessions[nth].take_notes());
             }
-            assert!(std::time::Instant::now() < give_up, "{ran:?} of {frames} frames: {notes:?}");
+            assert!(
+                std::time::Instant::now() < give_up,
+                "{ran:?} of {frames} frames: {notes:?}"
+            );
         }
-        assert!(!notes.iter().any(|note| note.contains("not the same")), "{notes:?}");
-        assert!(sessions.iter().all(|session| session.players() == 2), "{notes:?}");
+        assert!(
+            !notes.iter().any(|note| note.contains("not the same")),
+            "{notes:?}"
+        );
+        assert!(
+            sessions.iter().all(|session| session.players() == 2),
+            "{notes:?}"
+        );
     };
     play(&mut cpcs, 10);
-    for (nth, key) in [(0, CpcKey::A), (1, CpcKey::B), (0, CpcKey::Return), (1, CpcKey::Return), (0, CpcKey::Space)] {
+    for (nth, key) in [
+        (0, CpcKey::A),
+        (1, CpcKey::B),
+        (0, CpcKey::Return),
+        (1, CpcKey::Return),
+        (0, CpcKey::Space),
+    ] {
         for pressed in [true, false] {
             cpcs[nth].keyboard_mut().set_pressed(key, pressed);
             play(&mut cpcs, 10);
@@ -697,9 +794,17 @@ fn shoulder_dash_is_played_over_the_network() {
         play(&mut cpcs, 50);
     }
     play(&mut cpcs, 150);
-    assert_eq!(cpcs.each_ref().map(|cpc| cpc.read_byte(DASHERS)), [2, 2], "each knows of both");
+    assert_eq!(
+        cpcs.each_ref().map(|cpc| cpc.read_byte(DASHERS)),
+        [2, 2],
+        "each knows of both"
+    );
     let table = |cpc: &Motherboard| [0, 1].map(|nth| bytes(cpc, TABLE + nth * 32, 16));
-    assert_eq!(table(&cpcs[0]), table(&cpcs[1]), "the same table in both bemus");
+    assert_eq!(
+        table(&cpcs[0]),
+        table(&cpcs[1]),
+        "the same table in both bemus"
+    );
     let mut names = table(&cpcs[0]).map(|dasher| dasher[0]);
     names.sort_unstable();
     assert_eq!(names, [b'A', b'B']);
