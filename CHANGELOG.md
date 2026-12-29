@@ -12,8 +12,8 @@ The first release. Until now there were only development builds.
   binary files, straight from an archive.
 - **Expansions**: Albireo, C4CPC, CPC Booster+, Dandanator, Digiblaster, DMP2000, Gotek, Hackit, M4,
   Mirage Imager, MultiPlay, Multiface II, Nova, PicoGX, Play2CPC, PlayCity, Vortex's RAM card (SP 64 to
-  SP 512), the Virtual Net 96's device and the crossed link cable, Willy, X-MASS, X-MEM, three speech
-  synthesisers, mice and a light gun.
+  SP 512), the Virtual Net 96's device and the crossed link cable (played over the network by several
+  bemus), Willy, X-MASS, X-MEM, three speech synthesisers, mice and a light gun.
 - **For developers**: debugger windows, a kept past to step back in, breakpoints with conditions,
   a profiler, a BASIC debugger, an HTTP debug API, an MCP server for assistants (`--mcp`), an
   assembler, `bndbuild` projects, CSL scripts.

@@ -652,6 +652,7 @@ version = "1.0.0-rc1"
 dependencies = [
  "bemu-roms",
  "chrono",
+ "cpclib-common",
  "lz4_flex",
  "num",
  "serde",
@@ -959,6 +960,7 @@ dependencies = [
  "flate2",
  "hxcfe",
  "rar-reader",
+ "serde",
  "sevenz-rust2",
  "tar",
  "zip",

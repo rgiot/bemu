@@ -213,6 +213,15 @@ impl Cartridge {
         &self.pages[self.slot * SLOT_PAGES + (usize::from(number) & (self.fold - 1))]
     }
 
+    /// Whether its parts agree with one another: a cartridge read by serde may be anything.
+    pub fn is_whole(&self) -> bool {
+        let slots = self.pages.len().div_ceil(SLOT_PAGES);
+        self.fold.is_power_of_two()
+            && self.fold <= SLOT_PAGES
+            && self.slot < slots
+            && self.pages.len() >= (slots - 1) * SLOT_PAGES + self.fold
+    }
+
     /// The pages of the whole cartridge.
     pub fn page_count(&self) -> usize {
         self.pages.len()

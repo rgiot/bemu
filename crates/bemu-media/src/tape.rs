@@ -22,14 +22,14 @@ const UNITS_PER_MS: u32 = 7000;
 
 /// A stretch of the signal: a level held for a while, or where the tape stops by itself (a
 /// "stop the tape" pause, the PLAY key pops up).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Segment {
     Level { high: bool, units: u32 },
     Stop,
 }
 
 /// The signal of a tape, ready to be played.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Tape {
     segments: Vec<Segment>,
     /// What was skipped (blocks this player does not know, ...).
@@ -39,7 +39,7 @@ pub struct Tape {
 }
 
 /// A block of data of a tape: where it starts and what it is.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TapeBlock {
     /// Where its pilot tone starts, in seconds of tape.
     pub start_seconds: f64,

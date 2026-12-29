@@ -1501,20 +1501,79 @@ asks for too: D0 of each CPC (bit 0 of what it writes to `&EFxx`) on BUSY of the
 together. Two CPCs, each reading only what the other writes. With nothing at the other end BUSY reads one,
 as the pin left alone.
 
-### Several CPCs
+### Playing with other bemus
 
-bemu's window runs one CPC, so a wire or a cable has nothing at its other end yet: on the Virtual Net a
-program reads back what it writes. In the library, CPCs share a wire (`bemu::link::Wire`, `Vn96::on(&wire)`)
-or a cable (`bemu::link::Cable`, `CableEnd::on(&cable)`), each device given to `plug_printer`, and see one
-another to the microsecond when they are run together, a tick each in turn (`bemu::link::run_together`), from
-`Wire::align` or `Cable::align` on; `bemu::link::screens` takes their pictures. `tests/link.rs` does so: routines written from the documentation send bytes both ways,
-Wizcat's chat program, DIALOG, talks between two CPCs, and the games of `validation/link` (Shoulder Dash on
-the Virtual Net, Power Tetris and Rubik's Race on the cable) are played by two machines.
-`examples/link.rs` runs several linked CPCs from a script of keys and saves their screens
-(`cargo run --profile test --example link -- --help`; `validation/link/README.md` has a script for each
-game). Start the CPCs at different times, as it does: twins draw the same random numbers, and the programs
-of the Virtual Net order the CPCs by them. What a device holds is part of a saved state; a CPC wired to
-others is not one whose run can be played again.
+A window runs one CPC; the others at the other end of the wire or the cable are in other bemus, on this
+computer or on others. Each player plugs the same device and starts the game. Then, in
+Machine > Expansions > Printer and serial > Network play:
+
+| | One player | The others |
+|---|---|---|
+| On the same network | Wait for them on this network | Join one…, nothing to type |
+| Over the Internet | Wait for them on the Internet, and send the address it shows (`1.2.3.4/k7m2qx`) | Join one…, with that address |
+
+With the Virtual Net 96, Switch on in its own menu once the game shows its menu, as on the real device.
+Leave, in Network play, puts the CPC back alone. The session, with the address to give, is in the Expansions
+window. The cable takes two CPCs, the wire up to eight.
+
+The command line does the same: `--link-host [PORT]` (TCP port 6128 when none is given), with
+`--link-internet` for the Internet, and `--link-join [ADDRESS]`. Two players at Shoulder Dash on a home
+network:
+
+    bemu --vn96 --dsk validation/link/shoulder_dash.dsk --autorun --link-host
+    bemu --vn96 --dsk validation/link/shoulder_dash.dsk --autorun --link-join
+
+When it does not work:
+
+- **No bemu found on the network**: join the address the one that waits shows (`192.168.1.20`). Its
+  computer's firewall must let bemu receive connections (the system asks the first time).
+- **The router does not open the port**: bemu asks it by UPnP, which some have off, and some Internet
+  providers share one address between several customers, so that nobody can be reached. Either send the TCP
+  port 6128 to the computer that waits in the router's settings, or have both computers on the same VPN and
+  join the address the VPN gives to the one that waits. With a port opened by hand, the address to give is
+  that of the router on the Internet, with the `/` and the code bemu shows after it.
+
+**What goes through the network.** Not the wire: its bits last 11 to 23 microseconds and a CPC looks at it
+every ten or so, when the fastest network takes hundreds to answer. Each bemu has a copy of every CPC and
+runs them all, linked in the same program to the microsecond; only the keys (and the joysticks) go through
+the network, fifty times a second. A key counts at the same fiftieth of a second in every bemu, 40 ms after
+it was pressed on a home network, more on a slower one: the session says how long when it starts. When the
+keys of a CPC are late all the others wait for them, so that a bad network slows the game down and never
+makes the CPCs differ.
+
+The bemus compare their CPCs once a second. Were they to differ, each gives its own again and they go on
+from there, with a note; what the game had said meanwhile on the wire may be lost to it. The same happens,
+without a fault, when a player inserts a disc, resets their CPC or changes its memory. A window's own CPC is
+never replaced by the copy another bemu has.
+
+What to know:
+
+- **Who joins has a copy of your CPC**, its RAM and its discs, and you of theirs, and nothing is encrypted.
+  Play with people you trust, and leave the session after: the router's port closes then. On the Internet
+  only those who have the whole address, its end after the `/` too, are taken; on the same network, any
+  bemu.
+- The same version of bemu is needed on all sides: another one is refused.
+- The printer port's link is the only card of the CPC: the others (an M4, an Albireo, a mouse) have files or
+  a clock of their computer's. Unplug them first; bemu names the one that prevents a session.
+- Each bemu runs all the CPCs: with many of them, or on a slow computer, choose Machine > Precision > auto
+  or nop.
+- The debugger pauses a linked CPC (the others then wait), but no breakpoint nor step stops it. The writes
+  to the hardware are not drawn on the picture. CSL scripts wait for the end of the session.
+- Not in the web page, the Android app nor the libretro core.
+
+### Several CPCs in a program
+
+In the library, CPCs share a wire (`bemu::link::Wire`, `Vn96::on(&wire)`) or a cable (`bemu::link::Cable`,
+`CableEnd::on(&cable)`), each device given to `plug_printer`, and see one another to the microsecond when
+they are run together, a tick each in turn (`bemu::link::run_together`), from `Wire::align` or
+`Cable::align` on; `bemu::link::screens` takes their pictures. `tests/link.rs` does so: routines written
+from the documentation send bytes both ways, Wizcat's chat program, DIALOG, talks between two CPCs, and the
+games of `validation/link` (Shoulder Dash on the Virtual Net, Power Tetris and Rubik's Race on the cable)
+are played by two machines. `examples/link.rs` runs several linked CPCs from a script of keys and saves
+their screens (`cargo run --profile test --example link -- --help`; `validation/link/README.md` has a script
+for each game). Start the CPCs at different times, as it does: twins draw the same random numbers, and the
+programs of the Virtual Net order the CPCs by them. What a device holds is part of a saved state; a CPC
+wired to others is not one whose run can be played again.
 
 ## Multiface II
 
