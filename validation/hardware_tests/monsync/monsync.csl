@@ -1,0 +1,44 @@
+csl_version 1.4
+cpc_model 4
+rom_config C 0 'monsync.cpr'
+key_delay 200000
+reset
+wait 1500000
+screenshot_name 'monsync1'
+screenshot
+key_output ' '
+wait 700000
+screenshot_name 'monsync2'
+screenshot
+key_output ' '
+wait 700000
+screenshot_name 'monsync3'
+screenshot
+key_output ' '
+wait 700000
+screenshot_name 'monsync4'
+screenshot
+key_output ' '
+wait 700000
+screenshot_name 'monsync5'
+screenshot
+key_output ' '
+wait 700000
+screenshot_name 'monsync6'
+screenshot
+key_output ' '
+wait 700000
+screenshot_name 'monsync7'
+screenshot
+key_output ' '
+wait 700000
+screenshot_name 'monsync8'
+screenshot
+key_output ' '
+wait 700000
+screenshot_name 'monsync9'
+screenshot
+key_output ' '
+wait 700000
+screenshot_name 'monsync10'
+screenshot
