@@ -1069,6 +1069,28 @@ fn catrun_is_plugged_and_unplugged() {
     assert!(!state(set, &host).checked, "another ROM is not CATRUN");
 }
 
+/// ParaDOS takes AMSDOS's slot, on either machine, and gives it back.
+#[cfg(feature = "os-parados")]
+#[test]
+fn parados_takes_the_place_of_amsdos_and_gives_it_back() {
+    let set = name!("rom-set-parados");
+    for model in [CpcModel::Cpc6128, CpcModel::Cpc6128Plus] {
+        let mut host = Host::new();
+        let mut builder = bemu::motherboard::MotherboardBuilder::default();
+        builder.set_model(model);
+        host.motherboard = builder.build();
+        let mut banner = |host: &mut Host| {
+            host.motherboard.power_cycle();
+            common::run_us(&mut host.motherboard, 3_000_000);
+            common::screen_lines(&host.motherboard).iter().any(|line| line.contains("ParaDOS"))
+        };
+        host.run(set).unwrap();
+        assert!(state(set, &host).checked && banner(&mut host), "{model:?}");
+        host.run(set).unwrap();
+        assert!(!state(set, &host).checked && !banner(&mut host), "{model:?}");
+    }
+}
+
 /// UniDOS comes out whole, whatever expansion is plugged now: its variant for an expansion (slot
 /// 1) was fitted with the set, or put there since.
 #[test]

@@ -1275,6 +1275,7 @@ mod tests {
         name!("ulifac-serial-tcp"),
         name!("rom-set-orgams"),
         name!("rom-set-unidos"),
+        name!("rom-set-parados"),
         name!("rom-set-symbos"),
         name!("rom-set-rulezcharge"),
         name!("rom-set-hxc"),

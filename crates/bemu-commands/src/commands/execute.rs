@@ -555,6 +555,7 @@ fn rom_set(id: Id, mb: &Mb) -> Vec<(u8, &'static str)> {
             (13, "inner://bricbrac"),
             (14, "inner://orgass"),
         ],
+        id!("rom-set-parados") => vec![(7, "inner://parados")],
         id!("rom-set-unidos") => {
             #[allow(unused_mut)]
             let mut set = vec![

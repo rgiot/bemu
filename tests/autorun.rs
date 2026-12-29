@@ -13,7 +13,7 @@ use bemu::typist::{Typist, T_STATES_PER_SECOND};
 
 /// A data disc holding `files` (name, load and run address, bytes) as AMSDOS binaries.
 fn disc_with(files: &[(&str, u16, &[u8])]) -> Vec<u8> {
-    use cpclib_disc::amsdos::{AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut};
+    use cpclib_amsdos::{AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut};
     let mut disc = cpclib_disc::builder::single_head_data_dsk();
     for (name, address, code) in files {
         let filename = AmsdosFileName::try_from(*name).unwrap();

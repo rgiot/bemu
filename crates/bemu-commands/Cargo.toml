@@ -40,6 +40,7 @@ bemu-ext-picogx = { workspace = true, optional = true }
 bemu-ext-willy = { workspace = true, optional = true }
 cpclib = { workspace = true }
 cpclib-csl = { workspace = true }
+cpclib-amsdos = { workspace = true }
 cpclib-disc = { workspace = true }
 image = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
@@ -99,6 +100,7 @@ ext-link-net = ["ext-link"]
 ext-gotek = ["dep:bemu-ext-gotek"]
 # the ROMs embedded
 os-unidos = ["bemu-base/os-unidos"]
+os-parados = ["bemu-base/os-parados"]
 os-symbos = ["bemu-base/os-symbos", "dep:zip", "dep:ureq"]
 # (not embedded: downloaded from its author's site)
 os-futureos = ["dep:zip", "dep:ureq"]

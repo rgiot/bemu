@@ -122,6 +122,9 @@ pub static M4: PackedRom = rom!("m4rom.rom");
 #[cfg(feature = "ext-m4-wifi")]
 pub static RULEZCHARGE: PackedRom = rom!("rulezcharge.rom");
 /// UniDOS 1.51 (Futurs') and its DOS nodes.
+/// ParaDOS 1.2+, a DOS that takes AMSDOS's place in slot 7 and knows 400K discs.
+#[cfg(feature = "os-parados")]
+pub static PARADOS: PackedRom = rom!("parados.rom");
 #[cfg(feature = "os-unidos")]
 pub static UNIDOS: PackedRom = rom!("unidos.rom");
 #[cfg(feature = "os-unidos")]
@@ -241,6 +244,8 @@ pub fn embedded_roms() -> Vec<Embedded> {
         &RULEZCHARGE,
         "RulezCharge 0.9b3m4, downloads from cpcrulez.fr (|RZ)",
     ));
+    #[cfg(feature = "os-parados")]
+    roms.push(("parados", &PARADOS, "ParaDOS 1.2+"));
     #[cfg(feature = "os-unidos")]
     roms.extend([
         ("unidos", &UNIDOS, "UniDOS 1.51"),
