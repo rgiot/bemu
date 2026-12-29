@@ -21,6 +21,9 @@ VERSION_NOW := $(shell sed -n 's/^version *= *"\(.*\)"/\1/p' $(ROOT)/Cargo.toml 
 BATMAN := --dsk "$(D)/batman/batman_forever.zip\#Batman Forever (One disk version).dsk" \
           --drive-a 3.5 --type 'RUN"DISC"\n\(WAIT 8) '
 REWIRED := --model 6128plus --dsk $(D)/rewired/RE-WIRED.zip --type '\(WAIT 2)RUN"RE-WIRED"\n'
+# space after the text of its loader
+DELIRIUM := --model 6128plus --dsk $(D)/delirium_tremens/delirium_tremens.dsk \
+            --type '\(WAIT 2)RUN"-DELIR+"\n\(WAIT 8) '
 SONIC := --cart "$(V)/games/sonic/Sonic the Hedgehog (UK) (64K) (2025) [Original].cpr"
 BATMOVIE := --cart "$(V)/games/Batman - The Movie (1990)(Ocean).zip" \
             --type '\(WAIT 8)1\(WAIT 3) \(WAIT 3) '
@@ -50,6 +53,7 @@ PRECISIONS := precision-ga.png precision-nop.png precision-auto.png
 SHOTS := hbl.webp amazing.jpg dsc4.jpg oc4-last.jpg ghostnop.jpg batman-dots.jpg stillrising.jpg \
          fromscratch.jpg camembert4.jpg madness.jpg rhino.jpg skoh.jpg dtc.jpg wcw.jpg \
          sp97-eliot.jpg sp97-rainbird.jpg eerie.jpg rewired.jpg batman-movie.jpg sonic.jpg crtc3.jpg \
+         delirium-tremens.jpg \
          symbos.jpg unidos.jpg orgams.jpg crt-green.jpg overlay.jpg \
          link-shoulder-dash.jpg link-power-tetris.jpg \
          $(RENDERINGS) $(PRECISIONS)
@@ -156,6 +160,9 @@ eerie.jpg:
 	$(call shot,--cart $(D)/eerie_forest_logon_system_2017_.zip,102)
 rewired.jpg:
 	$(call shot,$(REWIRED),50)
+# its columns and its background, both waving
+delirium-tremens.jpg:
+	$(call shot,$(DELIRIUM),36)
 batman-movie.jpg:
 	$(call shot,$(BATMOVIE),18)
 sonic.jpg:
