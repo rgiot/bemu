@@ -1067,7 +1067,8 @@ fn catrun_is_plugged_and_unplugged() {
     assert!(!state(set, &host).checked, "another ROM is not CATRUN");
 }
 
-/// ParaDOS takes AMSDOS's slot, on either machine, and gives it back.
+/// ParaDOS takes AMSDOS's slot, on either machine, and gives it back; the drives are 3.5" ones
+/// meanwhile.
 #[cfg(feature = "os-parados")]
 #[test]
 fn parados_takes_the_place_of_amsdos_and_gives_it_back() {
@@ -1082,10 +1083,13 @@ fn parados_takes_the_place_of_amsdos_and_gives_it_back() {
             common::run_us(&mut host.motherboard, 3_000_000);
             common::screen_lines(&host.motherboard).iter().any(|line| line.contains("ParaDOS"))
         };
+        let drives = |host: &Host, a: &str, b: &str| state(a, host).checked && state(b, host).checked;
         host.run(set).unwrap();
         assert!(state(set, &host).checked && banner(&mut host), "{model:?}");
+        assert!(drives(&host, name!("drive-a-pc"), name!("drive-b-pc")), "3.5\" drives");
         host.run(set).unwrap();
         assert!(!state(set, &host).checked && !banner(&mut host), "{model:?}");
+        assert!(drives(&host, name!("drive-a-original"), name!("drive-b-original")), "3\" drives");
     }
 }
 

@@ -419,6 +419,21 @@ fn rom_set_run(id: &str, _: &str, target: &mut dyn CommandTarget) -> CommandResu
         let fitted = mb.has_disc_interface();
         mb.set_disc_interface(fitted);
     }
+    // ParaDOS is the DOS of 3.5" drives: both become such with it, and the CPC's 3" ones again
+    // without it (a Gotek has two heads already)
+    if id == id!("rom-set-parados") {
+        use bemu_chips::fdc::{DriveKind, FdcDrive};
+        let (from, to) = if fitted {
+            (DriveKind::ThreeAndHalfInch, DriveKind::ThreeInch)
+        } else {
+            (DriveKind::ThreeInch, DriveKind::ThreeAndHalfInch)
+        };
+        for drive in [FdcDrive::A, FdcDrive::B] {
+            if mb.fdc().drive_kind(drive) == from {
+                mb.fdc_mut().set_drive_kind(drive, to);
+            }
+        }
+    }
     // beside UniDOS the M4's ROM goes above 16, where UniDOS starts it after itself: in slot 6 it
     // takes the discs over and drive A is not found any more; without UniDOS, back in 6
     #[cfg(feature = "ext-m4")]
