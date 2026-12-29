@@ -34,6 +34,7 @@ mod fdc;
 mod fdc_commands;
 mod fdc_disc_readback;
 mod fdc_disctest_disc;
+mod fdc_timing;
 mod gotek;
 mod gunstick_games;
 mod hash;

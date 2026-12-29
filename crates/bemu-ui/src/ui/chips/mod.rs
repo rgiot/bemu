@@ -56,12 +56,13 @@ fn bits(value: u8, names: [&str; 8]) -> String {
 
 /// A LED: lit (green, or red for a recording) or off.
 fn led(ui: &mut egui::Ui, lit: bool, color: egui::Color32) -> egui::Response {
+    led_at(ui, if lit { 1.0 } else { 0.0 }, color)
+}
+
+/// A LED as bright as `brightness` says, from 0 (off) to 1.
+fn led_at(ui: &mut egui::Ui, brightness: f32, color: egui::Color32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-    let fill = if lit {
-        color
-    } else {
-        ui.visuals().widgets.noninteractive.bg_fill
-    };
+    let fill = ui.visuals().widgets.noninteractive.bg_fill.lerp_to_gamma(color, brightness);
     ui.painter().circle_filled(rect.center(), 4.0, fill);
     ui.painter().circle_stroke(
         rect.center(),

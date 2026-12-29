@@ -359,6 +359,15 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
                 "drive {letter}: no disc"
             ))),
         },
+        "write-protect-toggle" => {
+            let fdc = target.motherboard_mut().fdc_mut();
+            if !fdc.has_disk(drive) {
+                return Err(CommandError::Unavailable(format!("drive {letter}: no disc")));
+            }
+            let protected = !fdc.is_write_protected(drive);
+            fdc.set_write_protected(drive, protected);
+            said(format!("drive {letter}: the disc {} be written to", if protected { "cannot" } else { "can" }))
+        }
         "remove-disc" => {
             target.motherboard_mut().insert_disc(drive, None);
             target.motherboard_mut().set_disc_file(drive, None);
@@ -464,6 +473,7 @@ fn disc_state(id: Id, target: &dyn CommandTarget) -> Option<CommandState> {
                     .is_some_and(|s| s.media.archive_discs[index].len() > 1),
         ),
         "flip-disc" => CommandState::enabled(has_disc && !fdc.drive_kind(drive).is_double_sided()),
+        "write-protect-toggle" => CommandState { enabled: has_disc, checked: fdc.is_write_protected(drive) },
         "remove-disc" | "save-disc-as" | "import-file" => CommandState::enabled(has_disc),
         "disc-editor" => CommandState::enabled(
             has_disc && target.can(&HostRequest::OpenAt(View::Disc, String::new())),

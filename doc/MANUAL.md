@@ -224,13 +224,29 @@ Drives are 3" ones by default, as on a 664/6128 and the DDI-1's FD-1: one head, 
 select is ignored and the side read is the side put up; right Alt+F1 in the window turns the disc of drive A
 over (right Alt+Shift+F1: drive B), which reads the other side of a double-sided image. `--drive-a 3.5`
 (`--drive-b 3.5`) makes it a double-sided 3.5" drive: the FDC selects the side, multi-track
-commands go on with side 1, Sense Drive Status reports two sides, and the head reaches track 82
-(42 on a 3" drive). The debug server's `POST /api/drive?drive=0&kind=3.5` and `&flip=1` do the
+commands go on with side 1, and the head reaches track 82 (42 on a 3" drive). As on a CPC, a 3.5" drive
+forces the READY line of both drives: a command on a drive with no disc, or its motor off, never
+ends, and Sense Drive Status does not tell of the second side. The debug server's `POST /api/drive?drive=0&kind=3.5` and `&flip=1` do the
 same. `validation/demos/batman` has both: the 3" set and the one disc version for a 3.5" drive.
 
 ```sh
 cargo run --release -- --drive-a 3.5 --dsk 'batman_forever.zip#Batman Forever (One disk version).dsk'
 ```
+
+A CPC has one drive: Sense Drive Status finds a 3" drive B once a disc is in it, a 3.5" one always.
+
+File > Drive A > Write protect (`drive-a-write-protect-toggle`, drive B too) opens the write-protect tab
+of the disc: the CPC cannot write on it nor format it. A disc comes in with its tab closed, and the
+image file does not keep it.
+
+The FDC (a NEC uPD765A, `crates/bemu-chips/src/fdc/`) takes the time of the real one over each
+part of a command, polls the drives every 2.048 ms and steps their heads then. Its behaviour follows
+measurements on CPCs, Roudoudou's study of the CPC's controller and the chip's microcode
+(<https://github.com/dbalsom/uPD765>); `tests/fdc_timing.rs` holds the figures. The LEDs of the
+drives in the status bar are as bright as the drives': lit while the FDC selects the drive, the motor on
+or off. It ends each round of the drives on drive B, whose LED is therefore on at rest (bemu leaves it dark
+with no disc in that drive), and drive A's glimmers but for the commands it is given. Big Cheese 2
+makes a level meter of it. The track beside the LED is brighter while the motor turns.
 
 `--autorun` starts the disc in drive A (or the tape) by itself once the machine has booted, as a
 user would: `RUN"` of its program (its menu or loader, else its biggest file; CATART entries are
