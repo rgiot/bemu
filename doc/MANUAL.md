@@ -210,6 +210,12 @@ the library finds on each track, where they lie on it (CRC errors, deleted or mi
 bits of HFE v3 as they are), sector writes go through the library and Format Track writes the whole
 track.
 
+The disc editor (Tools > Disc tools > Disc editor) lists the files of a drive's disc. The ▶ before
+a BASIC or binary program (or Run) restarts the CPC and `RUN"`s it, `|B` and `|USER` typed first
+where needed; a binary with no execution address cannot be run. A double-click (or View) opens the
+file in the Viewer tab: a BASIC program's listing, an ASCII file's text, or the bytes in
+hexadecimal. A protected BASIC program runs but is not listed.
+
 `--save-discs` writes the discs back to their files when the CPC wrote to them: when the drive
 motor stops, when another disc replaces it and at the end. An HFE is saved as HFE v3, a DSK as an
 extended DSK, a disc taken from a zip archive replaces its entry (the other files are kept).
