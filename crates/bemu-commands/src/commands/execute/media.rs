@@ -485,7 +485,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
     }
 }
 
-/// Put the cartridge `data` (a CPR, or a zip holding one) in the machine, which restarts. A
+/// Put the cartridge `data` (a CPR or an XPR, or a zip holding one) in the machine, which restarts. A
 /// machine that is not a CPC+ is one first (`switch_model`), else it is refused.
 pub(super) fn insert_cartridge(
     target: &mut dyn CommandTarget,

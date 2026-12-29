@@ -295,7 +295,7 @@ The ROMs are built in: one file is all you need.
 ```sh
 bemu                                       # a CPC 6128
 bemu --dsk demo.dsk --autorun              # start a disc
-bemu --cart game.cpr                       # a CPC+ cartridge
+bemu --cart game.cpr                       # a CPC+ cartridge (or an .xpr)
 bemu --model 464 --ram 128 --ddi           # an expanded 464
 bemu --crtc 1 --dsk demo.dsk --autorun     # choose the CRTC
 bemu --debug-server --sna prog.sna --watch # while you code

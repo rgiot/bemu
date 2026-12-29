@@ -225,7 +225,7 @@ pub trait CslFiles {
     fn snapshot(&mut self, dir: &Path, name: &str) -> Result<Vec<u8>, String>;
     /// The tape `tape_insert` names, in `dir`.
     fn tape(&mut self, dir: &Path, name: &str) -> Result<Vec<u8>, String>;
-    /// The CPC+ cartridge `rom_config C` names (a .cpr, or a zip holding one), in `dir`.
+    /// The CPC+ cartridge `rom_config C` names (a .cpr or an .xpr, or a zip holding one), in `dir`.
     fn cartridge(&mut self, dir: &Path, name: &str) -> Result<Vec<u8>, String>;
     /// The upper ROM `rom_config U` names, in `dir`: asked only where the files are not on a disk, an
     /// `inner://` embedded ROM or a file of the disk being read by the `rom-load` command itself.

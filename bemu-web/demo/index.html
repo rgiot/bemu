@@ -59,8 +59,8 @@
 </div>
 
 <div id="drop">
-  Drop .dsk (drive A, or B with Shift), .cdt, .sna, .cpr (a CPC+ cartridge), .csl and the files a script names here, or pick them:
-  <input id="files" type="file" multiple accept=".dsk,.cdt,.sna,.cpr,.csl">
+  Drop .dsk (drive A, or B with Shift), .cdt, .sna, .cpr or .xpr (a CPC+ cartridge), .csl and the files a script names here, or pick them:
+  <input id="files" type="file" multiple accept=".dsk,.cdt,.sna,.cpr,.xpr,.csl">
 </div>
 <p id="status"></p>
 <div id="shots"></div>
@@ -185,7 +185,7 @@ async function take(files, driveB) {
     if (name.endsWith('.dsk')) await emu.insertDisc(driveB ? 'B' : 'A', file);
     else if (name.endsWith('.sna')) await emu.loadSnapshot(file);
     else if (name.endsWith('.cdt')) await emu.insertTape(file);
-    else if (name.endsWith('.cpr')) await insertCartridge(file);
+    else if (name.endsWith('.cpr') || name.endsWith('.xpr')) await insertCartridge(file);
     else if (name.endsWith('.csl')) script = file;
   }
   if (script) {
