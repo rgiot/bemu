@@ -1,0 +1,82 @@
+csl_version 1.4
+; Delirium Tremens, main part preview (disc), on a 6128 Plus: SPACE after the text of its loader,
+; what it does alone, then the keys that text names (but F., which CSL has not), a screenshot
+; every 5 seconds.
+cpc_model 4
+reset
+wait 3000000
+disk_insert 'delirium_tremens.dsk'
+key_delay 70000 70000 400000
+key_output 'RUN"-DELIR+"\(RET)'
+wait 5000000
+screenshot_name 'delirium_tremens_01'
+screenshot
+key_output ' '
+wait 5000000
+screenshot_name 'delirium_tremens_02'
+screenshot
+wait 5000000
+screenshot_name 'delirium_tremens_03'
+screenshot
+wait 5000000
+screenshot_name 'delirium_tremens_04'
+screenshot
+wait 5000000
+screenshot_name 'delirium_tremens_05'
+screenshot
+wait 5000000
+screenshot_name 'delirium_tremens_06'
+screenshot
+wait 5000000
+screenshot_name 'delirium_tremens_07'
+screenshot
+wait 5000000
+screenshot_name 'delirium_tremens_08'
+screenshot
+wait 5000000
+screenshot_name 'delirium_tremens_09'
+screenshot
+wait 5000000
+screenshot_name 'delirium_tremens_10'
+screenshot
+wait 5000000
+screenshot_name 'delirium_tremens_11'
+screenshot
+; the wave
+key_output '\(FN1)'
+wait 5000000
+screenshot_name 'delirium_tremens_12'
+screenshot
+key_output '\(FN3)'
+wait 5000000
+screenshot_name 'delirium_tremens_13'
+screenshot
+key_output '\(FN0)'
+wait 5000000
+screenshot_name 'delirium_tremens_14'
+screenshot
+; several columns, one over another
+key_output '2'
+wait 5000000
+screenshot_name 'delirium_tremens_15'
+screenshot
+wait 5000000
+screenshot_name 'delirium_tremens_16'
+screenshot
+; then side by side
+key_output '1'
+wait 5000000
+screenshot_name 'delirium_tremens_17'
+screenshot
+; the columns moved to one side, then to the other
+key_output '\(FN4)'
+wait 5000000
+screenshot_name 'delirium_tremens_18'
+screenshot
+key_output '\(FN6)'
+wait 5000000
+screenshot_name 'delirium_tremens_19'
+screenshot
+wait 5000000
+screenshot_name 'delirium_tremens_20'
+screenshot

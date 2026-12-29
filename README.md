@@ -215,6 +215,7 @@ Every window can be docked beside the picture, and every shortcut chosen. Saved 
 | <img src="doc/screenshots/dtc.jpg" width="400"><br>*DTC, Arkos* | <img src="doc/screenshots/eerie.jpg" width="400"><br>*Eerie Forest, Logon System (CPC+)* |
 | <img src="doc/screenshots/rewired.jpg" width="400"><br>*(re)Wired, Da Boxon Team (CPC+)* | <img src="doc/screenshots/batman-movie.jpg" width="400"><br>*Batman the Movie, Ocean (CPC+)* |
 | <img src="doc/screenshots/sonic.jpg" width="400"><br>*Sonic the Hedgehog (CPC+)* | <img src="doc/screenshots/crtc3.jpg" width="400"><br>*CRTC 3, Alchimie 2017 demo (CPC+)* |
+| <img src="doc/screenshots/delirium-tremens.jpg" width="400"><br>*Delirium Tremens, BDC Iron, Hard'OS (CPC+)* |  |
 
 ### Operating systems and applications
 

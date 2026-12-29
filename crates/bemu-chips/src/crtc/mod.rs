@@ -2497,6 +2497,35 @@ mod test {
         assert_eq!(characters, 14);
     }
 
+    /// The CPC+'s split on the last line of frames of one row whose C0 never comes to R1: the
+    /// next frame's first line is from R12/R13, the others from SSA (Delirium Tremens' background).
+    #[test]
+    fn test_crtc3_split_on_a_last_line_that_does_not_reach_r1() {
+        let registers = [(0, 15), (1, 63), (2, 63), (4, 0), (5, 0), (9, 3), (12, 0x30), (13, 0)];
+        let mut crtc = crtc_with(CrtcType::Crtc3, &registers);
+        // (the address each line of the next frame starts from)
+        let next_frame = |crtc: &mut Crtc| {
+            let frame = crtc.frames;
+            while crtc.frames == frame {
+                crtc.update_memory_address();
+            }
+            [0, 1, 2, 3].map(|line| {
+                while crtc.vlc != line {
+                    crtc.update_memory_address();
+                }
+                crtc.crtc_vma
+            })
+        };
+        next_frame(&mut crtc);
+        assert_eq!(next_frame(&mut crtc), [0x3000; 4]);
+        for wave in [0x3020, 0x307f] {
+            crtc.set_plus_split(Some((3, wave)));
+            assert_eq!(next_frame(&mut crtc), [0x3000, wave, wave, wave]);
+        }
+        crtc.set_plus_split(Some((4, 0x3040)));
+        assert_eq!(next_frame(&mut crtc), [0x3000; 4], "a line the frame has not");
+    }
+
     /// The adjustment's lines (ACCC 11.2.1, with R4=10, R5=16, R9=3): CRTC 1 and 2 go on
     /// counting rows of R9+1 lines, C4 and the video pointer with them.
     #[test]
