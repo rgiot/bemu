@@ -344,6 +344,18 @@ mod test {
         assert_eq!(made.program.unwrap().bytes, [0x00, 0x18, 0xfd]);
     }
 
+    /// `(IX)` without its displacement, which the Z80 does not have, is assembled as `(IX+0)`, and
+    /// its line is told.
+    #[test]
+    fn an_index_without_displacement_is_told() {
+        let made = assemble(&source("basm", " org &4000\n nop\n ld l,(ix)\n"));
+        assert_eq!(made.program.unwrap().bytes, [0x00, 0xdd, 0x6e, 0x00]);
+        assert!(made.said.iter().any(|said| said.line == Some(3)), "{:?}", made.said);
+        let made = assemble(&source("basm", " org &4000\n nop\n ld l,(ix+0)\n"));
+        assert_eq!(made.program.unwrap().bytes, [0x00, 0xdd, 0x6e, 0x00]);
+        assert!(made.said.iter().all(|said| said.line.is_none()), "{:?}", made.said);
+    }
+
     /// The other files of its folder are found.
     #[test]
     fn a_file_includes_its_neighbours() {

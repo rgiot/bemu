@@ -47,8 +47,11 @@ CODE = r"^ *versionCode = (\d+)$"
 LOCKS = [ROOT, ROOT / "bemu-web", ROOT / "bemu-droid/rust", ROOT / "crates/bemu-libretro"]
 # a dependency of one of bemu's crates on another: `bemu-base = { path = "../bemu-base", version = "=1.0.0-rc1" }`
 OWN = re.compile(r'^(bemu-[a-z0-9-]+ = \{ ?path = "[^"]+", version = "=)([^"]+)(")', re.MULTILINE)
-# a dependency on a crate of cpclib, in a Cargo.toml: `cpclib-asm = { version = "0.12.1", ... }`
-CPCLIB = re.compile(r'^[^#\n]*\bcpclib[^#\n]*?\bversion = "([^"]+)"', re.MULTILINE)
+# a dependency on a crate of cpclib, in a Cargo.toml: `cpclib-asm = { version = "0.12.1", ... }` or
+# `cpclib-csl = "0.12.1"`
+CPCLIB = re.compile(
+    r'^[^#\n]*\bcpclib(?:(?:-[a-z0-9-]+)? = |[^#\n]*?\bversion = )"([^"]+)"', re.MULTILINE
+)
 # a crate of cpclib in a lockfile: its version, and where it comes from (nothing: a folder)
 LOCKED = re.compile(r'^name = "(cpclib(?:-[a-z0-9-]+)?)"\nversion = "([^"]+)"\n(source = "([^"]*)"\n)?', re.MULTILINE)
 
