@@ -12,6 +12,8 @@
 //!    oscillator free-runs too;
 //!  - the beam is blanked while it flies back, and the tube shows a limited
 //!    number of pixels per line and lines per frame.
+mod cm14;
+
 use bemu_base::shortcut::Shortcuts;
 use bemu_chips::ga::{RgbLevels, Sync};
 use image::*;
@@ -222,8 +224,8 @@ const MONITOR_CREEP_FADE: [(i64, i64); 3] = [(0, 1000), (20 * 16, 1000), (28 * 1
 /// The rate is that of [`MONITOR_CREEP_RATE`] times this gain (thousandths), and the limit is in
 /// ticks, counted from where the line oscillator has locked again after the VSYNC (some 55 lines
 /// before the display): both FITTED on these three photos, for 2 usec syncs 5 usec apart only (the
-/// other widths and distances are taken to follow the same law, unmeasured). The CPC+ (CRTC 3 and
-/// 4) leans a quarter as far on its photos: not explained, not modelled.
+/// other widths and distances are taken to follow the same law, unmeasured). The photos of
+/// a CRTC 3 and 4 lean a quarter as far, on two other monitors; a CM14 does not lean (see [`cm14`]).
 const MONITOR_NEAR_CREEP_GAIN: i64 = 1270;
 const MONITOR_NEAR_CREEP_LIMIT: i32 = 71;
 /// Further ahead, from 13 to 28 characters before the line sync (two HSYNC positions a line, the
@@ -342,6 +344,8 @@ pub trait MonitorModel: Copy + Default + std::fmt::Debug + Send + 'static {
     const NAME: &'static str;
     /// The other sync pulses of a line pull the picture (see `discriminate`).
     const PULLED_BY_OTHER_SYNCS: bool;
+    /// Its picture moves with those pulses, and without any, as a CM14's does (see [`cm14`]).
+    const BENDS_AS_CM14: bool = false;
     /// The sync comes on the video: any pulse is blacker than black and cuts the beam, where
     /// with a separate sync only the pulses the line oscillator listens to do.
     const SYNC_ON_VIDEO: bool;
@@ -443,13 +447,14 @@ impl MonitorModel for CtmKrusty {
 /// [`CtmKrusty`]. Its photographs (validation/ctm_calibration/cm14) show 47.6 usec of a line and 266
 /// lines, their middle 0.3 usec to the right and 2 lines above the standard screen's: as for the
 /// CTM not applied. They cannot tell how dark its half level is (the camera's tone curve is not
-/// known, and too many of the colours are clipped), nor does anything say how it takes the sync
-/// pulses: both are the measured CTM's until someone finds out.
+/// known, and too many of the colours are clipped): it is the measured CTM's until someone finds
+/// out. How it takes the sync pulses is measured on it (see [`cm14`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Cm14Krusty;
 
 impl MonitorModel for Cm14Krusty {
     const NAME: &'static str = "CM14 (Krusty)";
+    const BENDS_AS_CM14: bool = true;
     const PULLED_BY_OTHER_SYNCS: bool = CtmKrusty::PULLED_BY_OTHER_SYNCS;
     const SYNC_ON_VIDEO: bool = CtmKrusty::SYNC_ON_VIDEO;
 
@@ -737,6 +742,8 @@ pub struct MonitorOf<M: MonitorModel, F: FullFrame = Cropped> {
     aiming: i32,
     /// The pull of a second sync far ahead of the line sync (see [`AheadPull`]).
     ahead: AheadPull,
+    /// Where the picture of a CM14 is, which has a way of its own.
+    bend: cm14::Bend,
     /// The knobs on the back of the monitor (`with_holds`): -100 to 100, 0 the set position.
     hhold: i8,
     vhold: i8,
@@ -871,6 +878,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             releasing: 0,
             aiming: 0,
             ahead: AheadPull::default(),
+            bend: cm14::Bend::default(),
             hhold: 0,
             vhold: 0,
             line_length: RASTER_LINE_LENGTH,
@@ -1437,7 +1445,11 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             }
             // (a flat panel has no line oscillator of a tube's kind)
             let silent = !std::mem::take(&mut self.pulse_in_line);
-            if !M::FLAT_PANEL {
+            if M::BENDS_AS_CM14 {
+                if silent {
+                    self.shift = self.bend.line(cm14::Syncs::None);
+                }
+            } else if !M::FLAT_PANEL {
                 let late = self.silent.line_ended(silent);
                 if late != 0 {
                     let waited = late.saturating_sub(self.x);
@@ -1623,6 +1635,18 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
     /// pulse that came since the previous one (the discriminator answers to
     /// exactly one) and let the beam follow it.
     fn discriminate(&mut self, start: u64) {
+        if M::BENDS_AS_CM14 {
+            let syncs = match (self.last_sync_start, self.pulses.last()) {
+                (Some(previous), Some(&(other, width))) => cm14::Syncs::Two {
+                    after: (other - previous) as i64,
+                    before: (start - other) as i64,
+                    width,
+                },
+                _ => cm14::Syncs::One,
+            };
+            self.shift = self.bend.line(syncs);
+            return;
+        }
         let mut target = 0i32;
         let mut ahead_target = None;
         // (the creeping's rate and limit, 1/256 tick, and whether a frame starts it again)

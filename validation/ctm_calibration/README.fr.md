@@ -85,6 +85,7 @@ Prises à la main, sans indication d'exposition, elles donnent les formes mais p
 | Le bombé de l'image | 0,010 en largeur, 0,027 en hauteur | bonne en largeur ; en hauteur, de 0,007 à 0,065 |
 | Les lignes de balayage | 14 % de la lumière du gris, 16 à 19 % des demi-bleu, rouge et magenta, 2 à 3 % des couleurs vives | une seule photo nette ; le flou et l'accentuation du téléphone sont inconnus |
 | La lumière du demi-niveau, le blanc, le halo | non mesurables : le traitement du téléphone est inconnu et beaucoup de couleurs sont saturées | le CM14 de bemu reprend ceux du CTM mesuré plus haut |
+| La courbure de l'image avec deux synchros par ligne, ou aucune | mesurée à part, sur dix captures : [`hardware_tests/monsync`](../hardware_tests/monsync/README.md) | la même |
 
 Pour les mesurer aussi : les écrans de calibration ci-dessus, sur le CM14, en rafale, exposition verrouillée.
 

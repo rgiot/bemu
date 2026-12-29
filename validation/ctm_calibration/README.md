@@ -81,6 +81,7 @@ taken by hand, without a word on their exposure, so they tell the shapes and not
 | The bulge of the picture | 0.010 across, 0.027 down | across, yes; down, from 0.007 to 0.065 |
 | The scan lines | 14 % of the light of the grey, 16 to 19 % of the half blue, red and magenta, 2 to 3 % of the bright colours | one sharp photograph; the phone's blur and sharpening are not known |
 | The light of the half level, the white, the glow | not measurable: the phone's processing is not known and many colours are clipped | bemu's CM14 has those of the CTM measured above |
+| How the picture bends with two line syncs a line, or none | measured apart, on ten captures: [`hardware_tests/monsync`](../hardware_tests/monsync/README.md) | the same |
 
 To measure these too: the calibration screens above, on the CM14, as a burst with the exposure locked.
 
