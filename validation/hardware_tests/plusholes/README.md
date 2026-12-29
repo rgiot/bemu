@@ -1,12 +1,15 @@
 # PLUSHOLES: the holes of the CPC+'s register page
 
-With the ASIC's registers mapped at &4000-&7FFF, what does a read give where no register is? Two
-sources contradict each other:
+With the ASIC's registers mapped at &4000-&7FFF, what does a read give where no register is? **The
+last byte of the bus**, as two photographs of a real CPC+ show (`real.jpg`, `real2.jpg`). Two sources
+seemed to contradict each other:
 
 - Kevin Thacker's acid tests (`asicfloat`, `asicrom`), checked on a real 6128+: the last byte the bus
   carried. `LD A,(HL)` gives &7E, its opcode; `LDI` would give &A0.
 - BarBar (Benediction, 2016) copies its balls to the sprites with `LDI`, from a table at &7800, with
-  the page mapped, and they are balls: the RAM below the page.
+  the page mapped, and they are balls, on a real machine too. That looked like the RAM below the
+  page, but it is no proof of it: every byte it reads has a low nibble of 0, transparent, as
+  the &A0 of the bus. Its picture is the same to the byte either way (12 pictures, 10 to 65 s).
 
 `plusholes.cpr` is a cartridge for a 6128+, a 464+ or a GX4000. It fills the RAM at &7800 and &5000
 with 00 01 02... 0F, maps the page, reads 16 bytes in four ways, first with both ROMs off (as BarBar),
@@ -25,8 +28,8 @@ then with the lower ROM on (as Kevin's tests), and prints them:
 | `LDI (7800) RAM` | 00 01 02... 0F | A0 A0 A0... |
 | `LD A,(HL)` | 00 01 02... 0F | 7E 7E 7E... |
 
-bemu shows the RAM on every line (`bemu.png`). ACE-DL gives changing bytes, &B0-&BE, on every line
-(`acedl.png`), and still draws BarBar's balls; why was not found.
+The real machine has the bus's on every line, with the lower ROM on or off, and so has bemu
+(`bemu.png`). ACE-DL gives changing bytes, &B0-&BE, on every line (`acedl.png`).
 
 ## PLUSHOLES 2: where a write to the page goes
 
@@ -47,8 +50,9 @@ of a sprite (hidden), where a register is.
 | `WR 7810 RD MAPPED` | a read sees the RAM, which the write did not reach | reads and writes both go to the RAM below | the last byte of the bus |
 | `... RAM AFTER` | the write did not reach the RAM | the write went to the RAM below | (not expected) |
 
-bemu keeps the RAM as it was on the four lines (`bemu2.png`): a read of a hole sees the RAM below,
-a write to the page never reaches it. It was not run in ACE-DL.
+The real machine (`real2.jpg`) reads 7E 7E 7E... on the first line and has 00 01 02... 0F on the
+three others: a write to the page never reaches the RAM below, hole or register. So has bemu
+(`bemu2.png`; `tests/plus_real_machine.rs` checks both pictures). It was not run in ACE-DL.
 
 `make_cartridge.py` builds both cartridges from `plusholes.asm` (with bndbuild's basm;
 `plusholes2.asm` only turns the writes on); `plusholes.csl` and `plusholes2.csl` run them in bemu.
