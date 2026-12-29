@@ -530,6 +530,7 @@ Video,Monitor,Rendering,Raw,video-rendering-raw,,The monitor's ideal picture,Rad
 Video,Monitor,Rendering,LCD,video-rendering-lcd,,"A flat panel behind a digitiser: more of the frame than a tube shows, flat, and black for 2.4 s when a frame is not 312 lines",Radio,rad,,10:rendering
 Video,Monitor,Rendering,CTM,video-rendering-ctm,,Amstrad CTM644 colour monitor tube,Radio,rad,,10:rendering*
 Video,Monitor,Rendering,CTM Krusty,video-rendering-krusty,,"One CTM644 in particular (Krusty's), as measured on photographs of it",Radio,rad,,10:rendering
+Video,Monitor,Rendering,CM14 Krusty,video-rendering-cm14,,"The colour monitor of the Plus range (Krusty's), its glass and beam as measured on photographs of it",Radio,rad,,10:rendering
 Video,Monitor,Rendering,GT65,video-rendering-gt65,,Amstrad GT64 / GT65 green monitor tube (also --display gt64),Radio,rad,,10:rendering
 Video,Monitor,Rendering,MM12,video-rendering-mm12,,Amstrad MM12 grey monochrome monitor tube,Radio,rad,,10:rendering
 Video,Monitor,Rendering,Trinitron,video-rendering-trinitron,,Sony Trinitron-like tube,Radio,rad,,10:rendering
