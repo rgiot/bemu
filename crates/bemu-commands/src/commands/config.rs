@@ -49,7 +49,7 @@ pub fn save_part(target: &mut dyn CommandTarget, part: Part) -> Value {
         }
     }
     for toggle in CONFIG_TOGGLES.iter().filter(|toggle| part.holds(toggle.scope)) {
-        config.insert(toggle.key.to_owned(), json!(state(toggle.id, target).checked));
+        config.insert(toggle.key.to_owned(), json!(state(toggle.id, target).checked && kept_as_it_is(toggle.id, target)));
     }
     if part.holds(Scope::Machine) {
         let devices = save_devices(target);
@@ -71,6 +71,12 @@ pub fn save_part(target: &mut dyn CommandTarget, part: Part) -> Value {
         }
     }
     Value::Object(config)
+}
+
+/// Whether a switch that is on is on for the next run too: not the lower ROM of the ULIfAC that a
+/// program put in its slot (|6128), as the slot is empty then.
+fn kept_as_it_is(id: &str, target: &dyn CommandTarget) -> bool {
+    id != name!("ulifac-lower-toggle") || target.settings().is_none_or(|s| s.devices.ulifac_roms.contains_key(&0))
 }
 
 /// The key of the shortcuts changed, in the preferences.
@@ -1265,6 +1271,8 @@ mod tests {
         name!("willy-s2p-toggle"),
         name!("ulifac-serial-none"),
         name!("ulifac-serial-wifi"),
+        name!("ulifac-serial-pc"),
+        name!("ulifac-serial-tcp"),
         name!("rom-set-orgams"),
         name!("rom-set-unidos"),
         name!("rom-set-symbos"),

@@ -47,6 +47,11 @@ impl RomServer {
         self.window = None;
     }
 
+    /// Whether what a state says of it is there.
+    pub fn is_sound(&self) -> bool {
+        self.overlay().is_none_or(|number| number < OVERLAYS.len()) && self.window().is_none_or(|number| number < PATCHES.len())
+    }
+
     pub fn overlay(&self) -> Option<usize> {
         self.overlay.map(usize::from)
     }

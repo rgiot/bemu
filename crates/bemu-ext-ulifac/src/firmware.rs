@@ -116,7 +116,7 @@ impl Firmware {
             }
             let record = line
                 .strip_prefix(':')
-                .filter(|digits| digits.len() % 2 == 0 && digits.is_ascii())
+                .filter(|digits| digits.len() % 2 == 0 && digits.bytes().all(|digit| digit.is_ascii_hexdigit()))
                 .and_then(|digits| {
                     (0..digits.len()).step_by(2).map(|at| u8::from_str_radix(&digits[at..at + 2], 16).ok()).collect()
                 })

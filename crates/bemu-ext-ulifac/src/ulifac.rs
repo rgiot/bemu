@@ -105,6 +105,8 @@ const HELD: [u8; 2] = [0xf3, 0x76];
 pub enum Request {
     /// The CPC is reset, with the RAM of the card's mode ([`ram_kb`]).
     Reset,
+    /// The card went to another mode: the RAM is that mode's.
+    Ram,
     /// The disc image of the FDC emulation goes in drive A (none: it leaves it).
     Disc(Option<Box<DiscImage>>),
 }
@@ -194,6 +196,18 @@ pub struct Ulifac {
     silent: bool,
     requests: Vec<Request>,
     notices: Vec<String>,
+    /// The disc image the PIC opened, to go in drive A once the FDC emulation is on.
+    opened: Option<Opened>,
+    /// The writes to the discs when the image could not be given back: not tried again before
+    /// another.
+    unstored: Option<u64>,
+}
+
+/// A disc image opened: its path, whether it is on the PC of the serial port, not the key.
+struct Opened {
+    path: Vec<String>,
+    of_the_pc: bool,
+    disc: Box<DiscImage>,
 }
 
 impl Ulifac {
@@ -214,6 +228,8 @@ impl Ulifac {
             silent: false,
             requests: Vec::new(),
             notices: Vec::new(),
+            opened: None,
+            unstored: None,
         }
     }
 
@@ -225,7 +241,10 @@ impl Ulifac {
     /// A USB key plugged (a folder of the host, a FAT image), or taken out. The disc image open on
     /// the one before is forgotten: who plugs the key has taken it out of the drive.
     pub fn plug_key(&mut self, key: Option<Box<dyn Volume>>) {
-        (self.link.mounted, self.link.refused, self.pic.image_open) = (None, None, false);
+        (self.link.refused, self.opened) = (None, None);
+        if !self.image_is_the_pcs() {
+            (self.link.mounted, self.pic.image_open) = (None, false);
+        }
         self.usb.chip.plug(key);
     }
 
@@ -234,6 +253,7 @@ impl Ulifac {
         if let FarEnd::Pc(pc) = &mut far {
             pc.set_direct_mode_2(&self.firmware.rom()[DIRECT_MODE_2]);
         }
+        self.opened = None;
         if self.image_is_the_pcs() {
             (self.link.mounted, self.pic.image_open) = (None, false);
         }
@@ -407,8 +427,15 @@ impl Ulifac {
         if !self.pic.usb {
             self.poll_far_end();
         }
-        if self.pic.fdc && !self.pic.image_open && (self.pic.usb || self.pc_image().is_some()) {
-            self.open_image();
+        if self.pic.fdc {
+            let there = self.pic.image_open && (self.link.mounted.is_some() || self.opened.is_some());
+            if !there && (self.pic.usb || self.pc_image().is_some()) {
+                self.open_image();
+            }
+            if let Some(Opened { path, of_the_pc, disc }) = self.opened.take().filter(|_| self.pic.image_open) {
+                (self.link.mounted, self.link.of_the_pc, self.unstored) = (Some(path), of_the_pc, None);
+                self.requests.push(Request::Disc(Some(disc)));
+            }
         }
         if !self.pic.fdc && self.link.mounted.take().is_some() {
             self.requests.push(Request::Disc(None));
@@ -438,13 +465,40 @@ impl Ulifac {
         self.link.mounted.is_some() && self.link.given == swaps
     }
 
-    /// Whether the image stays in the drive: the FDC emulation is on and the image open.
+    /// Whether the image stays in the drive: the FDC emulation is on, the image open and no other
+    /// one waits for its place.
     pub fn keeps_image(&self) -> bool {
-        self.pic.fdc && self.pic.image_open
+        self.pic.fdc && self.pic.image_open && self.opened.is_none()
     }
 
-    /// The disc of drive A, written by the FDC, goes back to its file of the key.
-    pub fn store_image(&mut self, disc: &DiscImage) -> Result<(), String> {
+    /// Whether the disc of drive A, as `writes` writes to the discs left it, was refused by its
+    /// file.
+    pub fn refused_to_store(&self, writes: u64) -> bool {
+        self.unstored == Some(writes)
+    }
+
+    /// Something for the user, told by the machine ([`ExpansionDevice::take_notice`]).
+    pub fn notice(&mut self, text: String) {
+        self.notices.push(text);
+    }
+
+    /// Whether slot 0 has something to be the lower ROM.
+    pub fn has_lower_rom(&self) -> bool {
+        self.board.rom(0).iter().any(|&byte| byte != 0xff)
+    }
+
+    /// The disc of drive A, written by the FDC (`writes` writes to the discs so far), goes back to
+    /// its file. One that cannot is told once ([`Self::refused_to_store`]).
+    pub fn store_image(&mut self, disc: &DiscImage, writes: u64) -> Result<(), String> {
+        let stored = self.write_image(disc);
+        self.unstored = stored.is_err().then_some(writes);
+        if let Err(error) = &stored {
+            self.notices.push(error.clone());
+        }
+        stored
+    }
+
+    fn write_image(&mut self, disc: &DiscImage) -> Result<(), String> {
         let files = match &mut self.far {
             FarEnd::Pc(pc) if self.link.of_the_pc => Some(pc.volume_mut()),
             _ => self.usb.chip.volume_mut(),
@@ -472,12 +526,18 @@ impl Ulifac {
     }
 
     /// The PIC opens the disc image named (a read of &FBC2, the first access to the FDC): found
-    /// and a disc image, it is the one the FDC reads. The ring is emptied by it.
-    fn open_image(&mut self) -> bool {
+    /// and a disc image, it is the one the FDC reads while its emulation is on. The ring is emptied
+    /// by it. The one in the drive stays there: what was written on it may not be in its file yet.
+    fn open_image(&mut self) {
+        if self.keeps_image() && self.link.mounted.is_some() {
+            self.pic.control(control::EMPTY);
+            return;
+        }
+        (self.opened, self.pic.image_open) = (None, false);
         let usb = self.pic.usb;
         let path = if usb { self.image_path() } else { self.pc_image().cloned().unwrap_or_default() };
         if self.link.refused.as_ref() == Some(&path) {
-            return false;
+            return;
         }
         self.pic.control(control::EMPTY);
         let files = match &mut self.far {
@@ -489,8 +549,8 @@ impl Ulifac {
         let name = path.last().cloned().unwrap_or_default();
         match file.map(|bytes| load_disc_bytes(&bytes, &name, None)) {
             Some(Ok(image)) => {
-                self.requests.push(Request::Disc(Some(Box::new(image))));
-                (self.link.mounted, self.pic.image_open, self.link.of_the_pc) = (Some(path), true, !usb);
+                self.opened = Some(Opened { path, of_the_pc: !usb, disc: Box::new(image) });
+                self.pic.image_open = true;
             }
             refused => {
                 if let Some(Err(error)) = refused {
@@ -499,7 +559,6 @@ impl Ulifac {
                 self.link.refused = Some(path);
             }
         }
-        self.pic.image_open
     }
 
     /// The PIC starts again.
@@ -581,7 +640,9 @@ impl Ulifac {
         let [low, high] = address.to_le_bytes();
         match high {
             BOARD_PORTS => {
-                self.board.configure(value);
+                if self.board.configure(value) {
+                    self.requests.push(Request::Ram);
+                }
             }
             PIC_PORTS if low == port::DATA => self.send(value),
             PIC_PORTS if Pic::answers(low) => {
@@ -705,8 +766,11 @@ impl DeviceState for Ulifac {
     /// The key stays: what was written on it since is not taken back.
     fn restore_registers(&mut self, state: &[u8]) -> Result<(), String> {
         let (board, pic, usb, link): (Vec<u8>, Pic, SerialCh376, Link) = decode_state(state)?;
+        if !pic.is_sound() {
+            return Err("the ULIfAC: not a state of its microcontroller".to_owned());
+        }
         self.board.restore_registers(&board)?;
-        (self.pic, self.link) = (pic, link);
+        (self.pic, self.link, self.opened, self.unstored) = (pic, link, None, None);
         self.usb.restore_from(usb);
         Ok(())
     }
@@ -857,7 +921,7 @@ mod tests {
         card.output(0xfbd1, control::FDC_TOGGLE);
         assert!(matches!(&card.take_requests()[..], [Request::Disc(Some(_))]));
         std::fs::remove_file(folder.join("GAME.DSK")).unwrap();
-        card.store_image(&disc).unwrap();
+        card.store_image(&disc, 0).unwrap();
         assert!(folder.join("GAME.DSK").exists());
         // once the USB key is what the port has, the PC hears nothing
         card.output(0xfbd1, control::USB_TOGGLE);
@@ -985,18 +1049,28 @@ mod tests {
         assert_eq!(card.input(0xfbc2), 1);
         assert!(matches!(card.take_requests()[..], [Request::Disc(Some(_))]));
         assert!(card.has_image_mounted() && card.take_requests().is_empty());
+        // read again, it stays as it is in the drive
+        assert_eq!(card.input(0xfbc2), 1);
+        assert!(card.take_requests().is_empty() && card.keeps_image());
         // the image forgotten (a file was written): looked for again by itself
         card.output(0xfbd1, control::FORGET_IMAGE);
         assert!(matches!(card.take_requests()[..], [Request::Disc(Some(_))]));
         let mut written = disc.clone();
         written.write_sector_bytes(0, 0, 0, 0, 0, &[0x42]).unwrap();
-        card.store_image(&written).unwrap();
+        card.store_image(&written, 1).unwrap();
         assert_eq!(std::fs::read(folder.join("GAME.DSK")).unwrap(), written.to_bytes());
         assert_eq!(card.host_writes(), 1);
         // the emulation off: the drive is left empty
         card.output(0xfbd1, control::FDC_OFF);
         assert!(matches!(card.take_requests()[..], [Request::Disc(None)]));
-        assert!(!card.has_image_mounted() && card.store_image(&written).is_err());
+        assert!(!card.has_image_mounted() && card.store_image(&written, 2).is_err());
+        assert!(card.take_notice().is_some() && card.refused_to_store(2) && !card.refused_to_store(3), "told once");
+        // a program opens it with the emulation off: the drive has it once it is on
+        card.output(0xfbd1, control::FORGET_IMAGE);
+        assert_eq!(card.input(0xfbc2), 1);
+        assert!(card.take_requests().is_empty());
+        card.output(0xfbd1, control::FDC_TOGGLE);
+        assert!(matches!(card.take_requests()[..], [Request::Disc(Some(_))]));
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -1023,7 +1097,7 @@ mod tests {
         // |SW: the button, then the reset
         card.output(0xef5a, 90);
         card.output(0xfbd1, control::RESET_ALL);
-        assert!(matches!(card.take_requests()[..], [Request::Reset]));
+        assert!(matches!(card.take_requests()[..], [Request::Ram, Request::Reset]));
         assert_eq!(card.mode(), Mode::Rom32);
         assert!(!card.rests(false));
         assert_eq!([0x4000, 0x4001, 0x0038].map(|address| card.memory_read(address, false)), [Some(0xf3), Some(0x76), Some(0x76)]);

@@ -231,6 +231,18 @@ impl Pic {
         self.rom.reset();
     }
 
+    /// Whether the registers a state gives are ones the PIC may have.
+    pub fn is_sound(&self) -> bool {
+        self.ring.len() == usize::from(RING) + 1
+            && self.path.len() == PATH + 1
+            && self.images.iter().chain([&self.name]).all(|name| name.len() == NAME + 1)
+            && self.eeprom.len() == EEPROM_SIZE
+            && usize::from(self.eeprom_at) < EEPROM_SIZE
+            && (1..=4).contains(&self.image)
+            && (10..=23).contains(&self.speed)
+            && self.rom.is_sound()
+    }
+
     pub fn rom_number(&self) -> u8 {
         self.rom_number
     }
@@ -836,6 +848,7 @@ mod tests {
         let mut pic = Pic::new();
         assert_eq!((pic.rom_number(), pic.speed(), pic.amsdos()), (5, 1_065_600, true));
         assert!(pic.auto_usb() && pic.returns_to_root());
+        assert!(pic.is_sound() && !Pic { speed: 9, ..pic.clone() }.is_sound() && !Pic { image: 0, ..pic.clone() }.is_sound());
         assert_eq!(read(&mut pic, 0xc6), 0x80);
         pic.write(0xd2, 0x46);
         assert_eq!((pic.rom_number(), read(&mut pic, 0xd8), pic.eeprom()[SETTINGS]), (6, 6, 0xc6));

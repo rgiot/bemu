@@ -220,7 +220,8 @@ impl Wifi {
     /// The network waited for, for as long as `at_most`, until the CPC has `count` bytes to read:
     /// where the card holds the Z80 for them.
     pub fn wait(&mut self, count: usize, at_most: Duration) {
-        if matches!(self.input, Input::Transparent(_)) {
+        // (`+++` may be the end of it, which the next frame tells)
+        if matches!(self.input, Input::Transparent(_)) && self.line != b"+++" {
             self.packet();
         }
         let end = Instant::now() + at_most;
@@ -317,7 +318,7 @@ impl Wifi {
             return;
         }
         // (looked for in what came: the card sent other bytes at the start of the CPC)
-        let Some(rest) = line.find("AT").or_else(|| line.find("at")).map(|at| &line[at + 2..]) else {
+        let Some(rest) = line.to_ascii_uppercase().find("AT").map(|at| &line[at + 2..]) else {
             return self.done(false);
         };
         let at = rest.find(['=', '?']).unwrap_or(rest.len());
@@ -560,6 +561,9 @@ mod tests {
         assert_eq!(said(&mut wifi, "W\x06\x01ATE0", "OK"), "W\x06\x01ATE0\r\n\r\nOK\r\n");
         assert_eq!(said(&mut wifi, "AT+UART_DEF=921600,8,1,0,0", "OK"), "\r\nOK\r\n");
         said(&mut wifi, "AT+CWMODE=1", "OK");
+        said(&mut wifi, "at+cwjap=\"CAT\",\"\"", "OK");
+        assert_eq!(wifi.joined(), Some("CAT"));
+        said(&mut wifi, "AT+CWQAP", "WIFI DISCONNECT");
         // (the program reads the digit after seven characters)
         assert!(said(&mut wifi, "AT+CIPSTATUS", "OK").starts_with("STATUS:5"));
         assert!(said(&mut wifi, "AT+CIPSTART=\"TCP\",\"127.0.0.1\",80", "ERROR").contains("no ip"));
@@ -579,6 +583,7 @@ mod tests {
         wifi.wait(5, Duration::from_secs(5));
         assert_eq!(wifi.take(9), b"hello");
         b"+++".iter().for_each(|&byte| wifi.send(byte));
+        wifi.wait(1, Duration::from_millis(5));
         (0..3).for_each(|_| wifi.poll());
         // back to the commands, the connection open
         said(&mut wifi, "AT+CIPSEND=2", "> ");

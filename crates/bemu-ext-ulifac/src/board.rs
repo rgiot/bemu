@@ -97,8 +97,8 @@ mod command {
 struct State {
     /// The ROM mode chosen (71, 72).
     chosen: RomMode,
-    /// The card is in it: the ROM board is on.
-    on: bool,
+    /// The ROM mode the card is in; none, the RAM mode.
+    on: Option<RomMode>,
     /// The upper ROMs enabled, a bit each.
     enabled: u32,
     lower: bool,
@@ -133,7 +133,7 @@ impl Board {
             roms: vec![0xff; usize::from(SLOTS) * ROM_SIZE],
             state: State {
                 chosen,
-                on,
+                on: on.then_some(chosen),
                 enabled: 0,
                 lower: false,
                 mapping: 1,
@@ -148,10 +148,10 @@ impl Board {
     }
 
     pub fn mode(&self) -> Mode {
-        match (self.state.on, self.state.chosen) {
-            (false, _) => Mode::Ram,
-            (true, RomMode::Rom32) => Mode::Rom32,
-            (true, RomMode::Dual) => Mode::Dual,
+        match self.state.on {
+            None => Mode::Ram,
+            Some(RomMode::Rom32) => Mode::Rom32,
+            Some(RomMode::Dual) => Mode::Dual,
         }
     }
 
@@ -159,13 +159,15 @@ impl Board {
         self.state.chosen
     }
 
+    /// The ROM mode chosen by the host: the card goes to it if it is in the other one.
     pub fn set_rom_mode(&mut self, chosen: RomMode) {
         self.state.chosen = chosen;
+        self.state.on = self.state.on.map(|_| chosen);
     }
 
     /// The RAM/ROM button: from the RAM mode to the ROM mode chosen, and back.
     pub fn press_ram_rom(&mut self) -> Mode {
-        self.state.on = !self.state.on;
+        self.state.on = if self.state.on.is_some() { None } else { Some(self.state.chosen) };
         self.mode()
     }
 
@@ -240,7 +242,7 @@ impl Board {
     /// What a read of a ROM at `address` gets from the board.
     pub fn rom_at(&self, address: u16) -> Option<u8> {
         let slot = match address >> 14 {
-            0 if self.state.on && self.state.lower => 0,
+            0 if self.state.on.is_some() && self.state.lower => 0,
             3 => self.upper_slot()?,
             _ => return None,
         };
@@ -345,7 +347,7 @@ impl Board {
     /// Whether none of its ROMs is where the Z80 may read one (`upper_rom`: the upper ROM is
     /// paged in).
     pub fn rests(&self, upper_rom: bool) -> bool {
-        !(self.state.on && (self.state.lower || upper_rom && self.upper_slot().is_some()))
+        !(self.state.on.is_some() && (self.state.lower || upper_rom && self.upper_slot().is_some()))
     }
 
     pub fn memory(&self) -> &[u8] {
@@ -499,6 +501,9 @@ mod tests {
         assert_eq!(ask(&mut board, 194), 100);
         board.configure(70);
         assert_eq!(board.rom_mode(), RomMode::Dual, "the CPR mode is not one");
+        board.configure(71);
+        assert_eq!((board.mode(), board.rom_mode()), (Mode::Dual, RomMode::Rom32), "for the next press");
+        board.set_rom_mode(RomMode::Dual);
         board.press_ram_rom();
         board.configure(71);
         assert_eq!(board.press_ram_rom(), Mode::Rom32);

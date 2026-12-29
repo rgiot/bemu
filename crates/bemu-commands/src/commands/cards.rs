@@ -202,18 +202,47 @@ pub fn ulifac(files: &DeviceFiles) -> Result<bemu_ext_ulifac::ulifac::Ulifac, St
     for (slot, name) in &files.ulifac_roms {
         card.set_rom(*slot, Some(&bemu_base::roms::load_rom(name)?)).map_err(|e| format!("{name}: {e}"))?;
     }
-    card.set_lower(files.ulifac_lower);
+    // (an empty slot 0 as the lower ROM: the CPC would not start)
+    card.set_lower(files.ulifac_lower && files.ulifac_roms.contains_key(&0));
     card.set_eeprom_text(&files.ulifac_eeprom)?;
     Ok(card)
 }
 
+/// The USB key of the ULIfAC plugged, in place of the one there, or none.
+#[cfg(feature = "ext-ulifac")]
+pub fn plug_ulifac_key(mb: &mut Motherboard, key: Option<Box<dyn bemu_media::volume::Volume>>) {
+    use bemu_ext_ulifac::ulifac::Ulifac;
+    // (a disc image of the key goes with it, one of the PC stays)
+    if !mb.expansion_port().and_then(|port| port.device::<Ulifac>()).is_some_and(Ulifac::image_is_the_pcs) {
+        eject_ulifac_disc(mb);
+    }
+    if let Some(card) = mb.expansion_port_mut().and_then(|port| port.device_mut::<Ulifac>()) {
+        card.plug_key(key);
+    }
+}
+
 /// The RAM of the machine as the ULIfAC plugged in it brings it in its mode: its own without a
-/// card, or with one that is a ROM board only.
+/// card, or with one that is a ROM board only. An X-MEM beside it brings its 512K whatever the mode.
 #[cfg(feature = "ext-ulifac")]
 pub fn fit_ulifac_ram(mb: &mut Motherboard) -> Result<(), String> {
     use bemu_ext_ulifac::ulifac::{ram_kb, Ulifac};
     let mode = mb.expansion_port().and_then(|port| port.device::<Ulifac>()).map(Ulifac::mode);
-    mb.set_total_ram_kb(mode.and_then(|mode| ram_kb(mode, mb.model())))
+    let kb = mode.and_then(|mode| ram_kb(mode, mb.model()));
+    #[cfg(feature = "ext-xmem")]
+    let kb = kb.max(mb.has_expansion::<bemu_ext_xmem::xmem::XMem>().then_some(XMEM_RAM_KB));
+    mb.set_total_ram_kb(kb)
+}
+
+/// The machine became another model: the BASIC mode and the RAM of the ULIfAC plugged are for it.
+#[cfg(feature = "ext-ulifac")]
+pub fn ulifac_model_changed(mb: &mut Motherboard) -> Result<(), String> {
+    use bemu_ext_ulifac::ulifac::{is_464_mode, Ulifac};
+    let basic_464 = is_464_mode(mb.model());
+    let Some(card) = mb.expansion_port_mut().and_then(|port| port.device_mut::<Ulifac>()) else {
+        return Ok(());
+    };
+    card.set_basic_464(basic_464);
+    fit_ulifac_ram(mb)
 }
 
 /// The ULIfAC plugged in the machine (in place of the one there), which starts again with the RAM
@@ -249,8 +278,9 @@ pub fn fit_ulifac(mb: &mut Motherboard, files: &DeviceFiles) -> Result<String, S
 fn store_ulifac_disc(mb: &mut Motherboard) -> bool {
     use bemu_chips::fdc::FdcDrive;
     use bemu_ext_ulifac::ulifac::Ulifac;
-    let swaps = mb.fdc().disc_swaps();
-    let written = mb.fdc().is_modified(FdcDrive::A).then(|| mb.fdc().image(FdcDrive::A).cloned()).flatten();
+    let (swaps, writes) = (mb.fdc().disc_swaps(), mb.fdc().disc_writes());
+    let refused = mb.expansion_port().and_then(|port| port.device::<Ulifac>()).is_some_and(|card| card.refused_to_store(writes));
+    let written = (mb.fdc().is_modified(FdcDrive::A) && !refused).then(|| mb.fdc().image(FdcDrive::A).cloned()).flatten();
     let Some(card) = mb.expansion_port_mut().and_then(|port| port.device_mut::<Ulifac>()) else {
         return false;
     };
@@ -258,9 +288,9 @@ fn store_ulifac_disc(mb: &mut Motherboard) -> bool {
         return false;
     }
     if let Some(disc) = written {
-        match card.store_image(&disc) {
-            Ok(()) => mb.fdc_mut().mark_saved(FdcDrive::A),
-            Err(error) => eprintln!("{error}"),
+        // (the card tells what is refused)
+        if card.store_image(&disc, writes).is_ok() {
+            mb.fdc_mut().mark_saved(FdcDrive::A);
         }
     }
     true
@@ -296,11 +326,13 @@ pub fn serve_ulifac(mb: &mut Motherboard) {
     }
     for request in card(mb).map(Ulifac::take_requests).unwrap_or_default() {
         match request {
-            Request::Reset => {
-                if let Err(error) = fit_ulifac_ram(mb) {
-                    eprintln!("the ULIfAC: {error}");
+            Request::Ram | Request::Reset => {
+                if let (Err(error), Some(ulifac)) = (fit_ulifac_ram(mb), card(mb)) {
+                    ulifac.notice(format!("the ULIfAC: {error}"));
                 }
-                mb.restart();
+                if matches!(request, Request::Reset) {
+                    mb.restart();
+                }
             }
             // (a disc put in the drive since is not the card's to take out)
             Request::Disc(None) if !mounted => {}
