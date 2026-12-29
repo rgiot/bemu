@@ -154,6 +154,10 @@ name = "bemu"
 path = "src/main.rs"
 required-features = ["debug"]
 
+[[example]]
+name = "link"
+required-features = ["ext-link"]
+
 [dependencies]
 # the memory allocator, the fastest for each platform (src/lib.rs links it into every program,
 # test, example and library made with bemu): mimalloc on macOS, Windows, Android and Linux (glibc,
