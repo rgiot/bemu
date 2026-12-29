@@ -177,6 +177,20 @@ pub static BOS21_664: PackedRom = rom!("bos21_664.rom");
 #[cfg(feature = "ext-vortex")]
 pub static BOS10: PackedRom = rom!("bos10.rom");
 
+/// The program of the ULIfAC's microcontroller, revision 5 (ikonsgr): the Intel HEX file as it is
+/// distributed, with the card's Z80 ROM, its AMSDOS and PARADOS and their patches inside.
+#[cfg(feature = "ext-ulifac")]
+pub static ULIFAC_FIRMWARE: PackedFile = file!("ulifac5.hex");
+/// The three games the ULIfAC's second chip holds, as its ROM loads them: Galachip (Chip, 1985;
+/// |GALA, at &1388), Pac-Man (T and T, 1986; |PACMAN, at &7F00) and Killer Gorilla (Micro Power,
+/// 1984; |KGOR, at &4100).
+#[cfg(feature = "ext-ulifac")]
+pub static ULIFAC_GALACHIP: PackedFile = file!("ulifac-galachip.bin");
+#[cfg(feature = "ext-ulifac")]
+pub static ULIFAC_PACMAN: PackedFile = file!("ulifac-pacman.bin");
+#[cfg(feature = "ext-ulifac")]
+pub static ULIFAC_KILLER_GORILLA: PackedFile = file!("ulifac-kgor.bin");
+
 /// The name of the HxC manager's ROM.
 pub const HXC_ROM: &str = "inner://hxc";
 

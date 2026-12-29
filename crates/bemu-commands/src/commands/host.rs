@@ -422,6 +422,21 @@ pub struct DeviceFiles {
     pub vortex_rom: Option<(String, Arc<[u8]>)>,
     pub vortex_first_bos: bool,
     pub vortex_kb: usize,
+    /// The ULIfAC: the ROM mode its RAM/ROM button goes to (dual, else the 32 ROMs), whether it is
+    /// in it, whether its slot 0 is the lower ROM, the ROMs of its slots by name (a file, or
+    /// `inner://NAME`); the slot a ROM file is being chosen for; its USB key (a folder or a FAT
+    /// image); another program for its microcontroller than the one bemu comes with (a HEX file).
+    pub ulifac_usb: Option<PathBuf>,
+    pub ulifac_firmware: Option<String>,
+    pub ulifac_dual: bool,
+    pub ulifac_board: bool,
+    pub ulifac_lower: bool,
+    pub ulifac_roms: std::collections::BTreeMap<u8, String>,
+    pub ulifac_slot: Option<u8>,
+    /// What is at the other end of the ULIfAC's serial port (see `cards::UlifacSerial`), and what
+    /// was written in its EEPROM when the card was last looked at.
+    pub ulifac_serial: Option<String>,
+    pub ulifac_eeprom: String,
     /// The cartridge of the Play2CPC, a file.
     pub play2cpc: Option<String>,
     /// The upper ROMs fitted by name (Machine > ROMs: a file, or `inner://NAME`), by slot: what
@@ -499,6 +514,15 @@ impl Default for DeviceFiles {
             vortex_rom: None,
             vortex_first_bos: false,
             vortex_kb: 512,
+            ulifac_usb: None,
+            ulifac_firmware: None,
+            ulifac_dual: false,
+            ulifac_board: false,
+            ulifac_lower: false,
+            ulifac_roms: Default::default(),
+            ulifac_slot: None,
+            ulifac_serial: None,
+            ulifac_eeprom: String::new(),
             play2cpc: None,
             roms: Default::default(),
         }

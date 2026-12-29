@@ -325,6 +325,25 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         | id!("vortex-ram-256")
         | id!("vortex-ram-320")
         | id!("vortex-ram-512") => vortex(command, target),
+        #[cfg(feature = "ext-ulifac")]
+        id!("expansion-ulifac-toggle")
+        | id!("ulifac-ram-rom-toggle")
+        | id!("ulifac-mode-rom32")
+        | id!("ulifac-mode-dual")
+        | id!("ulifac-lower-toggle")
+        | id!("ulifac-set-rom")
+        | id!("ulifac-select-usb")
+        | id!("ulifac-eject-usb")
+        | id!("ulifac-select-firmware")
+        | id!("ulifac-serial-none")
+        | id!("ulifac-serial-wifi")
+        | id!("ulifac-serial-pc")
+        | id!("ulifac-serial-tcp")
+        | id!("ulifac-send-file")
+        | id!("ulifac-receive-toggle")
+        | id!("ulifac-reset")
+        | id!("ulifac-pause")
+        | id!("ulifac-disc-swap") => ulifac(command, target),
         #[cfg(feature = "ext-play2cpc")]
         id!("expansion-play2cpc-toggle") | id!("play2cpc-select-cartridge") | id!("play2cpc-eject") => play2cpc(command, target),
         id!("expansion-nova-toggle") | id!("nova-select-file") => {
@@ -801,6 +820,227 @@ fn vortex(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     said(message)
 }
 
+/// The commands of the ULIfAC: plugged or not, its RAM/ROM button and the ROM mode it goes to, its
+/// slots and its lower ROM, its other buttons. The machine starts again when the card's mode
+/// changes, with the RAM of the mode; what is chosen with the card out is kept for when it is
+/// plugged. The card plugged is the one asked (a program of the CPC may have configured it since).
+#[cfg(feature = "ext-ulifac")]
+fn ulifac(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
+    use bemu_ext_ulifac::ulifac::{Mode, RomMode, Ulifac, SLOTS};
+    fn card(target: &mut dyn CommandTarget) -> Option<&mut Ulifac> {
+        target.motherboard_mut().expansion_port_mut()?.device_mut::<Ulifac>()
+    }
+    // the machine starts again in the card's mode
+    fn restart(target: &mut dyn CommandTarget) -> CommandResult {
+        let mb = target.motherboard_mut();
+        cards::fit_ulifac_ram(mb).map_err(failed)?;
+        mb.restart();
+        let mode = card(target).map_or(Mode::Ram, |card| card.mode());
+        said(format!("the ULIfAC: {}", mode.name()))
+    }
+    let id = command.id;
+    // what its programs wrote in the EEPROM is the next card's too
+    let eeprom = card(target).map(|card| card.eeprom_text());
+    let plugged = eeprom.is_some();
+    if let (Some(eeprom), Some(settings)) = (eeprom, target.settings_mut()) {
+        settings.devices.ulifac_eeprom = eeprom;
+    }
+    let buttons = [id!("ulifac-reset"), id!("ulifac-pause"), id!("ulifac-disc-swap")];
+    if buttons.contains(&id) && !plugged {
+        return Err(CommandError::Unavailable("no ULIfAC: plug it (Machine > Expansions)".into()));
+    }
+    match id {
+        id!("expansion-ulifac-toggle") if plugged => {
+            let mb = target.motherboard_mut();
+            cards::eject_ulifac_disc(mb);
+            mb.unplug_expansion::<Ulifac>();
+            // its RAM goes with it
+            cards::fit_ulifac_ram(mb).map_err(failed)?;
+            mb.restart();
+            said("the ULIfAC is unplugged")
+        }
+        id!("expansion-ulifac-toggle") => {
+            let files = devices(target)?;
+            said(cards::fit_ulifac(target.motherboard_mut(), &files).map_err(failed)?)
+        }
+        id!("ulifac-select-usb") => {
+            let path = arg!(command, "The ULIfAC's USB key: a folder or a FAT image", ArgKind::Folder).path()?;
+            let mut files = devices(target)?;
+            files.ulifac_usb = Some(path.clone());
+            if plugged {
+                let key = cards::ulifac_key(&path).map_err(failed)?;
+                cards::eject_ulifac_disc(target.motherboard_mut());
+                if let Some(card) = card(target) {
+                    card.plug_key(Some(key));
+                }
+            } else {
+                cards::fit_ulifac(target.motherboard_mut(), &files).map_err(failed)?;
+            }
+            settings(target)?.devices = files;
+            said(format!("{}: the ULIfAC's USB key (found when the CPC starts, or by |USB)", path.display()))
+        }
+        id!("ulifac-eject-usb") => {
+            cards::eject_ulifac_disc(target.motherboard_mut());
+            if let Some(card) = card(target) {
+                card.plug_key(None);
+            }
+            settings(target)?.devices.ulifac_usb = None;
+            said("the ULIfAC has no USB key")
+        }
+        id!("ulifac-select-firmware") => {
+            let title = "The ULIfAC's firmware: its HEX file";
+            let path = arg!(command, title, ArgKind::OpenFile(&["hex"])).path()?;
+            let mut files = devices(target)?;
+            files.ulifac_firmware = Some(path.display().to_string());
+            // (the CPC starts again with it, as after the card is programmed)
+            let plugged = cards::fit_ulifac(target.motherboard_mut(), &files).map_err(failed)?;
+            settings(target)?.devices = files;
+            said(format!("{plugged}, with the firmware {}", path.display()))
+        }
+        id!("ulifac-serial-none") | id!("ulifac-serial-wifi") | id!("ulifac-serial-pc") | id!("ulifac-serial-tcp") => {
+            let serial = match id {
+                id!("ulifac-serial-none") => None,
+                id!("ulifac-serial-wifi") => Some("wifi".to_owned()),
+                id!("ulifac-serial-pc") => {
+                    let folder = arg!(command, "The folder of the PC at the ULIfAC's serial port", ArgKind::Folder).path()?;
+                    Some(format!("pc={}", folder.display()))
+                }
+                _ => {
+                    let title = "TCP null modem of the ULIfAC: listen:ADDRESS or connect:ADDRESS";
+                    let text = arg!(command, title, ArgKind::Text).text();
+                    match text.parse().map_err(CommandError::Invalid)? {
+                        cards::UlifacSerial::Listen(_) | cards::UlifacSerial::Connect(_) => Some(text),
+                        _ => return Err(CommandError::Invalid("listen:ADDRESS or connect:ADDRESS".into())),
+                    }
+                }
+            };
+            let mut files = devices(target)?;
+            let before = std::mem::replace(&mut files.ulifac_serial, serial);
+            if plugged {
+                if let Err(error) = cards::connect_ulifac(target.motherboard_mut(), files.ulifac_serial.as_deref()) {
+                    // (what was there comes back, if it can)
+                    let _ = cards::connect_ulifac(target.motherboard_mut(), before.as_deref());
+                    return Err(failed(error));
+                }
+            } else if files.ulifac_serial.is_some() {
+                cards::fit_ulifac(target.motherboard_mut(), &files).map_err(failed)?;
+            }
+            let usb = card(target).is_some_and(|card| card.usb());
+            let what = files.ulifac_serial.clone().unwrap_or_else(|| "nothing".to_owned());
+            settings(target)?.devices = files;
+            let when = if usb { ", once its USB key is not the one in use (|USB)" } else { "" };
+            said(format!("the ULIfAC's serial port is connected to {what}{when}"))
+        }
+        id!("ulifac-send-file") | id!("ulifac-receive-toggle") => {
+            let no_pc = || CommandError::Unavailable("no PC at the ULIfAC's serial port: choose its folder".into());
+            if card(target).and_then(|card| card.pc_mut()).is_none() {
+                return Err(no_pc());
+            }
+            if id == id!("ulifac-receive-toggle") {
+                let pc = card(target).and_then(|card| card.pc_mut()).ok_or_else(no_pc)?;
+                pc.receive_files(!pc.receives_files());
+                return said(if pc.receives_files() {
+                    "the PC writes the files |2PC sends in its folder"
+                } else {
+                    "the PC serves its folder again"
+                });
+            }
+            let title = "A file for |2CPC, or a disc image for |DSK";
+            let path = arg!(command, title, ArgKind::OpenFile(&[])).path()?;
+            let bytes = std::fs::read(&path).map_err(|e| failed(format!("{}: {e}", path.display())))?;
+            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            let is_disc = std::path::Path::new(&name).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("dsk"));
+            let disc = is_disc.then(|| bemu_media::disc_image::load_disc_bytes(&bytes, &name, None)).transpose().map_err(failed)?;
+            let pc = card(target).and_then(|card| card.pc_mut()).ok_or_else(no_pc)?;
+            let for_whom = pc.give(&name, &bytes, disc.as_ref()).map_err(failed)?;
+            said(format!("{name}: {for_whom} on the CPC takes it"))
+        }
+        id!("ulifac-reset") => execute_one(Command::new(id!("machine-reset-soft"))?, target),
+        id!("ulifac-pause") => execute_one(Command::new(id!("debug-pause-toggle"))?, target),
+        id!("ulifac-disc-swap") => said(match card(target).and_then(Ulifac::press_disc_swap) {
+            Some((number, name)) => format!("the ULIfAC's disc image {number}: {name}"),
+            None => "the ULIfAC has no other disc image named (|MG2, |MG3, |MG4)".to_owned(),
+        }),
+        id!("ulifac-ram-rom-toggle") => {
+            let board = match card(target) {
+                Some(card) => card.press_ram_rom() != Mode::Ram,
+                None => !devices(target)?.ulifac_board,
+            };
+            settings(target)?.devices.ulifac_board = board;
+            if plugged {
+                return restart(target);
+            }
+            said(format!("the ULIfAC will be plugged {}", if board { "as a ROM board" } else { "in RAM mode" }))
+        }
+        id!("ulifac-mode-rom32") | id!("ulifac-mode-dual") => {
+            let dual = id == id!("ulifac-mode-dual");
+            settings(target)?.devices.ulifac_dual = dual;
+            let chosen = if dual { RomMode::Dual } else { RomMode::Rom32 };
+            let Some(card) = card(target) else {
+                return done();
+            };
+            let (before, in_ram) = (card.rom_mode(), card.mode() == Mode::Ram);
+            card.set_rom_mode(chosen);
+            // (in RAM mode it is for the next press of the button)
+            if in_ram || before == chosen {
+                return done();
+            }
+            restart(target)
+        }
+        id!("ulifac-lower-toggle") => {
+            let lower = match card(target) {
+                Some(card) => {
+                    card.set_lower(!card.lower());
+                    card.lower()
+                }
+                None => !devices(target)?.ulifac_lower,
+            };
+            settings(target)?.devices.ulifac_lower = lower;
+            said(if lower {
+                "the ULIfAC's slot 0 is the lower ROM, upper ROM 0 the slot mapped for it (slot 1 unless a program moved it)"
+            } else {
+                "the ULIfAC's slot 0 is upper ROM 0"
+            })
+        }
+        _ => {
+            let title = "A ROM of the ULIfAC: SLOT=FILE (5=game.rom, 0=os.rom; 5=none empties it)";
+            let text = arg!(command, title, ArgKind::Text).text();
+            // the file chosen for the slot asked (`5=`, below)
+            let asked = target.settings_mut().and_then(|settings| settings.devices.ulifac_slot.take());
+            let (slot, file) = slot_and_file(&text, asked)
+                .filter(|(slot, _)| *slot < SLOTS)
+                .ok_or_else(|| CommandError::Invalid("SLOT=FILE, a slot from 0 to 31".into()))?;
+            let name = match file.trim() {
+                "" => {
+                    settings(target)?.devices.ulifac_slot = Some(slot);
+                    return ask(id, "ROM file", ArgKind::OpenFile(&["rom", "bin"]));
+                }
+                "none" => None,
+                file => Some(rom_name(target, file)),
+            };
+            let rom = name.as_deref().map(bemu_base::roms::load_rom).transpose().map_err(failed)?;
+            // (a file that is no ROM is kept out of the settings too)
+            match card(target) {
+                Some(card) => card.set_rom(slot, rom.as_deref()),
+                None => rom.as_deref().map(bemu_chips::memory::rom_image).transpose().map(drop),
+            }
+            .map_err(failed)?;
+            let roms = &mut settings(target)?.devices.ulifac_roms;
+            said(match name {
+                Some(name) => {
+                    let said = format!("the ULIfAC's slot {slot}: {name}. Reset the CPC to have it found");
+                    roms.insert(slot, name);
+                    said
+                }
+                None => {
+                    roms.remove(&slot);
+                    format!("the ULIfAC's slot {slot} is empty")
+                }
+            })
+        }
+    }
+}
+
 /// The commands of the Play2CPC: with a cartridge put in it or taken out, the machine restarts.
 #[cfg(feature = "ext-play2cpc")]
 fn play2cpc(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
@@ -981,6 +1221,62 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
                 enabled: has_settings,
                 checked: settings.is_some_and(|s| Some(s.devices.vortex_kb) == vortex_kb(id)),
             }
+        }
+        #[cfg(feature = "ext-ulifac")]
+        id!("expansion-ulifac-toggle") => CommandState {
+            enabled: has_settings,
+            checked: mb.has_expansion::<bemu_ext_ulifac::ulifac::Ulifac>(),
+        },
+        #[cfg(feature = "ext-ulifac")]
+        id!("ulifac-set-rom")
+        | id!("ulifac-select-usb")
+        | id!("ulifac-select-firmware")
+        | id!("ulifac-serial-pc")
+        | id!("ulifac-serial-tcp") => needs_settings,
+        #[cfg(feature = "ext-ulifac")]
+        id!("ulifac-serial-none") | id!("ulifac-serial-wifi") => {
+            let serial = settings.and_then(|s| s.devices.ulifac_serial.as_deref());
+            CommandState {
+                enabled: has_settings,
+                checked: serial == (id == id!("ulifac-serial-wifi")).then_some("wifi"),
+            }
+        }
+        #[cfg(feature = "ext-ulifac")]
+        id!("ulifac-send-file") | id!("ulifac-receive-toggle") => {
+            use bemu_ext_ulifac::ulifac::{FarEnd, Ulifac};
+            let far = mb.expansion_port().and_then(|port| port.device::<Ulifac>()).map(Ulifac::far_end);
+            CommandState {
+                enabled: matches!(far, Some(FarEnd::Pc(_))),
+                checked: matches!(far, Some(FarEnd::Pc(pc)) if pc.receives_files()) && id == id!("ulifac-receive-toggle"),
+            }
+        }
+        #[cfg(feature = "ext-ulifac")]
+        id!("ulifac-eject-usb") => CommandState::enabled(
+            mb.expansion_port()
+                .and_then(|port| port.device::<bemu_ext_ulifac::ulifac::Ulifac>())
+                .is_some_and(|card| card.has_key()),
+        ),
+        // (the card's own, which a program of the CPC may have changed; the settings' with the card out)
+        #[cfg(feature = "ext-ulifac")]
+        id!("ulifac-ram-rom-toggle") | id!("ulifac-mode-rom32") | id!("ulifac-mode-dual") | id!("ulifac-lower-toggle") => {
+            use bemu_ext_ulifac::ulifac::{Mode, RomMode, Ulifac};
+            let card = mb.expansion_port().and_then(|port| port.device::<Ulifac>());
+            let kept = settings.map(|s| &s.devices);
+            let board = card.map_or(kept.is_some_and(|files| files.ulifac_board), |card| card.mode() != Mode::Ram);
+            let dual = card.map_or(kept.is_some_and(|files| files.ulifac_dual), |card| card.rom_mode() == RomMode::Dual);
+            let lower = card.map_or(kept.is_some_and(|files| files.ulifac_lower), Ulifac::lower);
+            CommandState {
+                enabled: has_settings,
+                checked: match id {
+                    id!("ulifac-ram-rom-toggle") => board,
+                    id!("ulifac-lower-toggle") => lower,
+                    _ => dual == (id == id!("ulifac-mode-dual")),
+                },
+            }
+        }
+        #[cfg(feature = "ext-ulifac")]
+        id!("ulifac-reset") | id!("ulifac-pause") | id!("ulifac-disc-swap") => {
+            CommandState::enabled(mb.has_expansion::<bemu_ext_ulifac::ulifac::Ulifac>())
         }
         #[cfg(feature = "ext-multiface")]
         id!("expansion-multiface-toggle") => expansion(mb.has_expansion::<bemu_ext_multiface::multiface::Multiface2>()),
@@ -1308,12 +1604,8 @@ fn xmem(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             let text = arg!(command, title, ArgKind::Text).text();
             // the file chosen for the place asked (`5=`, below)
             let asked = target.settings_mut().and_then(|settings| settings.devices.xmem_place.take());
-            let named = text.split_once('=').and_then(|(place, file)| Some((place.trim().parse().ok()?, file)));
-            let (place, file): (u8, &str) = match (named, asked) {
-                (Some(named), _) => named,
-                (None, Some(place)) => (place, &text),
-                (None, None) => return Err(CommandError::Invalid("PLACE=FILE, a place from 0 to 31".into())),
-            };
+            let (place, file) = slot_and_file(&text, asked)
+                .ok_or_else(|| CommandError::Invalid("PLACE=FILE, a place from 0 to 31".into()))?;
             if place >= PLACES {
                 return Err(CommandError::Invalid(format!("{place}: a place from 0 to 31")));
             }

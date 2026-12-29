@@ -28,6 +28,7 @@ chrono = { workspace = true, features = ["clock"] }
 ext-m4 = ["bemu-roms/ext-m4"]
 ext-m4-wifi = ["ext-m4", "bemu-roms/ext-m4-wifi"]
 ext-vortex = ["bemu-roms/ext-vortex"]
+ext-ulifac = ["bemu-roms/ext-ulifac"]
 os-unidos = ["bemu-roms/os-unidos"]
 os-symbos = ["bemu-roms/os-symbos"]
 app-orgams = ["bemu-roms/app-orgams"]

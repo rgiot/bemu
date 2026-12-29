@@ -34,6 +34,7 @@ bemu-ext-c4cpc = { workspace = true, optional = true }
 bemu-ext-gotek = { workspace = true, optional = true }
 bemu-ext-xmem = { workspace = true, optional = true }
 bemu-ext-vortex = { workspace = true, optional = true }
+bemu-ext-ulifac = { workspace = true, optional = true }
 bemu-ext-link = { workspace = true, optional = true }
 bemu-ext-picogx = { workspace = true, optional = true }
 bemu-ext-willy = { workspace = true, optional = true }
@@ -91,6 +92,7 @@ ext-c4cpc = ["dep:bemu-ext-c4cpc"]
 ext-picogx = ["dep:bemu-ext-picogx"]
 ext-xmem = ["dep:bemu-ext-xmem"]
 ext-vortex = ["dep:bemu-ext-vortex"]
+ext-ulifac = ["dep:bemu-ext-ulifac"]
 ext-link = ["dep:bemu-ext-link"]
 # (the commands only: the host has the session, bemu-link-net)
 ext-link-net = ["ext-link"]

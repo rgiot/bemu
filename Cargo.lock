@@ -702,6 +702,7 @@ dependencies = [
  "bemu-ext-multiface",
  "bemu-ext-nova",
  "bemu-ext-picogx",
+ "bemu-ext-ulifac",
  "bemu-ext-vortex",
  "bemu-ext-willy",
  "bemu-ext-xmem",
@@ -821,6 +822,7 @@ dependencies = [
  "bemu-ext-multiface",
  "bemu-ext-nova",
  "bemu-ext-picogx",
+ "bemu-ext-ulifac",
  "bemu-ext-vortex",
  "bemu-ext-willy",
  "bemu-ext-xmem",
@@ -1082,6 +1084,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bemu-ext-ulifac"
+version = "1.0.0-rc1"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "bemu-ext-albireo",
+ "bemu-media",
+ "cpclib-disc",
+ "serde",
+]
+
+[[package]]
 name = "bemu-ext-vortex"
 version = "1.0.0-rc1"
 dependencies = [
@@ -1217,6 +1231,7 @@ dependencies = [
  "bemu-ext-multiface",
  "bemu-ext-nova",
  "bemu-ext-picogx",
+ "bemu-ext-ulifac",
  "bemu-ext-vortex",
  "bemu-ext-willy",
  "bemu-ext-xmem",

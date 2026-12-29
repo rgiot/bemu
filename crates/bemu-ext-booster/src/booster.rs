@@ -27,12 +27,10 @@
 
 use std::any::Any;
 use std::collections::VecDeque;
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
 
+use bemu_base::serial_link::Unplugged;
+pub use bemu_base::serial_link::{Loopback, SerialLink, TcpLink};
 use bemu_base::shortcut::Shortcuts;
 use bemu_chips::expansion_port::{ExpansionDevice, ExpansionPort, Rested};
 
@@ -82,131 +80,6 @@ impl Model {
                 b"CPC MINIBOOSTER\r\nDEVELOPED BY\r\nAGRAFIOTIS PETROS \r\nVERSION 1.2 \r\nFebruary, 2, 2005 \r\n\r\nantitec@hotmail.com\0"
             }
         }
-    }
-}
-
-/// What the serial port is wired to.
-pub trait SerialLink: Send {
-    /// A byte leaves the UART.
-    fn send(&mut self, byte: u8);
-    /// A byte arrives at the UART, if there is one.
-    fn receive(&mut self) -> Option<u8>;
-    /// What is sent comes back: a frame is received only once it has been sent.
-    fn loops_back(&self) -> bool {
-        false
-    }
-    /// Nothing is connected: a replay sends nothing and receives nothing either.
-    fn unplugged(&self) -> bool {
-        false
-    }
-}
-
-/// The TX wired to the RX.
-#[derive(Default)]
-pub struct Loopback(VecDeque<u8>);
-
-impl SerialLink for Loopback {
-    fn send(&mut self, byte: u8) {
-        self.0.push_back(byte);
-    }
-
-    fn receive(&mut self) -> Option<u8> {
-        self.0.pop_front()
-    }
-
-    fn loops_back(&self) -> bool {
-        true
-    }
-}
-
-/// Nothing connected: what is sent is lost, nothing comes.
-#[derive(Default)]
-pub(crate) struct Unplugged;
-
-impl SerialLink for Unplugged {
-    fn send(&mut self, _byte: u8) {}
-
-    fn receive(&mut self) -> Option<u8> {
-        None
-    }
-
-    fn unplugged(&self) -> bool {
-        true
-    }
-}
-
-/// A TCP socket, as a null modem: `listen` waits for one client at a time (the last to connect
-/// takes the place of the previous), `connect` joins a server. Threads read the socket.
-pub struct TcpLink {
-    writer: Arc<Mutex<Option<TcpStream>>>,
-    incoming: Receiver<u8>,
-}
-
-impl TcpLink {
-    /// Serve `address` (`127.0.0.1:2323`, `:2323` for every interface).
-    pub fn listen(address: &str) -> std::io::Result<Self> {
-        let address = if address.starts_with(':') {
-            format!("0.0.0.0{address}")
-        } else {
-            address.to_owned()
-        };
-        let listener = TcpListener::bind(address)?;
-        let (sender, incoming) = channel();
-        let writer: Arc<Mutex<Option<TcpStream>>> = Arc::default();
-        let accepting = Arc::clone(&writer);
-        std::thread::spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let _ = stream.set_nodelay(true);
-                if let Ok(reader) = stream.try_clone() {
-                    *accepting.lock().unwrap() = Some(stream);
-                    Self::read_forever(reader, sender.clone());
-                }
-            }
-        });
-        Ok(Self { writer, incoming })
-    }
-
-    /// Join the server at `address`.
-    pub fn connect(address: impl ToSocketAddrs) -> std::io::Result<Self> {
-        let stream = TcpStream::connect(address)?;
-        stream.set_nodelay(true)?;
-        let (sender, incoming) = channel();
-        Self::read_forever(stream.try_clone()?, sender);
-        Ok(Self {
-            writer: Arc::new(Mutex::new(Some(stream))),
-            incoming,
-        })
-    }
-
-    fn read_forever(mut stream: TcpStream, sender: Sender<u8>) {
-        std::thread::spawn(move || {
-            let mut buffer = [0u8; 256];
-            while let Ok(count) = stream.read(&mut buffer) {
-                if count == 0 {
-                    break;
-                }
-                for byte in &buffer[..count] {
-                    if sender.send(*byte).is_err() {
-                        return;
-                    }
-                }
-            }
-        });
-    }
-}
-
-impl SerialLink for TcpLink {
-    fn send(&mut self, byte: u8) {
-        let mut writer = self.writer.lock().unwrap();
-        if let Some(stream) = writer.as_mut() {
-            if stream.write_all(&[byte]).is_err() {
-                *writer = None;
-            }
-        }
-    }
-
-    fn receive(&mut self) -> Option<u8> {
-        self.incoming.try_recv().ok()
     }
 }
 

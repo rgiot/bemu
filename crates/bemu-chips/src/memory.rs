@@ -626,6 +626,19 @@ impl Page {
     }
 }
 
+/// The 16K a ROM file is in a socket: an AMSDOS header before it is skipped, a shorter one is
+/// padded with &FF.
+pub fn rom_image(data: &[u8]) -> Result<[u8; 0x4000], String> {
+    let data = match data.len() {
+        0x4080 => &data[0x80..],
+        len if len > 0x4000 => return Err(format!("a ROM is 16K at most, not {len} bytes")),
+        _ => data,
+    };
+    let mut image = [0xffu8; 0x4000];
+    image[..data.len()].copy_from_slice(data);
+    Ok(image)
+}
+
 impl Memory {
     /// Fit the ROMs of `model`: its OS (lower ROM) and its BASIC (upper
     /// ROM 0), those of the language of `layout` when there are some for the model (see
@@ -714,18 +727,7 @@ impl Memory {
     pub fn set_upper_rom(&mut self, slot: u8, data: Option<&[u8]>) -> Result<(), String> {
         let rom = match data {
             None => None,
-            Some(data) => {
-                let data = match data.len() {
-                    0x4080 => &data[0x80..],
-                    len if len > 0x4000 => {
-                        return Err(format!("a ROM is 16K at most, not {len} bytes"))
-                    }
-                    _ => data,
-                };
-                let mut bank = [0xffu8; 0x4000];
-                bank[..data.len()].copy_from_slice(data);
-                Some(Rom(Bank(bank)))
-            }
+            Some(data) => Some(Rom(Bank(rom_image(data)?))),
         };
         let slot = usize::from(slot);
         if self.upper_roms.len() <= slot {

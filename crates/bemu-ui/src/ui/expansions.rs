@@ -231,6 +231,44 @@ fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
                 ("BOS ROM", on(card.has_rom()).into()),
             ])
         }
+        #[cfg(feature = "ext-ulifac")]
+        "ULIfAC" => {
+            use bemu_ext_ulifac::ulifac::{FarEnd, RomMode, SLOTS};
+            let card = port?.device::<bemu_ext_ulifac::ulifac::Ulifac>()?;
+            let slots: Vec<String> = (0..SLOTS).filter(|&slot| card.enabled(slot)).map(|slot| slot.to_string()).collect();
+            let lower = if card.lower() { format!("slot 0, upper ROM 0 from slot {}", card.mapping()) } else { "the CPC's".into() };
+            Some(vec![
+                ("Mode", card.mode().name().into()),
+                ("RAM/ROM button", match card.rom_mode() {
+                    RomMode::Rom32 => "to the 32 ROMs",
+                    RomMode::Dual => "to the dual mode",
+                }.into()),
+                ("Upper ROMs enabled", if slots.is_empty() { "none".into() } else { slots.join(" ") }),
+                ("Lower ROM", lower),
+                ("Serial port", format!("{} bps, {} waiting", card.speed(), widgets::fmt::plural(card.waiting(), "byte"))),
+                ("Connected to", match card.far_end() {
+                    FarEnd::Nothing => "nothing".into(),
+                    FarEnd::Pc(pc) if pc.receives_files() => "a PC, which receives files (|2PC)".into(),
+                    FarEnd::Pc(pc) => format!("a PC, in {}, {} to send", pc.folder(), widgets::fmt::plural(pc.files_to_send(), "file")),
+                    FarEnd::Wifi(wifi) => match wifi.joined() {
+                        None => "the WiFi module, on no network".into(),
+                        Some(name) => format!("the WiFi module, on {name}, {}", widgets::fmt::plural(wifi.connected(), "connection")),
+                    },
+                    FarEnd::Socket(_) => "a TCP null modem".into(),
+                }),
+                ("Its own ROM", format!("number {}", card.rom_number())),
+                ("USB key", match (card.has_key(), card.usb()) {
+                    (false, _) => "none".into(),
+                    (true, false) => "plugged, not connected (|USB)".into(),
+                    (true, true) => format!("connected, in {}", if card.folder().is_empty() { "/".into() } else { card.folder() }),
+                }),
+                ("Direct mode", on(card.direct()).into()),
+                ("FDC emulation", match (card.fdc(), card.image()) {
+                    (false, _) => "off".into(),
+                    (true, (number, name)) => format!("on, image {number}: {name}"),
+                }),
+            ])
+        }
         #[cfg(feature = "ext-multiface")]
         "Hackit" => {
             let card = port?.device::<bemu_ext_multiface::hackit::Hackit>()?;
@@ -353,9 +391,9 @@ mod test {
         let names: Vec<&str> = cards().map(|(_, name, _)| name).filter(|name| *name != NETWORK_PLAY).collect();
         for name in ["Printer", "PlayCity", "C4CPC", "PicoGX", "Multiface II", "Kempston mouse", "M4", "Booster",
             "Dandanator", "Willy", "Nova", "Albireo", "Digiblaster", "AmDrum", "X-MEM", "X-MASS", "MultiPlay",
-            "SSA-1", "DK'Tronics speech", "Techni-Musique speech", "Play2CPC", "Mirage Imager", "Hackit", "Vortex RAM", "Virtual Net 96", "Link cable"] {
+            "SSA-1", "DK'Tronics speech", "Techni-Musique speech", "Play2CPC", "Mirage Imager", "Hackit", "Vortex RAM", "ULIfAC", "Virtual Net 96", "Link cable"] {
             assert!(names.contains(&name), "{name}");
         }
-        assert!(names.len() == 26, "a card with no facts: {names:?}");
+        assert!(names.len() == 27, "a card with no facts: {names:?}");
     }
 }

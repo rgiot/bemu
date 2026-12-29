@@ -152,7 +152,8 @@ Digiblaster) do not need it. Nor does a card on the expansion port while it only
 program to talk to it; the machine goes through every tick, at `nop` and at `auto`, while the
 card has more to do: a PlayCity whose timers count (but the one that clocks its sound chips), an
 M4 whose ROM is paged in, a Hackit whose ROM is, a Nova, a Multiface or a Mirage Imager in the memory,
-a Dandanator always, a Vortex RAM card while one of its halves or its ROM is in the memory. The
+a Dandanator always, a Vortex RAM card while one of its halves or its ROM is in the memory, a ULIfAC
+while one of its ROMs is. The
 precision is not part of the
 machine's state: a snapshot, a saved state or the past kept for a step back made under one runs
 under another. In the library: `MotherboardBuilder::set_precision`, `Motherboard::set_precision`,
@@ -314,7 +315,7 @@ shows what was chosen: an option is not kept, unless the menus change the same c
 the run). The session is the machine (platform, CRTC,
 Gate Array, RAM, disc interface, drives, ROM language, brand, speed), its cards and its media.
 The cards: the AMX mouse, the Gunstick, the Kempston mouse, the Digiblaster, the AmDrum, the PlayCity, the
-Play2CPC (and its cartridge), the speech synthesisers, the Multiface II and the Mirage Imager (and their ROMs), Hackit (its ROM and switch), the Vortex RAM card (its size and ROM), the Virtual Net 96's device, the link cable, Willy's OPL3LPT and S2P (their bases, the SoundFont), the Booster
+Play2CPC (and its cartridge), the speech synthesisers, the Multiface II and the Mirage Imager (and their ROMs), Hackit (its ROM and switch), the Vortex RAM card (its size and ROM), the ULIfAC (its mode, the ROMs of its slots, its key, serial port, EEPROM and firmware), the Virtual Net 96's device, the link cable, Willy's OPL3LPT and S2P (their bases, the SoundFont), the Booster
 (its UART and files), the Albireo's USB key, the M4 (its folder, ROM, slot and WiFi), the Nova's
 NVRAM file, the DMP2000 (its printout's prefix, character set and real-time printing), the
 Dandanator (its romset, writable or not), the C4CPC (its folder and switches) and the PicoGX (its
@@ -1483,6 +1484,72 @@ on the Gate Array's register. Its RAM and its registers are part of a saved stat
 bemu starts. Under BOS 2.1, `|PEEK` of an address below `&8000` in a bank from 1 on gives the CPC's own
 byte: its ROM does so (it does not write `&FBBD` there), on a real machine too as far as its code tells;
 BOS 1.0's `|PEEK` reads the bank.
+
+## ULIfAC
+
+`--ulifac`, or Machine > Expansions > Memory and ROMs > ULIfAC > Plugged: ikonsgr's "Ultimate Interface for
+Amstrad CPC", a card of the expansion port that is a RAM expansion, a ROM board or both, with a USB key and
+disc images behind its microcontroller. The card's own ROM runs as it is (`|HELP` lists its commands), out of
+the author's firmware file, revision 5, which bemu comes with; `--ulifac-firmware FILE.hex`, or Firmware… in
+its menu, takes another file of the same layout. The microcontroller's program is not run: bemu does what it does.
+
+Its USB key is a folder or a FAT image: `--ulifac-usb DIR|IMAGE`, or USB key… in its menu. The card looks for
+it when the CPC starts (or `|USB`); then `CAT`, `LOAD`, `RUN` and `SAVE` are about its files (`SAVE"NAME"`
+adds no `.BAS`: the card does so), `|CD,"FOLDER"` goes in a folder and `|CD` back. `|MG,"DISC.DSK"` names a disc image of the key and `|FDC` gives it to the disc
+controller: the image is put in drive A of the machine, and what is written on it goes back to the file once
+the motor has stopped. `|EN` leaves the disc for the key's files. `|MROM,"FILE.ROM",6` puts a ROM of the key
+in slot 6, and `|SW` goes to the ROM board (the RAM/ROM button). `|6128` fills the slots with the 6128's
+firmware and BASIC. `|GALA`, `|PACMAN` and `|KGOR` start Galachip, Pac-Man and Killer Gorilla.
+
+The card is in one of three modes. `--ulifac` (or `--ulifac ram`): 512K of RAM, a standard expansion (576K in
+all). `--ulifac rom`: 32 ROMs of 16K, and the machine's own RAM. `--ulifac dual`: 16 ROMs beside 256K of RAM
+(320K in all), or 192K on a 464 (256K in all), where the configuration `&C3` works as on a 6128. The RAM is
+the machine's (Machine > Memory expansion shows it): plugging the card, pressing its button or unplugging it
+sets it, and the CPC restarts. The card's RAM/ROM button is ROM board on, in its menu: from the RAM mode to
+the ROM mode chosen below it (32 ROMs, or dual), and back. A program chooses that mode too (`OUT &EF00,71`
+or `72`), for the next press of the button.
+
+`--ulifac-rom SLOT=FILE` (several times), or Load a ROM…, puts a ROM in a slot, 0 to 31 (the first 16 in dual
+mode), and enables it, as `|MROM` does: a file of 16K at most (an AMSDOS header before it is skipped) or an
+embedded ROM (`inner://NAME`); `5=none` empties the slot. An upper ROM whose number is enabled is read from
+the card, the others from the CPC. `--ulifac-lower`, or Slot 0 is the lower ROM, puts slot 0 in the firmware's
+place; upper ROM 0 is then read from slot 1. So `--model 464 --ulifac dual --ulifac-lower --ulifac-rom
+0=inner://os6128 --ulifac-rom 1=inner://basic6128` starts a 464 as a 6128, which is what `|6128` does on the
+real card. The mode, the lower ROM, the names of the ROMs, the key and the firmware chosen are kept with the session.
+
+Port `&EF00` configures the board, as the guide lists: 0-31 enable a slot, 100-131 disable it, 61 and 60 all
+of them, 51 and 50 the lower ROM, 151-181 the slot (1-31) upper ROM 0 is read from while the lower ROM is on,
+71 and 72 the ROM mode. A question written there is answered by `INP(&EF00)`: 200-231 (a slot: 170 enabled, 0
+not), 199 (the lower ROM: 150 or 100), 195 (the slot of upper ROM 0), 196 (1 in RAM mode, 2 with the ROM
+board on), 194 (the RAM: 100 or 0), 191 and 192. A reset leaves the board as it was configured. 40 and 41
+(the RAM off and on) are kept and read back, no more: the RAM stays. The real card has no `&C3` in the RAM
+mode of a 464; here it has.
+
+The serial port: `OUT &FBD0,x` sends a byte, `INP(&FBD1)` is 255 when one was received and 1 when none,
+`INP(&FBD0)` reads it; `OUT &FBD1,x` is a command of the interface, `OUT &FBD2,x` the number of the card's
+ROM (5). With the USB key connected (`|USB`), the USB chip is at its other end. Without, it is what
+`--ulifac-serial`, or the card's menu, puts there:
+
+- `pc=FOLDER`, or PC folder…: the author's PC program, serving that folder. `|EN` (or `|EN2`), then `CAT`,
+  `LOAD`, `RUN`, `SAVE`, `|CD` and `|DEL` are about its files, and `|MG,"DISC.DSK"` with `|FDC` puts one of its
+  disc images in the drive (`|CAT,1` lists them). `|2PC` copies files of a floppy to the folder once Receive
+  files from the CPC is ticked in the menu (hold RETURN to send); `|2CPC` and `|DSK` write to the floppy the
+  files, or the disc image, chosen with Send a file to the CPC….
+- `wifi`, or WiFi module: an ESP8266 module, with its AT commands, on the network of the computer: `AT+CIPSTART`
+  connects, `AT+CIPSERVER` serves. It joins any access point, whatever its name and password. `|COM` and `|TER`
+  talk to it, `|WF,1` configures it and connects to a host, `|WF` does it again.
+- `listen:ADDRESS:PORT` or `connect:ADDRESS:PORT`, or TCP null modem…: a TCP socket, one byte of it a byte of
+  the port.
+
+A USB key is connected before the serial port is: with one, `OUT &FBD1,93` stops the card from looking for it
+at each start (`OUT &FBD1,92` starts again), and `|USB` lets it go.
+
+The card's EEPROM (1K: `|WROM` and `|LROM`, the settings `|WF,1` saves, the number of the card's ROM, "auto
+USB") is kept with the session. `|WF,1` saves the password it was given there, as typed: any will do.
+
+Its buttons are in its menu: Reset (the CPC is reset), Pause (the emulation is paused, or runs again), and
+Disc swap, which goes to the next of the four images named (`|MG`, `|MG2`, `|MG3`, `|MG4`). The Expansions
+window shows the mode, the slots enabled, the lower ROM, the key and the disc image.
 
 ## Links between CPCs: Virtual Net 96 and the crossed cable
 

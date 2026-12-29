@@ -584,6 +584,36 @@ pub struct Args {
     #[arg(long, value_name = "ROM", requires = "vortex", help_heading = EXPANSIONS)]
     pub vortex_rom: Option<String>,
 
+    /// A ULIfAC (ikonsgr's card, with its own ROM: |HELP): ram (512K of RAM, the default), rom (a
+    /// board of 32 ROMs) or dual (16 ROMs beside 256K of RAM, 192K on a 464).
+    #[arg(long, value_name = "MODE", num_args = 0..=1, default_missing_value = "ram", value_parser = ["ram", "rom", "dual"], help_heading = EXPANSIONS)]
+    pub ulifac: Option<String>,
+
+    /// A ROM in a slot of --ulifac (0 to 31, the first 16 in dual mode): a file, or a ROM
+    /// embedded in the executable (--list-roms). The option can be given several times.
+    #[arg(long = "ulifac-rom", value_name = "SLOT=FILE", value_parser = parse_rom, requires = "ulifac", help_heading = EXPANSIONS)]
+    pub ulifac_roms: Vec<(u8, String)>,
+
+    /// Slot 0 of --ulifac is the lower ROM, in the firmware's place; upper ROM 0 is then slot 1.
+    #[arg(long, requires = "ulifac", help_heading = EXPANSIONS)]
+    pub ulifac_lower: bool,
+
+    /// The USB key of --ulifac, a folder or a FAT image: |USB finds it (the card looks for it when
+    /// the CPC starts), then CAT, LOAD, RUN and SAVE are its files, |MG and |FDC its disc images.
+    #[arg(long, value_name = "DIR|IMAGE", requires = "ulifac", help_heading = EXPANSIONS)]
+    pub ulifac_usb: Option<String>,
+
+    /// Another program for the microcontroller of --ulifac than the revision 5 bemu comes with:
+    /// the Intel HEX file as the card's author distributes it (the same layout).
+    #[arg(long, value_name = "FILE.hex", requires = "ulifac", help_heading = EXPANSIONS)]
+    pub ulifac_firmware: Option<String>,
+
+    /// What is at the other end of the serial port of --ulifac while no USB key is in use: a PC with
+    /// the card's utility in a folder (|EN2, |2CPC), its WiFi module on this computer's network
+    /// (|WF), or a TCP null modem (listen:127.0.0.1:2323, connect:HOST:PORT).
+    #[arg(long, value_name = "pc=DIR|wifi|listen:ADDR|connect:ADDR", value_parser = parse_ulifac_serial, requires = "ulifac", help_heading = EXPANSIONS)]
+    pub ulifac_serial: Option<String>,
+
     /// A Play2CPC (FM sound, 512K of V-ROM, an NMI at any line). With a cartridge in it (.cpr, or .xpr:
     /// one a program can write, in memory), the CPC boots on it.
     #[arg(long, value_name = "CARTRIDGE", num_args = 0..=1, default_missing_value = "", help_heading = EXPANSIONS)]
@@ -883,6 +913,7 @@ impl Args {
             "--mirage-imager" => self.mirage_imager.is_some(),
             "--play2cpc" => self.play2cpc.is_some(),
             "--vortex" => self.vortex.is_some(),
+            "--ulifac" => self.ulifac.is_some(),
             "--booster" => self.booster,
             "--miniboster" => self.miniboster,
             "--willy-opl3" => self.willy_opl3().is_some(),
@@ -935,6 +966,16 @@ impl Args {
             Some("1.0") => devices.vortex_first_bos = true,
             Some(_) => devices.vortex_rom = own_rom("--vortex-rom", &args.vortex_rom)?,
         }
+        (devices.ulifac_board, devices.ulifac_dual) = match args.ulifac.as_deref() {
+            Some("rom") => (true, false),
+            Some("dual") => (true, true),
+            _ => (false, false),
+        };
+        devices.ulifac_roms = args.ulifac_roms.iter().cloned().collect();
+        devices.ulifac_lower = args.ulifac_lower;
+        devices.ulifac_usb = args.ulifac_usb.as_ref().map(PathBuf::from);
+        devices.ulifac_firmware = args.ulifac_firmware.clone();
+        devices.ulifac_serial = args.ulifac_serial.clone();
         #[cfg(feature = "ext-willy")]
         {
             use bemu::willy::{parse_base, S2P_BASE};
@@ -1123,6 +1164,10 @@ fn parse_rom(value: &str) -> Result<(u8, String), String> {
         .split_once('=')
         .and_then(|(slot, path)| Some((slot.trim().parse::<u8>().ok()?, path.to_owned())))
         .ok_or_else(|| "SLOT=FILE (slot 0-255)".to_owned())
+}
+
+fn parse_ulifac_serial(value: &str) -> Result<String, String> {
+    value.parse::<bemu_commands::commands::cards::UlifacSerial>().map(|_| value.to_owned())
 }
 
 fn parse_every(value: &str) -> Result<Every, String> {

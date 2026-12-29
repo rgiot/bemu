@@ -89,6 +89,7 @@ mod symbos_mice;
 mod tape_record;
 mod tape_speaker;
 mod timing;
+mod ulifac;
 mod unidos;
 mod vortex;
 mod vsync;
