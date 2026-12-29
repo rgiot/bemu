@@ -229,7 +229,7 @@ Games several CPCs play together, on the Virtual Net 96 or on the crossed cable:
 
 | |
 |:---:|
-| <img src="doc/screenshots/link-shoulder-dash.jpg" width="768"><br>*Shoulder Dash, Hage of Wizcat, on the Virtual Net 96* |
+| <img src="doc/screenshots/link-shoulder-dash.jpg" width="768"><br>*Shoulder Dash, Hage of Wizcat, two players on the Virtual Net 96: each CPC shows both dashers* |
 | <img src="doc/screenshots/link-power-tetris.jpg" width="768"><br>*Power Tetris, Andreas Stroiczek, four players on the crossed cable* |
 
 ### Monitors and tools
