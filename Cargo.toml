@@ -71,22 +71,22 @@ bemu-roms = { path = "crates/bemu-roms", version = "=1.0.0-rc1" }
 bemu-snapshot = { path = "crates/bemu-snapshot", version = "=1.0.0-rc1" }
 bemu-ui = { path = "crates/bemu-ui", version = "=1.0.0-rc1", default-features = false }
 # cpclib, from crates.io: one version for all (tools/version.py --cpclib writes it)
-bemu-api = { package = "cpclib-bemu-api", version = "0.12.2" }
-cpclib = { version = "0.12.2", default-features = false }
-cpclib-amstrad-database = "0.12.2"
-cpclib-asm = { version = "0.12.2", default-features = false }
-cpclib-bndbuild = { version = "0.12.2", default-features = false }
-cpclib-chunks = "0.12.2"
-cpclib-common = { version = "0.12.2", default-features = false }
-cpclib-csl = "0.12.2"
-cpclib-dap = { version = "0.12.2", default-features = false }
-cpclib-amsdos = { version = "0.12.2", default-features = false }
-cpclib-disc = { version = "0.12.2", default-features = false }
-cpclib-parados = "0.12.2"
-cpclib-macros = "0.12.2"
-cpclib-ocr = "0.12.2"
-cpclib-runner = { version = "0.12.2", default-features = false }
-cpclib-tokens = { version = "0.12.2", default-features = false }
+bemu-api = { package = "cpclib-bemu-api", version = "0.13.1" }
+cpclib = { version = "0.13.1", default-features = false }
+cpclib-amstrad-database = "0.13.1"
+cpclib-asm = { version = "0.13.1", default-features = false }
+cpclib-bndbuild = { version = "0.13.1", default-features = false }
+cpclib-chunks = "0.13.1"
+cpclib-common = { version = "0.13.1", default-features = false }
+cpclib-csl = "0.13.1"
+cpclib-dap = { version = "0.13.1", default-features = false }
+cpclib-amsdos = { version = "0.13.1", default-features = false }
+cpclib-disc = { version = "0.13.1", default-features = false }
+cpclib-parados = "0.13.1"
+cpclib-macros = "0.13.1"
+cpclib-ocr = "0.13.1"
+cpclib-runner = { version = "0.13.1", default-features = false }
+cpclib-tokens = { version = "0.13.1", default-features = false }
 # the others
 aide = "0.15.1"
 axum = { version = "0.8", default-features = false }
@@ -386,47 +386,3 @@ gpu-window = ["crt-gpu", "dep:winit", "gui", "dep:egui-winit", "dep:gilrs", "dep
 native-dialogs = ["bemu-ui?/native-dialogs"]
 # The menu bar, the command palette and the debugger's windows (egui), drawn by the GPU.
 gui = ["crt-gpu", "dep:egui", "bemu-commands/gui", "dep:bemu-ui", "debug"]
-
-# TEMPORARY, not to be merged: cpclib-amsdos and cpclib-parados are not released yet (cpcsdk/rust.cpclib#186)
-[patch.crates-io]
-cpclib = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-amsdos = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-amstrad-database = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-asm = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-asmfmt = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-asmoptim = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-basic = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-basm = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-basmdoc = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-basmopt = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-bdasm = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-bemu-api = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-bndbuild = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-build-argv-derive = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-catalog = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-catart = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-chunks = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-common = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-cpr = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-cprcli = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-crunch = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-crunchers = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-csl = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-cslcli = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-dap = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-disc = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-files = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-image = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-imgconverter = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-locomotive = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-macros = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-ocr = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-parados = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-runner = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-sna = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-sprite-compiler = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-tokens = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-xfer = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-xfertool = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-z80emu = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
-cpclib-z80flow = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
