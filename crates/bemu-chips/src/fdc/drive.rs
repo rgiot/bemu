@@ -356,6 +356,11 @@ impl Fdc {
         self.drives[unit].disc.is_some() || matches!(self.devices.get(unit), Some(Some(device)) if device.ready())
     }
 
+    /// A drive is wired there. A CPC comes with one: a 3" drive B is connected once a disc is in it.
+    pub(super) fn is_connected(&self, drive: usize) -> bool {
+        drive == 0 || self.drives[drive].kind != DriveKind::ThreeInch || self.has_medium(drive)
+    }
+
     pub fn drive_kind(&self, drive: FdcDrive) -> DriveKind {
         self.drives[drive.index()].kind
     }

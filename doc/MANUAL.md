@@ -233,6 +233,8 @@ same. `validation/demos/batman` has both: the 3" set and the one disc version fo
 cargo run --release -- --drive-a 3.5 --dsk 'batman_forever.zip#Batman Forever (One disk version).dsk'
 ```
 
+A CPC has one drive: Sense Drive Status finds a 3" drive B once a disc is in it, a 3.5" one always.
+
 File > Drive A > Write protect (`drive-a-write-protect-toggle`, drive B too) opens the write-protect tab
 of the disc: the CPC cannot write on it nor format it. A disc comes in with its tab closed, and the
 image file does not keep it.

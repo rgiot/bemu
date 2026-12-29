@@ -238,13 +238,15 @@ impl Fdc {
         let drive = drive_of(self.unit());
         // HD, US1, US0 are echoed back from the command's HD/US byte
         let mut st3 = self.command[CMD_UNIT] & 0x07;
-        if self.drives[drive].track == 0 {
+        // (no drive holds the lines of one that is not there)
+        let connected = self.is_connected(drive);
+        if connected && self.drives[drive].track == 0 {
             st3 |= st3::T0;
         }
         // (the two-side input is wired to the same line; a 3" drive holds it with no disc in it)
         let protected = self.drives[drive].protected
             || (self.drives[drive].kind == DriveKind::ThreeInch && !self.has_medium(drive));
-        if protected {
+        if connected && protected {
             st3 |= st3::WP | st3::TS;
         }
         if self.ready_line(drive) {

@@ -782,6 +782,21 @@ fn sense_drive_status_echoes_the_head_and_unit_bits() {
     assert_eq!(receive(&mut fdc, 1)[0] & 0x07, 0x05);
 }
 
+/// ST3 of a drive with nothing in it: a 3" one is on track 0 and says it is protected, one that is
+/// not there gives its unit alone. (Arnold 5's DTEST counts the drives so.)
+#[test]
+fn sense_drive_status_tells_an_empty_drive_from_none() {
+    let mut fdc = Fdc::default();
+    let st3 = |fdc: &mut Fdc, unit| {
+        send(fdc, &[0x04, unit]);
+        receive(fdc, 1)[0]
+    };
+    assert_eq!(st3(&mut fdc, 0), 0x58, "drive A, empty");
+    assert_eq!(st3(&mut fdc, 1), 0x01, "no drive B");
+    fdc.insert_image(FdcDrive::B, Some(disc()));
+    assert_eq!(st3(&mut fdc, 1), 0x11, "drive B, its motor off");
+}
+
 // -------------------------------------------------- ready-change interrupt
 
 #[test]
