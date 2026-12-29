@@ -45,7 +45,8 @@ fn big_cheese_2_lights_the_led_with_its_music() {
         let machine = runner.motherboard();
         assert!(!machine.fdc().motor(), "the motor is off");
         loud.push(loudest);
-        lit.push(meter.look(machine.fdc())[0] > 0.8);
+        // (the demo's frame is not 19968 us: a flash half in this look, half in the next, is at 0.7 in both)
+        lit.push(meter.look(machine.fdc())[0] > 0.6);
     }
     let shown = |frames: &[bool]| frames.iter().map(|&on| if on { '#' } else { '.' }).collect::<String>();
     println!("loud  {}\nasked {}\nlit   {}", shown(&loud), shown(&asked), shown(&lit));
