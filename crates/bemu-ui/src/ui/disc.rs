@@ -1616,4 +1616,161 @@ mod tests {
         properties.name = "  ".into();
         assert!(properties.problem().is_some());
     }
+
+    /// The window on a disc of drive A, on a machine, as the pointer uses it.
+    struct Shown {
+        gui: crate::ui::Gui,
+        target: crate::ui::tests::Target,
+        bus: CommandBus,
+        time: f64,
+        /// The texts of the last frame, and where each is (its centre).
+        texts: Vec<(String, egui::Pos2)>,
+    }
+
+    impl Shown {
+        /// `name` of `validation/parados` in drive A, a blank AMSDOS disc in drive B; with the
+        /// ParaDOS ROM in the place of AMSDOS or not.
+        fn new(name: &str, parados: bool) -> Self {
+            let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../validation/parados");
+            let disc = DiscImage::from_bytes(&std::fs::read(folder.join(name)).unwrap()).unwrap();
+            let mut motherboard = Motherboard::default();
+            if parados {
+                let mut rom = vec![0; 0x4000];
+                rom[100..107].copy_from_slice(b"ParaDOS");
+                motherboard.set_upper_rom(7, Some(&rom)).unwrap();
+            }
+            motherboard.fdc_mut().insert_image(FdcDrive::A, Some(disc));
+            motherboard.fdc_mut().insert_image(FdcDrive::B, Some(DiscImage::formatted_data()));
+            let target = crate::ui::tests::Target(
+                motherboard,
+                bemu_commands::commands::debugger(),
+                bemu_commands::commands::HostSettings::default(),
+            );
+            let mut gui = crate::ui::Gui::new();
+            gui.handle(&bemu_commands::commands::HostRequest::Open(bemu_commands::commands::View::Disc));
+            let mut shown = Self { gui, target, bus: CommandBus::default(), time: 0.0, texts: Vec::new() };
+            shown.settle();
+            shown
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            fn texts(shape: &egui::Shape, found: &mut Vec<(String, egui::Pos2)>) {
+                match shape {
+                    egui::Shape::Text(t) => found.push((t.galley.text().to_owned(), t.pos + t.galley.rect.center().to_vec2())),
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| texts(s, found)),
+                    _ => {}
+                }
+            }
+            self.time += 0.5; // (two clicks are not a double click)
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0))),
+                time: Some(self.time),
+                focused: true,
+                events,
+                ..Default::default()
+            };
+            let mut output = self.gui.run(raw, &self.target, &mut self.bus);
+            output.textures_delta.clear();
+            self.texts.clear();
+            for clipped in &output.shapes {
+                texts(&clipped.shape, &mut self.texts);
+            }
+        }
+
+        /// The commands run, and the window drawn until it shows what they did.
+        fn settle(&mut self) {
+            self.bus.run(&mut self.target);
+            for _ in 0..4 {
+                self.frame(Vec::new());
+            }
+        }
+
+        fn says(&self, part: &str) -> bool {
+            self.texts.iter().any(|(text, _)| text.contains(part))
+        }
+
+        fn count(&self, text: &str) -> usize {
+            self.texts.iter().filter(|(t, _)| t == text).count()
+        }
+
+        /// Click the lowest place where `text` is drawn (a question's button is under the bar's).
+        fn click(&mut self, text: &str) {
+            let at = self
+                .texts
+                .iter()
+                .filter(|(t, _)| t == text)
+                .map(|(_, at)| *at)
+                .max_by(|a, b| a.y.total_cmp(&b.y))
+                .unwrap_or_else(|| panic!("no {text:?} among {:?}", self.texts));
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.frame(vec![egui::Event::PointerMoved(at), button(true), button(false)]);
+            self.settle();
+        }
+
+        fn catalogue(&self, drive: FdcDrive) -> Catalogue {
+            amsdos::catalogue(self.target.0.fdc().image(drive).unwrap()).unwrap()
+        }
+
+        fn names(&self, drive: FdcDrive) -> Vec<String> {
+            self.catalogue(drive).files.iter().map(FileInfo::key).collect()
+        }
+    }
+
+    /// The discs ParaDOS wrote (`tests/parados_discs.rs`), one of each format read.
+    const PARADOS_DISCS: [&str; 2] = ["parados_400k.dsk", "parados_10_sectors.dsk"];
+    /// What the warning starts with.
+    const NOT_PARADOS: &str = "A ParaDOS disc, and the ROM in slot 7 is not ParaDOS";
+
+    #[test]
+    fn a_parados_disc_is_listed_and_warned_of_without_parados() {
+        for disc in PARADOS_DISCS {
+            let shown = Shown::new(disc, true);
+            assert_eq!(shown.names(FdcDrive::A), ["0:HELLO.BAS", "0:LISTING.TXT", "0:CODE.BIN", "0:SCREEN.SCR"], "{disc}");
+            assert!(shown.says("PARADOS (SS 80)"), "{disc}: {:?}", shown.texts);
+            let free = shown.catalogue(FdcDrive::A).free_kilobytes;
+            assert!(shown.says(&format!("0 selected of 4 ({free}K free)")), "{disc}");
+            for cell in ["BASIC", "ASCII (no header)", "Binary", "0x8000", "0xC000"] {
+                assert!(shown.says(cell), "{disc}: {cell}");
+            }
+            assert!(!shown.says(NOT_PARADOS), "{disc}: with ParaDOS");
+            assert!(Shown::new(disc, false).says(NOT_PARADOS), "{disc}: with AMSDOS");
+        }
+    }
+
+    #[test]
+    fn a_program_of_a_parados_disc_is_viewed() {
+        for disc in PARADOS_DISCS {
+            let mut shown = Shown::new(disc, true);
+            shown.click("BASIC");
+            assert!(shown.says("1 selected of 4"), "{disc}");
+            shown.click("View");
+            assert!(shown.says("HELLO FROM PARADOS"), "{disc}: {:?}", shown.texts);
+        }
+    }
+
+    #[test]
+    fn a_file_of_a_parados_disc_is_copied_and_deleted() {
+        for disc in PARADOS_DISCS {
+            let mut shown = Shown::new(disc, true);
+            let free = shown.catalogue(FdcDrive::A).free_kilobytes;
+            shown.click("0x8000"); // the load address of CODE.BIN
+            shown.click("Copy to B");
+            assert_eq!(shown.names(FdcDrive::B), ["0:CODE.BIN"], "{disc}");
+            let of = |shown: &Shown, drive| amsdos::read_file(shown.target.0.fdc().image(drive).unwrap(), "0:CODE.BIN", false).unwrap();
+            assert_eq!(of(&shown, FdcDrive::B), of(&shown, FdcDrive::A), "{disc}: as ParaDOS wrote it");
+
+            shown.click("Delete");
+            assert!(shown.says("Delete 0:CODE.BIN from the disc?"), "{disc}: asked first");
+            assert_eq!(shown.count("Delete"), 2, "{disc}");
+            shown.click("Delete");
+            assert_eq!(shown.names(FdcDrive::A), ["0:HELLO.BAS", "0:LISTING.TXT", "0:SCREEN.SCR"], "{disc}");
+            assert!(shown.catalogue(FdcDrive::A).free_kilobytes > free, "{disc}");
+            assert!(shown.says("0 selected of 3"), "{disc}");
+        }
+    }
 }
