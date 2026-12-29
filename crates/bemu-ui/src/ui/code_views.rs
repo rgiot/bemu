@@ -218,10 +218,10 @@ pub fn memory(
         address_field(
             ui,
             &mut window.address,
-            "&C000 or a symbol",
+            "0xC000 or a symbol",
             110.0,
             symbols,
-            "Not an address nor a symbol: the memory is shown from &0000",
+            "Not an address nor a symbol: the memory is shown from 0x0000",
         );
         ui.checkbox(&mut window.follow, "Follow the registers")
             .on_hover_text("PC, SP, HL, DE, BC, IX and IY: the bytes around each");
@@ -310,12 +310,12 @@ pub fn memory(
                         text = text.underline().strong();
                     }
                     let tooltip = match label {
-                        Some(label) => format!("{label}: &{address:04X}: {} ({})", fmt::value(byte), fmt::bin8(byte)),
-                        None => format!("&{address:04X}: {} ({})", fmt::value(byte), fmt::bin8(byte)),
+                        Some(label) => format!("{label}: 0x{address:04X}: {} ({})", fmt::value(byte), fmt::bin8(byte)),
+                        None => format!("0x{address:04X}: {} ({})", fmt::value(byte), fmt::bin8(byte)),
                     };
                     let writer = writers.and_then(|activity| activity.writer(address));
                     let tooltip = match writer {
-                        Some(pc) => format!("{tooltip}\nlast written by the instruction at &{pc:04X}"),
+                        Some(pc) => format!("{tooltip}\nlast written by the instruction at 0x{pc:04X}"),
                         None => tooltip,
                     };
                     // a click: that address in the poke field
@@ -324,7 +324,7 @@ pub fn memory(
                         .on_hover_text(tooltip)
                         .clicked()
                     {
-                        window.poke = format!("&{address:04X} ");
+                        window.poke = format!("0x{address:04X} ");
                         window.selected = Some(address);
                     }
                     let character = if (0x20..0x7f).contains(&byte) {
@@ -355,7 +355,7 @@ pub fn memory(
     // the byte clicked: its address, and the disassembly from it
     if let Some(address) = window.selected {
         ui.horizontal(|ui| {
-            ui.label(format!("Address &{address:04X} ({address})"));
+            ui.label(format!("Address 0x{address:04X} ({address})"));
             if ui.button("» Disassemble…").clicked() {
                 links.push(Link {
                     view: View::Disassembly,
@@ -369,7 +369,7 @@ pub fn memory(
         ui.label("Poke");
         let field = ui.add(
             egui::TextEdit::singleline(&mut window.poke)
-                .hint_text("&4000 3E 01 C9")
+                .hint_text("0x4000 3E 01 C9")
                 .desired_width(200.0),
         );
         // Enter in the field writes, as the button does
@@ -401,6 +401,9 @@ const ADDRESS: f32 = 36.0;
 const LABEL: f32 = 140.0;
 const BYTES: f32 = 84.0;
 const TEXT: f32 = 220.0;
+/// The labels' and the instructions' columns where the window is narrow.
+const LABEL_NARROW: f32 = 60.0;
+const TEXT_NARROW: f32 = 150.0;
 const COST: f32 = 56.0;
 const BRANCH: f32 = 70.0;
 const BAR: f32 = 10.0;
@@ -480,6 +483,105 @@ pub(crate) fn row_labels(at: u16, length: usize, name_at: impl Fn(u16) -> Option
         }
     }
     names.join(", ")
+}
+
+/// Instructions as they were once (`rows`: each address and its bytes), drawn as the
+/// Disassembly window draws them: the arrows of the jumps among them, the labels, the bytes,
+/// the coloured instructions and their cost, `pc`'s row lit, its jump told taken or not by the
+/// flags `f`.
+pub(super) fn frozen_listing(
+    ui: &mut egui::Ui,
+    debugger: &bemu_debug_server::debug_server::DebugServer,
+    rows: &[(u16, Vec<u8>)],
+    pc: u16,
+    f: u8,
+) {
+    let (symbols, notes) = (debugger.symbols(), debugger.notes());
+    let name_at = |address: u16| symbols.name_at(address).map(str::to_owned);
+    let operand_name = |address: u16| {
+        name_at(address).or_else(|| {
+            (1..=OPERAND_NEAR)
+                .find_map(|back| name_at(address.wrapping_sub(back)).map(|name| format!("{name}+{back}")))
+        })
+    };
+    let labels: Vec<String> = rows.iter().map(|(at, bytes)| row_labels(*at, bytes.len(), name_at)).collect();
+    let label_width = if labels.iter().all(String::is_empty) { 0.0 } else { LABEL };
+    let visuals = ui.visuals().clone();
+    // (the addresses with their `0x`, as everywhere in the monitor)
+    let widths = [GUTTER, ADDRESS + 16.0, label_width, BYTES, TEXT, COST];
+    let width = widths.iter().sum::<f32>() + GAP * widths.len() as f32;
+    let (list, _) = ui.allocate_exact_size(egui::vec2(width, ROW * rows.len() as f32), egui::Sense::hover());
+    let mut list_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(list)
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    let mut rows_y = Vec::with_capacity(rows.len());
+    for (index, ((at, bytes), labels)) in rows.iter().zip(&labels).enumerate() {
+        let (at, here) = (*at, *at == pc);
+        let row = egui::Rect::from_min_size(list.min + egui::vec2(0.0, ROW * index as f32), egui::vec2(width, ROW));
+        rows_y.push(row.center().y);
+        if !list_ui.is_rect_visible(row) {
+            continue;
+        }
+        if here {
+            list_ui.painter().rect_filled(row, 2.0, super::theme::current_line(&visuals));
+        } else if index % 2 == 1 {
+            list_ui.painter().rect_filled(row, 0.0, visuals.faint_bg_color);
+        }
+        let cell = |ui: &mut egui::Ui, column: usize| {
+            let x = widths[..column].iter().sum::<f32>() + GAP * column as f32;
+            let id = ui.scope_id().with(("frozen", index, column));
+            ui.new_child(
+                egui::UiBuilder::new()
+                    .scope_id(id)
+                    .max_rect(egui::Rect::from_min_size(row.min + egui::vec2(x, 0.0), egui::vec2(widths[column], ROW)))
+                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
+            )
+        };
+        let weak = |text: String| egui::RichText::new(text).monospace().color(visuals.weak_text_color());
+        cell(&mut list_ui, 1).label(egui::RichText::new(format!("0x{at:04X}")).monospace());
+        if !labels.is_empty() {
+            super::marquee::Marquee::new(format!("{labels}:"))
+                .monospace()
+                .color(super::theme::symbol(&visuals))
+                .width(LABEL)
+                .show(&mut cell(&mut list_ui, 2));
+        }
+        let hex: Vec<String> = bytes.iter().map(|b| format!("{b:02X}")).collect();
+        cell(&mut list_ui, 3).label(weak(hex.join(" ")));
+        let Some(instruction) = cpclib_dap::disassemble::decode(at, bytes, 1).into_iter().next() else {
+            continue;
+        };
+        let keeps_number = notes.keeps_number(at);
+        let mut text = super::chips::with_labels(&instruction.text, at, &instruction.bytes, |address| {
+            operand_name(address).filter(|_| !keeps_number)
+        });
+        if let Some((_, Some(taken))) = super::chips::branch(at, bytes, f) {
+            if here {
+                text.push_str(if taken { "  (taken)" } else { "  (not taken)" });
+            }
+        }
+        let mut pieces = super::listing::instruction(&visuals, &text);
+        if let Some(comment) = notes.comment_at(at) {
+            let start = text.len();
+            text.push_str(&format!("  ; {comment}"));
+            pieces.push((start..text.len(), visuals.weak_text_color()));
+        }
+        super::marquee::Marquee::new(text)
+            .pieces(pieces)
+            .monospace()
+            .color(visuals.text_color())
+            .width(TEXT)
+            .show(&mut cell(&mut list_ui, 4));
+        if let Some(nops) = instruction.cost {
+            cell(&mut list_ui, 5).label(weak(fmt::plural(nops as usize, "NOP")));
+        }
+    }
+    let arc_rows: Vec<(u16, &[u8])> = rows.iter().map(|(at, bytes)| (*at, bytes.as_slice())).collect();
+    let arcs = super::chips::arcs(&arc_rows, 6);
+    let gutter = egui::Rect::from_min_size(list.min, egui::vec2(GUTTER, list.height()));
+    super::chips::paint_arcs(ui.painter(), gutter, &rows_y, &arcs, rows.iter().position(|(at, _)| *at == pc));
 }
 
 /// A Disassembly window: the controls, the registers, the paging (both foldable), where to
@@ -579,7 +681,7 @@ pub fn disassembly(
         }
         if ui
             .small_button("+")
-            .on_hover_text(format!("Remember &{anchor:04X}"))
+            .on_hover_text(format!("Remember 0x{anchor:04X}"))
             .clicked()
             && !window.bookmarks.contains(&anchor)
         {
@@ -604,7 +706,7 @@ pub fn disassembly(
     if let Some(mut note) = window.note.take() {
         let mut keep = true;
         ui.horizontal(|ui| {
-            ui.label(format!("{} of &{:04X}", if note.label { "Label" } else { "Comment" }, note.at));
+            ui.label(format!("{} of 0x{:04X}", if note.label { "Label" } else { "Comment" }, note.at));
             let field = ui.add(
                 egui::TextEdit::singleline(&mut note.text)
                     .desired_width(if note.label { 160.0 } else { 320.0 })
@@ -616,7 +718,7 @@ pub fn disassembly(
             let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
             if entered || ui.button("OK").clicked() {
                 let id = if note.label { id!("label-set") } else { id!("comment-set") };
-                bus.push_with(id, Some(Arg::Text(format!("&{:04X} {}", note.at, note.text.trim()))));
+                bus.push_with(id, Some(Arg::Text(format!("0x{:04X} {}", note.at, note.text.trim()))));
                 keep = false;
             }
             if ui.button("Cancel").clicked() || ui.input(|input| input.key_pressed(egui::Key::Escape)) {
@@ -685,8 +787,12 @@ pub fn disassembly(
     let pc_fill = super::theme::current_line(&visuals);
     let pc_bar = super::theme::current_line_bar(&visuals);
     // the list takes the window's width: the instruction column what is left
-    let fixed = GUTTER + DOT + ADDRESS + LABEL + BYTES + COST + BRANCH + 7.0 * GAP;
-    let width = (ui.available_width() - BAR - GAP).max(fixed + TEXT);
+    let room = ui.available_width() - BAR - GAP;
+    let others = GUTTER + DOT + ADDRESS + BYTES + COST + BRANCH + 7.0 * GAP;
+    // (a narrow window: the labels give way first, then the instructions)
+    let label_width = (room - others - TEXT).clamp(LABEL_NARROW, LABEL);
+    let fixed = others + label_width;
+    let width = room.max(fixed + TEXT_NARROW);
     let text_width = width - fixed;
     let (list, list_response) = ui.allocate_exact_size(
         egui::vec2(width + GAP + BAR, ROW * rows as f32),
@@ -696,7 +802,7 @@ pub fn disassembly(
     let gutter = egui::Rect::from_min_size(list.min, egui::vec2(GUTTER, list.height()));
     // the columns' left edges, from the list's
     let columns: Vec<(f32, f32)> = {
-        let widths = [GUTTER, DOT, ADDRESS, LABEL, BYTES, text_width, COST, BRANCH];
+        let widths = [GUTTER, DOT, ADDRESS, label_width, BYTES, text_width, COST, BRANCH];
         let mut x = 0.0;
         widths
             .iter()
@@ -858,7 +964,7 @@ pub fn disassembly(
             .add(egui::Label::new(address_text).sense(egui::Sense::click()))
             .on_hover_text(if overlapped {
                 format!(
-                    "The PC (&{pc:04X}) is inside this instruction: the next rows are decoded from it.\nRight click: run to here, set the PC, breakpoint, memory"
+                    "The PC (0x{pc:04X}) is inside this instruction: the next rows are decoded from it.\nRight click: run to here, set the PC, breakpoint, memory"
                 )
             } else {
                 "Right click: run to here, set the PC, breakpoint, memory".to_owned()
@@ -882,7 +988,7 @@ pub fn disassembly(
         })
         .monospace()
         .color(label_color)
-        .width(LABEL)
+        .width(label_width)
         .always(here && !paused)
         .show(&mut cell(ui_list, 3));
         if !labels.is_empty() {
@@ -953,7 +1059,7 @@ pub fn disassembly(
         // ACE's "» &1F25": the disassembly from where it goes
         if let Some(destination) = branch.and_then(|(target, _)| target) {
             if cell(ui_list, 7)
-                .small_button(format!("» &{destination:04X}"))
+                .small_button(format!("» 0x{destination:04X}"))
                 .on_hover_text("Disassemble from there")
                 .clicked()
             {
@@ -1032,7 +1138,7 @@ pub fn disassembly(
     }
     let first = instructions.first().map_or(anchor, |i| i.address);
     ui.horizontal(|ui| {
-        ui.label(format!("From &{first:04X} ({first})"));
+        ui.label(format!("From 0x{first:04X} ({first})"));
         if ui
             .button("» Edit…")
             .on_hover_text("The memory window there")

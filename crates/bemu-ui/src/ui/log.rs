@@ -39,7 +39,7 @@ impl LogWindow {
         let width = ui.available_width().min(600.0);
         let field = ui.add(
             egui::TextEdit::singleline(&mut self.line)
-                .hint_text("a command and its argument: poke-add &4000 9")
+                .hint_text("a command and its argument: poke-add 0x4000 9")
                 .font(egui::TextStyle::Monospace)
                 .desired_width(width),
         );

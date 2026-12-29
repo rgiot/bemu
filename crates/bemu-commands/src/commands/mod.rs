@@ -858,9 +858,9 @@ mod tests {
         let answer = debugger.monitor("al 4000 .start\nal bb5a .print\na 4000 ld a,65 : call print\njr start\n\nm 4000 4006", &mut motherboard);
         assert_eq!(answer.error, None);
         assert!(answer.output.contains("cd 5a bb     CALL 0xbb5a ; print") && answer.output.contains("; start"), "{}", answer.output);
-        assert!(answer.output.contains(">C:4000  3e 41 cd 5a bb 18 f9 "), "{}", answer.output);
+        assert!(answer.output.contains("0x4000  3e 41 cd 5a bb 18 f9 "), "{}", answer.output);
         let answer = debugger.monitor("a 4000 ld a,nowhere", &mut motherboard);
-        assert_eq!((answer.error.as_deref(), answer.prompt.as_str()), (Some("Unknown symbol: nowhere"), "(C:$0000) "));
+        assert_eq!((answer.error.as_deref(), answer.prompt.as_str()), (Some("Unknown symbol: nowhere"), "(PC=0x0000) "));
     }
 
     #[test]

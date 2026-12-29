@@ -63,7 +63,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
     let id = command.id;
     match id {
         id!("poke-add") => {
-            let arg = arg!(command, "Poke: ADDRESS VALUE [NAME] (&4000 9 Lives)", ArgKind::Text);
+            let arg = arg!(command, "Poke: ADDRESS VALUE [NAME] (0x4000 9 Lives)", ArgKind::Text);
             let mut poke = Poke::parse(&arg.text()).map_err(CommandError::Invalid)?;
             if crate::pokes::read(target.motherboard(), poke.bytes[0].0).is_none() {
                 return Err(CommandError::Invalid("no RAM there on this machine".into()));

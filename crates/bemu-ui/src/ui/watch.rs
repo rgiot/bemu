@@ -187,7 +187,7 @@ impl ViewWindow for WatchWindow {
         ui.horizontal(|ui| {
             let field = ui.add(
                 egui::TextEdit::singleline(&mut self.entry)
-                    .hint_text("&BE00, a symbol, HL, peek(HL), deek(&BE00)+1")
+                    .hint_text("0xBE00, a symbol, HL, peek(HL), deek(0xBE00)+1")
                     .desired_width(240.0),
             );
             if std::mem::take(&mut self.focus_entry) {
@@ -243,13 +243,13 @@ impl ViewWindow for WatchWindow {
                 let value = shown[index];
                 let shown = match (&subjects[index], watch.size) {
                     // a negative value: the word it is on a Z80, and itself
-                    _ if value < 0 => format!("&{:04X}  {value:>5}", value as u16),
+                    _ if value < 0 => format!("0x{:04X}  {value:>5}", value as u16),
                     (Ok(Subject::Address(_)), Size::Byte) | (Ok(Subject::Expression(_)), _)
                         if value < 256 =>
                     {
-                        format!("&{value:02X}  {value:>5}")
+                        format!("0x{value:02X}  {value:>5}")
                     }
-                    _ => format!("&{value:04X}  {value:>5}"),
+                    _ => format!("0x{value:04X}  {value:>5}"),
                 };
                 ui.label(super::heat::text(
                     ui.visuals(),
@@ -262,7 +262,7 @@ impl ViewWindow for WatchWindow {
                         let mut word = watch.size == Size::Word;
                         if ui
                             .checkbox(&mut word, "word")
-                            .on_hover_text(format!("The word at &{address:04X}, not the byte"))
+                            .on_hover_text(format!("The word at 0x{address:04X}, not the byte"))
                             .changed()
                         {
                             // its stop goes with the new size: the second byte's breakpoint

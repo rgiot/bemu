@@ -740,7 +740,7 @@ impl DiscWindow {
                         "{} bytes on the disc{}{}",
                         file.bytes,
                         header.map_or(String::new(), |h| format!(", {} after the header", h.length)),
-                        file.first.map_or(String::new(), |(t, s)| format!("\nStarts on track {t}, sector &{s:02X}")),
+                        file.first.map_or(String::new(), |(t, s)| format!("\nStarts on track {t}, sector 0x{s:02X}")),
                     );
                     let response = response.on_hover_text(tip);
                     if response.double_clicked() {
@@ -1048,7 +1048,7 @@ impl DiscWindow {
         ui.separator();
         ui.horizontal(|ui| {
             ui.label(format!(
-                "Offset &{:04X} · {} bytes stored{}",
+                "Offset 0x{:04X} · {} bytes stored{}",
                 self.cursor,
                 s.data.len(),
                 if bitstream { " · HFE: written to its bitstream" } else { "" }

@@ -13,8 +13,10 @@
 //! checkpoint's number is the one the Breakpoints window and `/api/breakpoints` give it.
 
 use std::fmt::Write as _;
+use std::ops::Range;
+use std::sync::Arc;
 
-use bemu_core::motherboard::disassemble_bytes;
+use bemu_core::motherboard::{disassemble_bytes, CpcModel};
 
 use super::*;
 
@@ -63,6 +65,10 @@ pub(super) struct MonitorState {
     console: VecDeque<MonitorLine>,
     /// The lines the console was ever given.
     console_lines: u64,
+    /// A line of the Monitor window is running: what it may draw is kept, with where its text
+    /// is in the output.
+    showing: bool,
+    shown: Vec<(Range<usize>, MonitorShown)>,
     /// The base of a number with nothing before it (`radix`): 0, as at first, is 16.
     radix: u32,
     /// The lines the checkpoints just crossed are to run (`command`).
@@ -161,13 +167,26 @@ pub enum MonitorLineKind {
 }
 
 /// A line of the monitor's console ([`DebugServer::monitor_console`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MonitorLine {
     /// Its number among all the lines the console was given: it goes on when the oldest are
     /// forgotten.
     pub number: u64,
     pub kind: MonitorLineKind,
     pub text: String,
+    /// What the window draws in place of the text, which then holds all its lines.
+    pub shown: Option<Arc<MonitorShown>>,
+}
+
+/// An answer a window has better than text for, as the machine was when the line was run.
+#[derive(Debug, PartialEq)]
+pub enum MonitorShown {
+    /// The instructions of `disass`: each address and its bytes, with the program counter and
+    /// the flags of then.
+    Listing { rows: Vec<(u16, Vec<u8>)>, pc: u16, f: u8 },
+    /// A chip of `io`: the state of the whole board ([`Motherboard::save_state`]), for a
+    /// machine of this model and RAM expansion to take, and where the beam was.
+    Chip { chip: &'static str, model: CpcModel, ram_banks: Option<usize>, state: Vec<u8>, beam: Option<Beam> },
 }
 
 /// How long the answer of `POST /api/monitor` waits for a machine that runs to stop (the server
@@ -193,7 +212,7 @@ const fn spec(name: &'static str, short: &'static [&'static str], takes: &'stati
 
 const COMMANDS: &[Spec] = &[
     spec("help", &["?"], "[<command>]", "The commands, or one in detail."),
-    spec("print", &["p"], "<expression>", "The value of an expression (bemu's condition language: HL, peek(HL), A + &10)."),
+    spec("print", &["p"], "<expression>", "The value of an expression (bemu's condition language: HL, peek(HL), A + 0x10)."),
     spec("~", &["convert"], "<number>", "A number in hexadecimal, decimal, octal and binary."),
     spec("radix", &["rad"], "[h|d|o|b]", "The base of the numbers typed with nothing before them: hexadecimal (as at first), decimal, octal, binary; with nothing, the one chosen."),
     spec("exit", &["x"], "", "Leave the monitor: the machine runs."),
@@ -704,12 +723,12 @@ impl DebugServer {
         answer
     }
 
-    /// The monitor's prompt: `(C:$4000) `, the program counter.
+    /// The monitor's prompt: `(PC=0x4000) `, the program counter.
     pub fn monitor_prompt(&self, motherboard: &Motherboard) -> String {
         match self.monitor.assembling {
             // (where the next instruction of `a` goes)
-            Some(address) => format!(".{address:04x}  "),
-            None => format!("(C:${:04x}) ", motherboard.pc()),
+            Some(address) => format!("0x{address:04x}  "),
+            None => format!("(PC=0x{:04x}) ", motherboard.pc()),
         }
     }
 
@@ -729,7 +748,7 @@ impl DebugServer {
     fn monitor_place(&self, motherboard: &Motherboard) -> String {
         let registers = z80_registers(motherboard);
         format!(
-            "{} - AF:{:02x}{:02x} BC:{:02x}{:02x} DE:{:02x}{:02x} HL:{:02x}{:02x} IX:{:04x} IY:{:04x} SP:{:04x} {}\n",
+            "{} - AF:0x{:02x}{:02x} BC:0x{:02x}{:02x} DE:0x{:02x}{:02x} HL:0x{:02x}{:02x} IX:0x{:04x} IY:0x{:04x} SP:0x{:04x} {}\n",
             beside(&self.monitor_instruction(motherboard, motherboard.pc()).0),
             registers.A,
             registers.F,
@@ -752,7 +771,7 @@ impl DebugServer {
         (self.monitor_listed(&instruction), instruction.len() as u16)
     }
 
-    /// `.C:4000  21 00 c0     LD HL,...`, under the label of its address if it has one, with the
+    /// `0x4000  21 00 c0     LD HL,...`, under the label of its address if it has one, with the
     /// label of the address it names.
     fn monitor_listed(&self, instruction: &bemu_chips::z80::DisassembledInstruction) -> String {
         let bytes: Vec<String> = instruction
@@ -761,7 +780,7 @@ impl DebugServer {
             .map(|byte| format!("{byte:02x}"))
             .collect();
         let mut line = format!(
-            ".C:{:04x}  {:<12} {}",
+            "0x{:04x}  {:<12} {}",
             instruction.address,
             bytes.join(" "),
             instruction.token
@@ -775,7 +794,7 @@ impl DebugServer {
             let _ = write!(line, " ; {comment}");
         }
         match self.symbols.name_at(instruction.address) {
-            Some(name) => format!(".{name}:\n{line}"),
+            Some(name) => format!("{name}:\n{line}"),
             None => line,
         }
     }
@@ -790,7 +809,7 @@ impl DebugServer {
                 self.monitor.stopped = None;
                 return;
             }
-            (kind, None) => format!("{kind} {pc:04x}"),
+            (kind, None) => format!("{kind} 0x{pc:04x}"),
         };
         self.monitor.stopped = Some(match info.index {
             Some(index) if info.kind != "raster" => format!("#{index} (Stop on {what})"),
@@ -807,7 +826,7 @@ impl DebugServer {
         }
         let what = match access {
             Some(access) => accessed(kind, access),
-            None => format!("{kind} {:04x}", motherboard.pc()),
+            None => format!("{kind} 0x{:04x}", motherboard.pc()),
         };
         let told = format!("#{index} (Trace {what})");
         self.monitor_console_say(MonitorLineKind::Said, &told);
@@ -847,8 +866,16 @@ impl DebugServer {
     pub fn monitor_typed(&mut self, line: &str, motherboard: &mut Motherboard) -> MonitorAnswer {
         let typed = format!("{}{line}", self.monitor_prompt(motherboard));
         self.monitor_console_push(MonitorLineKind::Typed, &typed);
+        self.monitor.showing = true;
         let answer = self.monitor_entered(line, motherboard);
-        self.monitor_console_push(MonitorLineKind::Said, &answer.output);
+        self.monitor.showing = false;
+        let mut told = 0;
+        for (range, shown) in std::mem::take(&mut self.monitor.shown) {
+            self.monitor_console_push(MonitorLineKind::Said, &answer.output[told..range.start]);
+            told = range.end;
+            self.monitor_console_add(MonitorLineKind::Said, answer.output[range].trim_end(), Some(Arc::new(shown)));
+        }
+        self.monitor_console_push(MonitorLineKind::Said, &answer.output[told..]);
         if let Some(error) = &answer.error {
             self.monitor_console_push(MonitorLineKind::Wrong, error);
         }
@@ -863,16 +890,22 @@ impl DebugServer {
     /// The lines of `text` at the end of the console.
     fn monitor_console_push(&mut self, kind: MonitorLineKind, text: &str) {
         for line in text.lines() {
-            if self.monitor.console.len() >= CONSOLE_LINES {
-                self.monitor.console.pop_front();
-            }
-            self.monitor.console.push_back(MonitorLine {
-                number: self.monitor.console_lines,
-                kind,
-                text: line.to_owned(),
-            });
-            self.monitor.console_lines += 1;
+            self.monitor_console_add(kind, line, None);
         }
+    }
+
+    /// One more line of the console, the oldest one leaving a full console.
+    fn monitor_console_add(&mut self, kind: MonitorLineKind, text: &str, shown: Option<Arc<MonitorShown>>) {
+        if self.monitor.console.len() >= CONSOLE_LINES {
+            self.monitor.console.pop_front();
+        }
+        self.monitor.console.push_back(MonitorLine {
+            number: self.monitor.console_lines,
+            kind,
+            text: text.to_owned(),
+            shown,
+        });
+        self.monitor.console_lines += 1;
     }
 
     /// What a machine that runs tells: in the console once a line was typed there (a machine
@@ -1264,11 +1297,11 @@ impl DebugServer {
             "print" => {
                 let expression = Condition::parse(rest)?;
                 let value = expression_value(motherboard, &expression);
-                let _ = writeln!(out, "{value} (${value:x})");
+                let _ = writeln!(out, "{value} (0x{value:x})");
             }
             "~" => {
                 let value = args.first().and_then(|word| self.monitor_number(word)).ok_or_else(wrong)?;
-                let _ = writeln!(out, "${value:x} +{value} 0{value:o} %{value:b}");
+                let _ = writeln!(out, "0x{value:x} +{value} 0{value:o} %{value:b}");
             }
             "radix" => {
                 match args.first().map(|word| word.to_ascii_lowercase()).as_deref() {
@@ -1285,7 +1318,7 @@ impl DebugServer {
                     2 => "binary",
                     _ => "hexadecimal",
                 };
-                let _ = writeln!(out, "Numbers are {name} ($ hexadecimal, + decimal, % binary whatever the radix).");
+                let _ = writeln!(out, "Numbers are {name} (0x hexadecimal, + decimal, % binary whatever the radix).");
             }
             "exit" => {
                 self.set_paused(false);
@@ -1376,7 +1409,7 @@ impl DebugServer {
                     // (its own name: not the one before it and an offset)
                     let name = self.symbols.describe(called).filter(|name| !name.contains('+'));
                     let name = name.map(|name| format!(" {name}")).unwrap_or_default();
-                    let _ = writeln!(out, "({depth}) {called:04x}{name}, called at {site:04x}, returns to {returns:04x}");
+                    let _ = writeln!(out, "({depth}) 0x{called:04x}{name}, called at 0x{site:04x}, returns to 0x{returns:04x}");
                     depth += 1;
                 }
                 if depth == 0 {
@@ -1415,8 +1448,22 @@ impl DebugServer {
                 }
             }
             "io" => match args.first().copied() {
-                Some(chip @ ("crtc" | "ga" | "psg" | "fdc" | "asic")) => {
-                    plain(&self.inspect(chip, motherboard), 0, out);
+                Some(name @ ("crtc" | "ga" | "psg" | "fdc" | "asic")) => {
+                    let from = out.len();
+                    plain(&self.inspect(name, motherboard), 0, out);
+                    // (a CPC has no ASIC to draw)
+                    let drawn = name != "asic" || motherboard.model().is_plus();
+                    if self.monitor.showing && drawn {
+                        let chip = ["crtc", "ga", "psg", "fdc", "asic"].into_iter().find(|chip| *chip == name);
+                        let shown = MonitorShown::Chip {
+                            chip: chip.expect("one of them"),
+                            model: motherboard.model(),
+                            ram_banks: motherboard.large_ram_expansion_bank_count(),
+                            state: motherboard.save_state(),
+                            beam: self.beam(),
+                        };
+                        self.monitor.shown.push((from..out.len(), shown));
+                    }
                 }
                 _ => return Err(wrong()),
             },
@@ -1426,7 +1473,7 @@ impl DebugServer {
                 for region in &map.regions {
                     let _ = writeln!(
                         out,
-                        "{:04x}-{:04x}  reads {:<8} {}  writes RAM bank {}",
+                        "0x{:04x}-0x{:04x}  reads {:<8} {}  writes RAM bank {}",
                         region.base,
                         region.base + 0x3fff,
                         region.source.as_deref().unwrap_or("?"),
@@ -1434,7 +1481,7 @@ impl DebugServer {
                         region.write_bank,
                     );
                 }
-                let _ = writeln!(out, "MMR:{:02x} RMR:{:02x}", map.mmr, map.rmr);
+                let _ = writeln!(out, "MMR:0x{:02x} RMR:0x{:02x}", map.mmr, map.rmr);
             }
             "mem" | "i" => {
                 let (from, to) = self.monitor_span(&args, if spec.name == "mem" { 0x80 } else { 0x100 }, motherboard)?;
@@ -1447,9 +1494,9 @@ impl DebugServer {
                     let text: String = row.iter().map(|byte| shown(*byte)).collect();
                     if spec.name == "mem" {
                         let hex: Vec<String> = row.iter().map(|byte| format!("{byte:02x}")).collect();
-                        let _ = writeln!(out, ">C:{:04x}  {:<47}   {text}", at as u16, hex.join(" "));
+                        let _ = writeln!(out, "0x{:04x}  {:<47}   {text}", at as u16, hex.join(" "));
                     } else {
-                        let _ = writeln!(out, ">C:{:04x}  {text}", at as u16);
+                        let _ = writeln!(out, "0x{:04x}  {text}", at as u16);
                     }
                     at += width;
                 }
@@ -1498,7 +1545,7 @@ impl DebugServer {
                     if matches {
                         found += 1;
                         if found <= 256 {
-                            let _ = writeln!(out, "{start:04x}");
+                            let _ = writeln!(out, "0x{start:04x}");
                         }
                     }
                 }
@@ -1528,7 +1575,7 @@ impl DebugServer {
                         if other != *byte {
                             differ += 1;
                             if differ <= 256 {
-                                let _ = writeln!(out, "${:04x} ${there:04x}: {byte:02x} {other:02x}", from as usize + i);
+                                let _ = writeln!(out, "0x{:04x} 0x{there:04x}: {byte:02x} {other:02x}", from as usize + i);
                             }
                         }
                     }
@@ -1550,8 +1597,10 @@ impl DebugServer {
                     _ => return Err(wrong()),
                 };
                 let mut listed = 0;
+                let (from, mut rows) = (out.len(), Vec::new());
                 loop {
                     let (line, length) = self.monitor_instruction(motherboard, at);
+                    rows.push((at, (0..length).map(|i| motherboard.read_byte(at.wrapping_add(i))).collect()));
                     let _ = writeln!(out, "{line}");
                     listed += 1;
                     let next = u32::from(at) + u32::from(length);
@@ -1565,6 +1614,10 @@ impl DebugServer {
                     }
                 }
                 self.monitor.dot = Some(at);
+                if self.monitor.showing {
+                    let shown = MonitorShown::Listing { rows, pc: motherboard.pc(), f: z80_registers(motherboard).F };
+                    self.monitor.shown.push((from..out.len(), shown));
+                }
             }
             "break" | "watch" | "trace" => self.monitor_checkpoint(spec.name, rest, motherboard, out)?,
             "delete" => {
@@ -1677,7 +1730,7 @@ impl DebugServer {
                     self.monitor_write(motherboard, load.wrapping_add(i as u16), *byte)?;
                 }
                 self.monitor_wrote();
-                let _ = writeln!(out, "Loading {name} from {load:04x} to {:04x} ({:x} bytes)", load.wrapping_add((data.len() - 1) as u16), data.len());
+                let _ = writeln!(out, "Loading {name} from 0x{load:04x} to 0x{:04x} (0x{:x} bytes)", load.wrapping_add((data.len() - 1) as u16), data.len());
             }
             "save" | "bsave" => {
                 let (name, rest) = args.split_first().ok_or_else(wrong)?;
@@ -1696,7 +1749,7 @@ impl DebugServer {
                 }
                 file.extend_from_slice(&data);
                 std::fs::write(name, file).map_err(|error| format!("{name}: {error}"))?;
-                let _ = writeln!(out, "Saving {name} from {from:04x} to {to:04x} ({:x} bytes)", data.len());
+                let _ = writeln!(out, "Saving {name} from 0x{from:04x} to 0x{to:04x} (0x{:x} bytes)", data.len());
             }
             "dump" | "undump" | "attach" | "autostart" | "screenshot" => {
                 let used = if matches!(spec.name, "dump" | "screenshot") { FileUse::Write } else { FileUse::Read(u64::MAX) };
@@ -1788,14 +1841,14 @@ impl DebugServer {
                 let before = out.len();
                 for (address, label) in labels {
                     if wanted.as_ref().is_none_or(|text| label.to_lowercase().contains(text)) {
-                        let _ = writeln!(out, "${address:04x} .{label}");
+                        let _ = writeln!(out, "0x{address:04x} .{label}");
                     }
                 }
                 // the firmware's names are only searched: a few hundred nobody asked to see
                 if let (Some(text), Some(firmware)) = (&wanted, self.symbols.firmware()) {
                     for (label, address) in firmware.iter() {
                         if label.to_lowercase().contains(text) {
-                            let _ = writeln!(out, "${address:04x} .{label} (firmware)");
+                            let _ = writeln!(out, "0x{address:04x} .{label} (firmware)");
                         }
                     }
                 }
@@ -1897,7 +1950,7 @@ impl DebugServer {
         let from = self.monitor_address(from, motherboard)?;
         let to = self.monitor_address(to, motherboard)?;
         if to < from {
-            return Err(format!("{to:04x} is before {from:04x}"));
+            return Err(format!("0x{to:04x} is before 0x{from:04x}"));
         }
         Ok((u32::from(from), u32::from(to)))
     }
@@ -1926,7 +1979,7 @@ impl DebugServer {
         if motherboard.write_bank_byte(bank, offset, byte) {
             Ok(())
         } else {
-            Err(format!("{address:04x}: no RAM there"))
+            Err(format!("0x{address:04x}: no RAM there"))
         }
     }
 
@@ -1955,10 +2008,10 @@ impl DebugServer {
             return Ok(());
         }
         let r = z80_registers(motherboard);
-        let _ = writeln!(out, "  ADDR AF   BC   DE   HL   IX   IY   SP   AF'  BC'  DE'  HL'  I  R  IM IFF SZ5H3PNC");
+        let _ = writeln!(out, "  PC     AF     BC     DE     HL     IX     IY     SP     AF'    BC'    DE'    HL'    I    R    IM IFF SZ5H3PNC");
         let _ = writeln!(
             out,
-            ".;{:04x} {:02x}{:02x} {:02x}{:02x} {:02x}{:02x} {:02x}{:02x} {:04x} {:04x} {:04x} {:02x}{:02x} {:02x}{:02x} {:02x}{:02x} {:02x}{:02x} {:02x} {:02x} {}  {}{}  {}",
+            "  0x{:04x} 0x{:02x}{:02x} 0x{:02x}{:02x} 0x{:02x}{:02x} 0x{:02x}{:02x} 0x{:04x} 0x{:04x} 0x{:04x} 0x{:02x}{:02x} 0x{:02x}{:02x} 0x{:02x}{:02x} 0x{:02x}{:02x} 0x{:02x} 0x{:02x} {}  {}{}  {}",
             r.PC, r.A, r.F, r.B, r.C, r.D, r.E, r.H, r.L, r.IX, r.IY, r.SP,
             r.A2, r.F2, r.B2, r.C2, r.D2, r.E2, r.H2, r.L2, r.I, r.R, r.IM, r.IFF1, r.IFF2,
             flags(r.F),
@@ -2048,12 +2101,12 @@ impl DebugServer {
             RunMode::Watch => "Trace",
             RunMode::Count => "Count",
         };
-        let mut line = format!("#{index}: {does} {what} {:04x}", brk.address);
+        let mut line = format!("#{index}: {does} {what} 0x{:04x}", brk.address);
         if brk.size > 1 {
-            let _ = write!(line, "-{:04x}", brk.address.wrapping_add(brk.size - 1));
+            let _ = write!(line, "-0x{:04x}", brk.address.wrapping_add(brk.size - 1));
         }
         if brk.mask != 0xffff {
-            let _ = write!(line, " mask {:04x}", brk.mask);
+            let _ = write!(line, " mask 0x{:04x}", brk.mask);
         }
         if let Some(condition) = &brk.condition {
             let _ = write!(line, " if {}", condition.source());
@@ -2107,8 +2160,8 @@ fn plain(value: &Value, depth: usize, out: &mut String) {
             Value::Null => Some("-".to_owned()),
             Value::Bool(set) => Some(if *set { "yes" } else { "no" }.to_owned()),
             Value::Number(number) => Some(match number.as_u64() {
-                Some(whole) if whole < 0x100 => format!("{whole:02x}"),
-                Some(whole) => format!("{whole:04x}"),
+                Some(whole) if whole < 0x100 => format!("0x{whole:02x}"),
+                Some(whole) => format!("0x{whole:04x}"),
                 None => number.to_string(),
             }),
             Value::String(text) => Some(text.clone()),
@@ -2155,7 +2208,7 @@ fn accessed(kind: &str, access: &EventAccess) -> String {
         _ => "store",
     };
     let address = access.addr.trim_start_matches("0x").to_ascii_lowercase();
-    format!("{operation} {address}, value {:02x}", access.value)
+    format!("{operation} 0x{address}, value 0x{:02x}", access.value)
 }
 
 /// The Z80's flags, a letter for each one set: `SZ5H3PNC`.
@@ -2225,23 +2278,23 @@ mod test {
         let shown = typed(&mut server, &mut mb, "m 4000 400f");
         assert_eq!(
             shown,
-            ">C:4000  21 00 c0 41 42 34 12 00 00 00 00 00 00 00 00 00   !..AB4..........\n"
+            "0x4000  21 00 c0 41 42 34 12 00 00 00 00 00 00 00 00 00   !..AB4..........\n"
         );
-        assert_eq!(typed(&mut server, &mut mb, "i 4000 4007"), ">C:4000  !..AB4..\n");
+        assert_eq!(typed(&mut server, &mut mb, "i 4000 4007"), "0x4000  !..AB4..\n");
         // with no address, a display goes on where the last one stopped, and so does a write
-        assert!(typed(&mut server, &mut mb, "m").starts_with(">C:4008  "));
+        assert!(typed(&mut server, &mut mb, "m").starts_with("0x4008  "));
         typed(&mut server, &mut mb, "m 5000 500f\n> \"Z\"");
         assert_eq!(mb.read_byte(0x5010), b'Z');
 
         typed(&mut server, &mut mb, "f 5000 5007 aa 55");
-        assert_eq!(typed(&mut server, &mut mb, "h 4000 5fff 55 aa"), "5001\n5003\n5005\n");
-        assert_eq!(typed(&mut server, &mut mb, "h 4000 4fff 21 xx c0"), "4000\n");
+        assert_eq!(typed(&mut server, &mut mb, "h 4000 5fff 55 aa"), "0x5001\n0x5003\n0x5005\n");
+        assert_eq!(typed(&mut server, &mut mb, "h 4000 4fff 21 xx c0"), "0x4000\n");
         assert_eq!(typed(&mut server, &mut mb, "h 4000 4fff 99"), "Not found\n");
         assert_eq!(typed(&mut server, &mut mb, "c 5000 5003 5004"), "The same\n");
         typed(&mut server, &mut mb, "t 5000 5003 6001");
         assert_eq!(
             typed(&mut server, &mut mb, "c 5000 5001 6000"),
-            "$5000 $6000: aa 00\n$5001 $6001: 55 aa\n"
+            "0x5000 0x6000: aa 00\n0x5001 0x6001: 55 aa\n"
         );
     }
 
@@ -2252,26 +2305,26 @@ mod test {
         let listing = typed(&mut server, &mut mb, "d 4000 4003");
         let lines: Vec<&str> = listing.lines().collect();
         assert_eq!(lines.len(), 3, "{listing}");
-        assert!(lines[0].starts_with(".C:4000  21 00 c0     "), "{listing}");
-        assert_eq!(lines[1], ".done:");
-        assert!(lines[2].starts_with(".C:4003  c9  "), "{listing}");
+        assert!(lines[0].starts_with("0x4000  21 00 c0     "), "{listing}");
+        assert_eq!(lines[1], "done:");
+        assert!(lines[2].starts_with("0x4003  c9  "), "{listing}");
         // by its label, 16 instructions, then the 16 after them
         assert_eq!(typed(&mut server, &mut mb, "d .done").lines().count(), 17);
-        assert!(typed(&mut server, &mut mb, "d").starts_with(".C:4013  "));
+        assert!(typed(&mut server, &mut mb, "d").starts_with("0x4013  "));
         // the instructions run are kept from the first time they are asked for
         assert!(typed(&mut server, &mut mb, "chis").starts_with("No instruction kept yet.\nThe instructions run are kept"));
         typed(&mut server, &mut mb, "r pc = 4000\nz");
         run(&mut server, &mut mb);
         server.monitor_stop(&mb);
         let ran = typed(&mut server, &mut mb, "chis");
-        assert!(ran.starts_with(".C:4000  21 00 c0     ") && ran.lines().count() == 1, "{ran}");
+        assert!(ran.starts_with("0x4000  21 00 c0     ") && ran.lines().count() == 1, "{ran}");
         // where the machine stops: the registers in the same column, under a label or not
         typed(&mut server, &mut mb, "r pc = 4000");
         let plain = server.monitor_stop(&mb);
         typed(&mut server, &mut mb, "r pc = 4003");
         let labelled = server.monitor_stop(&mb);
         let (above, line) = labelled.split_once('\n').unwrap();
-        assert_eq!(above, ".done:");
+        assert_eq!(above, "done:");
         assert_eq!(line.find(" - AF:"), plain.find(" - AF:"), "{plain}{labelled}");
         assert_eq!(plain.find(" - AF:"), Some(40));
     }
@@ -2283,12 +2336,12 @@ mod test {
         assert_eq!(mb.pc(), 0x4000);
         let shown = typed(&mut server, &mut mb, "r");
         let values = shown.lines().nth(1).unwrap();
-        assert!(values.starts_with(".;4000 ff"), "{shown}");
-        assert!(values.contains(" c123 "), "{shown}");
-        assert!(values.contains(" 1234 "), "{shown}");
-        assert_eq!(typed(&mut server, &mut mb, "p HL"), "49443 ($c123)\n");
-        assert_eq!(typed(&mut server, &mut mb, "~ ff"), "$ff +255 0377 %11111111\n");
-        assert_eq!(server.monitor_prompt(&mb), "(C:$4000) ");
+        assert!(values.starts_with("  0x4000 0xff"), "{shown}");
+        assert!(values.contains(" 0xc123 "), "{shown}");
+        assert!(values.contains(" 0x1234 "), "{shown}");
+        assert_eq!(typed(&mut server, &mut mb, "p HL"), "49443 (0xc123)\n");
+        assert_eq!(typed(&mut server, &mut mb, "~ ff"), "0xff +255 0377 %11111111\n");
+        assert_eq!(server.monitor_prompt(&mb), "(PC=0x4000) ");
         let wrong = server.monitor("r xy = 1", &mut mb);
         assert!(wrong.error.is_some());
     }
@@ -2302,17 +2355,17 @@ mod test {
         assert!(answer.running, "the step is to be run");
         run(&mut server, &mut mb);
         let place = server.monitor_stop(&mb);
-        assert!(place.starts_with(".C:4002  3c "), "{place}");
-        assert!(place.contains(" - AF:01"), "{place}");
+        assert!(place.starts_with("0x4002  3c "), "{place}");
+        assert!(place.contains(" - AF:0x01"), "{place}");
 
         typed(&mut server, &mut mb, "z 3");
         run(&mut server, &mut mb);
         let ran = server.monitor_stop(&mb);
         let lines: Vec<&str> = ran.lines().collect();
         assert_eq!(lines.len(), 3, "the two instructions on the way, then the place: {ran}");
-        assert!(lines[0].starts_with(".C:4003  "), "{ran}");
-        assert!(lines[2].starts_with(".C:4005  c9 "), "{ran}");
-        assert!(lines[2].contains(" - AF:04"), "{ran}");
+        assert!(lines[0].starts_with("0x4003  "), "{ran}");
+        assert!(lines[2].starts_with("0x4005  c9 "), "{ran}");
+        assert!(lines[2].contains(" - AF:0x04"), "{ran}");
     }
 
     #[test]
@@ -2336,36 +2389,36 @@ mod test {
         let (mut server, mut mb) = machine();
         // LD A,1: LD (C000),A: INC A: JR 4002
         typed(&mut server, &mut mb, "> 4000 3e 01 32 00 c0 3c 18 fa\nr pc = 4000");
-        assert_eq!(typed(&mut server, &mut mb, "bk 4005"), "#0: Stop on exec 4005 (0 crossing(s))\n");
+        assert_eq!(typed(&mut server, &mut mb, "bk 4005"), "#0: Stop on exec 0x4005 (0 crossing(s))\n");
         assert_eq!(
             typed(&mut server, &mut mb, "tr store c000 c0ff if A = 2"),
-            "#1: Trace store c000-c0ff if A = 2 (0 crossing(s))\n"
+            "#1: Trace store 0xc000-0xc0ff if A = 2 (0 crossing(s))\n"
         );
         let answer = server.monitor("g", &mut mb);
         assert!(answer.running && answer.error.is_none());
         run(&mut server, &mut mb);
         let stop = server.monitor_stop(&mb);
-        assert!(stop.starts_with("#0 (Stop on exec 4005)\n.C:4005  3c "), "{stop}");
+        assert!(stop.starts_with("#0 (Stop on exec 0x4005)\n0x4005  3c "), "{stop}");
 
         // around again: the write is traced the second time (A is 2), and told with the stop
         typed(&mut server, &mut mb, "g");
         run(&mut server, &mut mb);
         let stop = server.monitor_stop(&mb);
-        assert!(stop.starts_with("#1 (Trace store c000, value 02)\n#0 (Stop on exec 4005)\n"), "{stop}");
+        assert!(stop.starts_with("#1 (Trace store 0xc000, value 0x02)\n#0 (Stop on exec 0x4005)\n"), "{stop}");
 
         // the next two crossings of #0 pass
         typed(&mut server, &mut mb, "ignore 0 2\ncond 1 if A = 99\nw store c000");
         let listed = typed(&mut server, &mut mb, "bk");
         assert_eq!(
             listed,
-            "#0: Stop on exec 4005 (2 crossing(s), the next 2 ignored)\n\
-             #1: Trace store c000-c0ff if A = 99 (1 crossing(s))\n\
-             #2: Stop on store c000 (0 crossing(s))\n"
+            "#0: Stop on exec 0x4005 (2 crossing(s), the next 2 ignored)\n\
+             #1: Trace store 0xc000-0xc0ff if A = 99 (1 crossing(s))\n\
+             #2: Stop on store 0xc000 (0 crossing(s))\n"
         );
         typed(&mut server, &mut mb, "g");
         run(&mut server, &mut mb);
         let stop = server.monitor_stop(&mb);
-        assert!(stop.starts_with("#2 (Stop on store c000, value 03)\n"), "{stop}");
+        assert!(stop.starts_with("#2 (Stop on store 0xc000, value 0x03)\n"), "{stop}");
 
         typed(&mut server, &mut mb, "del 2\ndel 0");
         assert_eq!(typed(&mut server, &mut mb, "bk").lines().count(), 1);
@@ -2466,7 +2519,7 @@ mod test {
         typed(&mut server, &mut mb, &format!("> 8000 a1 b2\nbsave \"{all}\" 0 ffff"));
         assert_eq!(std::fs::read(&all).unwrap().len(), 0x10000);
         let said = typed(&mut server, &mut mb, &format!("> 8000 0 0\nbload \"{all}\" 0"));
-        assert!(said.contains("to ffff (10000 bytes)"), "{said}");
+        assert!(said.contains("to 0xffff (0x10000 bytes)"), "{said}");
         assert_eq!(mb.read_byte(0x8001), 0xb2);
         assert!(server.monitor(&format!("save \"{all}\" 0 ffff"), &mut mb).error.unwrap().contains("FFFF bytes"));
         std::fs::remove_dir_all(&folder).unwrap();
@@ -2507,14 +2560,14 @@ mod test {
         let (with, without) = (with.to_str().unwrap(), without.to_str().unwrap());
         typed(&mut server, &mut mb, "f 4000 400f 12 34");
         let said = typed(&mut server, &mut mb, &format!("s \"{with}\" 0 4000 400f\nbs \"{without}\" 4000 400f"));
-        assert!(said.contains("from 4000 to 400f (10 bytes)"), "{said}");
+        assert!(said.contains("from 0x4000 to 0x400f (0x10 bytes)"), "{said}");
         assert_eq!(std::fs::read(with).unwrap().len(), 128 + 16);
         assert_eq!(std::fs::read(without).unwrap(), [0x12, 0x34].repeat(8));
 
         // the header says where the file goes; without one, the address has to be given
         typed(&mut server, &mut mb, "f 4000 400f 00");
         let said = typed(&mut server, &mut mb, &format!("l \"{with}\""));
-        assert!(said.contains("from 4000 to 400f (10 bytes)"), "{said}");
+        assert!(said.contains("from 0x4000 to 0x400f (0x10 bytes)"), "{said}");
         assert_eq!(mb.read_byte(0x400f), 0x34);
         typed(&mut server, &mut mb, &format!("l \"{with}\" 0 5000\nbl \"{without}\" 6000"));
         assert_eq!((mb.read_byte(0x5000), mb.read_byte(0x600f)), (0x12, 0x34));
@@ -2527,8 +2580,8 @@ mod test {
     fn labels_are_added_listed_saved_read_and_forgotten() {
         let (mut server, mut mb) = machine();
         typed(&mut server, &mut mb, "al 4000 .start\nal bb5a txt_output");
-        assert_eq!(typed(&mut server, &mut mb, "shl"), "$4000 .start\n$bb5a .txt_output\n");
-        assert_eq!(typed(&mut server, &mut mb, "shl STAR"), "$4000 .start\n");
+        assert_eq!(typed(&mut server, &mut mb, "shl"), "0x4000 .start\n0xbb5a .txt_output\n");
+        assert_eq!(typed(&mut server, &mut mb, "shl STAR"), "0x4000 .start\n");
         // a label is an address wherever one is taken
         typed(&mut server, &mut mb, "> .start 11\n> start+1 22\n> .start+10 33\nr hl = 4021\n> .hl-1 44");
         assert_eq!((mb.read_byte(0x4000), mb.read_byte(0x4001)), (0x11, 0x22));
@@ -2540,7 +2593,7 @@ mod test {
         assert_eq!(typed(&mut server, &mut mb, "shl"), "No label.\n");
         let said = typed(&mut server, &mut mb, &format!("ll \"{name}\"\ndl .start"));
         assert_eq!(said, "2 label(s) read, 0 line(s) not understood\n");
-        assert_eq!(typed(&mut server, &mut mb, "shl"), "$bb5a .txt_output\n");
+        assert_eq!(typed(&mut server, &mut mb, "shl"), "0xbb5a .txt_output\n");
         assert!(server.monitor("dl nothing", &mut mb).error.is_some());
         std::fs::remove_file(file).unwrap();
     }
@@ -2634,7 +2687,7 @@ mod test {
     fn a_command_is_its_word_a_short_form_or_the_start_of_its_word() {
         let (mut server, mut mb) = machine();
         typed(&mut server, &mut mb, "fill 4000 400f 00\nwrite 4000 41 42\nwri 4002 43");
-        assert_eq!(typed(&mut server, &mut mb, "text 4000 4002"), ">C:4000  ABC\n");
+        assert_eq!(typed(&mut server, &mut mb, "text 4000 4002"), "0x4000  ABC\n");
         assert_eq!(typed(&mut server, &mut mb, "tex 4000 4002"), typed(&mut server, &mut mb, "i 4000 4002"));
         assert_eq!(typed(&mut server, &mut mb, "convert ff"), typed(&mut server, &mut mb, "~ff"));
         assert_eq!(typed(&mut server, &mut mb, "reg"), typed(&mut server, &mut mb, "r"));
@@ -2744,23 +2797,23 @@ mod test {
     fn a_disabled_checkpoint_is_kept_and_crossed() {
         let (mut server, mut mb) = machine();
         typed(&mut server, &mut mb, "f 4000 40ff 0\nbk 4003\nwatch store c000\ndisable 0\nr pc = 4000");
-        assert_eq!(typed(&mut server, &mut mb, "bk"), "#0: Stop on exec 4003 disabled (0 crossing(s))\n#1: Stop on store c000 (0 crossing(s))\n");
+        assert_eq!(typed(&mut server, &mut mb, "bk"), "#0: Stop on exec 0x4003 disabled (0 crossing(s))\n#1: Stop on store 0xc000 (0 crossing(s))\n");
         typed(&mut server, &mut mb, "un 4010");
         run(&mut server, &mut mb);
         assert_eq!(mb.pc(), 0x4010);
         typed(&mut server, &mut mb, "disable\nenable 0\nr pc = 4000");
-        assert_eq!(typed(&mut server, &mut mb, "bk"), "#0: Stop on exec 4003 (0 crossing(s))\n#1: Stop on store c000 disabled (0 crossing(s))\n");
+        assert_eq!(typed(&mut server, &mut mb, "bk"), "#0: Stop on exec 0x4003 (0 crossing(s))\n#1: Stop on store 0xc000 disabled (0 crossing(s))\n");
         typed(&mut server, &mut mb, "g");
         run(&mut server, &mut mb);
         assert_eq!(mb.pc(), 0x4003);
-        assert!(server.monitor_stop(&mb).starts_with("#0 (Stop on exec 4003)\n"));
+        assert!(server.monitor_stop(&mb).starts_with("#0 (Stop on exec 0x4003)\n"));
         // a store that the disabled watch does not see, then that it sees again
         typed(&mut server, &mut mb, "> 4003 32 00 c0 32 00 c0\nz");
         run(&mut server, &mut mb);
         assert_eq!(server.monitor_stop(&mb).lines().count(), 1);
         typed(&mut server, &mut mb, "enable\ng");
         run(&mut server, &mut mb);
-        assert!(server.monitor_stop(&mb).starts_with("#1 (Stop on store c000"));
+        assert!(server.monitor_stop(&mb).starts_with("#1 (Stop on store 0xc000"));
         assert_eq!(server.monitor("disable 2", &mut mb).error.as_deref(), Some("2: no such checkpoint (break lists them)"));
     }
 
@@ -2776,7 +2829,7 @@ mod test {
         // it follows the first CALL)
         assert_eq!(
             typed(&mut server, &mut mb, "backtrace"),
-            "(0) 4020, called at 4011, returns to 4014\n(1) 4010 draw, called at 4000, returns to 4003\n(2) 4010 draw, called at 4000, returns to 4003\n"
+            "(0) 0x4020, called at 0x4011, returns to 0x4014\n(1) 0x4010 draw, called at 0x4000, returns to 0x4003\n(2) 0x4010 draw, called at 0x4000, returns to 0x4003\n"
         );
     }
 
@@ -2784,17 +2837,17 @@ mod test {
     fn a_checkpoint_runs_its_command() {
         let (mut server, mut mb) = machine();
         typed(&mut server, &mut mb, "bk 4003\ntr 4001\nbk 4006");
-        assert_eq!(typed(&mut server, &mut mb, "command 0 \"m 4000 4001\""), "#0: Stop on exec 4003 command \"m 4000 4001\" (0 crossing(s))\n");
+        assert_eq!(typed(&mut server, &mut mb, "command 0 \"m 4000 4001\""), "#0: Stop on exec 0x4003 command \"m 4000 4001\" (0 crossing(s))\n");
         // the trace writes a byte and the machine goes on; the stop tells memory, and stays
         typed(&mut server, &mut mb, "command 1 \"> 5000 12\"\nr pc = 4000\ng");
         run(&mut server, &mut mb);
         assert_eq!((mb.pc(), mb.read_byte(0x5000)), (0x4003, 0x12));
         let told = server.monitor_stop(&mb);
         let told: Vec<&str> = told.lines().collect();
-        assert_eq!(told[0], "#1 (Trace exec 4001)");
-        assert_eq!(told[1], "#0 (Stop on exec 4003)");
-        assert!(told[2].starts_with(">C:4000  00 00 "), "{told:?}");
-        assert!(told[3].starts_with(".C:4003  00 "), "{told:?}");
+        assert_eq!(told[0], "#1 (Trace exec 0x4001)");
+        assert_eq!(told[1], "#0 (Stop on exec 0x4003)");
+        assert!(told[2].starts_with("0x4000  00 00 "), "{told:?}");
+        assert!(told[3].starts_with("0x4003  00 "), "{told:?}");
         assert_eq!(told.len(), 4);
         // a command that runs the machine: the stop is told, and passed
         typed(&mut server, &mut mb, "command 0 \"g\"\ncommand 1 \"\"\nr pc = 4000\ng");
@@ -2802,8 +2855,8 @@ mod test {
         assert_eq!(mb.pc(), 0x4006);
         let told = server.monitor_stop(&mb);
         let told: Vec<&str> = told.lines().collect();
-        assert_eq!(told[..3], ["#1 (Trace exec 4001)", "#0 (Stop on exec 4003)", "#2 (Stop on exec 4006)"]);
-        assert_eq!(typed(&mut server, &mut mb, "bk").lines().next(), Some("#0: Stop on exec 4003 command \"g\" (2 crossing(s))"));
+        assert_eq!(told[..3], ["#1 (Trace exec 0x4001)", "#0 (Stop on exec 0x4003)", "#2 (Stop on exec 0x4006)"]);
+        assert_eq!(typed(&mut server, &mut mb, "bk").lines().next(), Some("#0: Stop on exec 0x4003 command \"g\" (2 crossing(s))"));
         // a wrong one is told where the run's news are
         typed(&mut server, &mut mb, "command 0 \"nosuch\"\nr pc = 4000\ng");
         run(&mut server, &mut mb);
@@ -2834,8 +2887,8 @@ mod test {
         assert_eq!((mb.pc(), mb.read_byte(0x4101)), (0x4003, 0xbb));
         let told = server.monitor_stop(&mb);
         let told: Vec<&str> = told.lines().collect();
-        assert_eq!(told[0], "#0 (Stop on exec 4003)");
-        assert!(told[1].starts_with(">C:4100  aa bb "), "{told:?}");
+        assert_eq!(told[0], "#0 (Stop on exec 0x4003)");
+        assert!(told[1].starts_with("0x4100  aa bb "), "{told:?}");
         assert_eq!(told.len(), 3);
 
         // a file plays a file where it names it; a wrong line gives up the rest
@@ -2890,34 +2943,34 @@ mod test {
         );
         // the instructions of the line, then the ones of the lines after it
         let answer = server.monitor("a 4000 nop : jp start", &mut mb);
-        assert_eq!((answer.error, answer.prompt.as_str()), (None, ".4004  "));
+        assert_eq!((answer.error, answer.prompt.as_str()), (None, "0x4004  "));
         let listed: Vec<&str> = answer.output.lines().collect();
-        assert_eq!(listed[0], ".start:");
-        assert!(listed[1].starts_with(".C:4000  00 ") && listed[2].starts_with(".C:4001  c3 00 40 "), "{listed:?}");
+        assert_eq!(listed[0], "start:");
+        assert!(listed[1].starts_with("0x4000  00 ") && listed[2].starts_with("0x4001  c3 00 40 "), "{listed:?}");
         assert_eq!(server.monitor_assembling(), Some(0x4004));
         // (a command's name is an instruction there; a comment is one in both)
         let answer = server.monitor("ret\n; the end\nr", &mut mb);
-        assert!(answer.output.starts_with(".C:4004  c9 "), "{}", answer.output);
-        assert_eq!((answer.error.as_deref(), answer.prompt.as_str()), (Some("r: not an instruction"), ".4005  "));
+        assert!(answer.output.starts_with("0x4004  c9 "), "{}", answer.output);
+        assert_eq!((answer.error.as_deref(), answer.prompt.as_str()), (Some("r: not an instruction"), "0x4005  "));
         assert_eq!([0x4000, 0x4001, 0x4002, 0x4003, 0x4004].map(|at| mb.read_byte(at)), [0, 0xc3, 0, 0x40, 0xc9]);
         // the names of an instruction are completed; an empty line gives the commands back
         let complete = |server: &DebugServer, line: &str| server.monitor_completer().complete(line);
         assert_eq!(complete(&server, "jp st"), MonitorCompletion { start: 3, candidates: vec!["start".to_owned()] });
         assert_eq!(complete(&server, "nop : j").candidates, Vec::<String>::new());
         let answer = server.monitor("\nr pc = 4000", &mut mb);
-        assert_eq!((answer.error, answer.prompt.as_str(), server.monitor_assembling()), (None, "(C:$4000) ", None));
+        assert_eq!((answer.error, answer.prompt.as_str(), server.monitor_assembling()), (None, "(PC=0x4000) ", None));
         // the command of a checkpoint is a command, while instructions are typed too
         typed(&mut server, &mut mb, "tr 4001\ncommand 0 \"> 5000 77\"\nbk 4000\na 4010");
         server.set_paused(false);
         run(&mut server, &mut mb);
         assert_eq!((mb.pc(), mb.read_byte(0x5000), server.monitor_assembling()), (0x4000, 0x77, Some(0x4010)));
-        assert!(server.monitor_stop(&mb).starts_with("#0 (Trace exec 4001)\n#1 (Stop on exec 4000)\n"));
+        assert!(server.monitor_stop(&mb).starts_with("#0 (Trace exec 0x4001)\n#1 (Stop on exec 0x4000)\n"));
         typed(&mut server, &mut mb, "\n");
         // `a` alone with its address waits for the lines; a wrong first one leaves the commands
-        assert_eq!(server.monitor("assemble .start+5", &mut mb).prompt, ".4005  ");
+        assert_eq!(server.monitor("assemble .start+5", &mut mb).prompt, "0x4005  ");
         typed(&mut server, &mut mb, "nop");
-        assert_eq!(server.monitor("", &mut mb).prompt, ".4006  ");
-        assert_eq!(server.monitor_entered("", &mut mb).prompt, "(C:$4000) ");
+        assert_eq!(server.monitor("", &mut mb).prompt, "0x4006  ");
+        assert_eq!(server.monitor_entered("", &mut mb).prompt, "(PC=0x4000) ");
         assert!(server.monitor("a 4006 jp nowhere", &mut mb).error.is_some());
         assert_eq!(server.monitor_assembling(), None);
         // what was typed is recorded with the empty lines that end the instructions
@@ -2942,9 +2995,9 @@ mod test {
         assert_eq!(
             console(&server),
             [
-                (MonitorLineKind::Typed, "(C:$4000) mem 4000 4001".to_owned()),
-                (MonitorLineKind::Said, ">C:4000  3e 07                                             >.".to_owned()),
-                (MonitorLineKind::Typed, "(C:$4000) nosuch".to_owned()),
+                (MonitorLineKind::Typed, "(PC=0x4000) mem 4000 4001".to_owned()),
+                (MonitorLineKind::Said, "0x4000  3e 07                                             >.".to_owned()),
+                (MonitorLineKind::Typed, "(PC=0x4000) nosuch".to_owned()),
                 (MonitorLineKind::Wrong, "nosuch: no such command (help lists them)".to_owned()),
             ]
         );
@@ -2953,11 +3006,11 @@ mod test {
         run(&mut server, &mut mb);
         let lines = console(&server);
         let told: Vec<&str> = lines[4..].iter().map(|(_, text)| text.as_str()).collect();
-        assert_eq!(told[0], "(C:$4000) step 3");
-        assert!(told[1].starts_with(".C:4002  32 00 c0 "), "{told:?}");
-        assert_eq!(told[2], "#0 (Trace store c000, value 07)");
-        assert!(told[3].starts_with(".C:4005  00 "), "{told:?}");
-        assert!(told[4].starts_with(".C:4006  c9 ") && told[4].contains(" - AF:07"), "{told:?}");
+        assert_eq!(told[0], "(PC=0x4000) step 3");
+        assert!(told[1].starts_with("0x4002  32 00 c0 "), "{told:?}");
+        assert_eq!(told[2], "#0 (Trace store 0xc000, value 0x07)");
+        assert!(told[3].starts_with("0x4005  00 "), "{told:?}");
+        assert!(told[4].starts_with("0x4006  c9 ") && told[4].contains(" - AF:0x07"), "{told:?}");
         assert_eq!(told.len(), 5);
         // a checkpoint that stops a free run: why, then where
         server.monitor_typed("r pc = 4000", &mut mb);
@@ -2966,9 +3019,9 @@ mod test {
         run(&mut server, &mut mb);
         let lines = console(&server);
         let last: Vec<&str> = lines[lines.len() - 3..].iter().map(|(_, text)| text.as_str()).collect();
-        assert_eq!(last[0], "#0 (Trace store c000, value 07)");
-        assert_eq!(last[1], "#1 (Stop on exec 4005)");
-        assert!(last[2].starts_with(".C:4005  00 "), "{last:?}");
+        assert_eq!(last[0], "#0 (Trace store 0xc000, value 0x07)");
+        assert_eq!(last[1], "#1 (Stop on exec 0x4005)");
+        assert!(last[2].starts_with("0x4005  00 "), "{last:?}");
         // the oldest lines go, the numbers go on
         for _ in 0..CONSOLE_LINES {
             server.monitor_typed("~1", &mut mb);
@@ -3003,8 +3056,8 @@ mod test {
         server.poll(&mut mb);
         let said = json(answer.try_recv().expect("answered at once"));
         assert_eq!(said["running"], false);
-        assert_eq!(said["prompt"], "(C:$4000) ");
-        assert!(said["output"].as_str().unwrap().starts_with(">C:4000  3e 07 c9"), "{said}");
+        assert_eq!(said["prompt"], "(PC=0x4000) ");
+        assert!(said["output"].as_str().unwrap().starts_with("0x4000  3e 07 c9"), "{said}");
 
         let answer = ask("p 1 + 1\nz");
         server.poll(&mut mb);
@@ -3013,10 +3066,10 @@ mod test {
         server.poll(&mut mb);
         let said = json(answer.try_recv().expect("answered once stopped"));
         assert_eq!(said["running"], false);
-        assert_eq!(said["prompt"], "(C:$4002) ");
+        assert_eq!(said["prompt"], "(PC=0x4002) ");
         let output = said["output"].as_str().unwrap();
-        assert!(output.starts_with("2 ($2)\n.C:4002  c9 "), "{output}");
-        assert!(output.contains(" - AF:07"), "{output}");
+        assert!(output.starts_with("2 (0x2)\n0x4002  c9 "), "{output}");
+        assert!(output.contains(" - AF:0x07"), "{output}");
 
         // a machine left to run is told as running, at once
         let answer = ask("x");
@@ -3039,10 +3092,10 @@ mod test {
         let said = json(answer.try_recv().unwrap());
         let output = said["output"].as_str().unwrap();
         let lines: Vec<&str> = output.lines().collect();
-        assert_eq!(lines[0], "#0 (Trace store c000, value 07)", "{output}");
-        assert_eq!(lines[1], "#1 (Stop on exec 4006)", "{output}");
-        assert!(lines[2].starts_with(".C:4006  00 "), "{output}");
-        assert_eq!(lines[3], "4 ($4)", "{output}");
+        assert_eq!(lines[0], "#0 (Trace store 0xc000, value 0x07)", "{output}");
+        assert_eq!(lines[1], "#1 (Stop on exec 0x4006)", "{output}");
+        assert!(lines[2].starts_with("0x4006  00 "), "{output}");
+        assert_eq!(lines[3], "4 (0x4)", "{output}");
         // once
         let answer = ask("");
         server.poll(&mut mb);

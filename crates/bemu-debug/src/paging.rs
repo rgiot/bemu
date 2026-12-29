@@ -179,7 +179,7 @@ impl Paging {
             .collect::<Vec<_>>()
             .join("-");
         match self.mmr() {
-            Some(mmr) => format!("&{mmr:02X} · {banks}"),
+            Some(mmr) => format!("0x{mmr:02X} · {banks}"),
             None => format!("page {} C{} · {banks}", self.page, self.ram_config),
         }
     }
@@ -443,11 +443,11 @@ mod test {
             ram_config,
             ..Paging::default()
         };
-        assert_eq!(paging(0, 0).ram_text(), "&C0 · MB0-MB1-MB2-MB3");
-        assert_eq!(paging(0, 3).ram_text(), "&C3 · MB0-MB3-MB2-P0B3");
-        assert_eq!(paging(1, 2).ram_text(), "&CA · P1B0-P1B1-P1B2-P1B3");
-        assert_eq!(paging(3, 3).ram_text(), "&DB · MB0-MB3-MB2-P3B3");
-        assert_eq!(paging(7, 7).ram_text(), "&FF · MB0-P7B3-MB2-MB3");
+        assert_eq!(paging(0, 0).ram_text(), "0xC0 · MB0-MB1-MB2-MB3");
+        assert_eq!(paging(0, 3).ram_text(), "0xC3 · MB0-MB3-MB2-P0B3");
+        assert_eq!(paging(1, 2).ram_text(), "0xCA · P1B0-P1B1-P1B2-P1B3");
+        assert_eq!(paging(3, 3).ram_text(), "0xDB · MB0-MB3-MB2-P3B3");
+        assert_eq!(paging(7, 7).ram_text(), "0xFF · MB0-P7B3-MB2-MB3");
     }
 
     #[test]

@@ -41,7 +41,7 @@ pub fn parse_base(text: &str) -> Result<u16, String> {
         Ok(base)
     } else {
         Err(format!(
-            "{text}: Willy's jumper sets &FEBC, &FEAC, &FEA4, &FE9C, &FE94, &FE8C or &FE84"
+            "{text}: Willy's jumper sets 0xFEBC, 0xFEAC, 0xFEA4, 0xFE9C, 0xFE94, 0xFE8C or 0xFE84"
         ))
     }
 }

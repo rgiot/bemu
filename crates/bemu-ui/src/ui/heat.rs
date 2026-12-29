@@ -116,6 +116,10 @@ impl Heats {
 /// The heat of `values` (what `key` names) in the window of `ui`, kept in its context under
 /// `id`: for the windows that keep no state of their own.
 pub fn watch(ui: &egui::Ui, id: impl Hash + std::fmt::Debug, key: u64, mb: &Motherboard, values: &[u32]) -> Heat {
+    // (not the live window's memory of the same values)
+    if super::widgets::is_frozen(ui) {
+        return Heat::default();
+    }
     let id = egui::Id::unique(("heat", id));
     let mut heat: Heat = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     observe(ui, &mut heat, key, mb, values);

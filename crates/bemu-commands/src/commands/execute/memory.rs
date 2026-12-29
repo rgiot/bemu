@@ -24,7 +24,7 @@ fn write(mb: &mut Mb, start: u16, bytes: &[u8]) {
 fn fits(start: u16, count: usize) -> Result<(), CommandError> {
     if usize::from(start) + count > 0x1_0000 {
         return Err(CommandError::Invalid(format!(
-            "{count} bytes from &{start:04X}: past the end of the memory"
+            "{count} bytes from 0x{start:04X}: past the end of the memory"
         )));
     }
     Ok(())
@@ -53,7 +53,7 @@ fn bounds(text: &str, target: &dyn CommandTarget) -> Result<Block, CommandError>
         None => word(end, target)?,
     };
     if end < start {
-        return Err(CommandError::Invalid(format!("&{end:04X} is before &{start:04X}")));
+        return Err(CommandError::Invalid(format!("0x{end:04X} is before 0x{start:04X}")));
     }
     Ok(Block { start, end })
 }
@@ -231,7 +231,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             fits(to, block.len())?;
             let moved = bytes(target.motherboard(), block);
             write(target.motherboard_mut(), to, &moved);
-            said(format!("{block} copied to &{to:04X}"))
+            said(format!("{block} copied to 0x{to:04X}"))
         }
         id!("memory-block-compare") => {
             let arg = arg!(command, "Compare the block with the bytes from the address", ArgKind::Text);
@@ -244,7 +244,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             said(match differ.first() {
                 None => format!("{block} and {other} are the same"),
                 Some(first) => format!(
-                    "{} bytes differ, from &{:04X} ({:02X}) and &{:04X} ({:02X})",
+                    "{} bytes differ, from 0x{:04X} ({:02X}) and 0x{:04X} ({:02X})",
                     differ.len(),
                     usize::from(block.start) + first,
                     ours[*first],

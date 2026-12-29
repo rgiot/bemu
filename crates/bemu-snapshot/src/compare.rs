@@ -227,7 +227,7 @@ fn text(value: &Value) -> String {
     match value {
         Value::Null => "—".to_owned(),
         Value::Number(number) => match number.as_u64() {
-            Some(n) if n > 9 => format!("&{n:X} ({n})"),
+            Some(n) if n > 9 => format!("0x{n:X} ({n})"),
             _ => number.to_string(),
         },
         Value::Array(items) if items.len() > LONG_TABLE => format!("{} entries", items.len()),
@@ -273,7 +273,7 @@ mod test {
         assert_eq!(bank.runs(), [(0x0123, 2)]);
         let cpu = comparison.chips.iter().find(|(chip, _)| chip == "cpu").expect("the CPU differs");
         let pc_difference = cpu.1.iter().find(|d| d.path == "cpu.pc").expect("PC, as a number");
-        assert_eq!(pc_difference.b, format!("&{:X} ({})", pc + 3, pc + 3));
+        assert_eq!(pc_difference.b, format!("0x{:X} ({})", pc + 3, pc + 3));
         assert_eq!(comparison.chip_differences(), cpu.1.len(), "{:?}", comparison.chips);
     }
 }

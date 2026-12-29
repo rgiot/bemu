@@ -109,7 +109,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     return said(format!(
                         "the Albireo's USB mouse is plugged: a click on the CPC's screen captures the pointer, Ctrl+Alt \
                          gives it back{}",
-                        if has_volume { "; the key is on a second Albireo, at &FE40" } else { "" }
+                        if has_volume { "; the key is on a second Albireo, at 0xFE40" } else { "" }
                     ));
                 }
                 // (a board with nothing in it was there for the mouse)

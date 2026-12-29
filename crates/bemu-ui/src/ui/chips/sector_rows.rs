@@ -298,7 +298,7 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, unit: usize, view: &mut RowsVie
 fn hover(sector: &Sector, row: Row, x: usize, bytes_per_pixel: usize) -> String {
     let kind = Kind::of(sector, row.track);
     let head = format!(
-        "track {}, sector {} (C &{:02X} H &{:02X} R &{:02X} N {}){}",
+        "track {}, sector {} (C 0x{:02X} H 0x{:02X} R 0x{:02X} N {}){}",
         row.track,
         row.sector + 1,
         sector.c,
@@ -346,7 +346,7 @@ fn hover(sector: &Sector, row: Row, x: usize, bytes_per_pixel: usize) -> String 
         .copied()
         .unwrap_or(0);
     format!(
-        "{head}\nbyte {offset} (&{offset:03X}) = {} ({}){}",
+        "{head}\nbyte {offset} (0x{offset:03X}) = {} ({}){}",
         crate::ui::widgets::fmt::value(byte),
         crate::ui::widgets::fmt::bin8(byte),
         if kind == Kind::CrcError {

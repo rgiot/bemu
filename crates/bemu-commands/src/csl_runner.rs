@@ -1713,7 +1713,7 @@ impl CslRunner {
         let picture = log_picture(&frame);
         if let Some(code) = ssm_code {
             self.log
-                .push(self.elapsed_us(), format!("SSM &{code:04X}: screenshot"));
+                .push(self.elapsed_us(), format!("SSM 0x{code:04X}: screenshot"));
         }
         if let Some(entry) = self.log.entries().last_mut() {
             entry.picture = Some((path.clone(), std::sync::Arc::new(picture)));

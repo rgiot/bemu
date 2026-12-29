@@ -239,7 +239,7 @@ fn build(source: &Source, folder: &Folder, output: &Arc<Output>) -> Result<Progr
         .or_else(|| operand(&source.text, "org", &table))
         .ok_or("where does it go? The source has no ORG that is a number or a symbol: give the address")?;
     if usize::from(address) + bytes.len() > 0x1_0000 {
-        return Err(format!("{} bytes at &{address:04X}: past the end of the memory", bytes.len()));
+        return Err(format!("{} bytes at 0x{address:04X}: past the end of the memory", bytes.len()));
     }
     let mut lines = std::fs::read(&map).ok().and_then(|map| crate::source_map::read(&map)).unwrap_or_default();
     for file in lines.files.iter_mut().filter(|file| **file == *input) {

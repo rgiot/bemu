@@ -127,7 +127,7 @@ impl ProfileWindow {
                 widgets::swatch(ui, ink, false);
                 ui.label(name);
             }
-            ui.weak("a row is 256 bytes, &0000 at the top");
+            ui.weak("a row is 256 bytes, 0x0000 at the top");
         });
         let side = SIDE as f32 * SCALE;
         let response = ui.add(

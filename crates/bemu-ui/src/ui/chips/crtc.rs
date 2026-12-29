@@ -43,13 +43,13 @@ pub fn crtc(ui: &mut egui::Ui, mb: &Motherboard) {
                 r[7]
             )),
             ("Screen", format!(
-                "&{start:04X} ({}K, page &{:04X}, offset &{:03X})",
+                "0x{start:04X} ({}K, page 0x{:04X}, offset 0x{:03X})",
                 if size_32k { 32 } else { 16 },
                 0x4000 * page,
                 (ma & 0x3ff) << 1
             )),
-            ("Cursor (R14-R15)", format!("&{:02X}{:02X}", r[14], r[15])),
-            ("Light pen (R16-R17)", format!("&{:02X}{:02X}", r[16], r[17])),
+            ("Cursor (R14-R15)", format!("0x{:02X}{:02X}", r[14], r[15])),
+            ("Light pen (R16-R17)", format!("0x{:02X}{:02X}", r[16], r[17])),
         ],
     );
 }
@@ -66,7 +66,7 @@ pub(crate) fn crtc_registers(ui: &mut egui::Ui, mb: &Motherboard) {
     let values: Vec<u32> = registers.iter().map(|&r| u32::from(r)).collect();
     let heat = crate::ui::heat::watch(ui, "crtc-registers", 0, mb, &values);
     let (error_colour, warning_colour) = (ui.visuals().error_fg_color, ui.visuals().warn_fg_color);
-    egui::Grid::new("crtc-boxes")
+    let boxes = egui::Grid::new("crtc-boxes")
         .spacing([4.0, 4.0])
         .show(ui, |ui| {
             for (r, value) in registers.iter().enumerate() {
@@ -107,11 +107,11 @@ pub(crate) fn crtc_registers(ui: &mut egui::Ui, mb: &Motherboard) {
                         ui.set_min_width(40.0);
                         ui.vertical_centered(|ui| {
                             ui.small(name.as_str());
-                            ui.monospace(format!("&{value:02X}"));
+                            ui.monospace(format!("0x{value:02X}"));
                         });
                     })
                     .response;
-                let mut tooltip = format!("{name} = {value} (&{value:02X})");
+                let mut tooltip = format!("{name} = {value} (0x{value:02X})");
                 if r == selected {
                     tooltip.push_str(", the register selected");
                 }
@@ -123,17 +123,20 @@ pub(crate) fn crtc_registers(ui: &mut egui::Ui, mb: &Motherboard) {
                     ui.end_row();
                 }
             }
-        });
-    for warning in &warnings {
-        let color = match warning.severity {
-            CrtcSeverity::Error => error_colour,
-            CrtcSeverity::Warning => warning_colour,
-        };
-        ui.colored_label(
-            color,
-            format!("{}: {}", warning.registers.join(", "), warning.message),
-        );
-    }
+        })
+        .response;
+    // the reasons, folded under the boxes: a long one does not push what is beside them away
+    ui.scope(|ui| {
+        ui.set_max_width(boxes.rect.width());
+        for warning in &warnings {
+            let color = match warning.severity {
+                CrtcSeverity::Error => error_colour,
+                CrtcSeverity::Warning => warning_colour,
+            };
+            let text = format!("{}: {}", warning.registers.join(", "), warning.message);
+            ui.add(egui::Label::new(egui::RichText::new(text).color(color)).wrap());
+        }
+    });
 }
 
 /// The memory around each register that points somewhere (cpclib's VS Code `-mv all,follow`):

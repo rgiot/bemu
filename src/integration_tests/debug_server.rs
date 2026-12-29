@@ -483,6 +483,45 @@ fn step_over_runs_a_call_whole_and_step_out_leaves_the_routine() {
 }
 
 #[test]
+fn step_over_runs_a_halt_to_its_end_past_the_bad_syncs() {
+    let (mut server, mut mb) = (server(), machine());
+    // the usual screen; at 0x4100, IM 1; EI; HALT; NOP; JR $
+    crtc_program(&mut mb, 0x4000, STANDARD_CRTC);
+    run(&mut server, &mut mb, frames(2));
+    mb.write_buffer(0x4100, &[0xed, 0x56, 0xfb, 0x76, 0x00, 0x18, 0xfe]);
+    mb.write_buffer(0x0038, &[0xfb, 0xc9]); // EI; RET
+    mb.cpu_mut().reg16_mut(Reg16::Sp).set(0xbf00);
+    mb.set_pc(0x4100);
+    server.run_to(0x4103);
+    run(&mut server, &mut mb, 10);
+    assert_eq!(mb.pc(), 0x4103, "on the HALT");
+
+    // lines of 63 NOPs: every HSYNC is a bad one, the first met while halted
+    crtc_program(&mut mb, 0x4200, &[(0, 62)]);
+    // (without the server, still paused)
+    for _ in 0..20 {
+        mb.execute_next_opcode_no_video();
+    }
+    mb.set_pc(0x4103);
+    server.set_break_on_bad_hsync(true, &mut mb);
+    server.set_paused(false);
+    run(&mut server, &mut mb, 1000);
+    assert!(server.paused(), "stopped by a bad HSYNC");
+    assert_eq!(mb.pc(), 0x4103, "while halted");
+
+    call(&mut server, &mut mb, "POST", "/api/step?mode=over", "");
+    run(&mut server, &mut mb, 100_000);
+    assert!(server.paused());
+    assert_eq!(mb.pc(), 0x4104, "after the HALT");
+
+    // and the stop on a bad HSYNC is back
+    call(&mut server, &mut mb, "POST", "/api/config", r#"{"paused":false}"#);
+    server.poll(&mut mb);
+    run(&mut server, &mut mb, 1000);
+    assert!(server.paused());
+}
+
+#[test]
 fn run_to_stops_once_at_the_address() {
     let (mut server, mut mb) = (server(), machine());
     mb.write_buffer(0x4000, &[0x00, 0x00, 0x00, 0x18, 0xfb]); // NOP x3; JR 0x4000
@@ -799,7 +838,7 @@ fn the_stop_on_an_interrupt_is_on_its_handler_whatever_the_mode() {
     let note = server.take_stop_note().unwrap();
     assert_eq!(
         note,
-        "interrupt (the Gate Array's) taken before &4003, its handler at &0038"
+        "interrupt (the Gate Array's) taken before 0x4003, its handler at 0x0038"
     );
 
     // mode 2: the handler is where the table says (I = &41: the word at &41FF)
@@ -812,7 +851,7 @@ fn the_stop_on_an_interrupt_is_on_its_handler_whatever_the_mode() {
     assert!(server.paused());
     assert_eq!(mb.pc(), 0x4300);
     let note = server.take_stop_note().unwrap();
-    assert!(note.ends_with("taken before &4107, its handler at &4300"), "{note}");
+    assert!(note.ends_with("taken before 0x4107, its handler at 0x4300"), "{note}");
 
     // an RST &38 of the program is no interrupt: DI; RST &38 (which returns); JR $
     mb.write_buffer(0x4400, &[0xf3, 0xff, 0x18, 0xfe]);

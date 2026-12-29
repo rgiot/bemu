@@ -5838,7 +5838,7 @@
         "summary": "the BASIC breakpoints"
       },
       "post": {
-        "description": "The body: comma-separated line numbers and statement addresses (&HHHH, as /api/basic_listing gives them); empty clears.",
+        "description": "The body: comma-separated line numbers and statement addresses (0xHHHH, as /api/basic_listing gives them); empty clears.",
         "operationId": "post_basic_bp",
         "requestBody": {
           "content": {

@@ -40,7 +40,7 @@ fn card_ui(ui: &mut egui::Ui, mb: &Motherboard, card: &bemu_core::sound_cards::P
     ));
     ctc_ui(ui, card.ctc());
     let [right, left] = card.ays();
-    for (name, ay, id) in [("Left AY (&F988 / &F888)", left, "playcity-left"), ("Right AY (&F984 / &F884)", right, "playcity-right")] {
+    for (name, ay, id) in [("Left AY (0xF988 / 0xF888)", left, "playcity-left"), ("Right AY (0xF984 / 0xF884)", right, "playcity-right")] {
         egui::CollapsingHeader::new(egui::RichText::new(name).strong())
             .id_salt(id)
             .default_open(true)
@@ -58,17 +58,17 @@ fn ctc_ui(ui: &mut egui::Ui, ctc: &bemu_core::sound_cards::Ctc) {
         "channel 3's trigger",
         "interrupts only",
     ];
-    egui::CollapsingHeader::new(egui::RichText::new("CTC (&F880-&F883)").strong())
+    egui::CollapsingHeader::new(egui::RichText::new("CTC (0xF880-0xF883)").strong())
         .id_salt("playcity-ctc")
         .default_open(true)
         .show(ui, |ui| {
-            ui.monospace(format!("Interrupt vector &{:02X}", ctc.vector()));
+            ui.monospace(format!("Interrupt vector 0x{:02X}", ctc.vector()));
             super::widgets::table("playcity-ctc-channels").show(ui, |ui| {
                 super::widgets::table_header(ui, &["", "Control", "Mode", "Constant", "Counter", "Interrupt", "On the card"]);
                 for (index, role) in ROLES.iter().enumerate() {
                     let channel = ctc.channel_state(index);
                     ui.strong(format!("{index}"));
-                    ui.monospace(format!("&{:02X}", channel.control));
+                    ui.monospace(format!("0x{:02X}", channel.control));
                     ui.monospace(match (channel.running, channel.counter_mode) {
                         (false, _) => "stopped".to_owned(),
                         (true, true) => "counter".to_owned(),
