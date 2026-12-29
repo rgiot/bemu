@@ -348,7 +348,9 @@ real time). Its `Config` column is the key it is kept
 under in `session.json` and the configuration files (`order:key` for the items of a radio group,
 a `*` after the default; `machine.key` for the machine's, `host.key` for a preference no
 configuration file holds): a radio item or a switch without one must be listed, with the reason,
-in the test that guards them (`crates/bemu-commands/src/commands/config.rs`). Where each command came from (the options
+in the test that guards them (`crates/bemu-commands/src/commands/config.rs`). Its `Feature` column is the
+Cargo feature the command is of (`ext-m4`...): a build without that feature has not the command, nor its
+item in the menus. Where each command came from (the options
 and API routes it replaced, the emulators that have it) is kept in `doc/menu-ui-origins.csv`.
 
 The machine changes while it runs: another CRTC takes over the registers and counters of the
@@ -1488,7 +1490,8 @@ on it themselves, one every 16 to 23 microseconds. Any number of CPCs share the 
 
 The device has a switch, off when it is plugged: Switch on, in the same menu, puts the CPC on the wire. As
 on the real one, switch it on once the program of the network runs: before, the CPC holds the wire at zero
-and the others cannot talk. Off, BUSY follows the CPC's own transistor.
+and the others cannot talk. Off, BUSY follows the CPC's own transistor. Plug the device before the program
+starts: on a port that had nothing plugged, bemu does not know what was written before, and takes it as 0.
 
 ### The crossed cable
 
@@ -1503,8 +1506,8 @@ as the pin left alone.
 bemu's window runs one CPC, so a wire or a cable has nothing at its other end yet: on the Virtual Net a
 program reads back what it writes. In the library, CPCs share a wire (`bemu::link::Wire`, `Vn96::on(&wire)`)
 or a cable (`bemu::link::Cable`, `CableEnd::on(&cable)`), each device given to `plug_printer`, and see one
-another to the microsecond when they are run together, a tick each in turn, from `Wire::align` or
-`Cable::align` on. `tests/link.rs` does so: routines written from the documentation send bytes both ways,
+another to the microsecond when they are run together, a tick each in turn (`bemu::link::run_together`), from
+`Wire::align` or `Cable::align` on; `bemu::link::screens` takes their pictures. `tests/link.rs` does so: routines written from the documentation send bytes both ways,
 Wizcat's chat program, DIALOG, talks between two CPCs, and the games of `validation/link` (Shoulder Dash on
 the Virtual Net, Power Tetris and Rubik's Race on the cable) are played by two machines.
 `examples/link.rs` runs several linked CPCs from a script of keys and saves their screens

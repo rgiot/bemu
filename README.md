@@ -52,8 +52,7 @@
 - M4 board, with Wi-Fi
 - Multiface II, Mirage Imager and Hackit (with your dump of its ROM)
 - Vortex RAM card (SP 64 to SP 512, in a 464 or a 664), with BOS 1.0 and 2.1
-- Links between CPCs on the printer port: Virtual Net 96 (Wizcat's network, the device and its wire) and the
-  crossed cable (D0 on BUSY: Power Tetris, Rubik's Race)
+- Virtual Net 96 and the crossed printer cable, which link CPCs to play together ([between CPCs run by a script for now](#cpcs-linked-by-their-printer-ports), not yet from the window)
 - MultiPlay (two more joysticks, or mice)
 - Nova, on this computer's time
 - PlayCity
@@ -220,6 +219,15 @@ Every window can be docked beside the picture, and every shortcut chosen. Saved 
 | | | |
 |:---:|:---:|:---:|
 | <img src="doc/screenshots/symbos.jpg" width="270"><br>*SymbOS on an M4* | <img src="doc/screenshots/unidos.jpg" width="270"><br>*UniDOS on an Albireo* | <img src="doc/screenshots/orgams.jpg" width="270"><br>*Orgams* |
+
+### CPCs linked by their printer ports
+
+Two CPCs side by side, run by [`examples/link.rs`](examples/link.rs); bemu's window runs one for now ([how to play them, and the two links](validation/link/README.md)).
+
+| |
+|:---:|
+| <img src="doc/screenshots/link-shoulder-dash.jpg" width="768"><br>*Shoulder Dash, Hage of Wizcat, on the Virtual Net 96* |
+| <img src="doc/screenshots/link-power-tetris.jpg" width="768"><br>*Power Tetris, Andreas Stroiczek, four players on the crossed cable* |
 
 ### Monitors and tools
 

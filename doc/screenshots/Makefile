@@ -10,6 +10,7 @@
 
 ROOT := ../..
 BEMU := $(ROOT)/target/release/bemu
+LINK := $(ROOT)/target/release/examples/link
 V    := $(ROOT)/validation
 D    := $(V)/demos
 TMP  := $(ROOT)/target/screenshots
@@ -50,6 +51,7 @@ SHOTS := hbl.webp amazing.jpg dsc4.jpg oc4-last.jpg ghostnop.jpg batman-dots.jpg
          fromscratch.jpg camembert4.jpg madness.jpg rhino.jpg skoh.jpg dtc.jpg wcw.jpg \
          sp97-eliot.jpg sp97-rainbird.jpg eerie.jpg rewired.jpg batman-movie.jpg sonic.jpg crtc3.jpg \
          symbos.jpg unidos.jpg orgams.jpg crt-green.jpg overlay.jpg \
+         link-shoulder-dash.jpg link-power-tetris.jpg \
          $(RENDERINGS) $(PRECISIONS)
 
 # $(call run,options,first picture at (s),end (s),how often,display,folder of the frames)
@@ -76,7 +78,7 @@ FORCE:
 $(SHOTS): VERSION | $(TMP)/.built
 
 $(TMP)/.built: VERSION
-	cd $(ROOT) && cargo build --release
+	cd $(ROOT) && cargo build --release --bins --example link
 	@mkdir -p $(TMP) && touch $@
 
 # HBL, from the first sprite of its logo to the picture's fade out, 25 pictures a second.
@@ -181,3 +183,16 @@ crt-green.jpg:
 	$(call shot,--type 'MODE 1:PRINT "Hello from bemu!"\nFOR i=1 TO 10:PRINT i*i;:NEXT\n',11,gt65)
 overlay.jpg:
 	$(call shot,--dsk $(D)/dtc/dtc.dsk --type 'RUN"-DTC"\n' --overlay,55)
+
+# Two CPCs linked by their printer ports (examples/link.rs), side by side
+# $(call linked,link,disc,steps): the steps end with shot:cpc
+linked = $(LINK) --link $(1) --disc $(V)/link/$(2) --display ctm --shots $(TMP)/$@ $(3) > /dev/null && \
+         $(FFMPEG) -i $(TMP)/$@/cpc_0.png -i $(TMP)/$@/cpc_1.png -filter_complex \
+         "[0]scale=800:-2:flags=lanczos,pad=816:ih[a];[1]scale=800:-2:flags=lanczos[b];[a][b]hstack" -q:v 3 $@
+link-shoulder-dash.jpg:
+	$(call linked,vn96,shoulder_dash.dsk,'type:RUN"SD\n' alone:6000 type:1 alone:20000 on 0:A 1:B \
+	  all:Return wait:2000 0:Space wait:6240 shot:cpc)
+link-power-tetris.jpg:
+	$(call linked,cable,power_tetris.dsk,'type:RUN"PT\n' alone:6000 type:F alone:16000 \
+	  all:Joy0Down all:Joy0Down all:Joy0Down all:Joy0Fire2 wait:1500 1:Joy0Down all:Joy0Fire2 wait:1500 \
+	  all:Joy0Fire2 wait:1500 0:Joy0Fire2 wait:1500 1:Joy0Fire2 wait:5000 shot:cpc)
