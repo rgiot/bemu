@@ -161,7 +161,7 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "albireo-select-path" | "ulifac-select-usb" | "drive-a-gotek-image" | "drive-b-gotek-image" => &["img", "ima", "bin", "fat"],
         "snapshot-load" | "compare-file-a" | "compare-file-b" => &["sna"],
         // any file: the header tells whether it is one
-        "load-file" | "run-file" | "program-put" | "program-start" | "memory-block-load" | "assembler-language-server" | "file-open" | "ulifac-send-file" | "drive-a-import-file" | "drive-b-import-file" => &[],
+        "load-file" | "run-file" | "program-put" | "program-start" | "memory-block-load" | "assembler-language-server" | "file-open" | "drive-a-import-file" | "drive-b-import-file" => &[],
         "music-open" => execute::open::SONGS,
         "config-load" => &["json"],
         "csl-load" | "csl-open" => &["csl"],
@@ -175,6 +175,7 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "input-replay" => execute::INPUTS,
         "printer-select-rom" | "m4-select-rom" | "multiface-select-rom" | "imager-select-rom" | "hackit-select-rom"
         | "vortex-select-rom" => ROMS,
+        "ulifac-select-firmware" => &["hex"],
         "willy-s2p-select-soundfont" => &["sf2"],
         "autotype-file" | "basic-load" | "basic-put" => &["txt", "bas", "asc"],
         "cartridge-insert" | "play2cpc-select-cartridge" => &["cpr", "xpr", "zip"],

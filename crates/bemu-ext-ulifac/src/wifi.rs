@@ -316,7 +316,8 @@ impl Wifi {
             self.say("busy p...\r\n");
             return;
         }
-        let Some(rest) = line.get(2..).filter(|_| line[..2].eq_ignore_ascii_case("AT")) else {
+        // (looked for in what came: the card sent other bytes at the start of the CPC)
+        let Some(rest) = line.find("AT").or_else(|| line.find("at")).map(|at| &line[at + 2..]) else {
             return self.done(false);
         };
         let at = rest.find(['=', '?']).unwrap_or(rest.len());
@@ -555,7 +556,8 @@ mod tests {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = server.local_addr().unwrap().port();
         let mut wifi = Wifi::default();
-        assert_eq!(said(&mut wifi, "ATE0", "OK"), "ATE0\r\n\r\nOK\r\n");
+        // (what the card's ROM asks the USB chip when the CPC starts comes first)
+        assert_eq!(said(&mut wifi, "W\x06\x01ATE0", "OK"), "W\x06\x01ATE0\r\n\r\nOK\r\n");
         assert_eq!(said(&mut wifi, "AT+UART_DEF=921600,8,1,0,0", "OK"), "\r\nOK\r\n");
         said(&mut wifi, "AT+CWMODE=1", "OK");
         // (the program reads the digit after seven characters)

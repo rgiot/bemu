@@ -644,3 +644,19 @@ fn wf_connects_the_wifi_module_to_a_host() {
     typed(&mut mb, "\nOUT &FBD0,104:OUT &FBD0,105\n", 500_000);
     assert_eq!(&heard.join().unwrap(), b"\x98\x02\x02hi", "{}", screen(&mb));
 }
+
+/// |TER sends what is typed to the WiFi module once RETURN is held, and shows its answer in its
+/// other window (light on dark: read with the screen inverted).
+#[test]
+fn the_terminal_talks_to_the_wifi_module() {
+    let mut files = DeviceFiles::default();
+    files.ulifac_serial = Some("wifi".to_owned());
+    let mut mb = started(&files);
+    typed_until(&mut mb, "|TER\n", 6_000_000, |mb| screen(mb).contains("to quit"));
+    typed(&mut mb, "AT+GMR", 1_000_000);
+    typed(&mut mb, &r"\(RET)".repeat(4), 4_000_000);
+    let inverted: Vec<u8> = (0xc000..=0xffff).map(|at| !mb.read_byte(at)).collect();
+    mb.write_buffer(0xc000, &inverted);
+    let answer = screen(&mb);
+    assert!(answer.contains("SDK version"), "{answer}");
+}
