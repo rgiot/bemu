@@ -30,9 +30,9 @@
 //! |2PC says nothing of itself: it waits for a byte, then sends the name, the header, the length and
 //! the bytes of a file. The utility has to be told it is what comes ([`Pc::receive_files`]).
 //!
-//! Assumed: |MG without a name takes the first disc image of the folder; the texts of |CAT, whose columns follow the screen mode; a name without extension is
-//! looked for with .BAS and .BIN too, as the ROM does on a key; a file |2PC sends byte by byte
-//! ends when none came for two seconds.
+//! Assumed: |MG without a name takes the first disc image of the folder; the texts of |CAT, whose
+//! columns follow the screen mode; a name without extension is looked for with .BAS and .BIN too, as
+//! the ROM does on a key; a file |2PC sends byte by byte ends when none came for two seconds.
 
 use std::collections::VecDeque;
 
@@ -96,11 +96,7 @@ fn header_of(bytes: &[u8]) -> Option<AmsdosHeader> {
     (header.checksum() != 0 && header.is_checksum_valid()).then_some(header)
 }
 
-/// The header of a file `name` that has none, as the CPC is to see it: ASCII.
-fn made_up(name: &str, length: usize) -> [u8; HEADER] {
-    header(name, ASCII, length as u16, 0, 0)
-}
-
+/// The header of an AMSDOS file (one that has none is ASCII for the CPC).
 fn header(name: &str, kind: u8, length: u16, load: u16, entry: u16) -> [u8; HEADER] {
     let (stem, extension) = name.split_once('.').unwrap_or((name, ""));
     let padded = |text: &str, at: usize| text.as_bytes().get(at).copied().unwrap_or(b' ');
@@ -462,7 +458,7 @@ impl Pc {
                 bytes.drain(..HEADER);
                 *header.as_bytes()
             }
-            None => made_up(&name, bytes.len()),
+            None => header(&name, ASCII, bytes.len().min(usize::from(u16::MAX)) as u16, 0, 0),
         };
         // (what a file has after the length its header says is not the program's)
         let length = bytes.len().min(usize::from(u16::MAX)) as u16;
@@ -472,6 +468,9 @@ impl Pc {
         self.answers.extend(header);
         self.answers.push_back(0);
         self.answers.extend(length.to_le_bytes());
+        if header[18] != ASCII {
+            bytes.truncate(length.into());
+        }
         self.blocks = (bytes[..usize::from(length)].to_vec(), 0);
         self.open = (bytes, 0);
     }
@@ -596,6 +595,10 @@ mod tests {
         let (first, second) = (asked(&mut pc, 2, &[]), asked(&mut pc, 2, &[]));
         assert_eq!((first.len(), second.len()), (BLOCK, BLOCK), "always whole");
         assert!([first, second].concat()[..3000] == program[128..]);
+        // (what fills the last sector of a file is not the program's)
+        std::fs::write(folder.join("PAD.BIN"), [&header("PAD.BIN", 2, 1, 0, 0)[..], &[7, 0x1a]].concat()).unwrap();
+        named(&mut pc, 0x5a, "pad");
+        assert_eq!([asked(&mut pc, 0x5b, &[]), asked(&mut pc, 0x5b, &[])].concat(), [1, 7, 0]);
         let opened = named(&mut pc, 0x5a, "TEXT");
         assert_eq!((opened[1 + 18], &opened[129..]), (ASCII, &[0, 2, 0][..]));
         assert_eq!([asked(&mut pc, 0x5b, &[]), asked(&mut pc, 0x5d, &[]), asked(&mut pc, 0x5b, &[])].concat(), [1, b'a', 1, 1, b'b']);

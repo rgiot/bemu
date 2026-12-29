@@ -295,7 +295,7 @@ fn window(name: &str) -> Option<View> {
     })
 }
 
-fn card(ui: &mut egui::Ui, cx: &mut Cx, name: &str, specs: &[&CommandSpec], facts: Option<&Facts>) {
+fn card(ui: &mut egui::Ui, cx: &mut Cx, name: &str, groups: &[Group], facts: Option<&Facts>) {
     let title = egui::RichText::new(name);
     let title = if facts.is_some() { title.strong().color(theme::active(ui.visuals())) } else { title };
     egui::CollapsingHeader::new(title).id_salt(name).default_open(facts.is_some()).show(ui, |ui| {
@@ -306,27 +306,41 @@ fn card(ui: &mut egui::Ui, cx: &mut Cx, name: &str, specs: &[&CommandSpec], fact
             }
         }
         let view = window(name).filter(|_| facts.is_some());
-        ui.horizontal_wrapped(|ui| {
-            for spec in specs.iter().filter(|spec| view.is_none_or(|view| spec.id != view.info().command)) {
-                machine::control(ui, cx, spec);
-            }
-            if let Some(view) = view {
-                let info = view.info();
-                widgets::command_button(ui, cx.target, cx.bus, info.command, "Its window");
-            }
-        });
+        for (submenu, specs) in groups {
+            ui.horizontal_wrapped(|ui| {
+                if let Some(submenu) = submenu {
+                    ui.label(*submenu);
+                }
+                for spec in specs.iter().filter(|spec| view.is_none_or(|view| spec.id != view.info().command)) {
+                    machine::control(ui, cx, spec);
+                }
+                if let Some(view) = view.filter(|_| submenu.is_none()) {
+                    let info = view.info();
+                    widgets::command_button(ui, cx.target, cx.bus, info.command, "Its window");
+                }
+            });
+        }
     });
 }
 
 /// Not a card: the CPCs at the other end of the wire or the cable.
 const NETWORK_PLAY: &str = "Network play";
 
+/// Commands of a card: those of its menu, or of the submenu named.
+type Group = (Option<&'static str>, Vec<&'static CommandSpec>);
+
 /// Every card: its kind, its name, its commands.
-fn cards() -> impl Iterator<Item = (&'static str, &'static str, Vec<&'static CommandSpec>)> {
-    machine::groups("Expansions").into_iter().filter_map(|(menus, specs)| match menus {
-        [kind, name] => Some((*kind, *name, specs)),
-        _ => None,
-    })
+fn cards() -> impl Iterator<Item = (&'static str, &'static str, Vec<Group>)> {
+    let mut cards: Vec<(&str, &str, Vec<Group>)> = Vec::new();
+    for (menus, specs) in machine::groups("Expansions") {
+        let [kind, name, submenus @ ..] = menus else { continue };
+        let group = (submenus.last().copied(), specs);
+        match cards.iter_mut().find(|card| (card.0, card.1) == (*kind, *name)) {
+            Some(card) => card.2.push(group),
+            None => cards.push((*kind, *name, vec![group])),
+        }
+    }
+    cards.into_iter()
 }
 
 impl ViewWindow for ExpansionsWindow {
@@ -395,5 +409,8 @@ mod test {
             assert!(names.contains(&name), "{name}");
         }
         assert!(names.len() == 27, "a card with no facts: {names:?}");
+        // those of a submenu too
+        let serial = cards().find(|(_, name, _)| *name == "ULIfAC").unwrap().2.into_iter().find(|(submenu, _)| *submenu == Some("Serial port"));
+        assert!(serial.unwrap().1.iter().any(|spec| spec.id == "ulifac-serial-wifi"));
     }
 }

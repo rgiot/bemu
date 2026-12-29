@@ -594,7 +594,8 @@ pub struct Args {
     #[arg(long = "ulifac-rom", value_name = "SLOT=FILE", value_parser = parse_rom, requires = "ulifac", help_heading = EXPANSIONS)]
     pub ulifac_roms: Vec<(u8, String)>,
 
-    /// Slot 0 of --ulifac is the lower ROM, in the firmware's place; upper ROM 0 is then slot 1.
+    /// Slot 0 of --ulifac (--ulifac-rom 0=FILE) is the lower ROM, in the firmware's place; upper
+    /// ROM 0 is then slot 1.
     #[arg(long, requires = "ulifac", help_heading = EXPANSIONS)]
     pub ulifac_lower: bool,
 
@@ -973,6 +974,9 @@ impl Args {
         };
         devices.ulifac_roms = args.ulifac_roms.iter().cloned().collect();
         devices.ulifac_lower = args.ulifac_lower;
+        if args.ulifac_lower && !devices.ulifac_roms.contains_key(&0) {
+            return Err("--ulifac-lower: slot 0 has no ROM (--ulifac-rom 0=FILE)".to_owned());
+        }
         devices.ulifac_usb = args.ulifac_usb.as_ref().map(PathBuf::from);
         devices.ulifac_firmware = args.ulifac_firmware.clone();
         devices.ulifac_serial = args.ulifac_serial.clone();

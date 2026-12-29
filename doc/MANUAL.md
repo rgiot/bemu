@@ -1495,7 +1495,7 @@ BOS 1.0's `|PEEK` reads the bank.
 Amstrad CPC", a card of the expansion port that is a RAM expansion, a ROM board or both, with a USB key and
 disc images behind its microcontroller. The card's own ROM runs as it is (`|HELP` lists its commands), out of
 the author's firmware file, revision 5, which bemu comes with; `--ulifac-firmware FILE.hex`, or Firmware… in
-its menu, takes another file of the same layout. The microcontroller's program is not run: bemu does what it does.
+its menu, takes another file of the same layout (Firmware of revision 5 goes back to bemu's). The microcontroller's program is not run: bemu does what it does.
 
 Its USB key is a folder or a FAT image: `--ulifac-usb DIR|IMAGE`, or USB key… in its menu. The card looks for
 it when the CPC starts (or `|USB`); then `CAT`, `LOAD`, `RUN` and `SAVE` are about its files (`SAVE"NAME"`
@@ -1509,15 +1509,15 @@ The card is in one of three modes. `--ulifac` (or `--ulifac ram`): 512K of RAM, 
 all). `--ulifac rom`: 32 ROMs of 16K, and the machine's own RAM. `--ulifac dual`: 16 ROMs beside 256K of RAM
 (320K in all), or 192K on a 464 (256K in all), where the configuration `&C3` works as on a 6128. The RAM is
 the machine's (Machine > Memory expansion shows it): plugging the card, pressing its button or unplugging it
-sets it, and the CPC restarts. The card's RAM/ROM button is ROM board on, in its menu: from the RAM mode to
+sets it, and the CPC restarts (a program that presses it, `OUT &EF00,90`, goes on). The card's RAM/ROM button is ROM board on, in its menu: from the RAM mode to
 the ROM mode chosen below it (32 ROMs, or dual), and back. A program chooses that mode too (`OUT &EF00,71`
 or `72`), for the next press of the button.
 
 `--ulifac-rom SLOT=FILE` (several times), or Load a ROM…, puts a ROM in a slot, 0 to 31 (the first 16 in dual
 mode), and enables it, as `|MROM` does: a file of 16K at most (an AMSDOS header before it is skipped) or an
-embedded ROM (`inner://NAME`); `5=none` empties the slot. An upper ROM whose number is enabled is read from
+embedded ROM (`inner://NAME`); `5=none` empties the slot. The CPC finds the ROM at its next reset. An upper ROM whose number is enabled is read from
 the card, the others from the CPC. `--ulifac-lower`, or Slot 0 is the lower ROM, puts slot 0 in the firmware's
-place; upper ROM 0 is then read from slot 1. So `--model 464 --ulifac dual --ulifac-lower --ulifac-rom
+place (it needs a ROM there); upper ROM 0 is then read from slot 1. So `--model 464 --ulifac dual --ulifac-lower --ulifac-rom
 0=inner://os6128 --ulifac-rom 1=inner://basic6128` starts a 464 as a 6128, which is what `|6128` does on the
 real card. The mode, the lower ROM, the names of the ROMs, the key and the firmware chosen are kept with the session.
 
@@ -1532,12 +1532,12 @@ mode of a 464; here it has.
 The serial port: `OUT &FBD0,x` sends a byte, `INP(&FBD1)` is 255 when one was received and 1 when none,
 `INP(&FBD0)` reads it; `OUT &FBD1,x` is a command of the interface, `OUT &FBD2,x` the number of the card's
 ROM (5). With the USB key connected (`|USB`), the USB chip is at its other end. Without, it is what
-`--ulifac-serial`, or the card's menu, puts there:
+`--ulifac-serial`, or Serial port in the card's menu, puts there (Nothing at first):
 
 - `pc=FOLDER`, or PC folder…: the author's PC program, serving that folder. `|EN` (or `|EN2`), then `CAT`,
   `LOAD`, `RUN`, `SAVE`, `|CD` and `|DEL` are about its files, and `|MG,"DISC.DSK"` with `|FDC` puts one of its
   disc images in the drive (`|CAT,1` lists them). `|2PC` copies files of a floppy to the folder once Receive
-  files from the CPC is ticked in the menu (hold RETURN to send); `|2CPC` and `|DSK` write to the floppy the
+  files from the CPC is ticked in that menu (hold RETURN to send); `|2CPC` and `|DSK` write to the floppy the
   files, or the disc image, chosen with Send a file to the CPC….
 - `wifi`, or WiFi module: an ESP8266 module, with its AT commands, on the network of the computer: `AT+CIPSTART`
   connects, `AT+CIPSERVER` serves. It joins any access point, whatever its name and password. `|COM` and `|TER`

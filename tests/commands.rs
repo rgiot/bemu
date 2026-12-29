@@ -327,9 +327,28 @@ fn the_ulifac_is_plugged_with_its_mode_and_its_roms() {
         host.motherboard.read_byte(0x9000)
     };
     assert_eq!(read(&mut host), 0x42);
+    // slot 0 is the lower ROM once it has something; emptied, it is not any more
+    assert!(host.run(name!("ulifac-lower-toggle")).is_err(), "slot 0 is empty");
+    host.run_with(name!("ulifac-set-rom"), Arg::Text("0=inner://os6128".into())).unwrap();
     host.run(name!("ulifac-lower-toggle")).unwrap();
     assert!(state(name!("ulifac-lower-toggle"), &host).checked);
+    let lower = |host: &mut Host| serde_json::from_str::<serde_json::Value>(&commands::config::save(host)).unwrap()["ulifacLower"].clone();
+    assert_eq!(lower(&mut host), serde_json::json!(true));
+    let mut next = Host::new();
+    let notes = commands::config::load(&mut next, &commands::config::save(&mut host)).unwrap();
+    assert!(notes.is_empty() && state(name!("ulifac-lower-toggle"), &next).checked, "{notes:?}");
+    host.run_with(name!("ulifac-set-rom"), Arg::Text("0=none".into())).unwrap();
+    assert!(!state(name!("ulifac-lower-toggle"), &host).checked);
+    // a program that fills the slot itself and turns it on: not for the next run
+    {
+        let card = host.motherboard.expansion_port_mut().unwrap().device_mut::<Ulifac>().unwrap();
+        card.set_rom(0, Some(&[1])).unwrap();
+        card.set_lower(true);
+    }
+    assert!(state(name!("ulifac-lower-toggle"), &host).checked);
+    assert_eq!(lower(&mut host), serde_json::json!(false));
     host.run(name!("ulifac-lower-toggle")).unwrap();
+    host.run_with(name!("ulifac-set-rom"), Arg::Text("0=none".into())).unwrap();
     // its buttons: the disc swap goes round the images named, the pause holds the machine, the reset frees it
     assert!(matches!(host.run(name!("ulifac-disc-swap")), Ok(Outcome::Done(Some(said))) if said.contains("no other disc image")));
     host.run(name!("ulifac-pause")).unwrap();
@@ -346,6 +365,14 @@ fn the_ulifac_is_plugged_with_its_mode_and_its_roms() {
     assert!(!has_key(&host));
     host.run_with(name!("ulifac-select-usb"), Arg::Text(dir.display().to_string())).unwrap();
     assert!(host.run_with(name!("ulifac-select-firmware"), Arg::Text(rom.display().to_string())).is_err(), "not a HEX file");
+    // the author's file, then the firmware bemu comes with again
+    let hex = dir.join("ulifac.hex");
+    std::fs::write(&hex, bemu::roms::ULIFAC_FIRMWARE.get()).unwrap();
+    assert!(!state(name!("ulifac-firmware-embedded"), &host).enabled);
+    host.run_with(name!("ulifac-select-firmware"), Arg::Text(hex.display().to_string())).unwrap();
+    assert!(state(name!("ulifac-firmware-embedded"), &host).enabled);
+    host.run(name!("ulifac-firmware-embedded")).unwrap();
+    assert!(!state(name!("ulifac-firmware-embedded"), &host).enabled && has_key(&host));
 
     // its serial port: nothing, the WiFi module, a PC in a folder
     fn port(host: &mut Host) -> &mut Ulifac {
@@ -360,6 +387,7 @@ fn the_ulifac_is_plugged_with_its_mode_and_its_roms() {
         assert!(matches!(port(&mut host).far_end(), FarEnd::Wifi(_)), "{wrong}: what was there stays");
     }
     host.run_with(name!("ulifac-serial-pc"), Arg::Text(dir.display().to_string())).unwrap();
+    assert!(state(name!("ulifac-serial-pc"), &host).checked && !state(name!("ulifac-serial-wifi"), &host).checked);
     host.run_with(name!("ulifac-send-file"), Arg::Text(rom.display().to_string())).unwrap();
     host.run(name!("ulifac-receive-toggle")).unwrap();
     assert!(state(name!("ulifac-receive-toggle"), &host).checked);
@@ -392,6 +420,13 @@ fn the_ulifac_is_plugged_with_its_mode_and_its_roms() {
     assert_ne!(read(&mut host), 0x42);
     host.run(name!("ulifac-ram-rom-toggle")).unwrap();
     assert_eq!((card(&host), host.motherboard.total_ram_kb()), (Some(Mode::Ram), 576));
+    // another model has the RAM the card's mode brings it
+    host.run(name!("ulifac-mode-dual")).unwrap();
+    host.run(name!("ulifac-ram-rom-toggle")).unwrap();
+    host.run(name!("machine-platform-cpc464")).unwrap();
+    assert_eq!(host.motherboard.total_ram_kb(), 256);
+    host.run(name!("machine-platform-cpc6128")).unwrap();
+    assert_eq!(host.motherboard.total_ram_kb(), 320);
     host.run(name!("expansion-ulifac-toggle")).unwrap();
     assert_eq!((card(&host), host.motherboard.total_ram_kb()), (None, 128), "its RAM goes with it");
     std::fs::remove_dir_all(&dir).unwrap();

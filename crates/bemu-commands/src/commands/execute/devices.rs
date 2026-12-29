@@ -335,6 +335,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         | id!("ulifac-select-usb")
         | id!("ulifac-eject-usb")
         | id!("ulifac-select-firmware")
+        | id!("ulifac-firmware-embedded")
         | id!("ulifac-serial-none")
         | id!("ulifac-serial-wifi")
         | id!("ulifac-serial-pc")
@@ -869,10 +870,7 @@ fn ulifac(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             files.ulifac_usb = Some(path.clone());
             if plugged {
                 let key = cards::ulifac_key(&path).map_err(failed)?;
-                cards::eject_ulifac_disc(target.motherboard_mut());
-                if let Some(card) = card(target) {
-                    card.plug_key(Some(key));
-                }
+                cards::plug_ulifac_key(target.motherboard_mut(), Some(key));
             } else {
                 cards::fit_ulifac(target.motherboard_mut(), &files).map_err(failed)?;
             }
@@ -880,22 +878,27 @@ fn ulifac(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             said(format!("{}: the ULIfAC's USB key (found when the CPC starts, or by |USB)", path.display()))
         }
         id!("ulifac-eject-usb") => {
-            cards::eject_ulifac_disc(target.motherboard_mut());
-            if let Some(card) = card(target) {
-                card.plug_key(None);
-            }
+            cards::plug_ulifac_key(target.motherboard_mut(), None);
             settings(target)?.devices.ulifac_usb = None;
             said("the ULIfAC has no USB key")
         }
-        id!("ulifac-select-firmware") => {
-            let title = "The ULIfAC's firmware: its HEX file";
-            let path = arg!(command, title, ArgKind::OpenFile(&["hex"])).path()?;
+        id!("ulifac-select-firmware") | id!("ulifac-firmware-embedded") => {
             let mut files = devices(target)?;
-            files.ulifac_firmware = Some(path.display().to_string());
+            files.ulifac_firmware = if id == id!("ulifac-select-firmware") {
+                let title = "The ULIfAC's firmware: its HEX file";
+                Some(arg!(command, title, ArgKind::OpenFile(&["hex"])).path()?.display().to_string())
+            } else {
+                None
+            };
+            let with = files.ulifac_firmware.clone().unwrap_or_else(|| "of revision 5".to_owned());
+            if !plugged && files.ulifac_firmware.is_none() {
+                settings(target)?.devices = files;
+                return said(format!("the ULIfAC will be plugged with the firmware {with}"));
+            }
             // (the CPC starts again with it, as after the card is programmed)
-            let plugged = cards::fit_ulifac(target.motherboard_mut(), &files).map_err(failed)?;
+            let said_of = cards::fit_ulifac(target.motherboard_mut(), &files).map_err(failed)?;
             settings(target)?.devices = files;
-            said(format!("{plugged}, with the firmware {}", path.display()))
+            said(format!("{said_of}, with the firmware {with}"))
         }
         id!("ulifac-serial-none") | id!("ulifac-serial-wifi") | id!("ulifac-serial-pc") | id!("ulifac-serial-tcp") => {
             let serial = match id {
@@ -946,10 +949,10 @@ fn ulifac(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
                 });
             }
             let title = "A file for |2CPC, or a disc image for |DSK";
-            let path = arg!(command, title, ArgKind::OpenFile(&[])).path()?;
-            let bytes = std::fs::read(&path).map_err(|e| failed(format!("{}: {e}", path.display())))?;
-            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-            let is_disc = std::path::Path::new(&name).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("dsk"));
+            let (file, bytes) = arg!(command, title, ArgKind::OpenFile(&[])).bytes()?;
+            let file = std::path::Path::new(&file);
+            let name = file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            let is_disc = file.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("dsk"));
             let disc = is_disc.then(|| bemu_media::disc_image::load_disc_bytes(&bytes, &name, None)).transpose().map_err(failed)?;
             let pc = card(target).and_then(|card| card.pc_mut()).ok_or_else(no_pc)?;
             let for_whom = pc.give(&name, &bytes, disc.as_ref()).map_err(failed)?;
@@ -979,22 +982,26 @@ fn ulifac(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             let Some(card) = card(target) else {
                 return done();
             };
-            let (before, in_ram) = (card.rom_mode(), card.mode() == Mode::Ram);
+            let before = card.mode();
             card.set_rom_mode(chosen);
             // (in RAM mode it is for the next press of the button)
-            if in_ram || before == chosen {
+            if card.mode() == before {
                 return done();
             }
             restart(target)
         }
         id!("ulifac-lower-toggle") => {
-            let lower = match card(target) {
-                Some(card) => {
-                    card.set_lower(!card.lower());
-                    card.lower()
-                }
-                None => !devices(target)?.ulifac_lower,
-            };
+            let files = devices(target)?;
+            let (is, there) = card(target)
+                .map_or((files.ulifac_lower, files.ulifac_roms.contains_key(&0)), |card| (card.lower(), card.has_lower_rom()));
+            let lower = !is;
+            // (the CPC would not start)
+            if lower && !there {
+                return Err(CommandError::Unavailable("the ULIfAC's slot 0 is empty: load a ROM in it first (0=os.rom)".into()));
+            }
+            if let Some(card) = card(target) {
+                card.set_lower(lower);
+            }
             settings(target)?.devices.ulifac_lower = lower;
             said(if lower {
                 "the ULIfAC's slot 0 is the lower ROM, upper ROM 0 the slot mapped for it (slot 1 unless a program moved it)"
@@ -1025,6 +1032,13 @@ fn ulifac(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
                 None => rom.as_deref().map(bemu_chips::memory::rom_image).transpose().map(drop),
             }
             .map_err(failed)?;
+            // (nothing left to be the lower ROM)
+            if slot == 0 && name.is_none() {
+                if let Some(card) = card(target) {
+                    card.set_lower(false);
+                }
+                settings(target)?.devices.ulifac_lower = false;
+            }
             let roms = &mut settings(target)?.devices.ulifac_roms;
             said(match name {
                 Some(name) => {
@@ -1230,16 +1244,23 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
         #[cfg(feature = "ext-ulifac")]
         id!("ulifac-set-rom")
         | id!("ulifac-select-usb")
-        | id!("ulifac-select-firmware")
-        | id!("ulifac-serial-pc")
-        | id!("ulifac-serial-tcp") => needs_settings,
+        | id!("ulifac-select-firmware") => needs_settings,
         #[cfg(feature = "ext-ulifac")]
-        id!("ulifac-serial-none") | id!("ulifac-serial-wifi") => {
-            let serial = settings.and_then(|s| s.devices.ulifac_serial.as_deref());
-            CommandState {
-                enabled: has_settings,
-                checked: serial == (id == id!("ulifac-serial-wifi")).then_some("wifi"),
-            }
+        id!("ulifac-serial-none") | id!("ulifac-serial-wifi") | id!("ulifac-serial-pc") | id!("ulifac-serial-tcp") => {
+            use cards::UlifacSerial::{Connect, Listen, Pc, Wifi};
+            let serial = settings.and_then(|s| s.devices.ulifac_serial.as_deref()).and_then(|serial| serial.parse().ok());
+            let is = match serial {
+                None => id!("ulifac-serial-none"),
+                Some(Wifi) => id!("ulifac-serial-wifi"),
+                Some(Pc(_)) => id!("ulifac-serial-pc"),
+                Some(Listen(_) | Connect(_)) => id!("ulifac-serial-tcp"),
+            };
+            // (a page has no network, nor a folder)
+            CommandState { enabled: has_settings && (files || is == id || id == id!("ulifac-serial-none")), checked: id == is }
+        }
+        #[cfg(feature = "ext-ulifac")]
+        id!("ulifac-firmware-embedded") => {
+            CommandState::enabled(settings.is_some_and(|s| s.devices.ulifac_firmware.is_some()))
         }
         #[cfg(feature = "ext-ulifac")]
         id!("ulifac-send-file") | id!("ulifac-receive-toggle") => {
@@ -1674,6 +1695,10 @@ fn xmem(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             mb.unplug_expansion::<XMem>();
             // its RAM goes with it
             if mb.total_ram_kb() == RAM_KB {
+                // (but not the ULIfAC's)
+                #[cfg(feature = "ext-ulifac")]
+                cards::fit_ulifac_ram(mb).map_err(failed)?;
+                #[cfg(not(feature = "ext-ulifac"))]
                 mb.set_total_ram_kb(None).map_err(failed)?;
             }
             mb.restart();

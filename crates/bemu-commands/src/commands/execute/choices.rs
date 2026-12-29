@@ -139,6 +139,8 @@ fn machine_platform_run(id: &str, rest: &str, target: &mut dyn CommandTarget) ->
         .find(|(name, _)| *name == rest)
         .ok_or_else(|| CommandError::Unknown(id.into()))?;
     target.motherboard_mut().change_model(*model);
+    #[cfg(feature = "ext-ulifac")]
+    crate::commands::cards::ulifac_model_changed(target.motherboard_mut()).map_err(CommandError::Failed)?;
     said(model.name())
 }
 
