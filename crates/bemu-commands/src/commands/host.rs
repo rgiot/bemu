@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::Shortcuts;
-use bemu_display::display::DisplayMode;
+use bemu_display::display::{CrtProfile, DisplayMode};
 use bemu_core::input::{HostLayout, KeyboardMapping};
 use bemu_input::joystick::{JoystickSource, Joysticks};
 
@@ -254,6 +254,11 @@ pub struct HostSettings {
     pub paused: bool,
     pub speed: Speed,
     pub display: DisplayMode,
+    /// Whether `display` is that of a CPC+ (`None`: of the machine as it is, whichever), see
+    /// [`Self::follow_machine`].
+    pub display_plus: Option<bool>,
+    /// The CTM a CM14 took the place of, back with a CPC.
+    pub display_ctm: DisplayMode,
     /// The CRT glass' curvature, 0 (flat) to 4.
     pub curvature: f32,
     /// The CRT phosphors' persistence, times the tube's: 0 (none) to 4.
@@ -534,7 +539,9 @@ impl Default for HostSettings {
         Self {
             paused: false,
             speed: Speed::default(),
-            display: DisplayMode::Crt(bemu_display::display::CrtProfile::Ctm644),
+            display: DisplayMode::Crt(CrtProfile::Ctm644),
+            display_plus: Some(false),
+            display_ctm: DisplayMode::Crt(CrtProfile::Ctm644),
             curvature: 1.0,
             afterglow: 1.0,
             black_level: 8,
@@ -590,6 +597,26 @@ impl Default for HostSettings {
 }
 
 impl HostSettings {
+    /// The colour monitor sold with the machine, when it becomes a CPC+ (`plus`) or a CPC again: a CTM
+    /// gives its place to a CM14, and a CM14 to the CTM. The other displays stay, and so does the one
+    /// chosen for the machine as it is. For the frontend to call as it runs, however the machine
+    /// changed (a command, a cartridge, a snapshot, a script...). Whether it is of the other kind than
+    /// before: the preferences are to keep then.
+    pub fn follow_machine(&mut self, plus: bool) -> bool {
+        if self.display_plus.replace(plus).is_none_or(|before| before == plus) {
+            return false;
+        }
+        match self.display {
+            DisplayMode::Crt(CrtProfile::Ctm644 | CrtProfile::CtmKrusty) if plus => {
+                self.display_ctm = self.display;
+                self.display = DisplayMode::Crt(CrtProfile::Cm14Krusty);
+            }
+            DisplayMode::Crt(CrtProfile::Cm14Krusty) if !plus => self.display = self.display_ctm,
+            _ => {}
+        }
+        true
+    }
+
     /// What the CPC's joysticks read, each from its source (Machine > Joystick): `host`, the
     /// host's joysticks; `simulated`, the simulated joystick window's.
     pub fn joysticks(&self, host: Joysticks, simulated: Joysticks) -> Joysticks {

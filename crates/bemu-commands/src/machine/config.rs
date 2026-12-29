@@ -23,7 +23,7 @@ pub struct Config {
     /// The language of the ROMs and of their keyboard: "en", "fr" (AZERTY; 464, 6128, Plus), "es"
     /// (6128, Plus) or "dk" (6128). One the model has no ROMs of is left as English.
     pub language: String,
-    /// "ctm" (the CTM644 colour monitor), "krusty" (one CTM644 as measured), "cm14"
+    /// "ctm" (the CTM644 colour monitor, on a CPC+ its CM14), "krusty" (one CTM644 as measured), "cm14"
     /// (the colour monitor of the Plus, as measured), "gt65" (green), "mm12" (grey), "trinitron", "atari" or
     /// "raw" (the picture without a monitor: the cheapest).
     pub display: String,

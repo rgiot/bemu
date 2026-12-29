@@ -511,6 +511,7 @@ impl WebUi {
             self.gui.press(press, &target, &mut self.bus);
         }
         self.bus.run(&mut target);
+        target.settings.follow_machine(target.motherboard.model().is_plus());
         // what the cards and the drives have to tell, as the desktop's window shows it
         for notice in target.motherboard.take_notices() {
             self.gui.notify(notice, true);

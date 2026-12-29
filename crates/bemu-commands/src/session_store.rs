@@ -347,6 +347,44 @@ mod tests {
         assert_ne!(after.0.model(), bemu_core::motherboard::CpcModel::Cpc464);
     }
 
+    /// A run that ends on a CPC+ with its CM14: the next one, on a CPC, has the CTM; on a CPC+, what it
+    /// had; and the display of the command line is left alone, and not kept.
+    #[test]
+    fn the_display_kept_is_that_of_its_machine() {
+        use bemu_display::display::{CrtProfile, DisplayMode};
+        let ctm = DisplayMode::Crt(CrtProfile::Ctm644);
+        let cm14 = DisplayMode::Crt(CrtProfile::Cm14Krusty);
+        let dir = folder("display-of-machine");
+        let turn = |target: &mut Target| {
+            target.1.follow_machine(target.0.model().is_plus());
+            target.1.display
+        };
+        let mut plus = target();
+        run(&mut plus, "machine-platform-cpc6128plus");
+        assert_eq!(turn(&mut plus), cm14);
+        save(&mut plus, &dir).unwrap();
+        // `bemu game.dsk`
+        let mut cpc = target();
+        restore_preferences(&mut cpc, &dir, &[]);
+        assert_eq!(turn(&mut cpc), ctm);
+        // `bemu --display cm14 game.dsk`
+        let mut asked = target();
+        (asked.1.display, asked.1.display_plus) = (cm14, None);
+        restore_preferences(&mut asked, &dir, &["rendering"]);
+        let mut keeper = Keeper::new(&mut asked, &dir, false, &["rendering"]);
+        assert_eq!(turn(&mut asked), cm14);
+        keeper.finish(&mut asked).unwrap();
+        let kept = &read(&dir).unwrap()["preferences"];
+        assert_eq!((&kept["rendering"], &kept["renderingPlus"]), (&"video-rendering-cm14".into(), &true.into()));
+        // no argument: the CPC+ again, with the CTM chosen for it
+        run(&mut plus, "video-rendering-ctm");
+        save(&mut plus, &dir).unwrap();
+        let mut again = target();
+        start(&mut again, &dir);
+        assert!(again.0.model().is_plus());
+        assert_eq!(turn(&mut again), ctm);
+    }
+
     /// A run with arguments keeps its preferences and leaves the last session's machine and
     /// media as they are.
     #[test]

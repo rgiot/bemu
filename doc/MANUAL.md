@@ -889,6 +889,12 @@ always gets the sound as it is made.
 
 ## Flat panel
 
+The window shows the colour monitor sold with the machine: when a CPC becomes a CPC+ (chosen in the
+menu, or with a cartridge or a snapshot), a CTM gives its place to a CM14, and the CM14 to the CTM when it is a
+CPC again. The other renderings stay (raw, LCD, the green and grey monitors...), and so does one chosen
+in Video > Monitor > Rendering or with `--display`, until the machine is next of the other kind. While a
+video is recorded nothing changes until its end.
+
 `--display lcd` (Video > Monitor > Rendering > LCD, or right Alt+F2) shows the picture as a flat panel
 does behind what digitises a 15 kHz signal for it (a television's SCART input, a converter to
 HDMI, a capture rig), not as a tube:

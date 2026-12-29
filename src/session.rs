@@ -1344,6 +1344,8 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
             Speed::default()
         },
         display: args.display(),
+        // (the one asked for is for the machine asked for)
+        display_plus: (!args.given_preferences().contains(&"rendering")).then_some(false),
         curvature: args.curvature(),
         afterglow: args.afterglow(),
         black_level: args.black_level,
@@ -1708,6 +1710,10 @@ pub fn run_window(
                 Ok(None) => {}
                 Err(e) => eprintln!("{name}: {e}"),
             }
+        }
+        // (a video has one display: the machine's comes when it ends)
+        if window.recorder.is_none() {
+            unkept |= core.settings.follow_machine(core.motherboard.model().is_plus());
         }
         window.apply(&mut core, reloader, args);
         // what the commands changed is kept as the session goes, not only at its end: a crash
