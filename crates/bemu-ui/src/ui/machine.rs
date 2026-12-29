@@ -74,12 +74,17 @@ fn menu(ui: &mut egui::Ui, cx: &mut Cx, menu: &str) {
     let mut kind = None;
     for (menus, specs) in groups(menu) {
         // (a submenu of submenus: its name once, above them)
-        if let [group, _] = menus {
+        if let [group, _, ..] = menus {
             if kind.replace(group) != Some(group) {
                 ui.weak(*group);
             }
         }
-        let Some(name) = menus.last() else {
+        // (one of a card says whose it is)
+        let name = match menus {
+            [_, card, submenu] => Some(format!("{card}: {submenu}")),
+            _ => menus.last().map(|name| (*name).to_owned()),
+        };
+        let Some(name) = name else {
             ui.horizontal_wrapped(|ui| {
                 for spec in specs {
                     control(ui, cx, spec);
@@ -87,7 +92,7 @@ fn menu(ui: &mut egui::Ui, cx: &mut Cx, menu: &str) {
             });
             continue;
         };
-        egui::CollapsingHeader::new(*name).id_salt((menu, name)).default_open(specs.len() <= 3).show(ui, |ui| {
+        egui::CollapsingHeader::new(&name).id_salt((menu, &name)).default_open(specs.len() <= 3).show(ui, |ui| {
             for spec in specs {
                 control(ui, cx, spec);
             }
