@@ -654,9 +654,22 @@ fn the_terminal_talks_to_the_wifi_module() {
     let mut mb = started(&files);
     typed_until(&mut mb, "|TER\n", 6_000_000, |mb| screen(mb).contains("to quit"));
     typed(&mut mb, "AT+GMR", 1_000_000);
-    typed(&mut mb, &r"\(RET)".repeat(4), 4_000_000);
-    let inverted: Vec<u8> = (0xc000..=0xffff).map(|at| !mb.read_byte(at)).collect();
-    mb.write_buffer(0xc000, &inverted);
-    let answer = screen(&mb);
-    assert!(answer.contains("SDK version"), "{answer}");
+    let invert = |mb: &mut Motherboard| {
+        for at in 0xc000..=0xffff {
+            let byte = mb.read_video_ram_byte(at);
+            mb.write_base_ram(at, !byte);
+        }
+    };
+    let mut answer = String::new();
+    // (its program looks at RETURN from time to time)
+    for _ in 0..12 {
+        typed(&mut mb, r"\(RET)", 1_000_000);
+        invert(&mut mb);
+        answer = screen(&mb);
+        invert(&mut mb);
+        if answer.contains("SDK version") {
+            return;
+        }
+    }
+    panic!("{answer}\n{}", screen(&mb));
 }
