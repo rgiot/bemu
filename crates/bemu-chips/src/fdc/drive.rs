@@ -17,9 +17,6 @@ pub enum DriveKind {
     Gotek,
 }
 
-/// A 3" drive steps slower during its first seconds of running (about fifteen turns of the disc; SEEKJIT4 still sees it cold after 2 s).
-pub(super) const COLD_DRIVE_US: u64 = 3_000_000;
-
 impl DriveKind {
     /// The last cylinder the head can reach.
     pub(crate) fn max_track(self) -> u8 {
@@ -30,7 +27,7 @@ impl DriveKind {
         }
     }
 
-    /// The drive has two heads: the FDC selects the side (and ST3 reports TS).
+    /// The drive has two heads: the FDC selects the side.
     pub fn is_double_sided(self) -> bool {
         self != DriveKind::ThreeInch
     }
@@ -63,17 +60,17 @@ impl DriveKind {
     /// the motor was off for `off_s` seconds (None: not since the machine started). On the user's
     /// real 6128 and its 3" drive (READYTST, SPINDOWN, SPINDWN2, frames of 19.968 ms): 12 to 13
     /// frames when the motor was off for less than 0.14 s, about 22.5 when it was off for 0.24 to 3 s
-    /// (the spindle still turns), 28 from a stop (6 s or more, and from power on); in between, a
-    /// straight line. The other kinds are ready at once.
+    /// (the spindle still turns), 27.5 from a stop (5 s or more, and from power on: READYTST counts
+    /// 27, 28 and 28); in between, a straight line. The other kinds are ready at once.
     pub(crate) fn spin_up_us(self, off_s: Option<f64>) -> u64 {
         if self != DriveKind::ThreeInch {
             return 0;
         }
         const FRAME_US: f64 = 19_968.0;
         let frames = match off_s {
-            None => 28.0,
-            Some(s) if s >= 6.0 => 28.0,
-            Some(s) if s >= 3.0 => 22.5 + (s - 3.0) / 3.0 * 5.5,
+            None => 27.5,
+            Some(s) if s >= 5.0 => 27.5,
+            Some(s) if s >= 3.0 => 22.5 + (s - 3.0) / 2.0 * 5.0,
             Some(s) if s >= 0.24 => 22.5,
             Some(s) if s >= 0.14 => 12.7 + (s - 0.14) / 0.10 * 9.8,
             Some(_) => 12.7,
@@ -87,31 +84,6 @@ impl DriveKind {
         match self {
             DriveKind::ThreeInch => 70_000,
             DriveKind::ThreeAndHalfInch | DriveKind::Gotek => 0,
-        }
-    }
-
-    /// How long a seek of `steps` tracks takes, the FDC stepping every `step_us`: a real
-    /// drive's head moves then settles, a Gotek's has nothing to move.
-    pub fn seek_us(self, steps: u64, step_us: u64, motor_on_us: u64) -> u64 {
-        match self {
-            DriveKind::Gotek => 1,
-            // the user's real 3" drive (SEEKJIT4): the time is the steps and nothing more, a seek of
-            // 2 tracks takes twice one of 1, no 15 ms of head settling
-            // (86 SEEKJIT4 loops a track on the real drive, 80 when a step takes the 12 ms
-            // SPECIFY asks: 43/40 of it; a seek of 2 tracks or more costs about 12 loops more, 1.8 ms)
-            // the head steps slower while the drive is cold, just after its motor started: later it
-            // steps at the pace SPECIFY asks (HBL's loader gives a seek of 33 tracks 425 ms on a real
-            // 6128, the 12.9 ms a step of the cold drive would take 427 ms)
-            DriveKind::ThreeInch if steps > 0 => {
-                let step_us = if motor_on_us < COLD_DRIVE_US {
-                    step_us * 43 / 40
-                } else {
-                    step_us
-                };
-                steps * step_us + if steps >= 2 { 1_800 } else { 0 }
-            }
-            _ if steps > 0 => steps * step_us + SETTLE_US,
-            _ => 1_000,
         }
     }
 
@@ -169,7 +141,12 @@ pub(super) struct Drive {
     /// `Fdc::restore_state`).
     #[serde(skip)]
     pub(super) disc: Option<DiscImage>,
-    /// Cylinder the head is over (PCN).
+    /// The disc's write-protect tab is open.
+    #[serde(skip)]
+    pub(super) protected: bool,
+    /// The drive sees its disc from then on: it takes it a while after it is put in.
+    pub(super) seen_from: u64,
+    /// Cylinder the head is over.
     pub(super) track: u8,
     /// Index, in the track's sector list, of the sector that will pass
     /// under the head next.
@@ -204,18 +181,45 @@ impl Fdc {
         // the head stays where it was: a person changing the disc does not move it
         self.drives[unit].cursor = 0;
         self.drives[unit].reads.clear();
-        self.pending_interrupt[unit] = Some(st0::IC_READY_CHANGED | unit as u8);
+        self.drives[unit].protected = false;
+        self.disc_changed(unit);
     }
 
-    /// The discs of the two drives change places, each modified as it was.
+    /// Another disc in drive `drive`, or none. The chip sees it by the READY line, which falls and rises
+    /// again if the motor turns; without drive timing it is told at once.
+    fn disc_changed(&mut self, drive: usize) {
+        if self.timing {
+            // (200 to 400 ms on a CPC's 3" drive)
+            const TAKES_DISC_US: u64 = 300_000;
+            self.drives[drive].seen_from = self.now_us + TAKES_DISC_US;
+            self.drive_answers();
+        } else {
+            self.units[drive].pending = true;
+            self.units[drive].ready = self.has_medium(drive);
+        }
+    }
+
+    /// Open (`true`) or close the write-protect tab of the disc in `drive`: the FDC refuses to
+    /// write on it, or to format it. Another disc comes in with its tab closed.
+    pub fn set_write_protected(&mut self, drive: FdcDrive, protected: bool) {
+        self.config_changes += 1;
+        self.drives[drive.index()].protected = protected;
+    }
+
+    pub fn is_write_protected(&self, drive: FdcDrive) -> bool {
+        self.drives[drive.index()].protected
+    }
+
+    /// The discs of the two drives change places, each modified and protected as it was.
     pub fn swap_discs(&mut self) {
         let [a, b] = [FdcDrive::A, FdcDrive::B].map(|drive| {
             let drive = &mut self.drives[drive.index()];
-            (drive.disc.take(), drive.modified)
+            (drive.disc.take(), drive.modified, drive.protected)
         });
-        for (drive, (disc, modified)) in [(FdcDrive::A, b), (FdcDrive::B, a)] {
+        for (drive, (disc, modified, protected)) in [(FdcDrive::A, b), (FdcDrive::B, a)] {
             self.insert_image(drive, disc);
             self.drives[drive.index()].modified = modified;
+            self.drives[drive.index()].protected = protected;
         }
     }
 
@@ -370,7 +374,7 @@ impl Fdc {
         d.cursor = 0;
         self.config_changes += 1;
         d.reads.clear();
-        self.pending_interrupt[unit] = Some(st0::IC_READY_CHANGED | unit as u8);
+        self.disc_changed(unit);
         Some(u8::from(self.drives[unit].flipped))
     }
 
@@ -383,8 +387,8 @@ impl Fdc {
     /// 3.5" one the head selected by the command running on it (a multi-track read goes on to
     /// head 1), else by the last command that addressed it.
     pub fn side_read(&self, unit: usize) -> u8 {
-        let unit = unit % NB_UNITS;
-        let head = if self.phase == Phase::Execution && self.xfer.unit == unit {
+        let unit = drive_of(unit);
+        let head = if self.phase == Phase::Execution && drive_of(self.xfer.unit) == unit {
             self.xfer.head
         } else {
             self.recent
@@ -395,7 +399,7 @@ impl Fdc {
                     let code = record.command.first().map_or(0, |c| c & 0x1f);
                     !matches!(code, 0x03 | 0x08) && record.command.len() > 1
                 })
-                .find(|record| usize::from(record.command[1] & 3) == unit)
+                .find(|record| drive_of(usize::from(record.command[1])) == unit)
                 .map_or(0, |record| (record.command[1] >> 2) & 1)
         };
         self.surface(unit, head)

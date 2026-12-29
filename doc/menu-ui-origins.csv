@@ -2,6 +2,7 @@ Command,Exists today,Origin,Seen in
 drive-a-select-disc,--dsk; web insertDisc/swapDisc,draft,"WinAPE, ACE, Caprice, RVM"
 drive-a-new-disc,new,draft,"WinAPE (Format), ACE"
 drive-a-flip-disc,F5 / Shift+F5,draft,"WinAPE (Flip disc), ACE"
+drive-a-write-protect-toggle,new,added,
 drive-a-remove-disc,web eject(),draft,"WinAPE, ACE, Caprice"
 drive-a-save-disc,--save-discs (automatic only); web getDisc(),added,"WinAPE, ACE"
 drive-a-save-disc-as,examples/dsk_to_hfe (HFE conversion),added,"WinAPE, ACE"
@@ -21,6 +22,7 @@ drive-a-gotek-key-remove,new,new,
 drive-b-select-disc,--dsk-b; web insertDisc/swapDisc,added,"WinAPE, ACE, Caprice, RVM"
 drive-b-new-disc,new,added,"WinAPE (Format), ACE"
 drive-b-flip-disc,F5 / Shift+F5,added,"WinAPE (Flip disc), ACE"
+drive-b-write-protect-toggle,new,added,
 drive-b-remove-disc,web eject(),added,"WinAPE, ACE, Caprice"
 drive-b-save-disc,--save-discs (automatic only); web getDisc(),added,"WinAPE, ACE"
 drive-b-save-disc-as,examples/dsk_to_hfe (HFE conversion),added,"WinAPE, ACE"

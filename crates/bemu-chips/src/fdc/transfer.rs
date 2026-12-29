@@ -2,44 +2,73 @@
 
 use super::*;
 
-/// The data-transfer command in progress: where it is and what it searches.
+/// The data command in progress: where it is and what it searches. (The ID it searches is in the
+/// chip's registers, [`Fdc::regs`] and [`Fdc::r`].)
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Transfer {
     pub(super) unit: usize,
     /// Physical side being accessed.
     pub(super) head: u8,
-    /// ID searched for; also what the result phase reports.
-    pub(super) c: u8,
-    pub(super) h: u8,
-    pub(super) r: u8,
-    pub(super) n: u8,
-    pub(super) eot: u8,
+    /// GPL: the bytes passed over between two sectors of the command (0: 256).
+    pub(super) gpl: u8,
     /// DTL (data length, used when N = 0) or STP (scan step).
     pub(super) dtl: u8,
     pub(super) mt: bool,
     pub(super) sk: bool,
+    /// An ID was seen since the command began.
+    pub(super) id_seen: bool,
     /// Index of the sector currently being transferred.
     pub(super) sector: usize,
-    /// The command ends after the sector being transferred (error, deleted
-    /// mark met...).
-    pub(super) stop_after_sector: bool,
+    /// When its ID ends, its data begin and end on the disc.
+    pub(super) id_end: u64,
+    pub(super) data_start: u64,
+    pub(super) data_end: u64,
+    /// Its data mark is not the one wanted: the command ends after it.
+    pub(super) other_mark: bool,
+    /// Its data have a bad CRC.
+    pub(super) bad_data: bool,
+    /// A byte was not taken, or not given, before the next one.
+    pub(super) overrun: bool,
     /// Scan: whether a sector satisfied the condition.
     pub(super) scan_satisfied: bool,
-    /// Read Track: the sector indexes still to read (last one first).
-    pub(super) track_queue: Vec<usize>,
+    /// The Seek or Recalibrate about to begin.
+    pub(super) seek: Vec<u8>,
+}
+
+/// The data bytes of a sector whose N is `n`, as the chip counts them (2^N on 8 bits, 0 being 256).
+pub(super) fn transfer_size(n: u8) -> usize {
+    if n >= 8 {
+        256 * 128
+    } else {
+        size_from_code(n)
+    }
+}
+
+/// With N = 0 the chip gives 80 bytes of the 128 whatever DTL says (measured on a CPC: its count is
+/// lost to the pattern of the sync bytes, &50).
+const SHORT_READ_BYTES: usize = 80;
+/// Sectors a command goes through without drive timing, where nothing else would stop one that
+/// never ends.
+const UNTIMED_SECTORS: usize = 1024;
+
+/// The IDs of a track in the order they pass under the head from an instant on: (sector, when
+/// its ID ends), and when the search is given up, at the second index hole.
+struct Ids {
+    ids: Vec<(usize, u64)>,
+    give_up: u64,
 }
 
 impl Fdc {
-    /// Where the sectors of the track under `unit`'s head are on it (None when unformatted).
-    pub(super) fn layout(&self, unit: usize, head: u8) -> Option<Layout> {
-        let side = self.surface(unit, head);
-        let drive = &self.drives[unit];
-        if let Some(track) = self.device_track(unit, head) {
+    /// Where the sectors of the track under the head of `drive` are on it (None when unformatted).
+    pub(super) fn layout(&self, drive: usize, head: u8) -> Option<Layout> {
+        let side = self.surface(drive, head);
+        let kept = &self.drives[drive];
+        if let Some(track) = self.device_track(drive, head) {
             return Some(Layout::of(track));
         }
-        let disc = drive.disc.as_ref()?;
+        let disc = kept.disc.as_ref()?;
         // a bitstream says where its sectors are; for a DSK they are laid out as Format Track would
-        let mut layout = if let Some(timing) = disc.track_timing(side, drive.track) {
+        let mut layout = if let Some(timing) = disc.track_timing(side, kept.track) {
             Layout {
                 id_start: timing.id_start.clone(),
                 id_end: timing.id_end.clone(),
@@ -47,42 +76,13 @@ impl Fdc {
                 period: timing.period.max(1),
             }
         } else {
-            disc.track(side, drive.track)
+            disc.track(side, kept.track)
                 .filter(|track| !track.sectors.is_empty())
                 .map(Layout::of)?
         };
-        layout.period = layout.period * drive.kind.turn_us() / (TRACK_BYTES * BYTE_US);
+        layout.period = layout.period * kept.kind.turn_us() / (TRACK_BYTES * BYTE_US);
         Some(layout)
     }
-
-    /// The sector that passes next under the head at `t_cursor` becomes the cursor.
-    pub(super) fn sync_cursor(&mut self, unit: usize, head: u8) {
-        if !self.timing {
-            return;
-        }
-        if let Some(layout) = self.layout(unit, head) {
-            let phase = self.t_cursor % layout.period;
-            self.drives[unit].cursor = layout
-                .id_start
-                .iter()
-                .position(|&start| start >= phase)
-                .unwrap_or(0);
-        }
-    }
-
-    /// A search that finds nothing goes on for two turns of the disc.
-    /// One turn of the disc under `unit`'s head, in microseconds.
-    pub(super) fn turn_us(&self, unit: usize) -> u64 {
-        self.drives[unit].kind.turn_us()
-    }
-
-    pub(super) fn lose_two_turns(&mut self) {
-        if self.timing {
-            self.t_cursor += 2 * self.turn_us(self.xfer.unit);
-        }
-    }
-
-    // ---- Locating sectors ----
 
     /// The sectors of the track under `unit`'s head.
     pub(super) fn sectors(&self, unit: usize, head: u8) -> &[Sector] {
@@ -98,299 +98,397 @@ impl Fdc {
             .map_or(&[], |track| track.sectors.as_slice())
     }
 
-    /// Search the track for the sector whose ID is exactly C/H/R/N, starting
-    /// with the one now under the head. Fills ST1/ST2 the way a failed
-    /// search does (No Data, Wrong/Bad Cylinder, Missing Address Mark).
-    pub(super) fn find_sector(&mut self) -> Option<usize> {
-        let (unit, head) = (self.xfer.unit, self.xfer.head);
-        let (c, h, r, n) = (self.xfer.c, self.xfer.h, self.xfer.r, self.xfer.n);
-        let cursor = self.drives[unit].cursor;
-        let sectors = self.sectors(unit, head);
-
-        if sectors.is_empty() {
-            // no ID address mark to be found on this track
-            self.st1 |= st1::MA | st1::ND;
-            return None;
+    /// What the chip sees from `from` on. (Without drive timing: all the track, from the sector under
+    /// the head on.)
+    fn ids_from(&self, from: u64) -> Ids {
+        let (drive, head) = (drive_of(self.xfer.unit), self.xfer.head);
+        // the discs have no FM track: no address mark is one for a command without MFM
+        let readable = self.mfm();
+        if !self.timing {
+            let count = if readable { self.sectors(drive, head).len() } else { 0 };
+            let cursor = self.drives[drive].cursor;
+            return Ids { ids: (0..count).map(|i| ((cursor + i) % count, 0)).collect(), give_up: 0 };
         }
-
-        let mut wrong_cylinder = false;
-        let mut bad_cylinder = false;
-        let mut found = None;
-        for offset in 0..sectors.len() {
-            let index = (cursor + offset) % sectors.len();
-            let sector = &sectors[index];
-            if sector.r == r && sector.c == c && sector.h == h && sector.n == n {
-                found = Some(index);
-                break;
-            }
-            if sector.r == r && sector.c != c {
-                if sector.c == 0xff {
-                    bad_cylinder = true;
-                } else {
-                    wrong_cylinder = true;
+        let layout = self.layout(drive, head);
+        let period = layout.as_ref().map_or(self.drives[drive].kind.turn_us(), |layout| layout.period);
+        let turn = from - from % period;
+        let first_index = turn + period;
+        let give_up = first_index + period;
+        let mut ids = Vec::new();
+        for layout in layout.iter().filter(|_| readable) {
+            for turn in [turn, first_index] {
+                for (sector, (&start, &end)) in layout.id_start.iter().zip(&layout.id_end).enumerate() {
+                    // its three &A1 and its mark must pass while the chip looks, which it does not
+                    // just after the index hole
+                    let mark = start.saturating_sub(4 * BYTE_US);
+                    let seen = if turn < from { turn + mark >= from } else { mark >= INDEX_BLIND_BYTES * BYTE_US };
+                    if seen {
+                        ids.push((sector, turn + end));
+                    }
                 }
             }
         }
+        ids.sort_by_key(|&(_, end)| end);
+        Ids { ids, give_up }
+    }
 
-        match found {
-            Some(index) => {
-                let len = sectors.len();
-                self.drives[unit].cursor = (index + 1) % len;
-                Some(index)
-            }
-            None => {
-                self.st1 |= st1::ND;
-                if wrong_cylinder {
-                    self.st2 |= st2::WC;
+    // ---- The execution of a data command ----
+
+    /// The parameters of a data command are there: the drive is looked at (0EE), then the head loaded.
+    pub(super) fn start_execution(&mut self) {
+        let unit = self.unit();
+        let drive = drive_of(unit);
+        self.st1 = 0;
+        self.st2 = 0;
+        self.xfer = Transfer {
+            unit,
+            head: self.head(),
+            gpl: self.command.get(CMD_GPL).copied().unwrap_or(0),
+            dtl: self.command.get(CMD_DTL).copied().unwrap_or(0),
+            mt: self.command[CMD_CODE] & 0x80 != 0,
+            sk: self.command[CMD_CODE] & 0x20 != 0,
+            ..Transfer::default()
+        };
+        self.st0 = self.st0_unit_head();
+        self.st = msr::CB;
+
+        let seen = self.seen_or_now();
+        let ready = self.ready_line(drive);
+        // what this unit had to tell is lost
+        self.units[unit].pending = false;
+        self.units[unit].ready = ready;
+        if !ready {
+            self.head_loaded = false;
+            self.head_count = 0;
+            self.st0 |= st0::IC_ABNORMAL | st0::NR;
+            let after = if self.current_cmd == Cmd::ReadId { NOT_READY_ID_US } else { NOT_READY_US };
+            let result = self.registers();
+            self.give_result(seen + after, result);
+            return;
+        }
+        if self.current_cmd.needs_writing() && self.drives[drive].protected {
+            self.st1 = st1::NW;
+            self.finish(seen + WRITE_PROTECTED_US - RESULT_US);
+            return;
+        }
+        self.executions = self.executions.wrapping_add(1);
+        if !self.timing {
+            self.execute();
+            return;
+        }
+        let begins = self.load_head(seen + execution_us(self.current_cmd));
+        self.at(begins, Step::Status(self.execution_status()));
+        self.at(begins, Step::Execute);
+    }
+
+    /// The status register while the bytes go: &B0 or &F0, less RQM between two of them.
+    fn execution_status(&self) -> u8 {
+        if self.current_cmd.is_from_cpu() {
+            msr::EXM | msr::CB
+        } else {
+            msr::EXM | msr::DIO | msr::CB
+        }
+    }
+
+    /// The execution phase begins.
+    pub(super) fn execute(&mut self) {
+        self.phase = Phase::Execution;
+        self.st = self.execution_status();
+        let mut from = self.now_us;
+        if self.timing {
+            self.tick_pending = false;
+            match self.readable_from(drive_of(self.xfer.unit)) {
+                Some(at) => from = from.max(at),
+                None => {
+                    self.stalled = true;
+                    return;
                 }
-                if bad_cylinder {
-                    self.st2 |= st2::BC;
-                }
-                None
             }
         }
+        match self.current_cmd {
+            Cmd::ReadId => self.read_id(from),
+            Cmd::FormatTrack => self.start_format(from),
+            Cmd::ReadTrack => {
+                // from the index hole on, the sectors counted from 1
+                self.r = 1;
+                self.drives[drive_of(self.xfer.unit)].cursor = 0;
+                if self.timing {
+                    let period = self.turn_under_head();
+                    from = occurrence(from, 0, period) + INDEX_BLIND_BYTES * BYTE_US;
+                }
+                self.search_and_load(from);
+            }
+            _ => self.search_and_load(from),
+        }
+    }
+
+    /// One turn of the disc for the track under the head.
+    pub(super) fn turn_under_head(&self) -> u64 {
+        let drive = drive_of(self.xfer.unit);
+        self.layout(drive, self.xfer.head).map_or(self.drives[drive].kind.turn_us(), |layout| layout.period)
+    }
+
+    fn sector_under(&self, index: usize) -> &Sector {
+        &self.sectors(drive_of(self.xfer.unit), self.xfer.head)[index]
+    }
+
+    fn passed(&mut self, index: usize) {
+        let drive = drive_of(self.xfer.unit);
+        let count = self.sectors(drive, self.xfer.head).len().max(1);
+        self.drives[drive].cursor = (index + 1) % count;
     }
 
     // ---- Read ID ----
 
-    pub(super) fn do_read_id(&mut self) {
-        let unit = self.unit();
-        let head = self.head();
-        self.id_search = (0, 0);
-        self.st0 = self.st0_unit_head();
-        self.st1 = 0;
-        self.st2 = 0;
-
-        let mut id = (self.drives[unit].track, head, 0u8, 0u8);
-        self.wait_for_speed(unit);
-        if !self.ready_line(unit) {
-            self.st0 |= st0::IC_ABNORMAL | st0::NR;
-        } else if !self.mfm() {
-            // The discs held as DSK images are MFM: no FM address mark
-            self.st0 |= st0::IC_ABNORMAL;
-            self.st1 |= st1::MA | st1::ND;
-        } else {
-            if self.timing {
-                // the search only begins after the setup: the first ID it can see starts then
-                self.t_cursor += READ_ID_SETUP_US;
-            }
-            self.sync_cursor(unit, head);
-            let cursor = self.drives[unit].cursor;
-            if self.timing {
-                let from = self.t_cursor;
-                match self.layout(unit, head) {
-                    Some(layout) => {
-                        let index = cursor % layout.id_end.len();
-                        self.t_cursor = occurrence(from, layout.id_end[index], layout.period);
-                    }
-                    None => self.t_cursor = from + 2 * self.turn_us(unit),
-                }
-                self.id_search = (from, self.t_cursor);
-                self.t_cursor += READ_ID_END_US;
-            }
-            let sectors = self.sectors(unit, head);
-            if sectors.is_empty() {
-                self.st0 |= st0::IC_ABNORMAL;
-                self.st1 |= st1::MA | st1::ND;
-            } else {
-                let index = cursor % sectors.len();
-                let sector = &sectors[index];
-                id = (sector.c, sector.h, sector.r, sector.n);
-                let bad_id_crc = sector.st1 & flag::ST1_DATA_ERROR != 0
-                    && sector.st2 & flag::ST2_DATA_ERROR_IN_DATA == 0;
-                let len = sectors.len();
-                self.drives[unit].cursor = (index + 1) % len;
-                // an ID whose CRC is bad is still reported, with MA|DE|ND
-                // (what MAME and DISCTEST's notes give)
-                if bad_id_crc {
-                    self.st0 |= st0::IC_ABNORMAL;
-                    self.st1 |= st1::MA | st1::DE | st1::ND;
-                }
+    /// The first ID with a good CRC. (One with a bad CRC only leaves its bytes in the registers:
+    /// 3BA-3BB.)
+    fn read_id(&mut self, from: u64) {
+        let Ids { ids, give_up } = self.ids_from(from);
+        for (index, id_end) in ids {
+            let sector = self.sector_under(index);
+            let bad = has_bad_id(sector);
+            let id = (sector.c, sector.h, sector.r, sector.n);
+            (self.regs[0], self.regs[1], self.r, self.regs[2]) = id;
+            self.xfer.id_seen = true;
+            self.passed(index);
+            if !bad {
+                self.finish(id_end + ID_FOUND_US);
+                return;
             }
         }
-
-        self.result = vec![self.st0, self.st1, self.st2, id.0, id.1, id.2, id.3];
-        self.go_to_result_phase();
+        self.nothing_found(give_up);
     }
 
-    // ---- Data transfer commands (Read/Write/Scan, deleted or not, Read Track) ----
+    /// Two index holes passed: No Data if there were IDs, else no address mark.
+    fn nothing_found(&mut self, give_up: u64) {
+        self.st1 |= if self.xfer.id_seen { st1::ND } else { st1::MA };
+        self.finish(give_up + GIVE_UP_US);
+    }
 
-    pub(super) fn start_transfer(&mut self) {
-        let unit = self.unit();
-        self.st0 = self.st0_unit_head();
-        self.st1 = 0;
-        self.st2 = 0;
+    // ---- Locating sectors ----
 
-        self.xfer = Transfer {
-            unit,
-            head: self.head(),
-            c: self.command[CMD_C],
-            h: self.command[CMD_H],
-            r: self.command[CMD_R],
-            n: self.command[CMD_N],
-            eot: self.command[CMD_EOT],
-            dtl: self.command[CMD_DTL],
-            mt: self.mt(),
-            sk: self.sk(),
-            ..Transfer::default()
-        };
-
-        self.wait_for_speed(unit);
-        if !self.ready_line(unit) {
-            self.st0 |= st0::IC_ABNORMAL | st0::NR;
-            self.finish_transfer();
-            return;
-        }
-        if !self.mfm() {
-            // The discs held as DSK images are MFM: no FM address mark
-            self.st0 |= st0::IC_ABNORMAL;
-            self.st1 |= st1::MA | st1::ND;
-            self.finish_transfer();
-            return;
-        }
-
-        if self.current_cmd == Cmd::ReadTrack {
-            // Every data field from the index hole on, EOT sectors in all
-            let count = usize::from(self.xfer.eot).min(self.sectors(unit, self.xfer.head).len());
-            self.xfer.track_queue = (0..count).rev().collect();
-            self.drives[unit].cursor = 0;
-            if self.timing {
-                // Read Track starts at the index hole
-                let period = self
-                    .layout(unit, self.xfer.head)
-                    .map_or(self.turn_us(unit), |l| l.period);
-                self.t_cursor = occurrence(self.now_us, 0, period);
+    /// The next sector the command is about, and when its ID ends. An ID of another cylinder is
+    /// noted, until the right one comes.
+    fn find_sector(&mut self, from: u64) -> Result<(usize, u64), u64> {
+        let Ids { ids, give_up } = self.ids_from(from);
+        let [c, h, n, _] = self.regs;
+        for (index, id_end) in ids {
+            let sector = self.sector_under(index);
+            let id = (sector.c, sector.h, sector.r, sector.n);
+            self.xfer.id_seen = true;
+            if self.current_cmd == Cmd::ReadTrack {
+                // any will do, but the chip says when it is not the one asked for
+                if id != (c, h, self.r, n) {
+                    self.st1 |= st1::ND;
+                }
+            } else if id.0 != c {
+                self.st2 |= if id.0 == 0xff { st2::BC } else { st2::WC };
+                continue;
+            } else if id != (c, h, self.r, n) {
+                continue;
             }
-            if !self.next_read_track_sector() {
-                self.lose_two_turns();
-                self.st0 |= st0::IC_ABNORMAL;
-                self.st1 |= st1::MA | st1::ND;
-                self.finish_transfer();
-            }
-            return;
+            self.st2 &= !(st2::WC | st2::BC);
+            self.passed(index);
+            return Ok((index, id_end));
         }
-
-        self.search_and_load();
+        Err(give_up)
     }
 
     /// Find the sector the command is about and start (or skip) it; ends
     /// the command when it cannot be found.
-    pub(super) fn search_and_load(&mut self) {
-        loop {
-            self.sync_cursor(self.xfer.unit, self.xfer.head);
-            let Some(index) = self.find_sector() else {
-                self.lose_two_turns();
-                self.st0 |= st0::IC_ABNORMAL;
-                self.finish_transfer();
-                return;
+    fn search_and_load(&mut self, mut from: u64) {
+        for _ in 0..UNTIMED_SECTORS {
+            let (index, id_end) = match self.find_sector(from) {
+                Ok(found) => found,
+                Err(give_up) => {
+                    self.nothing_found(give_up);
+                    return;
+                }
             };
-
-            let (unit, head) = (self.xfer.unit, self.xfer.head);
-            let deleted = self.sectors(unit, head)[index].is_deleted();
+            self.xfer.sector = index;
+            if !self.has_data(index, id_end) {
+                return;
+            }
+            self.place_data(index, id_end);
 
             // Data mark not the wanted kind (Read Data met a deleted
             // sector, Read Deleted Data a normal one)?
-            let mark_mismatch =
-                !self.current_cmd.is_write() && deleted != self.current_cmd.wants_deleted_mark();
-            if mark_mismatch && self.xfer.sk {
-                // SK: skip that sector without transferring it
-                if !self.advance_to_next_sector() {
-                    self.finish_transfer();
-                    return;
+            let deleted = self.sector_under(index).is_deleted();
+            let other_mark = !self.current_cmd.is_write() && deleted != self.current_cmd.wants_deleted_mark();
+            if other_mark {
+                // (said even of a sector SK skips: 294)
+                self.st2 |= st2::CM;
+                if self.xfer.sk {
+                    if !self.next_sector() {
+                        self.end_of_cylinder();
+                        return;
+                    }
+                    from = self.after_gap();
+                    continue;
                 }
-                continue;
             }
-
-            self.load_sector(index, mark_mismatch);
+            self.xfer.other_mark = other_mark && self.current_cmd != Cmd::ReadTrack;
+            self.load_sector(index);
             return;
+        }
+        // (a scan with a step of 0 through skipped sectors: only without drive timing)
+        self.end_of_cylinder();
+    }
+
+    /// Whether data follow the ID of sector `index`, else the command ends: a CRC error in the ID field
+    /// (DE without DD), no such sector (ND), or no data address mark (MA/MD), as the medium
+    /// recorded it.
+    fn has_data(&mut self, index: usize, id_end: u64) -> bool {
+        let sector = self.sector_under(index);
+        let (st1, st2) = (sector.st1, sector.st2);
+        if has_bad_id(sector) {
+            self.st1 |= st1::DE;
+            // (Read Track goes on)
+            if self.current_cmd != Cmd::ReadTrack {
+                self.finish(id_end + ID_CRC_US);
+                return false;
+            }
+        }
+        if st1 & (st1::ND | st1::MA) != 0 || st2 & st2::MD != 0 {
+            self.st1 |= st1;
+            self.st2 |= st2 & !st2::CM;
+            self.finish(id_end + NO_DATA_MARK_US);
+            return false;
+        }
+        true
+    }
+
+    /// When the data of sector `index` begin and end.
+    fn place_data(&mut self, index: usize, id_end: u64) {
+        self.xfer.id_end = id_end;
+        if self.timing {
+            let layout = self.layout(drive_of(self.xfer.unit), self.xfer.head);
+            if let Some((&start, period)) = layout.as_ref().and_then(|l| Some((l.data_start.get(index)?, l.period))) {
+                self.xfer.data_start = occurrence(id_end, start, period);
+            }
+            self.xfer.data_end = self.xfer.data_start + transfer_size(self.regs[2]) as u64 * BYTE_US;
         }
     }
 
-    /// Fetch sector `index` and enter the execution phase.
-    pub(super) fn load_sector(&mut self, index: usize, mark_mismatch: bool) {
-        let (unit, head) = (self.xfer.unit, self.xfer.head);
-        let track = self.drives[unit].track;
-        let key = (self.surface(unit, head), track, index);
-        let copy = self.drives[unit].reads.get(&key).copied().unwrap_or(0);
-        let filler = self.track_filler(unit, head);
-        if self.device_track(unit, head).is_some() {
-            if let Some(device) = &mut self.devices[unit] {
+    /// Fetch sector `index` and move its bytes.
+    fn load_sector(&mut self, index: usize) {
+        let (drive, head) = (drive_of(self.xfer.unit), self.xfer.head);
+        let track = self.drives[drive].track;
+        let key = (self.surface(drive, head), track, index);
+        let copy = self.drives[drive].reads.get(&key).copied().unwrap_or(0);
+        let filler = self.track_filler(drive, head);
+        if self.device_track(drive, head).is_some() {
+            if let Some(device) = &mut self.devices[drive] {
                 device.reading(index);
             }
         }
-        let (recorded_st1, recorded_st2, data, id) = {
-            let sector = &self.sectors(unit, head)[index];
-            (
-                sector.st1,
-                sector.st2,
-                sector.read_copy(copy, filler),
-                (sector.c, sector.h, sector.r, sector.n),
-            )
-        };
+        let sector = self.sector_under(index);
+        let (recorded_st1, recorded_st2, nominal) = (sector.st1, sector.st2, sector.nominal_len());
+        let mut data = sector.read_copy(copy, filler);
 
-        self.xfer.sector = index;
-        (self.xfer.c, self.xfer.h, self.xfer.r, self.xfer.n) = id;
-        if self.timing {
-            if let Some(layout) = self.layout(unit, head) {
-                if let (Some(&id_end), Some(&data_start)) =
-                    (layout.id_end.get(index), layout.data_start.get(index))
-                {
-                    let t_id = occurrence(self.t_cursor, id_end, layout.period);
-                    self.data_t0 = occurrence(t_id, data_start, layout.period);
-                    self.t_cursor = t_id;
-                }
-            }
+        // The chip reads the size it was asked for (Read Track takes any sector): another one's
+        // CRC is not where it looks
+        let n = self.regs[2];
+        let size = transfer_size(n);
+        data.resize(size, GAP_BYTE);
+        let writes = self.current_cmd.is_write();
+        self.xfer.bad_data = !writes
+            && (size.min(16 * 1024) != nominal || recorded_st2 & flag::ST2_DATA_ERROR_IN_DATA != 0);
+        // What the medium recorded about this sector shows up in the flags
+        if !writes {
+            self.st1 |= recorded_st1 & !flag::ST1_DATA_ERROR;
+            self.st2 |= recorded_st2 & !(st2::CM | st2::DD);
+            *self.drives[drive].reads.entry(key).or_insert(0) += 1;
         }
 
-        // A sector the medium recorded as unreadable *before its data*: a CRC
-        // error in the ID field (DE without DD), no such sector (ND), or no
-        // data address mark (MA/MD). The command ends before any data is
-        // transferred (DISCTEST's notes on the uPD765; a data CRC error, on the
-        // other hand, arrives after all the data).
-        let id_crc_error = recorded_st1 & flag::ST1_DATA_ERROR != 0
-            && recorded_st2 & flag::ST2_DATA_ERROR_IN_DATA == 0;
-        let not_found = recorded_st1 & st1::ND != 0;
-        let no_data_mark = recorded_st1 & st1::MA != 0 || recorded_st2 & st2::MD != 0;
-        if id_crc_error || not_found || no_data_mark {
-            self.st1 |= recorded_st1 | if id_crc_error { st1::ND } else { 0 };
-            self.st2 |= recorded_st2 & !st2::CM;
-            self.finish_transfer();
+        let count = if writes && n == 0 {
+            size.min(usize::from(self.xfer.dtl))
+        } else if self.current_cmd.is_scan() {
+            // one more than the sector has, compared with nothing
+            size + 1
+        } else if !writes && n == 0 {
+            SHORT_READ_BYTES
+        } else {
+            size
+        };
+        if writes || self.current_cmd.is_scan() {
+            data.clear();
+        }
+        data.resize(count, 0);
+        self.move_bytes(data);
+        if self.timing {
+            self.at(self.xfer.data_end + SECTOR_KNOWN_US, Step::SectorEnds);
+        }
+    }
+
+    // ---- The bytes ----
+
+    /// The bytes `data` go through the data register, from here or to here.
+    pub(super) fn move_bytes(&mut self, data: Vec<u8>) {
+        self.exec_data = data;
+        self.exec_pos = 0;
+        self.asked = 0;
+        if self.timing {
+            self.next_byte_at = if self.exec_data.is_empty() { u64::MAX } else { self.byte_at(0) };
+        } else if self.exec_data.is_empty() {
+            self.sector_moved();
+        } else {
+            self.show_byte();
+        }
+    }
+
+    /// The byte `exec_pos` is there, or wanted.
+    fn show_byte(&mut self) {
+        if !self.current_cmd.is_from_cpu() {
+            self.reg = self.exec_data[self.exec_pos];
+        }
+        self.st = self.execution_status() | msr::RQM;
+    }
+
+    /// The instant RQM rises for the byte `pos` of the sector: once it has passed when it is read,
+    /// two bytes before its place when it is written, once the one before is compared for a scan.
+    fn byte_at(&self, pos: usize) -> u64 {
+        let pos = pos as u64;
+        match self.current_cmd {
+            Cmd::FormatTrack => self.format_byte_at(pos),
+            cmd if cmd.is_write() => self.xfer.data_start - 60 + pos * BYTE_US,
+            cmd if cmd.is_scan() && pos == 0 => self.xfer.id_end + 68,
+            cmd if cmd.is_scan() => self.xfer.data_start + pos * BYTE_US + 6,
+            _ => self.xfer.data_start + (pos + 1) * BYTE_US + if self.regs[2] == 0 { 16 } else { 10 },
+        }
+    }
+
+    /// The next byte passes under the head, whether or not the CPU had done with the last one.
+    pub(super) fn next_byte(&mut self) {
+        if self.st & msr::RQM != 0 {
+            self.xfer.overrun = true;
+        }
+        self.exec_pos = self.asked;
+        self.asked += 1;
+        self.show_byte();
+        self.next_byte_at = if self.asked < self.exec_data.len() { self.byte_at(self.asked) } else { u64::MAX };
+    }
+
+    /// The CPU took the byte, or gave it.
+    pub(super) fn byte_moved(&mut self) {
+        self.st &= !msr::RQM;
+        if self.timing {
             return;
         }
-
-        // What the medium recorded about this sector shows up in the flags
-        self.st1 |= recorded_st1;
-        self.st2 |= recorded_st2 & !st2::CM;
-        if recorded_st1 & flag::ST1_DATA_ERROR != 0
-            || recorded_st2 & flag::ST2_DATA_ERROR_IN_DATA != 0
-        {
-            self.st1 |= st1::DE;
-            self.st2 |= st2::DD;
-            self.xfer.stop_after_sector = true;
-        }
-        if mark_mismatch {
-            // read anyway (SK=0), flag the other kind of mark, and stop
-            self.st2 |= st2::CM;
-            self.xfer.stop_after_sector = true;
-        }
-
-        if !self.current_cmd.is_write() {
-            *self.drives[unit].reads.entry(key).or_insert(0) += 1;
-        }
-
-        // N = 0: only DTL bytes of the (128 byte) sector are transferred
-        let mut len = data.len();
-        if id.3 == 0 {
-            len = len.min(usize::from(self.xfer.dtl));
-        }
-        self.exec_data = if self.current_cmd.is_write() || self.current_cmd.is_scan() {
-            vec![0; len]
+        self.exec_pos += 1;
+        if self.exec_pos < self.exec_data.len() {
+            self.show_byte();
         } else {
-            let mut data = data;
-            data.truncate(len);
-            data
-        };
-        self.go_to_execution_phase();
+            self.sector_moved();
+        }
+    }
+
+    /// All the bytes went through, without drive timing.
+    fn sector_moved(&mut self) {
+        match self.current_cmd {
+            Cmd::FormatTrack => self.finish_format(self.now_us),
+            _ => self.finish_sector(),
+        }
     }
 
     pub(super) fn track_filler(&self, unit: usize, head: u8) -> u8 {
@@ -403,103 +501,97 @@ impl Fdc {
             .map_or(0xe5, |track| track.filler)
     }
 
-    /// Read Track: start the next queued sector. False when none is left.
-    pub(super) fn next_read_track_sector(&mut self) -> bool {
-        let Some(index) = self.xfer.track_queue.pop() else {
+    // ---- From a sector to the next ----
+
+    /// The bytes of the gap the command passes over before it looks for its next sector.
+    fn after_gap(&self) -> u64 {
+        let gap = if self.xfer.gpl == 0 { 256 } else { u64::from(self.xfer.gpl) };
+        self.xfer.data_end + (2 + 2 + gap) * BYTE_US
+    }
+
+    /// The sector after this one, if the command covers it. Only EOT itself ends it: with R beyond, it
+    /// goes on until a sector is missing. A multi-track command goes on once with the other side,
+    /// when the H it was given is even, from sector 1.
+    fn next_sector(&mut self) -> bool {
+        let step = if self.current_cmd.is_scan() { self.xfer.dtl } else { 1 };
+        if self.r != self.regs[3] {
+            self.r = self.r.wrapping_add(step);
+            return true;
+        }
+        if !self.xfer.mt || self.regs[1] & 1 != 0 {
             return false;
-        };
-        self.load_sector(index, false);
+        }
+        self.xfer.head ^= 1;
+        self.drives[drive_of(self.xfer.unit)].cursor = 0;
+        self.regs[1] ^= 1;
+        self.r = if self.r & 1 == 0 { step } else { 1 };
         true
     }
 
-    /// After a sector: move on to the next one the command covers.
-    /// False when the command is done.
-    pub(super) fn advance_to_next_sector(&mut self) -> bool {
-        if self.xfer.r >= self.xfer.eot {
-            // last sector of the cylinder: a multi-track command carries on
-            // with the other side
-            // only a drive with two heads can switch to the other side
-            let two_sided = self.drives[self.xfer.unit].kind.is_double_sided()
-                && self.drives[self.xfer.unit]
-                    .disc
-                    .as_ref()
-                    .is_some_and(DiscImage::is_double_sided);
-            if self.xfer.mt && self.xfer.head == 0 && two_sided {
-                self.xfer.head = 1;
-                self.xfer.h = self.xfer.h.wrapping_add(1);
-                self.xfer.r = 1;
-                self.drives[self.xfer.unit].cursor = 0;
-                return true;
-            }
-            return false;
-        }
-        let step = if self.current_cmd.is_scan() {
-            self.xfer.dtl.max(1)
+    /// The last sector is done. The terminal count is not wired on a CPC: a command that reads
+    /// up to EOT ends with the End of Cylinder flag (ST0=&40, ST1=&80), a scan with nothing found
+    /// normally.
+    fn end_of_cylinder(&mut self) {
+        let after = if self.current_cmd.is_scan() {
+            self.st2 |= st2::SN;
+            SCAN_END_US
         } else {
-            1
-        };
-        self.xfer.r = self.xfer.r.wrapping_add(step);
-        true
-    }
-
-    /// The execution phase moved one byte: when the sector is complete, go
-    /// on to whatever comes next.
-    pub(super) fn advance_execution(&mut self) {
-        if self.exec_pos < self.exec_data.len() {
-            // still transferring the current sector
-            self.st |= msr::RQM;
-            if self.timing {
-                self.rqm_at = self.next_byte_at();
+            self.st1 |= st1::EN;
+            if self.current_cmd.is_write() {
+                WRITE_END_US
+            } else {
+                READ_END_US
             }
-            return;
-        }
-
-        match self.current_cmd {
-            Cmd::FormatTrack => self.finish_format(),
-            _ => self.finish_sector(),
-        }
+        };
+        self.finish(self.xfer.data_end + after);
     }
 
-    /// One sector's data has been fully transferred.
+    /// One sector's bytes have passed.
     pub(super) fn finish_sector(&mut self) {
-        let (unit, head, index) = (self.xfer.unit, self.xfer.head, self.xfer.sector);
-        if self.timing {
-            // the last byte has passed: the chip reports at once, the CRC is checked as it goes by
-            // (CPCSyntaxError's command timings of Amazing's loader are matched to a few microseconds this way)
-            self.t_cursor =
-                self.data_t0 + (self.exec_data.len() as u64).saturating_sub(1) * BYTE_US;
+        let (drive, head, index) = (drive_of(self.xfer.unit), self.xfer.head, self.xfer.sector);
+        let data_end = self.xfer.data_end;
+        let (writes, scans) = (self.current_cmd.is_write(), self.current_cmd.is_scan());
+        // the last byte of a read may be left: nothing comes over it. A write misses it.
+        if self.timing && writes && self.st & msr::RQM != 0 {
+            self.xfer.overrun = true;
         }
+        self.st &= !msr::RQM;
+        self.next_byte_at = u64::MAX;
 
-        if self.current_cmd.is_write() {
-            self.store_written_sector(unit, head, index);
-        } else if self.current_cmd.is_scan() {
-            self.compare_scanned_sector(unit, head, index);
+        if writes {
+            self.exec_data.resize(transfer_size(self.regs[2]), 0);
+            self.store_written_sector(drive, head, index);
+        } else if scans {
+            self.compare_scanned_sector(drive, head, index);
         }
-
-        if self.xfer.stop_after_sector {
-            self.finish_transfer();
-            return;
-        }
-        if self.current_cmd == Cmd::ReadTrack {
-            if !self.next_read_track_sector() {
-                self.finish_transfer();
+        if self.xfer.bad_data {
+            self.st1 |= st1::DE;
+            self.st2 |= st2::DD;
+            if self.current_cmd != Cmd::ReadTrack {
+                self.finish(data_end + READ_ERROR_US);
+                return;
             }
+        }
+        if self.xfer.overrun {
+            self.st1 |= st1::OR;
+            self.finish(data_end + READ_ERROR_US);
             return;
         }
-        if self.current_cmd.is_scan() && self.xfer.scan_satisfied {
-            self.finish_transfer();
-            return;
-        }
-        if self.advance_to_next_sector() {
-            self.search_and_load();
-        } else {
-            if self.current_cmd.is_scan() && !self.xfer.scan_satisfied {
+        if scans && (self.xfer.scan_satisfied || self.xfer.other_mark) {
+            if !self.xfer.scan_satisfied {
                 self.st2 |= st2::SN;
             }
-            // the terminal count is not wired on a CPC: a command that reads
-            // up to EOT ends with the End of Cylinder flag (ST0=#40, ST1=#80)
-            self.st1 |= st1::EN;
-            self.finish_transfer();
+            self.finish(data_end + SCAN_HIT_US);
+            return;
+        }
+        if self.xfer.other_mark {
+            self.finish(data_end + READ_MARK_US);
+            return;
+        }
+        if self.next_sector() {
+            self.search_and_load(self.after_gap());
+        } else {
+            self.end_of_cylinder();
         }
     }
 
@@ -525,11 +617,11 @@ impl Fdc {
             return;
         };
 
-        let len = self.exec_data.len();
+        let len = self.exec_data.len().min(sector.nominal_len());
         if sector.data.len() < len {
             sector.data.resize(len, 0);
         }
-        sector.data[..len].copy_from_slice(&self.exec_data);
+        sector.data[..len].copy_from_slice(&self.exec_data[..len]);
         // rewriting a sector repairs it and (re)sets its data mark
         sector.st1 &= !flag::ST1_DATA_ERROR;
         sector.st2 &= !(flag::ST2_DATA_ERROR_IN_DATA | flag::ST2_CONTROL_MARK);
@@ -577,23 +669,41 @@ impl Fdc {
         }
     }
 
-    /// End of a data-transfer command: build the result phase. The IDs
-    /// reported are those of the last sector handled.
-    pub(super) fn finish_transfer(&mut self) {
-        // Anything recorded as wrong in ST1/ST2 makes the termination
-        // abnormal (a bare control mark or scan hit does not).
-        if self.st1 != 0 || self.st2 & !(st2::CM | st2::SH) != 0 {
+    /// End of a data command at `at_us`, when EXM falls: its result, the registers as they are.
+    pub(super) fn finish(&mut self, at_us: u64) {
+        self.st0 = self.st0_unit_head();
+        // Anything wrong in ST1/ST2 makes the termination abnormal: a control mark or what a scan
+        // found is not.
+        if self.st1 != 0 || self.st2 & !(st2::CM | st2::SH | st2::SN) != 0 {
             self.st0 |= st0::IC_ABNORMAL;
         }
-        self.result = vec![
-            self.st0,
-            self.st1,
-            self.st2,
-            self.xfer.c,
-            self.xfer.h,
-            self.xfer.r,
-            self.xfer.n,
-        ];
-        self.go_to_result_phase();
+        let result = self.registers();
+        if self.timing {
+            let st = self.st;
+            self.at(at_us, Step::ExecutionEnds);
+            self.give_result(at_us + RESULT_US, result);
+            self.st = st;
+        } else {
+            self.give_result(at_us, result);
+        }
     }
+
+    /// The seven bytes of the result.
+    fn registers(&self) -> Vec<u8> {
+        let [c, h, n, _] = self.regs;
+        vec![self.st0, self.st1, self.st2, c, h, self.r, n]
+    }
+
+    /// The unit and head bits every ST0 carries (the head of the side the command is on now).
+    fn st0_unit_head(&self) -> u8 {
+        self.xfer.unit as u8 | (self.xfer.head << 2)
+    }
+}
+
+/// The byte of the gaps of a track.
+const GAP_BYTE: u8 = 0x4e;
+
+/// The medium recorded a CRC error in the ID of the sector, not in its data.
+fn has_bad_id(sector: &Sector) -> bool {
+    sector.st1 & flag::ST1_DATA_ERROR != 0 && sector.st2 & flag::ST2_DATA_ERROR_IN_DATA == 0
 }

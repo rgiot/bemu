@@ -4,7 +4,8 @@
 //! SEEK, READ ID, READ DATA of one sector (EOT=R). Expected answers are the
 //! ones in its `docs/notes/cpc-fdc-notes.md` (uPD765, checked against MAME):
 //! a CRC error in an ID ends the command before any data, a CRC error in the
-//! data arrives after all of it, an unformatted track gives MA|ND, ...
+//! data arrives after all of it... Two differ, as the chip's microcode is (and MAME is not): an
+//! unformatted track gives MA alone, Read ID passes over an ID with a bad CRC.
 
 use bemu::disc_image::load_dsk;
 use bemu::fdc::{Fdc, FdcDrive};
@@ -62,13 +63,13 @@ fn read_sector(fdc: &mut Fdc, c: u8, r: u8, n: u8) -> (usize, Vec<u8>) {
 }
 
 #[test]
-fn an_unformatted_track_gives_missing_address_mark_and_no_data() {
+fn an_unformatted_track_gives_missing_address_mark() {
     let mut fdc = disc();
     seek(&mut fdc, 22);
     let id = read_id(&mut fdc);
     assert_eq!(
         (id[0] & 0xc0, id[1], id[2]),
-        (0x40, 0x05, 0x00),
+        (0x40, 0x01, 0x00),
         "{id:02x?}"
     );
 }
@@ -97,18 +98,14 @@ fn an_id_crc_error_ends_the_command_before_any_data() {
     assert_eq!(res[2] & 0x20, 0, "DD is for the data field only");
 }
 
+/// (Microcode 3BA-3BB: after a bad CRC the search goes on.)
 #[test]
-fn read_id_reports_an_id_with_a_bad_crc_with_ma_de_nd() {
+fn read_id_passes_over_an_id_with_a_bad_crc() {
     let mut fdc = disc();
     seek(&mut fdc, 20);
     let ids: Vec<_> = (0..9).map(|_| read_id(&mut fdc)).collect();
-    let bad = ids
-        .iter()
-        .find(|id| id[5] == 0xc6)
-        .expect("the bad ID passes under the head");
-    assert_eq!((bad[0] & 0xc0, bad[1]), (0x40, 0x25), "{bad:02x?}");
-    let good = ids.iter().find(|id| id[5] == 0xc1).unwrap();
-    assert_eq!(good[1], 0);
+    assert!(ids.iter().all(|id| id[..3] == [0, 0, 0] && id[5] != 0xc6), "{ids:02x?}");
+    assert!(ids.iter().any(|id| id[5] == 0xc7));
 }
 
 #[test]

@@ -876,18 +876,52 @@ fn measured_speed(ui: &egui::Ui, mb: &bemu_core::motherboard::Motherboard, runni
     speed
 }
 
-/// The drives, right to left (B at the edge): the LED lit while the motor turns for the drive
-/// addressed, blinking a moment when its head changes track; the disc's name (bold and `*` once
+/// The LED of each drive, 0 to 1 as the eye sees it: lit while the FDC selects that drive. The FDC
+/// goes round the drives every 2 ms and ends on drive B: A only glimmers at rest, and a program can
+/// play with it (Big Cheese 2 makes a level meter of it). A drive B with no disc is dark, as if there
+/// were none.
+pub(super) fn drive_brightness(ui: &egui::Ui, fdc: &bemu_chips::fdc::Fdc) -> [f32; 2] {
+    #[derive(Clone, Copy, Default)]
+    struct Seen {
+        time_us: u64,
+        lit_us: [u64; 2],
+        brightness: [f32; 2],
+    }
+    let id = egui::Id::unique("drive-leds-seen");
+    let mut seen: Seen = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    let (time_us, lit_us) = (fdc.time_us(), [0, 1].map(|drive| fdc.led_us(drive)));
+    if time_us != seen.time_us {
+        let elapsed = time_us.saturating_sub(seen.time_us);
+        let brightness = [0, 1].map(|drive| perceived(lit_us[drive].saturating_sub(seen.lit_us[drive]), elapsed));
+        seen = Seen { time_us, lit_us, brightness };
+        ui.data_mut(|d| d.insert_temp(id, seen));
+    }
+    let [a, b] = seen.brightness;
+    [a, if fdc.has_disk(bemu_chips::fdc::FdcDrive::B) { b } else { 0.0 }]
+}
+
+/// How bright a light on `lit_us` of `elapsed_us` looks (the eye's response, as a screen's gamma).
+fn perceived(lit_us: u64, elapsed_us: u64) -> f32 {
+    if elapsed_us == 0 {
+        return 0.0;
+    }
+    (lit_us as f32 / elapsed_us as f32).min(1.0).powf(1.0 / 2.2)
+}
+
+/// The drives, right to left (B at the edge): the LED as bright as the drive's (see
+/// [`drive_brightness`]), the track, brighter while the motor turns and
+/// green a moment when its head changes track; the disc's name (bold and `*` once
 /// written to).
 fn drive_leds(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus, narrow: bool) {
     let name_width = if narrow { 130.0 } else { 260.0 };
     use bemu_chips::fdc::FdcDrive;
     let green = theme::led_on(ui.visuals());
-    /// How long the LED blinks after a step.
-    const BLINK_S: f64 = 0.25;
+    /// How long the track stays lit after a step.
+    const STEP_S: f64 = 0.25;
     let mb = target.motherboard();
     let settings = target.settings();
     let fdc = mb.fdc();
+    let brightness = drive_brightness(ui, fdc);
     let now = ui.input(|i| i.time);
     // each drive's track and when it last changed
     let id = egui::Id::unique("status-drive-tracks");
@@ -900,14 +934,7 @@ fn drive_leds(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBu
         if track != tracks[unit].0 {
             tracks[unit] = (track, now);
         }
-        let stepping = now - tracks[unit].1 < BLINK_S;
-        let motor = fdc.motor() && fdc.selected_drive() == unit;
-        // blinking: 20 half-periods a second
-        let lit = if stepping {
-            (now * 20.0) as i64 % 2 == 0
-        } else {
-            motor
-        };
+        let stepping = now - tracks[unit].1 < STEP_S;
         if stepping {
             ui.ctx().request_repaint();
         }
@@ -949,15 +976,19 @@ fn drive_leds(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBu
         ));
         // the track under the head, as the drives' displays of other emulators: two digits, so
         // that the bar does not move as the head does
-        ui.add(egui::Label::new(egui::RichText::new(format!("{track:02}")).monospace().weak()).selectable(false))
-            .on_hover_text("the track under the head");
-        led(ui, lit, green).on_hover_text(if stepping {
-            "the head changes track"
-        } else if motor {
-            "the motor turns"
+        let digits = egui::RichText::new(format!("{track:02}")).monospace();
+        let digits = match (stepping, fdc.motor()) {
+            (true, _) => digits.color(green),
+            (false, true) => digits,
+            (false, false) => digits.weak(),
+        };
+        ui.add(egui::Label::new(digits).selectable(false)).on_hover_text(if fdc.motor() {
+            "the track under the head (the motor turns)"
         } else {
-            "idle"
+            "the track under the head (the motor is off)"
         });
+        led_at(ui, brightness[unit], green)
+            .on_hover_text("lit while the FDC selects this drive; at rest it is drive B most of the time");
         if unit == 1 {
             ui.add_space(6.0);
         }

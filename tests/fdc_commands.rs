@@ -3,7 +3,8 @@
 //! recorded error / deleted-mark flags, SK, MT, multi-sector transfers,
 //! Read Track, Format Track, the Scan commands, ready-change interrupts,
 //! Sense Drive Status. Expected values come from the NEC datasheet
-//! (`doc/fdc.upd765ab.pdf`).
+//! (`doc/fdc.upd765ab.pdf`), and where a CPC's chip does otherwise from what was measured on
+//! CPCs and from its microcode (<https://github.com/dbalsom/uPD765>).
 
 use bemu::disc_image::{flag, DiscImage, Sector, Track};
 use bemu::fdc::{DriveKind, Fdc, FdcDrive};
@@ -166,7 +167,11 @@ fn a_recorded_cylinder_differing_from_the_command_sets_wrong_cylinder() {
     let result = read_result_only(&mut fdc, &rw(READ_DATA, 0, 0, 7, 1, 7));
     assert_eq!(result[1] & 0x04, 0x04, "ND");
     assert_eq!(result[2] & 0x10, 0x10, "WC");
-    assert_eq!(result[2] & 0x02, 0x00, "not BC");
+    // every ID of the track is looked at, R8's C = &FF too: BC is there as well
+    assert_eq!(result[2] & 0x02, 0x02, "BC");
+    // a sector found on the way clears both
+    let (_, result) = read(&mut fdc, &rw(READ_DATA, 0, 0, 1, 1, 1), 256);
+    assert_eq!(result[2], 0);
 }
 
 #[test]
@@ -186,7 +191,8 @@ fn an_unformatted_track_has_no_address_mark() {
 
     let result = read_result_only(&mut fdc, &rw(READ_DATA, 1, 0, 1, 1, 1));
     assert_eq!(result[0] & 0xc0, 0x40);
-    assert_eq!(result[1] & 0x05, 0x05, "MA and ND");
+    // (No Data is for a track with IDs: the microcode sets it once it saw one)
+    assert_eq!(result[1], 0x01, "MA alone");
 }
 
 #[test]
@@ -195,7 +201,7 @@ fn fm_commands_find_nothing_on_an_mfm_disc() {
     // 0x06 = Read Data without the MF bit
     let result = read_result_only(&mut fdc, &rw(0x06, 0, 0, 1, 1, 1));
     assert_eq!(result[0] & 0xc0, 0x40);
-    assert_eq!(result[1] & 0x05, 0x05);
+    assert_eq!(result[1], 0x01, "MA alone");
 }
 
 #[test]
@@ -247,7 +253,7 @@ fn read_id_on_an_unformatted_track_fails_with_no_address_mark() {
     send(&mut fdc, &[READ_ID, 0x00]);
     let result = receive(&mut fdc, 7);
     assert_eq!(result[0] & 0xc0, 0x40);
-    assert_eq!(result[1] & 0x05, 0x05);
+    assert_eq!(result[1], 0x01, "MA alone");
 }
 
 #[test]
@@ -295,7 +301,8 @@ fn skip_flag_steps_over_deleted_sectors() {
     let (data, result) = read(&mut fdc, &rw(READ_DATA | SK, 0, 0, 3, 1, 5), 512);
     assert_eq!(&data[..256], vec![3; 256].as_slice());
     assert_eq!(&data[256..], vec![5; 256].as_slice());
-    assert_eq!(result[2] & 0x40, 0x00, "no control mark: it was skipped");
+    // (the datasheet's table of the marks says it too)
+    assert_eq!(result[2] & 0x40, 0x40, "the mark of the sector skipped is told");
 }
 
 #[test]
@@ -455,7 +462,7 @@ fn without_multi_track_the_read_stays_on_its_side() {
 // ----------------------------------------------------------- N = 0 / DTL
 
 #[test]
-fn n_zero_limits_the_transfer_to_dtl_bytes() {
+fn n_zero_gives_80_bytes_whatever_dtl() {
     let mut image = DiscImage::new(1, 1);
     image
         .set_track(
@@ -474,8 +481,16 @@ fn n_zero_limits_the_transfer_to_dtl_bytes() {
 
     let mut command = rw(READ_DATA, 0, 0, 1, 0, 1);
     command[8] = 16; // DTL
-    let (data, _) = read(&mut fdc, &command, 16);
-    assert_eq!(data, vec![0x33; 16]);
+    // (the datasheet says DTL bytes; a CPC gives 80 of the 128)
+    let (data, _) = read(&mut fdc, &command, 80);
+    assert_eq!(data, vec![0x33; 80]);
+    // a write takes DTL bytes, the rest of the sector is zeros
+    command[0] = WRITE_DATA;
+    send(&mut fdc, &command);
+    send(&mut fdc, &[0x44; 16]);
+    receive(&mut fdc, 7);
+    let written = &fdc.image(FdcDrive::A).unwrap().track(0, 0).unwrap().sectors[0].data;
+    assert_eq!((&written[..16], &written[16..]), (&[0x44; 16][..], &[0; 112][..]));
 }
 
 // ------------------------------------------------------------ Read Track
@@ -488,7 +503,11 @@ fn read_track_returns_the_sectors_in_physical_order() {
     assert_eq!(&data[..256], vec![1; 256].as_slice());
     assert_eq!(&data[256..512], vec![2; 256].as_slice());
     assert_eq!(&data[512..], vec![3; 256].as_slice());
-    assert_eq!(result[0] & 0xc0, 0x00);
+    // no terminal count on a CPC: End of Cylinder; each ID is the one asked for
+    assert_eq!(result[..3], [0x40, 0x80, 0]);
+    // from another ID No Data is told, and the bytes come all the same
+    let (data, result) = read(&mut fdc, &rw(READ_TRACK, 0, 1, 1, 1, 3), 3 * 256);
+    assert_eq!((data.len(), &result[..3]), (768, &[0x40, 0x84, 0][..]));
 }
 
 #[test]
@@ -587,8 +606,9 @@ fn scan_equal_hits_a_matching_sector() {
     send(&mut fdc, &scan(SCAN_EQUAL, 1, 3, 1));
     // R1 holds 1s, R2 2s: the first sector sent matches nothing, the
     // second equals R2
-    send(&mut fdc, &[9; 256]);
-    send(&mut fdc, &[2; 256]);
+    // (a byte more than the sector has is asked for, compared with nothing)
+    send(&mut fdc, &[9; 257]);
+    send(&mut fdc, &[2; 257]);
     let result = receive(&mut fdc, 7);
     assert_eq!(result[2] & 0x08, 0x08, "SH: scan equal hit");
     assert_eq!(result[2] & 0x04, 0x00, "SN clear");
@@ -600,9 +620,10 @@ fn scan_equal_reports_not_satisfied_when_nothing_matches() {
     let mut fdc = ready_fdc();
     send(&mut fdc, &scan(SCAN_EQUAL, 1, 3, 1));
     for _ in 0..3 {
-        send(&mut fdc, &[0x99; 256]);
+        send(&mut fdc, &[0x99; 257]);
     }
     let result = receive(&mut fdc, 7);
+    assert_eq!(result[..2], [0, 0], "a normal end, without End of Cylinder");
     assert_eq!(result[2] & 0x04, 0x04, "SN: scan not satisfied");
     assert_eq!(result[2] & 0x08, 0x00, "no SH");
 }
@@ -611,7 +632,7 @@ fn scan_equal_reports_not_satisfied_when_nothing_matches() {
 fn scan_treats_ff_as_a_wildcard() {
     let mut fdc = ready_fdc();
     send(&mut fdc, &scan(SCAN_EQUAL, 3, 3, 1));
-    send(&mut fdc, &[0xff; 256]);
+    send(&mut fdc, &[0xff; 257]);
     let result = receive(&mut fdc, 7);
     assert_eq!(result[2] & 0x08, 0x08);
 }
@@ -621,7 +642,7 @@ fn scan_low_or_equal_and_high_or_equal() {
     // data are R's value (1,2,3): "<= 2" first hits R1 (1 <= 2), not an equal
     let mut fdc = ready_fdc();
     send(&mut fdc, &scan(SCAN_LOW_OR_EQUAL, 1, 3, 1));
-    send(&mut fdc, &[2; 256]);
+    send(&mut fdc, &[2; 257]);
     let result = receive(&mut fdc, 7);
     assert_eq!(result[5], 1);
     assert_eq!(result[2] & 0x04, 0x00, "satisfied");
@@ -629,9 +650,9 @@ fn scan_low_or_equal_and_high_or_equal() {
 
     // ">= 3" first hits R3
     send(&mut fdc, &scan(SCAN_HIGH_OR_EQUAL, 1, 3, 1));
-    send(&mut fdc, &[3; 256]);
-    send(&mut fdc, &[3; 256]);
-    send(&mut fdc, &[3; 256]);
+    send(&mut fdc, &[3; 257]);
+    send(&mut fdc, &[3; 257]);
+    send(&mut fdc, &[3; 257]);
     let result = receive(&mut fdc, 7);
     assert_eq!(result[5], 3);
     assert_eq!(result[2] & 0x08, 0x08, "equal hit");
@@ -654,16 +675,43 @@ fn sense_drive_status_reflects_disc_motor_and_head_position() {
     let st3 = status(&mut fdc);
     assert_eq!(st3 & 0x20, 0x20, "RY");
     assert_eq!(st3 & 0x10, 0x10, "T0 at track 0");
-    assert_eq!(st3 & 0x08, 0x00, "single sided");
+    assert_eq!(st3 & 0x48, 0x00, "not protected");
 
     send(&mut fdc, &[0x0f, 0x00, 0x02]);
     assert_eq!(status(&mut fdc) & 0x10, 0x00, "no longer on track 0");
 
-    // TS is the drive's: a 3" drive has one head whatever the disc
-    let mut three = fdc_with(two_sided());
-    assert_eq!(status(&mut three) & 0x08, 0x00, "no TS on a 3\" drive");
+    // the two-side input of the chip is wired to the write-protect line
+    fdc.set_write_protected(FdcDrive::A, true);
+    assert_eq!(status(&mut fdc) & 0x48, 0x48, "WP and TS");
     let mut double = fdc_35_with(two_sided());
-    assert_eq!(status(&mut double) & 0x08, 0x08, "TS on a 3.5\" drive");
+    assert_eq!(status(&mut double) & 0x48, 0x00, "TS does not tell of two heads");
+}
+
+#[test]
+fn a_protected_disc_is_neither_written_nor_formatted() {
+    let mut fdc = ready_fdc();
+    fdc.set_write_protected(FdcDrive::A, true);
+    let write = rw(WRITE_DATA, 0, 0, 2, 1, 2);
+    for command in [&write[..], &[FORMAT_TRACK, 0, 1, 3, 0x4e, 0xe5]] {
+        assert_eq!(read_result_only(&mut fdc, command)[..3], [0x40, 0x02, 0], "Not Writable");
+    }
+    let (data, _) = read(&mut fdc, &rw(READ_DATA, 0, 0, 2, 1, 2), 256);
+    assert_eq!(data, vec![2; 256]);
+    assert!(!fdc.is_modified(FdcDrive::A));
+    // another disc comes in with its tab closed
+    fdc.insert_image(FdcDrive::A, Some(disc()));
+    assert!(!fdc.is_write_protected(FdcDrive::A));
+}
+
+/// The chip compares the commands without flags with the whole byte.
+#[test]
+fn a_command_with_a_bit_too_many_is_invalid() {
+    for command in [0x47, 0x43, 0x48, 0x4f, 0x44, 0x00, 0x10, 0x1f] {
+        let mut fdc = ready_fdc();
+        send(&mut fdc, &[command]);
+        assert_eq!(receive(&mut fdc, 1), [0x80], "{command:02X}");
+        assert_eq!(fdc.read_status(), RQM);
+    }
 }
 
 // ------------------------------------------------------- 3" and 3.5" drives
@@ -757,7 +805,7 @@ fn ejecting_a_disc_raises_it_too_and_names_the_unit() {
     fdc.insert_image(FdcDrive::B, None);
 
     fdc.write_data(0x08);
-    assert_eq!(fdc.read_data(), 0xc1, "ready change on unit 1");
+    assert_eq!(fdc.read_data(), 0xc9, "ready change on unit 1: not ready now");
     fdc.read_data();
 }
 

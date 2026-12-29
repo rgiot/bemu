@@ -596,12 +596,8 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, unit: usize, view: &mut DiscVie
         centre + egui::vec2(r0 - 2.0, -5.0),
         centre + egui::vec2(r1 + 2.0, 5.0),
     );
-    let lit = fdc.motor() && fdc.selected_drive() == unit;
-    let head_colour = if lit {
-        egui::Color32::from_rgb(255, 255, 255)
-    } else {
-        egui::Color32::from_rgb(150, 150, 150)
-    };
+    let brightness = super::status_bar::drive_brightness(ui, fdc)[unit];
+    let head_colour = egui::Color32::from_gray(150 + (105.0 * brightness) as u8);
     painter.line_segment(
         [
             centre + egui::vec2(r1 + 2.0, 0.0),

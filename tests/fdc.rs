@@ -209,7 +209,7 @@ fn recalibrate_resets_track_to_zero() {
 }
 
 #[test]
-fn seek_on_an_empty_drive_ends_normally() {
+fn seek_on_an_empty_drive_ends_at_once_not_ready() {
     let mut fdc = Fdc::default();
     fdc.set_motor(true);
     for &byte in &[0x0f, 0x00, 0x05] {
@@ -217,8 +217,10 @@ fn seek_on_an_empty_drive_ends_normally() {
     }
     fdc.write_data(0x08);
     let st0 = fdc.read_data();
-    // the READY line is tied high on a CPC: a program seeking drive B without disc is not stopped
-    assert_eq!(st0 & 0xe8, 0x20, "seek end, normal termination");
+    // the READY line of a 3" drive follows its disc (READYTST on the user's 6128); a 3.5" one's is
+    // wired up for ever, see `fdc_timing::a_35_inch_drive_forces_ready`
+    assert_eq!(st0, 0x68, "seek end, not ready");
+    assert_eq!(fdc.track(0), 0, "no step");
 }
 
 /// Sense Interrupt Status until it answers "invalid" (nothing pending),
@@ -599,10 +601,13 @@ fn the_moves_of_the_head_are_told() {
     fdc.set_realistic_timing(true);
     fdc.insert_disk(FdcDrive::A, Some(disk_with_known_sector().0)).unwrap();
     fdc.set_motor(true);
+    fdc.advance(1_000_000); // (a drive that is not ready does not step)
+    // (blindly: longer than a round of the drives, which delays a command)
+    const BYTE_US: u64 = 250;
     let say = |fdc: &mut Fdc, bytes: &[u8]| {
         for &byte in bytes {
             fdc.write_data(byte);
-            fdc.advance(100);
+            fdc.advance(BYTE_US);
         }
     };
     let seek = |fdc: &mut Fdc, track: u8| {
@@ -612,20 +617,20 @@ fn the_moves_of_the_head_are_told() {
         for _ in 0..8 {
             say(fdc, &[0x08]);
             let last = fdc.read_data() == 0x80;
-            fdc.advance(100);
+            fdc.advance(BYTE_US);
             if last {
                 break;
             }
             fdc.read_data();
-            fdc.advance(100);
+            fdc.advance(BYTE_US);
         }
         assert_eq!(fdc.track(0), track);
         fdc.take_head_moves()
     };
     assert_eq!(seek(&mut fdc, 5), [], "nobody listens");
     fdc.watch_head_moves(true);
-    let at_us = fdc.time_us() + 200;
-    assert_eq!(seek(&mut fdc, 25), [HeadMove { at_us, steps: 20, inwards: true, step_us: 12_000 }]);
+    let at_us = fdc.time_us() + 2 * BYTE_US;
+    assert_eq!(seek(&mut fdc, 25), [HeadMove { at_us, steps: 20, inwards: true, step_us: 12_288 }]);
     assert_eq!(seek(&mut fdc, 25), [], "it is there");
     let moves = seek(&mut fdc, 0);
     assert_eq!((moves.len(), moves[0].steps, moves[0].inwards), (1, 25, false));

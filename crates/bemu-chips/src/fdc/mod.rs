@@ -8,18 +8,20 @@
 //! and result phases, status registers) is a byte-level protocol over its two registers, which
 //! [`Fdc::read_status`], [`Fdc::data_byte`] and [`Fdc::write_data`] model and its pins call.
 //!
-//! Semantics follow the NEC uPD765A/B datasheet (`doc/fdc.upd765ab.pdf`):
-//! all 15 commands, the full sector ID comparison (C/H/R/N, with the
-//! wrong/bad cylinder flags), the ST0-ST3 bit meanings, MT/SK, the
-//! ready-change interrupt, and the recorded error/deleted-mark flags of a
-//! sector being honoured.
+//! What it does follows, in this order when they disagree: what was measured on real CPCs (the
+//! user's 6128, Roudoudou's study of the CPC's FDC), the chip's microcode
+//! (<https://github.com/dbalsom/uPD765>: the addresses in the comments are its), the NEC
+//! uPD765A/B datasheet (`doc/fdc.upd765ab.pdf`).
 //!
-//! Unlike a real drive, seeks and rotational latency are instantaneous:
-//! drivers only depend on the eventual status/result bytes being right, and
-//! modelling gap/index timing would only matter for copy-protection schemes
-//! that measure it. What *is* modelled of the rotation is which sector is
-//! under the head (a cursor that advances as sectors pass), so Read ID walks
-//! the track like the real chip does.
+//! With drive timing ([`Fdc::set_realistic_timing`]) the chip lives microsecond by microsecond:
+//! it does one [`Step`] after the other, each at its time (see `sequence`), and polls the four
+//! drives every 2.048 ms when it has nothing else to do, which is also when it steps their heads.
+//! Without, commands and seeks are over at once and only their results count.
+//!
+//! Not measured on a CPC, read in the microcode: what a data command does to a seek not
+//! acknowledged ([`Fdc::regs`]), the time the head stays loaded with HUT = 0, what a seek does
+//! below track 0, the times from the last byte of a sector to the results, the exact limit of an
+//! overrun, multi-track, Read Track's No Data.
 
 use std::collections::BTreeMap;
 
@@ -33,14 +35,17 @@ use cpclib_disc::AnyDisc;
 mod drive;
 mod format;
 mod seek;
+mod sequence;
 mod timing;
 mod transfer;
 
 pub use drive::{DriveKind, FdcDrive};
 use drive::Drive;
 pub use seek::HeadMove;
+use seek::HeadUnit;
+use sequence::Step;
 use timing::*;
-use transfer::Transfer;
+use transfer::{transfer_size, Transfer};
 
 /// Main status register bits (datasheet Table 2).
 mod msr {
@@ -56,14 +61,15 @@ mod st0 {
     pub(crate) const IC_INVALID: u8 = 0x80;
     pub(crate) const IC_READY_CHANGED: u8 = 0xc0;
     pub const SE: u8 = 1 << 5; // Seek End
+    pub const EC: u8 = 1 << 4; // Equipment Check: no track 0 after 77 steps
     pub const NR: u8 = 1 << 3; // Not Ready
-    pub const HD: u8 = 1 << 2; // Head address
 }
 
 /// ST1 (datasheet Table 3).
 mod st1 {
     pub const EN: u8 = 1 << 7; // End of cylinder (no TC on a CPC: every command ends on EOT)
     pub const DE: u8 = 1 << 5; // Data Error (CRC)
+    pub const OR: u8 = 1 << 4; // Overrun
     pub const ND: u8 = 1 << 2; // No Data (sector not found)
     pub const NW: u8 = 1 << 1; // Not Writable
     pub const MA: u8 = 1 << 0; // Missing Address mark
@@ -82,13 +88,22 @@ mod st2 {
 
 /// ST3 (datasheet Table 3).
 mod st3 {
+    pub const WP: u8 = 1 << 6; // Write Protected
     pub const RY: u8 = 1 << 5; // Ready
     pub const T0: u8 = 1 << 4; // Track 0
-    pub const TS: u8 = 1 << 3; // Two-sided
+    pub const TS: u8 = 1 << 3; // Two-sided (a copy of WP on a CPC)
 }
 
 /// Number of unit-select values the chip can address (US1-US0).
 const NB_UNITS: usize = 4;
+/// The drives behind them: US1 is not wired on a CPC, units 2 and 3 are the drives 0 and 1 again
+/// (the chip still keeps what it knows of each apart).
+const NB_DRIVES: usize = 2;
+
+/// The drive the chip's unit `unit` selects.
+const fn drive_of(unit: usize) -> usize {
+    unit % NB_DRIVES
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Phase {
@@ -122,20 +137,25 @@ enum Cmd {
 impl Cmd {
     /// `byte` is the very first command-phase byte (the command code, still
     /// carrying its MT/MF/SK flag bits in D7-D5).
+    /// (The chip compares the five commands without flags with the whole byte: with one of these
+    /// bits set they are invalid. 0B5-0D7.)
     fn from_byte(byte: u8) -> Self {
+        match byte {
+            0x03 => return Cmd::Specify,
+            0x04 => return Cmd::SenseDriveStatus,
+            0x07 => return Cmd::Recalibrate,
+            0x08 => return Cmd::SenseInterruptStatus,
+            0x0f => return Cmd::Seek,
+            _ => {}
+        }
         match byte & 0x1f {
             0x02 => Cmd::ReadTrack,
-            0x03 => Cmd::Specify,
-            0x04 => Cmd::SenseDriveStatus,
             0x05 => Cmd::WriteData,
             0x06 => Cmd::ReadData,
-            0x07 => Cmd::Recalibrate,
-            0x08 => Cmd::SenseInterruptStatus,
             0x09 => Cmd::WriteDeletedData,
             0x0a => Cmd::ReadId,
             0x0c => Cmd::ReadDeletedData,
             0x0d => Cmd::FormatTrack,
-            0x0f => Cmd::Seek,
             0x11 => Cmd::ScanEqual,
             0x19 => Cmd::ScanLowOrEqual,
             0x1d => Cmd::ScanHighOrEqual,
@@ -186,6 +206,11 @@ impl Cmd {
         matches!(self, Cmd::WriteData | Cmd::WriteDeletedData)
     }
 
+    /// The command writes on the disc: refused when it is protected.
+    fn needs_writing(self) -> bool {
+        self.is_write() || self == Cmd::FormatTrack
+    }
+
     /// Whether the data mark the command is looking for is the deleted one.
     fn wants_deleted_mark(self) -> bool {
         matches!(self, Cmd::ReadDeletedData | Cmd::WriteDeletedData)
@@ -200,6 +225,7 @@ const CMD_H: usize = 3;
 const CMD_R: usize = 4;
 const CMD_N: usize = 5;
 const CMD_EOT: usize = 6;
+const CMD_GPL: usize = 7;
 const CMD_DTL: usize = 8; // also STP for the scan commands
                           // Format Track (Write ID) command bytes
 const FMT_N: usize = 2;
@@ -296,7 +322,7 @@ pub struct Fdc {
     read_ready_at: u64,
     /// Commands that reached their execution phase (sector transfers), wrapping: a drive light's flashes.
     executions: u32,
-    drives: [Drive; NB_UNITS],
+    drives: [Drive; NB_DRIVES],
     /// A drive with a processor of its own in place of A or B (a Gotek): the host's, not the
     /// chips' state.
     #[serde(skip)]
@@ -308,10 +334,18 @@ pub struct Fdc {
     st1: u8,
     st2: u8,
 
-    /// Pending interrupt (its ST0) per unit: a finished seek/recalibrate or
-    /// a ready-line change. Sense Interrupt Status reports and clears one.
-    /// (The CPC does not wire /INT, but the chip still keeps them.)
-    pending_interrupt: [Option<u8>; NB_UNITS],
+    /// What the chip knows of each unit (R08-R0F).
+    units: [HeadUnit; NB_UNITS],
+    /// R00-R03, which have two uses: C, H, N and EOT of a data command (what its result says of the
+    /// sector), and the cylinder each unit seeks (its steps left when it recalibrates). So a data
+    /// command given while a head moves, or before Sense Interrupt Status told the end of the
+    /// move, sends it elsewhere afterwards.
+    regs: [u8; 4],
+    /// R13: R.
+    r: u8,
+    /// The two parameters of the last Specify: SRT and HUT, HLT and ND. (The chip comes out of
+    /// its reset without: AMSDOS's are there.)
+    specify: [u8; 2],
 
     phase: Phase,
     current_cmd: Cmd,
@@ -358,20 +392,43 @@ pub struct Fdc {
     timing: bool,
     /// Microseconds since the machine started.
     now_us: u64,
-    /// RQM only rises from this instant on.
-    rqm_at: u64,
-    /// READ ID looks for an ID (MSR &70) from the first instant until the second.
-    id_search: (u64, u64),
-    /// Where the head is on the track, as an instant: the next sector to search starts here.
-    t_cursor: u64,
-    /// The instant the first data byte of the sector being transferred passes under the head.
-    data_t0: u64,
-    /// Step time of the head (set by Specify).
-    step_us: u64,
-    /// Seeks in progress: (done at, unit, track reached, ST0 at the end).
-    seeks: Vec<(u64, usize, u8, u8)>,
-    /// MSR bits D0B-D3B: drives that are stepping.
+    /// MSR bits D0B-D3B: units that seek, or whose end of seek was not told yet.
     seeking: u8,
+
+    /// The data register (R18): what the CPU wrote last or the chip gave last.
+    reg: u8,
+    /// The CPU's side of it was used (a byte written, or the register read when the chip wanted
+    /// one) and the chip has not taken it yet.
+    reg_full: bool,
+    /// When the CPU last wrote it.
+    written_at: u64,
+    /// What the chip does next, each at its time.
+    plan: std::collections::VecDeque<(u64, Step)>,
+    /// When the next byte of the sector is wanted or passes, and how many were.
+    next_byte_at: u64,
+    asked: usize,
+    /// Nothing happens before this instant.
+    wake_at: u64,
+    /// The chip looks at its data register every 4 us from this instant on (every 2 for a
+    /// parameter).
+    looks_from: u64,
+    /// The round of the drives under way ends then: a command waits for it.
+    busy_until: u64,
+    /// The next tick of the 2.048 ms clock; one that fell while the chip was at something else.
+    tick_at: u64,
+    tick_pending: bool,
+    /// Ticks before the head is unloaded, then the drives polled again (R16).
+    head_count: u8,
+    head_loaded: bool,
+    /// US1-US0, and since when: a drive's LED is lit while it is selected.
+    selected: u8,
+    selected_at: u64,
+    /// How long each drive was selected (see [`Fdc::led_us`]).
+    led_us: [u64; NB_DRIVES],
+    /// A search on a drive that does not turn, READY forced: no index hole ends it.
+    stalled: bool,
+    /// The unit the last command with a drive number named.
+    addressed: u8,
 }
 
 impl Default for Fdc {
@@ -392,7 +449,10 @@ impl Default for Fdc {
             st0: 0,
             st1: 0,
             st2: 0,
-            pending_interrupt: [None; NB_UNITS],
+            units: Default::default(),
+            regs: [0; 4],
+            r: 0,
+            specify: [0xa1, 0x03],
             phase: Phase::Command,
             current_cmd: Cmd::Invalid,
             command: Vec::new(),
@@ -410,13 +470,25 @@ impl Default for Fdc {
             config_changes: 0,
             timing: false,
             now_us: 0,
-            rqm_at: 0,
-            id_search: (0, 0),
-            t_cursor: 0,
-            data_t0: 0,
-            step_us: 12_000,
-            seeks: Vec::new(),
             seeking: 0,
+            reg: 0,
+            reg_full: false,
+            written_at: 0,
+            plan: std::collections::VecDeque::new(),
+            next_byte_at: u64::MAX,
+            asked: 0,
+            wake_at: 0,
+            looks_from: 0,
+            busy_until: 0,
+            tick_at: 0,
+            tick_pending: false,
+            head_count: 0,
+            head_loaded: false,
+            selected: 0,
+            selected_at: 0,
+            led_us: [0; NB_DRIVES],
+            stalled: false,
+            addressed: 0,
         };
         fdc.reset();
         fdc
@@ -447,6 +519,7 @@ impl Fdc {
         for (drive, mine) in saved.drives.iter_mut().zip(&mut self.drives) {
             drive.disc = mine.disc.take();
             drive.modified = mine.modified;
+            drive.protected = mine.protected;
         }
         saved.devices = std::mem::take(&mut self.devices);
         saved.config_changes = self.config_changes;
@@ -476,23 +549,30 @@ impl Fdc {
         self.st0 = 0;
         self.st1 = 0;
         self.st2 = 0;
-        self.pending_interrupt = [None; NB_UNITS];
-        self.command.clear();
-        self.command_len = 1;
-        self.current_cmd = Cmd::Invalid;
+        self.units = Default::default();
         self.result.clear();
         self.result_pos = 0;
         self.exec_data.clear();
         self.exec_pos = 0;
-        self.seeks.clear();
         self.seeking = 0;
-        self.rqm_at = 0;
+        self.reg_full = false;
+        self.plan.clear();
+        self.next_byte_at = u64::MAX;
+        self.tick_at = self.now_us + TICK_US;
+        self.tick_pending = false;
+        self.head_count = 0;
+        self.head_loaded = false;
+        self.busy_until = self.now_us;
+        self.stalled = false;
+        self.addressed = 0;
+        self.select(0);
         for drive in &mut self.drives {
             drive.track = 0;
             drive.cursor = 0;
         }
         self.tell_devices_their_cylinder();
-        self.go_to_command_phase();
+        self.current_cmd = Cmd::Invalid;
+        self.idle();
     }
 
     /// The CPC's RESET line: the controller starts again (no command, motor off, no interrupt
@@ -500,8 +580,6 @@ impl Fdc {
     pub fn reset_line(&mut self) {
         let heads: Vec<(u8, usize)> = self.drives.iter().map(|d| (d.track, d.cursor)).collect();
         self.reset();
-        // ready for a command at once, as at power on (no gap after a previous phase)
-        self.rqm_at = 0;
         for (drive, (track, cursor)) in self.drives.iter_mut().zip(heads) {
             drive.track = track;
             drive.cursor = cursor;
@@ -516,9 +594,16 @@ impl Fdc {
         self.drives[0].track = track.min(self.last_cylinder(0));
         self.drives[0].cursor = 0;
         self.tell_devices_their_cylinder();
+        self.drives.iter_mut().for_each(|drive| drive.seen_from = 0);
         self.set_motor(motor);
         self.ready_at = self.now_us;
         self.read_ready_at = self.now_us;
+        // (the chip knew it all already)
+        for unit in 0..NB_UNITS {
+            let drive = drive_of(unit);
+            self.units[unit].cylinder = self.drives[drive].track;
+            self.units[unit].ready = self.ready_line(drive);
+        }
     }
 
     /// Start recording every command (and its result) from now on.
@@ -540,7 +625,9 @@ impl Fdc {
     /// of the command and result phases, overrun when the CPU is too slow. Off, transfers are instant.
     pub fn set_realistic_timing(&mut self, on: bool) {
         self.config_changes += 1;
+        self.count_led();
         self.timing = on;
+        self.set_wake();
     }
 
     /// Microseconds since the machine started (0 without drive timing).
@@ -557,62 +644,23 @@ impl Fdc {
         self.advance(1);
     }
 
-    /// Let `us` microseconds pass.
-    pub fn advance(&mut self, us: u64) {
-        if !self.timing {
-            return;
-        }
-        self.now_us += us;
-        // seeks that are over
-        let now = self.now_us;
-        let mut i = 0;
-        while i < self.seeks.len() {
-            if self.seeks[i].0 <= now {
-                let (_, unit, track, st0) = self.seeks.remove(i);
-                self.drives[unit].track = track;
-                self.drives[unit].cursor = 0;
-                self.pending_interrupt[unit] = Some(st0);
-                self.tell_device(unit, |device| device.head_moved(track));
-                // (D0B-D3B stay set after the seek: only SENSE INTERRUPT STATUS clears them, as on the user's real 6128, SEEKJIT2: no change of D0B in 0.7 s)
-            } else {
-                i += 1;
-            }
-        }
-        // a byte of a read that nobody took before the next one came is lost
-        if self.phase == Phase::Execution
-            && self.st & msr::RQM != 0
-            && !matches!(self.current_cmd, Cmd::FormatTrack)
-            && now >= self.rqm_at + BYTE_US
-        {
-            self.st1 |= 0x10; // OR: overrun
-            self.st0 |= st0::IC_ABNORMAL;
-            self.finish_transfer();
-        }
-    }
-
     pub fn set_motor(&mut self, on: bool) {
+        self.count_led();
         if on && !self.motor {
+            let off_s = self.motor_off_at.map(|t| self.now_us.saturating_sub(t) as f64 / 1e6);
+            let mechanics = DriveKind::ThreeInch;
             self.motor_on_at = self.now_us;
-            self.ready_at = self.now_us + self.spin_up_us();
-            self.read_ready_at = self.ready_at
-                + if self.timing {
-                    self.drives[self.selected_drive()].kind.read_ready_delay_us()
-                } else {
-                    0
-                };
+            self.ready_at = self.now_us;
+            self.read_ready_at = self.now_us;
+            if self.timing {
+                self.ready_at += mechanics.spin_up_us(off_s);
+                self.read_ready_at = self.ready_at + mechanics.read_ready_delay_us();
+            }
         } else if !on && self.motor {
             self.motor_off_at = Some(self.now_us);
         }
         self.motor = on;
-    }
-
-    /// How long the selected drive takes to be READY after its motor is switched on.
-    fn spin_up_us(&self) -> u64 {
-        if !self.timing {
-            return 0;
-        }
-        let off_s = self.motor_off_at.map(|t| self.now_us.saturating_sub(t) as f64 / 1e6);
-        self.drives[self.selected_drive()].kind.spin_up_us(off_s)
+        self.drive_answers();
     }
 
     /// ST0, ST1 and ST2 of the last command (for debuggers).
@@ -635,17 +683,41 @@ impl Fdc {
         format!("{:?}", self.current_cmd)
     }
 
-    /// The drive the last command addressed (0 = A, 1 = B): the one whose LED the motor lights.
+    /// The drive the last command addressed (0 = A, 1 = B).
     pub fn selected_drive(&self) -> usize {
-        // no command yet: drive A
-        self.command
-            .get(CMD_UNIT)
-            .map_or(0, |unit| usize::from(unit & 1))
+        drive_of(usize::from(self.addressed))
     }
 
-    /// The cylinder the head of `unit` (0-3) is over.
+    /// How long the drive `drive` (0 = A, 1 = B) was selected since the machine started, in
+    /// microseconds: its LED is lit then, the motor on or off (Big Cheese 2 plays with it, the
+    /// motor off). Between two looks at it, the share of the time is the LED's brightness: 3% for
+    /// drive A at rest, the chip's round of the drives ending on drive B. Without drive timing there is no round:
+    /// the drive last addressed, while the motor turns.
+    pub fn led_us(&self, drive: usize) -> u64 {
+        self.led_us[drive] + if self.lit() == Some(drive) { self.now_us.saturating_sub(self.selected_at) } else { 0 }
+    }
+
+    /// The drive whose LED is lit.
+    fn lit(&self) -> Option<usize> {
+        (self.timing || self.motor).then_some(drive_of(usize::from(self.selected)))
+    }
+
+    /// The time the LEDs were lit so far is counted: the selected drive or the motor changes.
+    fn count_led(&mut self) {
+        if let Some(drive) = self.lit() {
+            self.led_us[drive] += self.now_us.saturating_sub(self.selected_at);
+        }
+        self.selected_at = self.now_us;
+    }
+
+    fn select(&mut self, unit: u8) {
+        self.count_led();
+        self.selected = unit & 3;
+    }
+
+    /// The cylinder the head of the drive of `unit` (0-3) is over.
     pub fn track(&self, unit: usize) -> u8 {
-        self.drives[unit % NB_UNITS].track
+        self.drives[drive_of(unit)].track
     }
 
     pub fn motor(&self) -> bool {
@@ -655,7 +727,7 @@ impl Fdc {
     /// The index, in the list of sectors of the track under its head, of the sector that will pass
     /// under the head of `unit` next.
     pub fn sector_under_head(&self, unit: usize) -> usize {
-        self.drives[unit % NB_UNITS].cursor
+        self.drives[drive_of(unit)].cursor
     }
 
     /// How many commands reached their execution phase so far (wrapping): a change means a transfer.
@@ -667,50 +739,27 @@ impl Fdc {
 
     pub fn read_status(&self) -> u8 {
         if self.timing {
-            let mut st = self.st | self.seeking;
-            if self.now_us < self.rqm_at {
-                st &= !msr::RQM;
-                if self.phase == Phase::Result && self.current_cmd == Cmd::ReadId {
-                    let (from, until) = self.id_search;
-                    st &= !msr::DIO;
-                    if (from..until).contains(&self.now_us) {
-                        st |= msr::EXM | msr::DIO;
-                    }
-                }
-            }
-            st
+            self.st | self.seeking
         } else {
             self.st
         }
     }
 
-    /// RQM is up (always, without drive timing).
-    fn rqm_now(&self) -> bool {
-        !self.timing || self.now_us >= self.rqm_at
-    }
-
+    /// A byte written in the data register. The chip only knows that its register was used, not
+    /// which way: a write where it gives a byte counts as the read of it, as a read where it wants
+    /// one counts as the write of what the register holds. (Big Cheese 2 sends its invalid commands
+    /// and never reads their results: the next command written takes them.)
     pub fn write_data(&mut self, val: u8) {
-        if self.st & msr::RQM == 0 || self.st & msr::DIO != 0 || !self.rqm_now() {
-            // Not our turn to accept a byte from the CPU.
+        if self.st & msr::RQM == 0 {
+            // the chip has not taken the last byte: this one replaces it (Big Cheese 2 writes &7F
+            // then, 4 us later, the command that lights the drive's LED as long as it wants)
+            if self.reg_full {
+                self.reg = val;
+            }
             return;
         }
-
-        match self.phase {
-            Phase::Command => self.write_command_byte(val),
-            Phase::Execution => {
-                if self.current_cmd.is_from_cpu() {
-                    if let Some(slot) = self.exec_data.get_mut(self.exec_pos) {
-                        *slot = val;
-                    }
-                    self.exec_pos += 1;
-                    self.st &= !msr::RQM;
-                    self.advance_execution();
-                }
-            }
-            Phase::Result => {
-                // The CPU has nothing to write during the result phase.
-            }
-        }
+        self.reg = val;
+        self.data_used();
     }
 
     /// A read of the data register: [`Self::data_byte`], then [`Self::data_taken`].
@@ -723,101 +772,139 @@ impl Fdc {
     /// The byte a read of the data register gets: what the chip puts on the data bus while /RD
     /// is low (the read takes effect when it rises, see [`Self::data_taken`]).
     pub fn data_byte(&self) -> u8 {
-        if !self.rqm_now() {
-            return 0xff;
-        }
-        match self.phase {
-            Phase::Execution if self.st & msr::RQM != 0 && !self.current_cmd.is_from_cpu() => {
-                self.exec_data.get(self.exec_pos).copied().unwrap_or(0xe5)
-            }
-            Phase::Execution => 0xff,
-            Phase::Result => self.result.get(self.result_pos).copied().unwrap_or(0xff),
-            Phase::Command if !self.command.is_empty() && self.st & msr::RQM != 0 => {
-                *self.command.last().unwrap()
-            }
-            Phase::Command => 0xff,
-        }
+        self.reg
     }
 
     /// A read of the data register ends: the chip goes on to its next byte (see
-    /// [`Self::data_byte`]).
+    /// [`Self::data_byte`]). (Arnold 5's DTEST finds the FDC by a read where a parameter is wanted:
+    /// &04, Sense Drive Status, two reads, the first one as the drive number, the second one ST3,
+    /// then MSR must be &80.)
     pub fn data_taken(&mut self) {
-        if !self.rqm_now() {
-            return;
+        // (one while no command is under way does not begin one; in the 4 us between RQM and CB at the end of
+        // a command it does)
+        if self.st & (msr::RQM | msr::CB) == msr::RQM | msr::CB {
+            self.data_used();
         }
+    }
+
+    /// The CPU read or wrote the data register while the chip waited for it.
+    fn data_used(&mut self) {
         match self.phase {
             Phase::Execution => {
-                if self.st & msr::RQM != 0 && !self.current_cmd.is_from_cpu() {
-                    self.exec_pos += 1;
-                    self.st &= !msr::RQM;
-                    self.advance_execution();
+                if self.st & msr::DIO == 0 {
+                    if let Some(wanted) = self.exec_data.get_mut(self.exec_pos) {
+                        *wanted = self.reg;
+                    }
                 }
+                self.byte_moved();
             }
-            Phase::Result => {
-                self.result_pos += 1;
-                self.rqm_at = self.now_us + PHASE_GAP_US;
-                if self.result_pos >= self.result.len() {
-                    self.go_to_command_phase();
-                }
-            }
-            // A read while the FDC waits for a parameter byte is a transfer too: it takes the
-            // byte its data register holds (the last one written) and the command goes on.
-            // Arnold 5's DTEST finds the FDC that way: &04 (Sense Drive Status), two reads,
-            // the first one as the drive number, the second one ST3, then MSR must be &80.
-            Phase::Command if !self.command.is_empty() && self.st & msr::RQM != 0 => {
-                let byte = *self.command.last().unwrap();
-                self.write_command_byte(byte);
-            }
-            Phase::Command => {}
+            Phase::Result => self.result_taken(),
+            Phase::Command => self.register_used(),
         }
+        self.set_wake();
+    }
+
+    /// The CPU used the data register while the chip wanted a byte: a command, a parameter.
+    fn register_used(&mut self) {
+        if !self.timing {
+            self.take_byte();
+            return;
+        }
+        self.reg_full = true;
+        self.written_at = self.now_us;
+        let between_commands = self.command.is_empty();
+        let busy = self.st & msr::CB != 0;
+        self.st &= !msr::RQM;
+        if !between_commands {
+            let seen = self.seen_at(self.now_us, 2);
+            let taken = taken_us(self.current_cmd, self.command.len());
+            self.at(seen + taken, Step::TakeByte);
+        } else if !busy {
+            self.command_seen();
+        }
+        // (else the last command is not quite over: `idle` finds the byte)
+    }
+
+    /// The chip takes the byte of its data register.
+    fn take_byte(&mut self) {
+        self.reg_full = false;
+        let byte = self.reg;
+        if self.command.is_empty() {
+            self.current_cmd = Cmd::from_byte(byte);
+            self.command_len = self.current_cmd.command_len();
+            self.st |= msr::CB;
+        }
+        let index = self.command.len();
+        self.command.push(byte);
+        self.keep_parameter(index, byte);
+        if self.command.len() == self.command_len {
+            self.dispatch_command();
+        } else if self.timing {
+            let wanted = match index {
+                CMD_CODE => self.seen() + parameter_wanted_us(self.current_cmd),
+                CMD_UNIT if self.current_cmd != Cmd::Specify => self.seen() + after_unit_us(self.current_cmd),
+                _ => self.now_us,
+            };
+            self.at(wanted, Step::Status(msr::RQM | msr::CB));
+        }
+    }
+
+    /// The registers a parameter goes to as it is taken.
+    fn keep_parameter(&mut self, index: usize, byte: u8) {
+        match (self.current_cmd, index) {
+            (_, CMD_CODE) => {}
+            (Cmd::Specify, _) => self.specify[index - 1] = byte,
+            (_, CMD_UNIT) => {
+                if (self.selected ^ byte) & 3 != 0 {
+                    self.head_loaded = false;
+                }
+                self.select(byte);
+                self.addressed = byte & 3;
+                if self.current_cmd == Cmd::FormatTrack {
+                    self.r = byte;
+                }
+            }
+            (Cmd::Seek, _) => {}
+            (Cmd::FormatTrack, FMT_N) => self.regs[2] = byte,
+            (Cmd::FormatTrack, FMT_SC) => self.regs[3] = byte,
+            (Cmd::FormatTrack, _) => {}
+            (_, CMD_C) => self.regs[0] = byte,
+            (_, CMD_H) => self.regs[1] = byte,
+            (_, CMD_R) => self.r = byte,
+            (_, CMD_N) => self.regs[2] = byte,
+            (_, CMD_EOT) => self.regs[3] = byte,
+            _ => {}
+        }
+    }
+
+    /// The instant the last byte of the command was seen by the chip.
+    fn seen(&self) -> u64 {
+        self.now_us - taken_us(self.current_cmd, self.command.len() - 1)
     }
 
     // ---- Phase transitions ----
 
-    fn go_to_command_phase(&mut self) {
+    /// No command any more: the chip waits for one.
+    fn idle(&mut self) {
         self.phase = Phase::Command;
         self.command.clear();
         self.command_len = 1;
         self.st = msr::RQM;
         if self.timing {
-            self.rqm_at = self.now_us + PHASE_GAP_US;
-        }
-    }
-
-    fn go_to_execution_phase(&mut self) {
-        self.executions = self.executions.wrapping_add(1);
-        self.phase = Phase::Execution;
-        self.exec_pos = 0;
-        self.st = msr::RQM | msr::EXM | msr::CB;
-        if !self.current_cmd.is_from_cpu() {
-            self.st |= msr::DIO;
-        }
-        if self.timing {
-            self.rqm_at = self.next_byte_at();
-        }
-    }
-
-    /// The instant the byte `exec_pos` of the transfer passes (read) or is wanted (write).
-    fn next_byte_at(&self) -> u64 {
-        let pos = self.exec_pos as u64;
-        match self.current_cmd {
-            Cmd::FormatTrack => {
-                let size = size_from_code(self.command[FMT_N]) as u64;
-                let slot =
-                    (22 + 22 + 12 + 4 + size + 2 + u64::from(self.command[FMT_GPL])) * BYTE_US;
-                self.data_t0 + (pos / 4) * slot + (pos % 4) * BYTE_US
+            self.looks_from = self.now_us;
+            if self.reg_full {
+                self.st = 0;
+                self.command_seen();
+            } else if std::mem::take(&mut self.tick_pending) {
+                self.serve_tick();
             }
-            cmd if cmd.is_from_cpu() => self.data_t0 + pos * BYTE_US,
-            _ => self.data_t0 + pos * BYTE_US,
         }
+        self.set_wake();
     }
 
-    /// CB stays set for the whole result phase (MSR = &D0): software such as
-    /// AMSDOS reads result bytes "while CB is set", so clearing it early made
-    /// it stop after the first byte and desynchronise the FDC.
-    /// `go_to_command_phase` clears it once the last byte has been read.
-    fn go_to_result_phase(&mut self) {
-        let end_us = self.t_cursor.max(self.now_us);
+    /// Note in the logs what the command answers.
+    fn log_result(&mut self) {
+        let end_us = self.now_us;
         for record in self
             .command_log
             .as_mut()
@@ -828,35 +915,77 @@ impl Fdc {
             record.result = self.result.clone();
             record.end_us = end_us;
         }
-        self.phase = Phase::Result;
+    }
+
+    /// The result `result` is given from `at_us` on. CB stays set until its last byte is read
+    /// (MSR = &D0): software such as AMSDOS reads result bytes "while CB is set".
+    fn give_result(&mut self, at_us: u64, result: Vec<u8>) {
+        self.result = result;
         self.result_pos = 0;
-        self.st = msr::RQM | msr::DIO | msr::CB;
         if self.timing {
-            self.rqm_at = self.t_cursor.max(self.now_us);
-            if self.current_cmd == Cmd::SenseInterruptStatus {
-                self.rqm_at = self.rqm_at.max(self.now_us + SENSE_INTERRUPT_US);
+            self.st = msr::CB;
+            self.at(at_us, Step::Result);
+        } else {
+            self.result_byte();
+        }
+    }
+
+    /// The next byte of the result is there.
+    fn result_byte(&mut self) {
+        if self.result_pos == 0 {
+            self.log_result();
+            self.phase = Phase::Result;
+            if self.result_is_long() && std::mem::take(&mut self.tick_pending) {
+                self.count_head_down();
             }
         }
+        self.reg = self.result[self.result_pos];
+        self.st = msr::RQM | msr::DIO | msr::CB;
+        self.looks_from = self.now_us;
     }
 
-    // ---- Command phase ----
-
-    fn write_command_byte(&mut self, val: u8) {
-        if self.command.is_empty() {
-            self.current_cmd = Cmd::from_byte(val);
-            self.command_len = self.current_cmd.command_len();
-            self.st |= msr::CB;
-        }
-        self.command.push(val);
-        self.rqm_at = self.now_us + PHASE_GAP_US;
-
-        if self.command.len() == self.command_len {
-            self.dispatch_command();
-        }
+    /// The seven bytes of a data command: the chip minds its clock while it gives them.
+    fn result_is_long(&self) -> bool {
+        self.result.len() == 7
     }
+
+    fn result_taken(&mut self) {
+        self.result_pos += 1;
+        let over = self.result_pos >= self.result.len();
+        if !self.timing {
+            if over {
+                self.idle();
+            } else {
+                self.result_byte();
+            }
+            return;
+        }
+        self.st = msr::CB;
+        let long = self.result_is_long();
+        let seen = self.seen_at(self.now_us, if long { 4 } else { 2 });
+        if !over {
+            if !long {
+                // the ST0 of Sense Interrupt Status
+                self.at(seen + SEEK_BIT_FALLS_US, Step::SeekTold(self.result[0] & 3));
+            }
+            let gap = match self.result_pos {
+                1 if long => RESULT_ST0_GAP_US,
+                2 => RESULT_ST1_GAP_US,
+                _ => RESULT_GAP_US,
+            };
+            self.at(seen + gap, Step::Result);
+            return;
+        }
+        self.phase = Phase::Command;
+        self.command.clear();
+        let read = seen + if long { LONG_RESULT_READ_US } else { SHORT_RESULT_READ_US };
+        self.at(read, Step::Status(msr::RQM | msr::CB));
+        self.at(read + CB_FALLS_US, Step::Idle);
+    }
+
+    // ---- Commands ----
 
     fn dispatch_command(&mut self) {
-        self.t_cursor = self.now_us;
         match self.recent.back_mut() {
             // the same again: counted, so that a polling loop does not push the rest out
             Some(last) if last.command == self.command => {
@@ -887,32 +1016,39 @@ impl Fdc {
         }
 
         match self.current_cmd {
-            Cmd::ReadData
-            | Cmd::ReadDeletedData
-            | Cmd::WriteData
-            | Cmd::WriteDeletedData
-            | Cmd::ReadTrack
-            | Cmd::ScanEqual
-            | Cmd::ScanLowOrEqual
-            | Cmd::ScanHighOrEqual => self.start_transfer(),
-            Cmd::FormatTrack => self.start_format(),
-            Cmd::ReadId => self.do_read_id(),
-            Cmd::Recalibrate => self.do_seek_like(0),
-            Cmd::Seek => self.do_seek_like(self.command[CMD_C]),
+            Cmd::Recalibrate | Cmd::Seek => self.do_seek_like(),
             Cmd::SenseInterruptStatus => self.do_sense_interrupt_status(),
             Cmd::Specify => {
-                self.step_us = (16 - u64::from(self.command[1] >> 4)) * 2_000;
-                self.go_to_command_phase()
+                if self.timing {
+                    self.command.clear();
+                    self.st = msr::RQM | msr::CB;
+                    self.at(self.now_us + CB_FALLS_US, Step::Idle);
+                } else {
+                    self.idle();
+                }
             }
             Cmd::SenseDriveStatus => self.do_sense_drive_status(),
             Cmd::Invalid => self.do_invalid(),
+            _ => self.start_execution(),
         }
     }
 
+    /// (Also what a 765A answers to the 765B's Version command.) The chip counts the command's
+    /// number down before it polls the drives again: a burst of &10 keeps the last one selected, its LED
+    /// lit.
     fn do_invalid(&mut self) {
-        // Also what a 765A answers to the (765B) Version command.
-        self.result = vec![st0::IC_INVALID];
-        self.go_to_result_phase();
+        self.head_count = self.command[CMD_CODE] & 0x1f;
+        self.head_loaded = false;
+        self.give_result(self.seen_or_now() + INVALID_US, vec![st0::IC_INVALID]);
+    }
+
+    /// [`Self::seen`], or now without drive timing.
+    fn seen_or_now(&self) -> u64 {
+        if self.timing {
+            self.seen()
+        } else {
+            self.now_us
+        }
     }
 
     // ---- Decoding the command's HD/US byte and flags ----
@@ -925,39 +1061,48 @@ impl Fdc {
         (self.command[CMD_UNIT] >> 2) & 1
     }
 
-    fn mt(&self) -> bool {
-        self.command[CMD_CODE] & 0x80 != 0
-    }
-
     fn mfm(&self) -> bool {
         self.command[CMD_CODE] & 0x40 != 0
     }
 
-    fn sk(&self) -> bool {
-        self.command[CMD_CODE] & 0x20 != 0
-    }
+    // ---- The drives' lines ----
 
-    /// The unit and head bits every ST0 carries.
-    fn st0_unit_head(&self) -> u8 {
-        self.unit() as u8 | if self.head() != 0 { st0::HD } else { 0 }
-    }
-
-    /// The disc turns at its speed from `read_ready_at`, a little after the READY line: a command
-    /// given in between looks for an ID until then (the FDC, which only knows the line, does not
-    /// refuse it: FutureOS asks for one as soon as the drive says it is ready).
-    fn wait_for_speed(&mut self, unit: usize) {
-        if self.timing && self.ready_line(unit) {
-            self.t_cursor = self.t_cursor.max(self.read_ready_at);
+    /// READY of the drive `drive` (ST3's RY, and the NR of ST0). A 3" drive's rises as its spindle
+    /// reaches its speed; a 3.5" one's is wired up for ever, and the line is common to both
+    /// drives.
+    fn ready_line(&self, drive: usize) -> bool {
+        let turns = self.motor && self.has_medium(drive);
+        if !self.timing {
+            return turns;
         }
+        if self.drives.iter().any(|d| d.kind == DriveKind::ThreeAndHalfInch) {
+            return true;
+        }
+        turns
+            && (self.drives[drive].kind == DriveKind::Gotek
+                || self.now_us >= self.ready_at.max(self.drives[drive].seen_from))
     }
 
-    /// The drive's READY line (ST3's RY, and the NR of ST0): up as the spindle reaches its speed.
-    fn ready_line(&self, unit: usize) -> bool {
-        self.motor
-            && self.has_medium(unit)
-            && (!self.timing || self.now_us >= self.ready_at)
+    /// From when the disc under the head of `drive` can be read: it turns at its speed a little
+    /// after the READY line. A command given in between looks for an ID until then (the FDC, which
+    /// only knows the line, does not refuse it: FutureOS asks for one as soon as the drive says it
+    /// is ready). None while the disc does not turn.
+    fn readable_from(&self, drive: usize) -> Option<u64> {
+        let turns = self.motor && self.has_medium(drive);
+        turns.then(|| match self.drives[drive].kind {
+            DriveKind::ThreeInch => self.read_ready_at.max(self.drives[drive].seen_from),
+            _ => self.motor_on_at,
+        })
     }
 
+    /// The motor or a disc changed: a search that nothing could end goes on.
+    fn drive_answers(&mut self) {
+        if self.stalled && self.readable_from(drive_of(self.xfer.unit)).is_some() {
+            self.stalled = false;
+            self.at(self.now_us, Step::Execute);
+        }
+        self.set_wake();
+    }
 }
 
 /// The board drives the chip through its pins. Each tick, in the order the board used to call
@@ -1008,7 +1153,7 @@ impl Chip for Fdc {
         }
         if reading && !self.driving {
             let byte = if now & A0 != 0 {
-                self.giving = self.rqm_now();
+                self.giving = self.st & msr::RQM != 0;
                 self.data_byte()
             } else {
                 self.read_status()
