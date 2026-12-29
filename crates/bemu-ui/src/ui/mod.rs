@@ -36,6 +36,7 @@ mod csl_log;
 mod monitor;
 mod catart;
 mod disc;
+mod disc_viewer;
 mod dock;
 mod events;
 mod expansions;

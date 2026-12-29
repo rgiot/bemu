@@ -151,7 +151,7 @@ pub static MULTIFACE2: PackedFile = file!("multiface2.rom");
 pub static MIRAGE_IMAGER: PackedFile = file!("mirageimager.rom");
 /// The 2K inside the SP0256-AL2: its allophones (the SSA-1, dk'tronics' speech synthesiser).
 pub static SP0256_AL2: PackedFile = file!("sp0256-al2.rom");
-/// Orgams (BDC/Madram & co), the assembler and its tools, beta J (2025-12-28).
+/// Orgams (BDC/Madram & co), the assembler and its tools, beta L (2026-12-21).
 #[cfg(feature = "app-orgams")]
 pub static ORGAMS: PackedRom = rom!("orgams.rom");
 #[cfg(feature = "app-orgams")]

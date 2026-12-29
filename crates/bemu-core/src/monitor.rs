@@ -439,6 +439,29 @@ impl MonitorModel for CtmKrusty {
     }
 }
 
+/// One Amstrad CM14 in particular, the colour monitor of the Plus range, of the same owner as
+/// [`CtmKrusty`]. Its photographs (validation/ctm_calibration/cm14) show 47.6 usec of a line and 266
+/// lines, their middle 0.3 usec to the right and 2 lines above the standard screen's: as for the
+/// CTM not applied. They cannot tell how dark its half level is (the camera's tone curve is not
+/// known, and too many of the colours are clipped), nor does anything say how it takes the sync
+/// pulses: both are the measured CTM's until someone finds out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cm14Krusty;
+
+impl MonitorModel for Cm14Krusty {
+    const NAME: &'static str = "CM14 (Krusty)";
+    const PULLED_BY_OTHER_SYNCS: bool = CtmKrusty::PULLED_BY_OTHER_SYNCS;
+    const SYNC_ON_VIDEO: bool = CtmKrusty::SYNC_ON_VIDEO;
+
+    fn black_level(knob: u8) -> u8 {
+        CtmKrusty::black_level(knob)
+    }
+
+    fn response(level: f32) -> f32 {
+        CtmKrusty::response(level)
+    }
+}
+
 /// The Amstrad MM12, the grey monitor of the Plus range. Nobody measured how it takes the sync
 /// pulses: until someone does, it is given the CTM 644's (a separate sync, the other pulses of
 /// a line pulling the picture) and a black ink at the knob's level. A model of its own, so what

@@ -99,6 +99,7 @@ fn files(change: &Value) -> Result<Vec<String>, CommandError> {
 /// - `header {file, type, load, exec}`
 /// - `copy {files, to: "a"|"b"}`: to the disc of the other drive
 /// - `export {files, folder, header}`: to the host (downloaded where there is no folder)
+/// - `run {file}`: the machine restarts and `RUN"`s it
 fn edit(target: &mut dyn CommandTarget, change: &Value) -> CommandResult {
     let drive = drive_named(change)?;
     let op = text(change, "op")?;
@@ -231,6 +232,25 @@ fn edit(target: &mut dyn CommandTarget, change: &Value) -> CommandResult {
                     done()
                 }
             }
+        }
+        "run" => {
+            let file = text(change, "file")?;
+            let found = amsdos::catalogue(disc_of(target, drive)?)
+                .map_err(failed)?
+                .files
+                .into_iter()
+                .find(|f| f.key().eq_ignore_ascii_case(file))
+                .ok_or_else(|| failed(format!("{file}: no such file")))?;
+            found
+                .runnable()
+                .unwrap_or(Err("not a BASIC or binary program"))
+                .map_err(|why| failed(format!("{file}: {why}")))?;
+            if !target.motherboard().has_disc_interface() {
+                return Err(CommandError::Unavailable("this machine has no disc interface".into()));
+            }
+            let typed = bemu_basic::autorun::file_command(drive.1, found.user, &found.name, target.motherboard());
+            target.when_ready(&typed, None)?;
+            said(format!("{}: run from drive {}", found.name, drive.1))
         }
         other => Err(CommandError::Invalid(format!("disc-edit: no change `{other}`"))),
     }

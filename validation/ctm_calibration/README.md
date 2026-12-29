@@ -67,3 +67,21 @@ Then list the files in a `screens.txt` in their folder (`file series screen`, se
 It needs numpy and OpenCV, prints its measures and writes them to `krusty2/measures.json`: the camera's tone curve, the light of each gun for the 27 colours, the half level, the white, the fall-off towards the edges, the glow around a white border and the phosphors' decay. Add `--cache DIR` to decode the videos only once, `--sheets DIR` for pictures of where each patch was read.
 
 What limits it: the camera makes colours more vivid than they are and cuts dark channels to zero, so the grey and white patches are trusted more than the saturated colours; and its white balance decides what "white" is.
+
+## The CM14 of the Plus
+
+`cm14/` holds seven photographs of another monitor of the same owner, the CM14 of a CPC+, showing the 27
+colours of Amstrad's diagnostic cartridge (`../plus_arnold5/arnold5.cpr`, "27 Color Palette Test"), and
+`python3 measure_cm14.py` measures them (half a minute; its figures go to `cm14/measures.json`). They were
+taken by hand, without a word on their exposure, so they tell the shapes and not the colours:
+
+| | Measured | How sure |
+|---|---|---|
+| The glass | bulge 0.042 across and 0.068 down, corners of 0.125; it shows 47.6 us by 266 lines | five photographs agree within a few hundredths |
+| The bulge of the picture | 0.010 across, 0.027 down | across, yes; down, from 0.007 to 0.065 |
+| The scan lines | 14 % of the light of the grey, 16 to 19 % of the half blue, red and magenta, 2 to 3 % of the bright colours | one sharp photograph; the phone's blur and sharpening are not known |
+| The light of the half level, the white, the glow | not measurable: the phone's processing is not known and many colours are clipped | bemu's CM14 has those of the CTM measured above |
+
+To measure these too: the calibration screens above, on the CM14, as a burst with the exposure locked.
+
+In bemu it is `--display cm14`, or Video > Monitor > Rendering > CM14 Krusty.

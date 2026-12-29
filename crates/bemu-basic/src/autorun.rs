@@ -170,6 +170,23 @@ pub fn disc_command_on(disc: &DiscImage, motherboard: &bemu_core::motherboard::M
     Some(if m4_takes_the_discs(motherboard) { format!("|DISC\\(RET){command}") } else { command })
 }
 
+/// What to type to start the file `name` of `user` on the disc of `drive` (`A` or `B`), on a
+/// machine just switched on: AMSDOS is told where it is, then `RUN"` loads and starts it.
+pub fn file_command(drive: char, user: u8, name: &str, motherboard: &bemu_core::motherboard::Motherboard) -> String {
+    let mut command = String::new();
+    if m4_takes_the_discs(motherboard) {
+        command.push_str("|DISC\\(RET)");
+    }
+    if drive == 'B' {
+        command.push_str("|B\\(RET)");
+    }
+    if user != 0 {
+        command.push_str(&format!("|USER,{user}\\(RET)"));
+    }
+    command.push_str(&format!("RUN\"{name}\\(RET)"));
+    command
+}
+
 /// Whether an M4 is plugged with its ROM in a slot the firmware starts (0 to 15).
 fn m4_takes_the_discs(motherboard: &bemu_core::motherboard::Motherboard) -> bool {
     #[cfg(feature = "ext-m4")]

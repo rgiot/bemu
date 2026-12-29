@@ -23,6 +23,7 @@ notice:
 | `romtest.bin` | `cpcrom/romtest.asm` | Expansion ROM selection without expansions |
 | `itest.bin` | `z80tests/itest.asm` | Z80: interrupts between the instructions |
 | `asiclock.bin` | `plus/asiclock.asm` | CPC+: the lock's sequence |
+| `asicfloat.bin` | `plus/asicfloat.asm` | CPC+: the parts of the register page without a register |
 | `asicrom.bin` | `plus/asicrom.asm` | CPC+: RMR2, the cartridge's pages |
 | `asictest.bin` | `plus/asictest.asm` | CPC+: palette, sprites' registers, I/O decoding |
 | `asicppi.bin` | `plus/asicppi.asm` | CPC+: the ASIC's PPI |
@@ -32,8 +33,8 @@ notice:
 Kevin ran them on the machines described in the suite's `desc.txt` (a 6128 with each CRTC type,
 a 6128+, a GX4000 and others). `tests/acid.rs` runs them.
 
-`plus/asicfloat.asm` is left out. It expects the last byte of the bus from the parts of the CPC+'s
-register page without a register, which BarBar contradicts (`validation/hardware_tests/plusholes`).
+`asicfloat.bin` expects the last byte of the bus from the parts of the CPC+'s register page without
+a register, as a real CPC+ was photographed to give (`validation/hardware_tests/plusholes`).
 
 Which of the CPC+'s tests to run, and with which machine, came from looking at
 [TuxAPE](https://github.com/thomas-bressel/tux-ape) (Thomas Bressel), which runs them too. None of its code is here.

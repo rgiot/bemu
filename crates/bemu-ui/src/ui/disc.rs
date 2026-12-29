@@ -4,7 +4,8 @@
 //! the attributes or header of, their names in the characters of the machine's ROM (those below
 //! 32 too). Files of the host dropped on it are put on the disc; files dragged out of it and let
 //! go on the CPC's picture are loaded in memory; an ASCII file or a BASIC program can be copied
-//! as text. Its Sector editor tab shows a sector's bytes to change, and its ID, flags and
+//! as text. A program is run by the button before its name (the CPC restarts and `RUN"`s it).
+//! Its Viewer tab shows a file (see [`super::disc_viewer`]). Its Sector editor tab shows a sector's bytes to change, and its ID, flags and
 //! copies. Its CatArt tab shows what CAT shows (see [`super::catart`]). Every change goes
 //! through the `disc-edit` and `drive-x-import-file` commands.
 
@@ -18,15 +19,17 @@ use bemu_media::disc_image::{DiscImage, SectorEdit};
 use serde_json::{json, Value};
 
 use super::catart::{CatArt, RomFont};
+use super::disc_viewer::{file_text, Viewer};
 use super::files::FileBrowser;
 use super::theme;
-use super::widgets::tabs;
+use super::widgets::{icon_button, paint_icon, tabs, Icon};
 use super::window::{Cx, ViewWindow};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Tab {
     #[default]
     Files,
+    Viewer,
     Sectors,
     CatArt,
 }
@@ -126,6 +129,7 @@ pub(crate) struct DiscWindow {
     /// The host has files (else what is exported is downloaded, and imported by the page).
     files_here: bool,
     catart: CatArt,
+    viewer: Viewer,
     /// The CPC of the CatArt tab booted.
     prepared: bool,
     /// The files being dragged (see [`Self::drag`]), and where the pointer was last seen (egui
@@ -137,6 +141,8 @@ pub(crate) struct DiscWindow {
 }
 
 const ROW: f32 = 18.0;
+/// The column of the run buttons, before the names.
+const RUN: f32 = 18.0;
 /// A name in mode 1 glyphs: its user and 12 characters ("10:FILENAME.EXT" is clipped a little).
 const NAME: f32 = 14.0 * NAME_GLYPH;
 const SIZE: f32 = 48.0;
@@ -162,25 +168,6 @@ fn letter(index: usize) -> &'static str {
 
 fn edit(bus: &mut CommandBus, change: Value) {
     bus.push_with(id!("disc-edit"), Some(Arg::Text(change.to_string())));
-}
-
-/// The text of `file`: an ASCII file's (to its end, &1A), a BASIC program's listing; none for
-/// a binary file.
-fn file_text(disc: &DiscImage, file: &FileInfo) -> Option<String> {
-    let data = amsdos::read_file(disc, &file.key(), false).ok()?;
-    match &file.header {
-        None => {
-            let end = data.iter().position(|&b| b == 0x1a).unwrap_or(data.len());
-            Some(String::from_utf8_lossy(&data[..end]).replace('\r', ""))
-        }
-        // the type's bits 1-3: 0 BASIC (bit 0, protected: encrypted on the disc), 3 ASCII
-        Some(header) if header.file_type & 0x0f == 0 => bemu_basic::basic_program::listing_of_file(&data).ok(),
-        Some(header) if header.file_type & 0x0e == 0x06 => {
-            let end = data.iter().position(|&b| b == 0x1a).unwrap_or(data.len());
-            Some(String::from_utf8_lossy(&data[..end]).replace('\r', ""))
-        }
-        Some(_) => None,
-    }
 }
 
 /// A field that is all hexadecimal (an address of a file's header).
@@ -212,6 +199,7 @@ impl ViewWindow for DiscWindow {
                 &mut self.tab,
                 &[
                     (Tab::Files, "File system", ""),
+                    (Tab::Viewer, "Viewer", "A file's BASIC listing, text or bytes"),
                     (Tab::Sectors, "Sector editor", ""),
                     (Tab::CatArt, "CatArt", "What CAT shows of the disc on a CPC"),
                 ],
@@ -234,6 +222,10 @@ impl ViewWindow for DiscWindow {
         ui.separator();
         match self.tab {
             Tab::Files => self.files(ui, target, bus, disc),
+            Tab::Viewer => {
+                self.view(ui, bus, disc);
+                self.drops(ui, bus);
+            }
             Tab::Sectors => {
                 self.sectors(ui, bus, disc);
                 self.drops(ui, bus);
@@ -261,12 +253,13 @@ impl ViewWindow for DiscWindow {
             self.properties = None;
             self.details = None;
             self.browser = None;
+            self.viewer = Viewer::default();
         }
     }
 
     fn save(&self) -> Value {
         json!({ "drive": self.drive, "sectors": self.tab == Tab::Sectors,
-                "catart": self.tab == Tab::CatArt, "mode": self.catart.mode,
+                "catart": self.tab == Tab::CatArt, "viewer": self.tab == Tab::Viewer, "mode": self.catart.mode,
                 "system": self.show_system, "headers": self.headers })
     }
 
@@ -274,6 +267,9 @@ impl ViewWindow for DiscWindow {
         self.drive = saved["drive"].as_u64().unwrap_or(0).min(1) as usize;
         if saved["sectors"].as_bool() == Some(true) {
             self.tab = Tab::Sectors;
+        }
+        if saved["viewer"].as_bool() == Some(true) {
+            self.tab = Tab::Viewer;
         }
         if saved["catart"].as_bool() == Some(true) {
             self.tab = Tab::CatArt;
@@ -349,6 +345,24 @@ impl DiscWindow {
                     bus.push_id(&format!("drive-{}-import-file", letter(self.drive)));
                 }
             }
+            let one = (selection.len() == 1)
+                .then(|| catalogue.files.iter().find(|f| f.key() == selection[0]))
+                .flatten();
+            let runnable = one.and_then(FileInfo::runnable);
+            if icon_button(ui, Icon::Run, "Run", runnable == Some(Ok(())))
+                .on_hover_text("Restart the CPC and RUN the file selected")
+                .on_disabled_hover_text(runnable.and_then(Result::err).unwrap_or("Select a BASIC or binary program"))
+                .clicked()
+            {
+                self.run(bus, &selection[0]);
+            }
+            if ui.add_enabled(one.is_some(), egui::Button::new("View"))
+                .on_hover_text("Show what the file selected holds (double-click)")
+                .clicked()
+            {
+                self.tab = Tab::Viewer;
+            }
+            ui.separator();
             let some = !selection.is_empty();
             if ui.add_enabled(some, egui::Button::new("Export…")).on_hover_text("Write the files selected on the host").clicked() {
                 self.export_asking(bus, &selection);
@@ -459,6 +473,39 @@ impl DiscWindow {
                 ui.label(geometry(catalogue.format, disc));
             });
         });
+    }
+
+    fn run(&self, bus: &mut CommandBus, file: &str) {
+        edit(bus, json!({ "op": "run", "drive": letter(self.drive), "file": file }));
+    }
+
+    /// The Viewer tab: the file selected (the first of them), another chosen there.
+    fn view(&mut self, ui: &mut egui::Ui, bus: &mut CommandBus, disc: &DiscImage) {
+        let files = match self.cached.of(disc) {
+            Ok(catalogue) => catalogue.files.clone(),
+            Err(error) => {
+                ui.label(format!("Not an AMSDOS disc: {error}"));
+                return;
+            }
+        };
+        let shown: Vec<&FileInfo> = files.iter().filter(|f| self.show_system || !f.system).collect();
+        let Some(file) = shown
+            .iter()
+            .find(|f| self.selected.contains(&f.key()))
+            .or(shown.first())
+        else {
+            ui.weak("No files");
+            return;
+        };
+        let version = (self.drive, self.cached.hash.unwrap_or_default());
+        let answer = self.viewer.show(ui, disc, version, &shown, file);
+        if let Some(key) = answer.chosen {
+            self.anchor = Some(key.clone());
+            self.selected = BTreeSet::from([key]);
+        }
+        if answer.run {
+            self.run(bus, &file.key());
+        }
     }
 
     /// Put the file `path` of the host on the disc (a header added as the window says).
@@ -581,6 +628,7 @@ impl DiscWindow {
         rom_font: Option<&RomFont>,
     ) {
         let columns = [
+            ("", RUN),
             ("Name", NAME),
             ("Size", SIZE),
             ("Type", KIND),
@@ -673,6 +721,7 @@ impl DiscWindow {
                     };
                     let header = file.header.as_ref();
                     let cells = [
+                        String::new(),
                         {
                             // the ROM font draws every byte, egui's fonts lack the codes below 32
                             let name = if rom_font.is_some() { &file.printed } else { &file.name };
@@ -686,10 +735,10 @@ impl DiscWindow {
                     ];
                     let editing = self.renaming.as_ref().is_some_and(|(k, _)| *k == key);
                     for (i, cell) in cells.iter().enumerate() {
-                        if i == 0 && editing {
+                        if i == 1 && editing {
                             continue;
                         }
-                        let font = if i == 0 || i >= 3 {
+                        let font = if i == 1 || i >= 4 {
                             egui::FontId::monospace(12.0)
                         } else {
                             egui::FontId::proportional(13.0)
@@ -699,7 +748,7 @@ impl DiscWindow {
                             egui::vec2(columns[i].1, ROW),
                         );
                         // the name as the CPC prints it: its ROM's characters, those below 32 too
-                        if let (0, Some(rom_font)) = (i, rom_font) {
+                        if let (1, Some(rom_font)) = (i, rom_font) {
                             rom_font.paint(&ui.painter().with_clip_rect(cell_rect), cell_rect.left_center(), cell, NAME_GLYPH, color);
                             continue;
                         }
@@ -713,7 +762,7 @@ impl DiscWindow {
                     }
                     if editing {
                         let name_rect = egui::Rect::from_min_size(
-                            rect.min + egui::vec2(0.0, 0.0),
+                            rect.min + egui::vec2(x_of(1), 0.0),
                             egui::vec2(NAME + 8.0, ROW),
                         );
                         if let Some((_, name)) = &mut self.renaming {
@@ -743,8 +792,28 @@ impl DiscWindow {
                         file.first.map_or(String::new(), |(t, s)| format!("\nStarts on track {t}, sector 0x{s:02X}")),
                     );
                     let response = response.on_hover_text(tip);
+                    // over the row, so that the click is the button's
+                    if let Some(runnable) = file.runnable() {
+                        let button = egui::Rect::from_min_size(rect.min, egui::vec2(RUN + 4.0, ROW));
+                        let run = ui.interact(button, list_id.with(("run", &key)), egui::Sense::click());
+                        let tint = match runnable {
+                            Err(_) => ui.visuals().weak_text_color().gamma_multiply(0.5),
+                            Ok(()) if run.hovered() => ui.visuals().strong_text_color(),
+                            Ok(()) => color,
+                        };
+                        paint_icon(ui.painter(), button.shrink2(egui::vec2(5.0, 3.0)), Icon::Run, tint);
+                        let tip = runnable.err().unwrap_or("Restart the CPC and RUN it");
+                        if run.on_hover_text(tip).clicked() && runnable.is_ok() {
+                            self.selected = BTreeSet::from([key.clone()]);
+                            self.anchor = Some(key.clone());
+                            self.run(bus, &key);
+                        }
+                    }
                     if response.double_clicked() {
-                        self.properties = Some(Properties::of(file));
+                        self.selected = BTreeSet::from([key.clone()]);
+                        self.anchor = Some(key.clone());
+                        self.renaming = None;
+                        self.tab = Tab::Viewer;
                     } else if response.clicked() {
                         background.request_focus();
                         let modifiers = ui.input(|i| i.modifiers);
@@ -781,6 +850,16 @@ impl DiscWindow {
                             .map(|f| f.key())
                             .filter(|k| self.selected.contains(k))
                             .collect();
+                        if file.runnable() == Some(Ok(())) && ui.button("Run").clicked() {
+                            self.run(bus, &key);
+                            ui.close();
+                        }
+                        if ui.button("View").clicked() {
+                            self.selected = BTreeSet::from([key.clone()]);
+                            self.tab = Tab::Viewer;
+                            ui.close();
+                        }
+                        ui.separator();
                         if ui.button("Rename").clicked() {
                             self.start_renaming(&key);
                             ui.close();
@@ -1480,33 +1559,5 @@ mod tests {
         properties = Properties::of(&catalogue.files[0]);
         properties.name = "  ".into();
         assert!(properties.problem().is_some());
-    }
-
-    /// Copy as text: an ASCII file's text to its end (&1A), without its CRs; a BASIC program's
-    /// listing; nothing of a binary file.
-    #[test]
-    fn the_text_of_a_file() {
-        let mut disc = DiscImage::formatted_data();
-        amsdos::add_file(&mut disc, "0:README.TXT", b"HELLO\r\nWORLD\r\n\x1agarbage", false).unwrap();
-        amsdos::add_file(&mut disc, "0:CODE.BIN", &[0xc9; 10], true).unwrap();
-        // 10 PRINT 1 tokenised: length, line number, PRINT (&BF), a space, 1 (&0F), end of line, end
-        let basic = [0x08, 0x00, 0x0a, 0x00, 0xbf, 0x20, 0x0f, 0x00, 0x00, 0x00];
-        amsdos::add_file(&mut disc, "0:PROG.BAS", &basic, true).unwrap();
-        amsdos::set_header(&mut disc, "0:PROG.BAS", 0, 0x170, 0).unwrap();
-        // protected (encrypted on the disc), and ASCII with a header
-        amsdos::add_file(&mut disc, "0:SECRET.BAS", &basic, true).unwrap();
-        amsdos::set_header(&mut disc, "0:SECRET.BAS", 1, 0x170, 0).unwrap();
-        amsdos::add_file(&mut disc, "0:NOTES.TXT", b"A\r\nB\x1a", true).unwrap();
-        amsdos::set_header(&mut disc, "0:NOTES.TXT", 6, 0, 0).unwrap();
-        let catalogue = amsdos::catalogue(&disc).unwrap();
-        let text = |name: &str| {
-            let file = catalogue.files.iter().find(|f| f.name == name).unwrap();
-            file_text(&disc, file)
-        };
-        assert_eq!(text("README.TXT").as_deref(), Some("HELLO\nWORLD\n"));
-        assert_eq!(text("CODE.BIN"), None);
-        assert_eq!(text("PROG.BAS").map(|t| t.trim().to_owned()).as_deref(), Some("10 PRINT 1"));
-        assert_eq!(text("SECRET.BAS"), None);
-        assert_eq!(text("NOTES.TXT").as_deref(), Some("A\nB"));
     }
 }

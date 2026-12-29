@@ -411,7 +411,7 @@ fn a_plus_maps_its_cartridge_and_its_register_page() {
     assert_eq!(
         mb.read_byte(0x7820),
         mb.read_bank_byte(1, 0x3820).unwrap(),
-        "where no register is: the RAM"
+        "where no register is, the host sees the RAM (the Z80 reads its bus's last byte)"
     );
     mb.video.ga.load_register(0xa0);
     assert_eq!(mb.read_byte(0x6402), 0x5a, "the page unmapped");

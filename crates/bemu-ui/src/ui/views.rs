@@ -1651,6 +1651,7 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
                 (name!("video-rendering-lcd"), "LCD"),
                 (name!("video-rendering-ctm"), "CTM"),
                 (name!("video-rendering-krusty"), "CTM Krusty"),
+                (name!("video-rendering-cm14"), "CM14 Krusty"),
                 (name!("video-rendering-gt65"), "GT64/65"),
                 (name!("video-rendering-mm12"), "MM12"),
                 (name!("video-rendering-trinitron"), "Trinitron"),

@@ -40,6 +40,10 @@ pub enum CrtProfile {
     /// on photographs of that monitor (validation/ctm_calibration) in place of what is eyeballed
     /// or taken from other people's CTMs. See [`Self::curvature`].
     CtmKrusty,
+    /// One Amstrad CM14 in particular, the colour monitor of the Plus range, of the same owner:
+    /// its glass and its beam as photographs of it show them (validation/ctm_calibration/cm14).
+    /// What they cannot tell (its white, its glow, its mask) is [`Self::CtmKrusty`]'s.
+    Cm14Krusty,
     /// Aperture grille (vertical wires): no gap between the vertical slots.
     Trinitron,
     /// Amstrad GT64 / GT65, the green monitors: one gun on an even layer of green phosphor, no
@@ -52,7 +56,7 @@ pub enum CrtProfile {
 }
 
 impl CrtProfile {
-    pub const NAMES: &'static str = "ctm|krusty|trinitron|gt65|mm12|atari";
+    pub const NAMES: &'static str = "ctm|krusty|cm14|trinitron|gt65|mm12|atari";
 
     pub fn params(self) -> CrtParams {
         CrtParams::from_profile(self)
@@ -60,7 +64,7 @@ impl CrtProfile {
 
     /// The bulge of the tube's glass, `(kx, ky)` of [`Warp`] at curvature 1: the 14" monitors
     /// of the CPC curve both ways, the Trinitron's cylinder only across, the TV the most.
-    /// Eyeballed, not measured, but for Krusty's and the GT65's.
+    /// Eyeballed, not measured, but for Krusty's two and the GT65's.
     ///
     /// The GT65's is measured on photographs of one (`tests/fixtures/claudestrad/photos`, the
     /// `*_gt65.avif`), put square by the outline of its face: 0.044, 0.047 and 0.047 across from
@@ -72,9 +76,14 @@ impl CrtProfile {
     /// the bottom), 1.1 % of the glass's half-height, which is `ky` = 0.022 for lines at 0.70 of
     /// it that end at 0.85 of the half-width; the outer vertical lines are straight (-1.8 and
     /// -1.0 pixels of 656, the same way on both sides: the camera's angle, not a bulge).
+    ///
+    /// The CM14's is the middle of seven photographs of the 27 colours (`measure_cm14.py`), each
+    /// laid on bemu's screen with its own point of view: 0.008 to 0.016 across; down it is poorly
+    /// known, 0.007 to 0.065 (0.027 on the sharpest photograph as in the middle).
     pub fn curvature(self) -> (f32, f32) {
         match self {
             CrtProfile::CtmKrusty => (0.0, 0.022),
+            CrtProfile::Cm14Krusty => (0.010, 0.027),
             CrtProfile::Gt65 => (0.045, 0.038),
             CrtProfile::Ctm644 | CrtProfile::Mm12 => (0.025, 0.035),
             CrtProfile::Trinitron => (0.0, 0.025),
@@ -83,13 +92,16 @@ impl CrtProfile {
     }
 
     /// The outline of the tube's face: its bulge, as [`Self::curvature`], and the radius of its
-    /// corners in half-sizes of the picture. The picture's own but for the GT65, whose small tube
+    /// corners in half-sizes of the picture. The picture's own but for the CM14 and the GT65, whose tube
     /// is much rounder than the lines drawn on it: fitted on the five photographs that show its
     /// whole face lit (0.097 to 0.112 across, 0.135 to 0.178 down, corners of 0.16 to 0.19, the
-    /// outline followed to half a hundredth of its half-size).
+    /// outline followed to half a hundredth of its half-size). The CM14's is fitted on the five
+    /// that show its whole face lit (0.042 to 0.044 across, 0.062 to 0.091 down, corners of 0.122
+    /// to 0.131, followed as closely).
     pub fn outline(self) -> ((f32, f32), f32) {
         match self {
             CrtProfile::Gt65 => ((0.10, 0.17), 0.17),
+            CrtProfile::Cm14Krusty => ((0.042, 0.068), 0.125),
             other => (other.curvature(), 0.08),
         }
     }
@@ -164,6 +176,7 @@ impl FromStr for CrtProfile {
         match s {
             "ctm" => Ok(Self::Ctm644),
             "krusty" | "ctmkrusty" => Ok(Self::CtmKrusty),
+            "cm14" | "cm14krusty" => Ok(Self::Cm14Krusty),
             "trinitron" => Ok(Self::Trinitron),
             "gt65" | "gt64" => Ok(Self::Gt65),
             "mm12" => Ok(Self::Mm12),
@@ -314,6 +327,15 @@ pub(crate) const CTM_BEAM: f32 = 0.5;
 /// where the phosphor fades) still have 0.09 to 0.13.
 pub(crate) const CTM_BEAM_THIN: f32 = 0.85;
 
+/// The height of the CM14's beam, as [`CTM_BEAM`]: finer, its lines show in the dark colours. On
+/// its sharpest photograph (three pixels to a line) they modulate the light of the grey by 0.14, of
+/// the half blue, red and magenta by 0.16 to 0.18, and of the bright colours by 0.02 to 0.03: a
+/// Gaussian of 0.35 to 0.37 of a line at the first, 0.46 at the last. The camera's blur takes a part
+/// of the lines away and its sharpening gives some back, neither known.
+pub(crate) const CM14_BEAM: f32 = 0.46;
+/// And at a black, of [`CM14_BEAM`].
+pub(crate) const CM14_BEAM_THIN: f32 = 0.74;
+
 /// Krusty's white: a cold one, 9300 K as light of the sRGB primaries (0.70, 1, 1.17 of the
 /// green's, here with the luminance of a white kept). The camera, its white balance at 7300 K,
 /// sees that tube's white at 0.71, 1, 1.37, room lit or dark: colder still than 9300 K, which
@@ -413,6 +435,11 @@ impl CrtParams {
                 glow_halo: GLOW_HALO / KRUSTY_GLOW,
                 persistence: [8.0, 7.0, 6.0],
                 ..base
+            },
+            CrtProfile::Cm14Krusty => Self {
+                beam_sigma_v: CM14_BEAM,
+                beam_thin: CM14_BEAM_THIN,
+                ..Self::from_profile(CrtProfile::CtmKrusty)
             },
             CrtProfile::Trinitron => Self {
                 slot_fill: (0.9, 1.2),
@@ -758,6 +785,9 @@ mod test {
             assert!(modulation(CrtProfile::Ctm644, light) < 0.06);
             assert!(modulation(CrtProfile::CtmKrusty, light) < 0.06);
         }
+        // the CM14 is between the two, as on its photographs: in the dark colours, not the bright
+        assert!((0.13..0.19).contains(&modulation(CrtProfile::Cm14Krusty, 0.1)));
+        assert!(modulation(CrtProfile::Cm14Krusty, 1.0) < 0.035);
     }
 
     /// The face of a GT65 is rounder than its picture's lines: the corners are cut, a text screen's

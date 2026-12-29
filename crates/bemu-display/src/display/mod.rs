@@ -90,7 +90,7 @@ pub enum DisplayMode {
 }
 
 impl DisplayMode {
-    pub const NAMES: &'static str = "raw|lcd|ctm|krusty|trinitron|gt65|mm12|atari";
+    pub const NAMES: &'static str = "raw|lcd|ctm|krusty|cm14|trinitron|gt65|mm12|atari";
 
     pub fn is_raw(self) -> bool {
         self == Self::Raw
@@ -111,11 +111,12 @@ impl DisplayMode {
     /// draws, shown without its tube. The model is chosen here, once: the monitor made is
     /// compiled for it.
     pub fn monitor(self) -> Box<dyn bemu_core::monitor::AnyMonitor> {
-        use bemu_core::monitor::{AtariColor, Ctm644, CtmKrusty, Gt65, Lcd, Mm12, MonitorOf, Trinitron};
+        use bemu_core::monitor::{AtariColor, Cm14Krusty, Ctm644, CtmKrusty, Gt65, Lcd, Mm12, MonitorOf, Trinitron};
         match self {
             Self::Lcd => Box::new(MonitorOf::<Lcd>::default()),
             Self::Raw | Self::Crt(CrtProfile::Ctm644) => Box::new(MonitorOf::<Ctm644>::default()),
             Self::Crt(CrtProfile::CtmKrusty) => Box::new(MonitorOf::<CtmKrusty>::default()),
+            Self::Crt(CrtProfile::Cm14Krusty) => Box::new(MonitorOf::<Cm14Krusty>::default()),
             Self::Crt(CrtProfile::Trinitron) => Box::new(MonitorOf::<Trinitron>::default()),
             Self::Crt(CrtProfile::Gt65) => Box::new(MonitorOf::<Gt65>::default()),
             Self::Crt(CrtProfile::Mm12) => Box::new(MonitorOf::<Mm12>::default()),
@@ -125,11 +126,12 @@ impl DisplayMode {
 
     /// The name of [`Self::monitor`]'s model: two displays of the same name share a monitor.
     pub fn monitor_name(self) -> &'static str {
-        use bemu_core::monitor::{AtariColor, Ctm644, CtmKrusty, Gt65, Lcd, Mm12, MonitorModel, Trinitron};
+        use bemu_core::monitor::{AtariColor, Cm14Krusty, Ctm644, CtmKrusty, Gt65, Lcd, Mm12, MonitorModel, Trinitron};
         match self {
             Self::Lcd => Lcd::NAME,
             Self::Raw | Self::Crt(CrtProfile::Ctm644) => Ctm644::NAME,
             Self::Crt(CrtProfile::CtmKrusty) => CtmKrusty::NAME,
+            Self::Crt(CrtProfile::Cm14Krusty) => Cm14Krusty::NAME,
             Self::Crt(CrtProfile::Trinitron) => Trinitron::NAME,
             Self::Crt(CrtProfile::Gt65) => Gt65::NAME,
             Self::Crt(CrtProfile::Mm12) => Mm12::NAME,
@@ -144,6 +146,7 @@ impl DisplayMode {
             Self::Lcd => "LCD",
             Self::Crt(CrtProfile::Ctm644) => "CTM",
             Self::Crt(CrtProfile::CtmKrusty) => "CTM Krusty",
+            Self::Crt(CrtProfile::Cm14Krusty) => "CM14 Krusty",
             Self::Crt(CrtProfile::Trinitron) => "Trinitron",
             Self::Crt(CrtProfile::Gt65) => "GT65",
             Self::Crt(CrtProfile::Mm12) => "MM12",
@@ -157,7 +160,8 @@ impl DisplayMode {
             Self::Raw => Self::Lcd,
             Self::Lcd => Self::Crt(CrtProfile::Ctm644),
             Self::Crt(CrtProfile::Ctm644) => Self::Crt(CrtProfile::CtmKrusty),
-            Self::Crt(CrtProfile::CtmKrusty) => Self::Crt(CrtProfile::Trinitron),
+            Self::Crt(CrtProfile::CtmKrusty) => Self::Crt(CrtProfile::Cm14Krusty),
+            Self::Crt(CrtProfile::Cm14Krusty) => Self::Crt(CrtProfile::Trinitron),
             Self::Crt(CrtProfile::Trinitron) => Self::Crt(CrtProfile::Gt65),
             Self::Crt(CrtProfile::Gt65) => Self::Crt(CrtProfile::Mm12),
             Self::Crt(CrtProfile::Mm12) => Self::Crt(CrtProfile::AtariColor),
@@ -512,6 +516,10 @@ mod test {
             "krusty".parse::<DisplayMode>(),
             Ok(DisplayMode::Crt(CrtProfile::CtmKrusty))
         );
+        assert_eq!(
+            "cm14".parse::<DisplayMode>(),
+            Ok(DisplayMode::Crt(CrtProfile::Cm14Krusty))
+        );
         assert!("nope".parse::<DisplayMode>().is_err());
     }
 
@@ -525,8 +533,8 @@ mod test {
             names.push(mode.monitor_name());
             mode = mode.next();
         }
-        // six tubes and the flat panel
-        assert_eq!(names.len(), 7);
+        // seven tubes and the flat panel
+        assert_eq!(names.len(), 8);
         assert!(names.contains(&"LCD"));
         assert_eq!(DisplayMode::Raw.monitor_name(), "CTM 644");
         assert_eq!(DisplayMode::Raw.monitor().model_name(), "CTM 644");
@@ -542,7 +550,7 @@ mod test {
             seen.push(mode);
             mode = mode.next();
         }
-        assert_eq!(seen.len(), 8);
+        assert_eq!(seen.len(), 9);
     }
 
     #[test]

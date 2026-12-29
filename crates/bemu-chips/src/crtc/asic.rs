@@ -26,7 +26,10 @@ pub struct Asic {
     crtc_type: CrtcType,
     /// Register writes waiting for the next character edge (ticks left, register, value).
     pending: Vec<(u8, u8, u8, bool)>,
-    /// The address the line that begins takes from the screen split, for that character only.
+    /// The CPC+'s screen split took VMA' on this line (see [`CrtcChip::reload_vma`]).
+    split_taken: bool,
+    /// The address of a split on a line that ended before C0=R1 (see [`CrtcChip::reload_vma`]),
+    /// for the character that begins only.
     #[serde(skip)]
     split_at_line_end: Option<u16>,
 }
@@ -43,6 +46,7 @@ impl Asic {
         Asic {
             crtc_type,
             pending: Vec::new(),
+            split_taken: false,
             split_at_line_end: None,
         }
     }
@@ -373,6 +377,7 @@ impl CrtcChip for Asic {
     fn r1_reached(&mut self, core: &mut Core) {
         if let Some(address) = split_address(core) {
             core.crtc_vma_prime = address;
+            self.split_taken = true;
             return;
         }
         let last = if core.plus_vscroll == 0 {
@@ -386,20 +391,25 @@ impl CrtcChip for Asic {
         }
     }
 
-    /// A line whose C0 never comes to R1 (R1 > R0) has its split all the same: VMA' takes SSA as
-    /// the line ends. A frame that begins there has its first line from R12/R13 and the others
-    /// from SSA: Delirium Tremens (BDC Iron, 2001) has frames of 4 lines of 16 characters, one a
-    /// line of the monitor, SPLT=3 on the last of them, R1=63, and an SSA a frame. On the captures
-    /// of cpc-power.com its background waves but for a strip at the left, the end of the frame's
-    /// first line, which is still and shows what is at R12/R13. What a split does on a frame's last
-    /// line whose C0 comes to R1 is not known: R12/R13 are taken for the whole row.
+    /// A split on the frame's last line gives the next frame its address, not R12/R13. The line
+    /// number has 8 bits: with the 312 lines of the firmware's screen, SPLT = 55 splits line 311
+    /// too, and the next frame begins at SSA (a real GX4000, test HW-105 of asic79's Desert Dream;
+    /// ACE-DL takes R12/R13).
+    ///
+    /// A line whose C0 never comes to R1 (R1 > R0) has its split all the same, as it ends; a frame
+    /// that begins there still has its first line from R12/R13, and the others from SSA. Delirium
+    /// Tremens (BDC Iron, 2001) has frames of 4 lines of 16 characters, one a line of the monitor,
+    /// SPLT=3 on the last of them, R1=63, and an SSA a frame: on the captures of cpc-power.com
+    /// its background waves but for a strip at the left, the end of the frame's first line, which
+    /// is still and shows what is at R12/R13.
     fn reload_vma(&mut self, core: &mut Core) {
-        let split = self.split_at_line_end.take();
-        if core.vcc == 0 && core.vlc == 0 {
+        let taken = std::mem::take(&mut self.split_taken);
+        let at_line_end = self.split_at_line_end.take();
+        if core.vcc == 0 && core.vlc == 0 && !taken {
             core.crtc_vma = core.base_address();
-            core.crtc_vma_prime = split.unwrap_or(core.crtc_vma);
+            core.crtc_vma_prime = at_line_end.unwrap_or(core.crtc_vma);
         } else {
-            core.crtc_vma_prime = split.unwrap_or(core.crtc_vma_prime);
+            core.crtc_vma_prime = at_line_end.unwrap_or(core.crtc_vma_prime);
             core.crtc_vma = core.crtc_vma_prime;
         }
     }

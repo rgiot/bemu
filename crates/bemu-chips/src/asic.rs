@@ -844,8 +844,10 @@ impl Asic {
     ///   Thacker's acid test "IN set colour": the operand of IN A,(n), the second byte of
     ///   IN r,(C)). The register written takes it, as from an OUT;
     /// - a memory read (/MREQ and /RD low) in the register page, mapped at &4000-&7FFF by
-    ///   RMR2's bits 4-3, where a register answers (see [`Self::read`]; elsewhere the RAM
-    ///   below does, and the ASIC leaves the bus).
+    ///   RMR2's bits 4-3: the register that answers (see [`Self::read`]). Where there is none,
+    ///   nothing drives the bus, the RAM below no more than the ASIC, and it keeps the last byte
+    ///   it carried: `LD A,(HL)` reads &7E, `LDI` &A0, its own opcode, with the lower ROM on or off
+    ///   (a real CPC+, photographed: `validation/hardware_tests/plusholes`).
     ///
     /// The board reads the byte with [`Chip::driven_byte`], a clock of the Z80 or more after
     /// the cycle began. DCSR, the one register that changes meanwhile without a write of the
@@ -879,10 +881,10 @@ impl Asic {
         } else if now & (MREQ | RD) == 0 && video.rmr2 & 0x18 == 0x18 {
             let address = cpu.get_address_from_pins();
             self.dcsr_driven = (0x6c00..=0x6c0f).contains(&address);
-            (0x4000..0x8000)
-                .contains(&address)
-                .then(|| self.read(video, address))
-                .flatten()
+            (0x4000..0x8000).contains(&address).then(|| {
+                self.read(video, address)
+                    .unwrap_or_else(|| cpu.get_data_from_pins())
+            })
         } else {
             None
         };
@@ -984,9 +986,7 @@ impl Asic {
     }
 
     /// A read of the register page (&4000-&7FFF mapped by RMR2), `None` where no register
-    /// answers: the RAM below is read there. Kevin Thacker read changing data (&B0/&B1, &7E/&7F)
-    /// in those areas on his 6128+, but Barbar (Benediction, 2016) fills its sprites from a table
-    /// in the RAM at &7800 with the page mapped, and shows them as on the real machine.
+    /// answers: the Z80 then reads the last byte of its bus (see [`Self::drive_data`]).
     pub fn read(&self, video: &AsicVideo, address: u16) -> Option<u8> {
         Some(match address {
             0x4000..=0x4fff => {
@@ -2380,12 +2380,12 @@ mod test {
             asic.watch_bus(&cpu, video);
             asic.driven_byte(AsicPin::D0)
         };
-        // the ADC's channel 0 reads &3F; nothing answers at &7800 (the RAM below does)
+        // the ADC's channel 0 reads &3F; nothing answers at &7800, and the bus keeps its byte
         const READ: [Z80Pin; 2] = [Neg_MREQ, Neg_RD];
         assert_eq!(cycle(&mut asic, &video, &READ, 0x6808), None, "the page is not mapped");
         video.rmr2 = 0x18;
         assert_eq!(cycle(&mut asic, &video, &READ, 0x6808), Some(asic.adc[0]));
-        assert_eq!(cycle(&mut asic, &video, &READ, 0x7800), None, "no register there");
+        assert_eq!(cycle(&mut asic, &video, &READ, 0x7800), Some(LAST), "no register there");
         assert_eq!(cycle(&mut asic, &video, &READ, 0x2808), None, "outside the page");
         assert_eq!(cycle(&mut asic, &video, &[Neg_MREQ, Neg_WR], 0x6808), None, "a write");
         assert_eq!(cycle(&mut asic, &video, &[], 0x6808), None, "no cycle");
