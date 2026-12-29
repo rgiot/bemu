@@ -40,12 +40,16 @@ impl<V: VideoChips> Board<V> {
         }
     }
 
-    /// Plug a device on the printer port (in place of the one there).
+    /// Plug a device on the printer port (in place of the one there): it finds there what the CPC
+    /// last wrote.
     pub fn plug_printer(&mut self, device: Box<dyn PrinterDevice>) {
         self.host_changed();
-        self.printer_port
-            .get_or_insert_with(Box::default)
-            .plug(device);
+        let port = self.printer_port.get_or_insert_with(|| {
+            let mut port = Box::<PrinterPort>::default();
+            port.hold(self.printer_byte);
+            port
+        });
+        port.plug(device);
         self.update_sound_mix();
     }
 

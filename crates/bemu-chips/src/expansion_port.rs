@@ -874,6 +874,7 @@ impl Default for PrinterPort {
         // no write in progress, BUSY pulled up
         port.set_pin(PrinterPin::CLK, true);
         port.set_pin(PrinterPin::BUSY, true);
+        port.latch(0);
         port.save_pins_state();
         port
     }
@@ -886,10 +887,22 @@ impl PrinterPort {
         *self = saved;
     }
 
+    /// The device sees at once what the latch holds.
     pub fn plug(&mut self, device: Box<dyn PrinterDevice>) {
         self.device = Some(device);
-        self.latch(0);
+        self.latch(self.latched());
         self.drive_busy();
+    }
+
+    /// The latch holds `value`, written while the board had no port to tell (see `latched`).
+    pub fn hold(&mut self, value: u8) {
+        self.latch(value);
+        self.drive_busy();
+    }
+
+    /// The byte the CPC last wrote (0 after a reset).
+    pub fn latched(&self) -> u8 {
+        self.data() | u8::from(!self.get_pin(PrinterPin::Neg_STROBE)) << 7
     }
 
     /// Take the device off the port.

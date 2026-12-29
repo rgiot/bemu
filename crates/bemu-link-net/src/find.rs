@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher};
+use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
@@ -15,6 +16,8 @@ use crate::PORT;
 /// waits answers: its number, its port, its code.
 const ASKS: &[u8] = b"bemu link: who waits?";
 const ANSWERS: &[u8] = b"bemu link: here ";
+/// Said by one that begins to wait, to know whether the system lets it speak: nobody answers.
+const TRIES: &[u8] = b"bemu link: hello";
 /// The letters of a code: none that looks like another.
 const LETTERS: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
 const CODE_LETTERS: usize = 6;
@@ -44,6 +47,17 @@ pub struct Address {
     /// (with its port)
     pub at: String,
     pub code: String,
+}
+
+/// Why nothing was sent to a computer of this network, and what to do about it.
+fn not_sent(why: &std::io::Error) -> String {
+    // (macOS gives no other sign of it, and counts a program started from an application as it)
+    let hint = if cfg!(target_os = "macos") && why.kind() == ErrorKind::HostUnreachable {
+        ". macOS may keep bemu from the local network: in System Settings > Privacy & Security > Local Network, allow bemu or the application it was started from (Visual Studio Code...), then start both again"
+    } else {
+        ""
+    };
+    format!("{why}{hint}")
 }
 
 impl Address {
@@ -90,7 +104,7 @@ impl Address {
         for address in self.at.to_socket_addrs().map_err(|e| e.to_string())? {
             match TcpStream::connect_timeout(&address, CONNECTS_WITHIN) {
                 Ok(stream) => return Ok(stream),
-                Err(e) => why = e.to_string(),
+                Err(e) => why = not_sent(&e),
             }
         }
         Err(why)
@@ -131,12 +145,24 @@ pub struct Beacon {
 }
 
 impl Beacon {
-    /// `None`: another program has the port they ask on. (They still can be given the address.)
-    pub fn new(asked_on: u16, port: u16, code: &str) -> Option<Self> {
-        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, asked_on)).ok()?;
-        socket.set_nonblocking(true).ok()?;
+    /// An error: another program has the port they ask on. (They still can be given the address.)
+    pub fn new(asked_on: u16, port: u16, code: &str) -> Result<Self, String> {
+        let open = || {
+            let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, asked_on))?;
+            socket.set_nonblocking(true)?;
+            socket.set_broadcast(true)?;
+            Ok(socket)
+        };
+        let socket = open().map_err(|e: std::io::Error| format!("UDP port {asked_on}: {e}"))?;
         let answer = [ANSWERS, format!("{:x} {port} {code}", random()).as_bytes()].concat();
-        Some(Self { socket, answer })
+        Ok(Self { socket, answer })
+    }
+
+    /// Whether the system lets this bemu speak to the others of its network: known before one
+    /// asks, whose question may be all that comes.
+    pub fn try_network(&self) -> Result<(), String> {
+        let sent = self.socket.send_to(TRIES, (Ipv4Addr::BROADCAST, PORT));
+        sent.map(drop).map_err(|e| not_sent(&e))
     }
 
     #[cfg(test)]
@@ -144,20 +170,24 @@ impl Beacon {
         self.socket.local_addr().unwrap().port()
     }
 
-    /// Answers those that asked since the last time.
-    pub fn answer(&self) {
+    /// Answers those that asked since the last time: whether the last answer left (`None`: nobody
+    /// asked).
+    pub fn answer(&self) -> Option<Result<(), String>> {
         let mut asked = [0; 64];
+        let mut answered = None;
         // (a few at a time: the frame goes on)
         for _ in 0..8 {
             match self.socket.recv_from(&mut asked) {
                 Ok((len, from)) if asked[..len] == *ASKS => {
-                    let _ = self.socket.send_to(&self.answer, from);
+                    let sent = self.socket.send_to(&self.answer, from);
+                    answered = Some(sent.map(drop).map_err(|e| not_sent(&e)));
                 }
                 // (nobody, or an error the system has of an answer sent before)
                 Ok(_) => {}
-                Err(_) => return,
+                Err(_) => break,
             }
         }
+        answered
     }
 }
 
@@ -175,13 +205,13 @@ pub fn look_for_one(asked_on: u16) -> Result<Address, String> {
     let mut ask_at = Instant::now();
     // by its number: this computer's answers by two ways
     let mut found: BTreeMap<String, Address> = BTreeMap::new();
+    let mut unsent = None;
     while Instant::now() < until {
         if Instant::now() >= ask_at {
             ask_at += ASKED_EVERY;
-            for to in [Ipv4Addr::BROADCAST, Ipv4Addr::LOCALHOST] {
-                // (without a network, this computer is still there)
-                let _ = socket.send_to(ASKS, (to, asked_on));
-            }
+            unsent = socket.send_to(ASKS, (Ipv4Addr::BROADCAST, asked_on)).err();
+            // (without a network, this computer is still there)
+            let _ = socket.send_to(ASKS, (Ipv4Addr::LOCALHOST, asked_on));
         }
         let left = ask_at
             .min(until)
@@ -207,10 +237,11 @@ pub fn look_for_one(asked_on: u16) -> Result<Address, String> {
         (Some(one), Some(two)) => Err(format!(
             "several bemus wait ({one}, {two}...): give the address of one"
         )),
-        (None, _) => Err(
-            "no bemu found waiting on this network: give the address the other one shows"
+        (None, _) => Err(match unsent {
+            Some(why) => format!("this network cannot be asked who waits: {}", not_sent(&why)),
+            None => "no bemu found waiting on this network: give the address the other one shows"
                 .to_owned(),
-        ),
+        }),
     }
 }
 
@@ -377,7 +408,7 @@ mod test {
         let port = beacon.port();
         let looks = std::thread::spawn(move || look_for_one(port));
         while !looks.is_finished() {
-            beacon.answer();
+            assert_ne!(beacon.answer().map(|sent| sent.is_ok()), Some(false));
             std::thread::sleep(Duration::from_millis(5));
         }
         let found = looks.join().unwrap().unwrap();
@@ -388,6 +419,22 @@ mod test {
             read_answer(b"bemu link: here 1 70000 abc", Ipv4Addr::LOCALHOST.into()),
             None
         );
+    }
+
+    /// What the system refuses to send is said, with what to do on the Mac; and so is a port that
+    /// another program has.
+    #[test]
+    fn what_keeps_them_apart_is_said() {
+        let refused = not_sent(&ErrorKind::HostUnreachable.into());
+        assert_eq!(
+            refused.contains("Privacy & Security > Local Network"),
+            cfg!(target_os = "macos"),
+            "{refused}"
+        );
+        assert!(!not_sent(&ErrorKind::ConnectionRefused.into()).contains("macOS"));
+        let first = Beacon::new(0, 7000, "").unwrap();
+        let second = Beacon::new(first.port(), 7000, "").err().unwrap();
+        assert!(second.contains(&first.port().to_string()), "{second}");
     }
 
     /// A router that is not one: it says `external` is its address, and the thread ends with the

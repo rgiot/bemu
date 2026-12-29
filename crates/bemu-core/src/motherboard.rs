@@ -123,6 +123,9 @@ pub struct Board<V: VideoChips> {
     expansion_port: Option<Box<ExpansionPort>>,
     /// The printer port, when a device is plugged on it (a Digiblaster).
     printer_port: Option<Box<PrinterPort>>,
+    /// The byte last written to the printer port, whose latch is the CPC's: what a device plugged
+    /// later finds there.
+    printer_byte: u8,
     /// A device on the joystick port in place of joystick 1 (an AMX mouse, a light gun): it
     /// answers matrix line 9.
     #[serde(skip)]
@@ -225,6 +228,7 @@ impl<V: VideoChips> Default for Board<V> {
             tape_speaker_off: false,
             expansion_port: None,
             printer_port: None,
+            printer_byte: 0,
             joystick_port: None,
             cartridge_device: None,
             io_write_serviced: false,
@@ -625,6 +629,7 @@ impl<V: VideoChips> Board<V> {
         if let Some(port) = &mut self.printer_port {
             port.reset();
         }
+        self.printer_byte = 0;
         self.cpu.reset();
 
         for _ in 0..2 {
@@ -850,6 +855,11 @@ impl<V: VideoChips> Board<V> {
         // (in an I/O cycle only, as the PPI)
         if io_cycle {
             self.rom_selector.tick();
+            let cpu = &self.cpu;
+            // (the printer port's latch, a device plugged on it or not)
+            if !cpu.get_pin(Z80Pin::Neg_WR) && !cpu.get_pin(Z80Pin::A12) {
+                self.printer_byte = cpu.get_data_from_pins();
+            }
         }
     }
 
