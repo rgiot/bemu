@@ -258,6 +258,9 @@ and the M4, whose ROMs boot for longer), before `--type`.
 cargo run --release -- --dsk validation/Benediction/bnd4_package.dsk --autorun
 ```
 
+Machine > ROMs > ParaDOS puts ParaDOS 1.2+ in place of AMSDOS (slot 7): it reads AMSDOS's formats and its own,
+up to 400K (10 sectors a track, numbered from &91). Choosing it again gives AMSDOS back.
+
 ### Tapes
 
 `--cdt` (or File > Tape > Insert) puts a tape (CDT/TZX, or WAV/VOC) in the deck, rewound, PLAY down: it runs
@@ -901,6 +904,12 @@ a semitone). At any other rate the sound is played as it is made. A recording (W
 always gets the sound as it is made.
 
 ## Flat panel
+
+The window shows the colour monitor sold with the machine: when a CPC becomes a CPC+ (chosen in the
+menu, or with a cartridge or a snapshot), a CTM gives its place to a CM14, and the CM14 to the CTM when it is a
+CPC again. The other renderings stay (raw, LCD, the green and grey monitors...), and so does one chosen
+in Video > Monitor > Rendering or with `--display`, until the machine is next of the other kind. While a
+video is recorded nothing changes until its end.
 
 `--display lcd` (Video > Monitor > Rendering > LCD, or right Alt+F2) shows the picture as a flat panel
 does behind what digitises a 15 kHz signal for it (a television's SCART input, a converter to

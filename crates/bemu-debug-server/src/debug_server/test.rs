@@ -1227,7 +1227,7 @@ fn ram_banks_beyond_the_base_64k() {
 /// refused when there is nothing to run.
 #[test]
 fn autorun_starts_the_disc_inserted() {
-    use cpclib_disc::amsdos::{
+    use cpclib_amsdos::{
         AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut,
     };
     let (mut server, mut mb) = (server(), machine());

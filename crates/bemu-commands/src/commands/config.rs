@@ -61,6 +61,9 @@ pub fn save_part(target: &mut dyn CommandTarget, part: Part) -> Value {
     if part == Part::Preferences {
         if let Some(settings) = target.settings() {
             config.insert(SHORTCUTS.to_owned(), settings.shortcuts.save());
+            if let Some(plus) = settings.display_plus {
+                config.insert(RENDERING_PLUS.to_owned(), json!(plus));
+            }
             if let Some(delays) = settings.typing {
                 config.insert(TYPING.to_owned(), json!(delays.to_string()));
             }
@@ -78,6 +81,13 @@ pub fn save_part(target: &mut dyn CommandTarget, part: Part) -> Value {
 fn kept_as_it_is(id: &str, target: &dyn CommandTarget) -> bool {
     id != name!("ulifac-lower-toggle") || target.settings().is_none_or(|s| s.devices.ulifac_roms.contains_key(&0))
 }
+
+/// The key of the display.
+const RENDERING: &str = "rendering";
+
+/// The key that says whether the display kept is that of a CPC+, in the preferences (see
+/// [`super::HostSettings::follow_machine`]).
+const RENDERING_PLUS: &str = "renderingPlus";
 
 /// The key of the shortcuts changed, in the preferences.
 const SHORTCUTS: &str = "shortcuts";
@@ -613,6 +623,15 @@ pub fn load_part(
     if let Some(devices) = devices {
         load_devices(target, devices, &mut notes);
     }
+    let plus = target.motherboard().model().is_plus();
+    if let Some(settings) = target.settings_mut() {
+        if part == Part::Preferences {
+            settings.display_plus = config.get(RENDERING_PLUS).and_then(Value::as_bool);
+        } else if config.get(RENDERING).is_some() {
+            // (a file has the display of its own machine)
+            settings.display_plus = Some(plus);
+        }
+    }
     if part == Part::Preferences {
         let shortcuts = Shortcuts::load(config.get(SHORTCUTS).unwrap_or(&Value::Null), &mut notes);
         if let Some(settings) = target.settings_mut() {
@@ -639,25 +658,38 @@ pub fn load_part(
 /// The preferences the command line or the page set for this run: the key, its value at the
 /// start, the one kept before. An option is for its run: while the run leaves it as it was set,
 /// the one kept stays.
-pub struct Given(Vec<(String, Value, Value)>);
+pub struct Given {
+    keys: Vec<(String, Value, Value)>,
+    /// The machine of the display kept before.
+    rendering_plus: Value,
+}
 
 impl Given {
     /// `keys` as `target` starts, `before` being the preferences kept.
     pub fn new(target: &mut dyn CommandTarget, keys: &[&str], before: &Value) -> Self {
         let now = save_part(target, Part::Preferences);
-        Self(keys.iter().map(|key| ((*key).to_owned(), now[*key].clone(), before[*key].clone())).collect())
+        Self {
+            keys: keys.iter().map(|key| ((*key).to_owned(), now[*key].clone(), before[*key].clone())).collect(),
+            rendering_plus: before[RENDERING_PLUS].clone(),
+        }
     }
 
     /// The preferences of `target` to keep.
     pub fn preferences(&self, target: &mut dyn CommandTarget) -> Value {
-        let mut preferences = save_part(target, Part::Preferences);
-        for (key, at_start, before) in &self.0 {
-            if preferences[key] != *at_start {
+        let now = save_part(target, Part::Preferences);
+        let mut preferences = now.clone();
+        let mut put_back = |key: &str, before: &Value| match (before, preferences.as_object_mut()) {
+            (Value::Null, Some(preferences)) => drop(preferences.remove(key)),
+            (_, Some(preferences)) => drop(preferences.insert(key.to_owned(), before.clone())),
+            _ => {}
+        };
+        for (key, at_start, before) in &self.keys {
+            if now[key] != *at_start {
                 continue;
             }
-            match (before, preferences.as_object_mut()) {
-                (Value::Null, Some(preferences)) => drop(preferences.remove(key)),
-                _ => preferences[key] = before.clone(),
+            put_back(key, before);
+            if key == RENDERING {
+                put_back(RENDERING_PLUS, &self.rendering_plus);
             }
         }
         preferences
@@ -674,6 +706,10 @@ pub fn load_preferences(target: &mut dyn CommandTarget, saved: &Value, given: &[
     let now = save_part(target, Part::Preferences);
     for key in given {
         preferences[*key] = now[*key].clone();
+    }
+    if given.contains(&RENDERING) {
+        // (the display asked for is that of the machine asked for)
+        preferences[RENDERING_PLUS] = Value::Null;
     }
     load_part(target, &preferences, Part::Preferences).unwrap_or_else(|e| vec![e.to_string()])
 }
@@ -1275,6 +1311,7 @@ mod tests {
         name!("ulifac-serial-tcp"),
         name!("rom-set-orgams"),
         name!("rom-set-unidos"),
+        name!("rom-set-parados"),
         name!("rom-set-symbos"),
         name!("rom-set-rulezcharge"),
         name!("rom-set-hxc"),

@@ -39,7 +39,7 @@ use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use cpclib_disc::amsdos::{AmsdosCatalog, AmsdosManagerNonMut};
+use cpclib_amsdos::{AmsdosCatalog, AmsdosManagerNonMut};
 use cpclib_disc::edsk::{ExtendedDsk, Head};
 
 use bemu_base::chip::Chip;
@@ -2366,7 +2366,7 @@ mod test {
     /// A data disc holding one BASIC file, COLUMNS.BAS (3K with its header), as written to
     /// `path`.
     fn columns_disc(path: &std::path::Path) {
-        use cpclib_disc::amsdos::{
+        use cpclib_amsdos::{
             AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut,
         };
         let mut disc = cpclib_disc::builder::single_head_data_dsk();

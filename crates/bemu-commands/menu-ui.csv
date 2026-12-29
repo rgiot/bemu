@@ -184,6 +184,7 @@ Machine,ROMs,,,,,,,sep,,
 Machine,ROMs,Orgams set (+576K RAM),,rom-set-orgams,,Plug the five Orgams ROMs (slots 10-14) and 576K of RAM,Checkable,tog,,
 Machine,ROMs,HxC manager,,rom-set-hxc,,"Plug the ROM of the HxC manager 5.1 (slot 9, 5 on a 464): |HXC chooses the discs of a Gotek's USB key from the CPC",Checkable,tog,,,app-hxc
 Machine,ROMs,CATRUN,,rom-set-catrun,,"Plug the ROM of CATRUN 2.0 (slot 2): Ctrl+Tab (Shift+Tab on a 464) or |CATRUN lists the files of the disc, Return runs the one chosen",Checkable; SymbOS wants the same slot,tog,,,app-catrun
+Machine,ROMs,ParaDOS (in place of AMSDOS),,rom-set-parados,,"Plug ParaDOS 1.2+ in slot 7: discs up to 400K, as well as AMSDOS's formats",Checkable,tog,,,os-parados
 Machine,ROMs,UniDOS set,,rom-set-unidos,,"Plug UniDOS as its manual advises (slots 1, 7, 14, 15, 27)",Checkable; adds the Nova / Albireo / M4 variants as they are plugged,tog,,,os-unidos
 Machine,ROMs,SymbOS,Plugged,rom-set-symbos,,"Plug SymbOS 4.0 (its ROMs in slots 2, 3, 4 and 8; its cartridge on a CPC Plus) and install it on the M4's SD card or the Albireo's USB key","Checkable; |SYM boots it; its applications are downloaded from symbos.de the first time a mass storage asks for them",tog,,,os-symbos
 Machine,ROMs,SymbOS,Start on an M4,symbos-m4,,"SymbOS with its disc on the SD card of an M4: the cards plugged, 576K of RAM, then |SYM typed","Its disc is bemu's own (24 MB downloaded from symbos.de the first time): your cards' files are not touched",act,,,os-symbos

@@ -629,6 +629,7 @@ dependencies = [
  "bemu-ui",
  "clap",
  "cpclib",
+ "cpclib-amsdos",
  "cpclib-asm",
  "cpclib-csl",
  "cpclib-disc",
@@ -723,6 +724,7 @@ dependencies = [
  "bemu-media",
  "bemu-snapshot",
  "cpclib",
+ "cpclib-amsdos",
  "cpclib-csl",
  "cpclib-disc",
  "image 0.23.14",
@@ -885,6 +887,7 @@ dependencies = [
  "bemu-chips",
  "bemu-media",
  "cpclib",
+ "cpclib-amsdos",
  "cpclib-disc",
  "serde",
  "ureq 2.12.1",
@@ -954,8 +957,10 @@ name = "bemu-media"
 version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
+ "cpclib-amsdos",
  "cpclib-common",
  "cpclib-disc",
+ "cpclib-parados",
  "fatfs",
  "flate2",
  "hxcfe",
@@ -1714,15 +1719,16 @@ dependencies = [
 
 [[package]]
 name = "cpclib"
-version = "0.12.2"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "725126dca84bff1d7739c81f564e3db0c14d144b23c5d27b4008517f875662a2"
+checksum = "2640af52d8a4007b878efcfd2546f6d9738a96d6eb0bc935b4c95498445975ef"
 dependencies = [
  "anyhow",
  "arrayref",
  "built",
  "camino-tempfile",
  "cfg-if",
+ "cpclib-amsdos",
  "cpclib-asm",
  "cpclib-basic",
  "cpclib-common",
@@ -1730,6 +1736,7 @@ dependencies = [
  "cpclib-disc",
  "cpclib-image",
  "cpclib-macros",
+ "cpclib-parados",
  "cpclib-sna",
  "cpclib-sprite-compiler",
  "cpclib-z80emu",
@@ -1742,10 +1749,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "cpclib-amstrad-database"
-version = "0.12.2"
+name = "cpclib-amsdos"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e341229e8dbabd8ec2aa29d5316ac4cefb9076539f18bcaa49bd5853095e88ce"
+checksum = "2fb2706c2e8cf600e84afcfb9e76b12005aa55bd18e5535f4da662964bca027a"
+dependencies = [
+ "arrayref",
+ "cpclib-common",
+ "cpclib-disc",
+ "cpclib-tokens",
+ "custom_error",
+ "delegate",
+ "either",
+ "fs-err",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "cpclib-amstrad-database"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87c1546d5ab11e9c73a695603e5c9248a15e02b35c8bdb35cc00b2399e7dc15d"
 dependencies = [
  "encoding_rs",
  "png 0.17.16",
@@ -1758,9 +1782,9 @@ dependencies = [
 
 [[package]]
 name = "cpclib-asm"
-version = "0.12.2"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e9e3933302cb255ef03c2fa6df60f5026874abc9e5ecef5b9860f4afd9c952c"
+checksum = "bc3802fbb67275dc4f0af2e0e72723ed5f22259cfbafb825d3d2e61a8d5d27e8"
 dependencies = [
  "aho-corasick",
  "arrayref",
@@ -1769,6 +1793,7 @@ dependencies = [
  "built",
  "cfg-if",
  "codespan-reporting",
+ "cpclib-amsdos",
  "cpclib-basic",
  "cpclib-chunks",
  "cpclib-common",
@@ -1806,12 +1831,13 @@ dependencies = [
 
 [[package]]
 name = "cpclib-basic"
-version = "0.12.2"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "651f66b2f1287e41342e10487fecbf74a403d7a94a6f3fbc478f554c24478d4f"
+checksum = "7c49e83ba3134562e48dafe698765852d3bcb9790a97d3ec2b82231df2c4ba0b"
 dependencies = [
  "built",
  "cfg-if",
+ "cpclib-amsdos",
  "cpclib-common",
  "cpclib-disc",
  "cpclib-files",
@@ -1825,9 +1851,9 @@ dependencies = [
 
 [[package]]
 name = "cpclib-bemu-api"
-version = "0.12.2"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1bb01f5b461c8e50b0ec38e436427a44b225b59db2e4693adc7218ec7f5e500d"
+checksum = "ef1f0597a576a159e11ca15a287507b5050a4a0c86eff644192691c95bd75dac"
 dependencies = [
  "schemars",
  "serde",
@@ -1836,9 +1862,9 @@ dependencies = [
 
 [[package]]
 name = "cpclib-chunks"
-version = "0.12.2"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "adfc36288315f16c91b77ac76e1def45b75542cc9d7610a3ced9c8b2820ced3d"
+checksum = "53aa044a30ca48fabf2ade885895d7f737e1987cea0687dff93049d0ff11ba03"
 dependencies = [
  "cpclib-common",
  "delegate",
@@ -1848,9 +1874,9 @@ dependencies = [
 
 [[package]]
 name = "cpclib-common"
-version = "0.12.2"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e98343ec07a28b6b17a6c37a6361e974efa9bf3c1e3660844d3d8e0a45a32527"
+checksum = "0c3c6836800345e68057ce2be2f65f9a2ec244d15ac8866922be2da215673073"
 dependencies = [
  "bitfield",
  "bitflags 2.13.2",
@@ -1872,9 +1898,9 @@ dependencies = [
 
 [[package]]
 name = "cpclib-cpr"
-version = "0.12.2"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f07efe6f51da734171c62eb5ad43e7c799ede20cd6dcf5628e334ed8aeb886b"
+checksum = "4b719c497bbdae34cd97e34ebf3a2891625c252a1241205871c61ec3fb6dad82"
 dependencies = [
  "cpclib-chunks",
  "cpclib-common",
@@ -1883,9 +1909,9 @@ dependencies = [
 
 [[package]]
 name = "cpclib-crunchers"
-version = "0.12.2"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "608830ddd0782edf62a2913ea938be9182fd0a3840c2bb01868abfa0e257141a"
+checksum = "e97ea02a3a8b39432837a2a8af22e62177db4ddc0390bf3fa6c08b36158248e1"
 dependencies = [
  "built",
  "cc",
@@ -1896,9 +1922,9 @@ dependencies = [
 
 [[package]]
 name = "cpclib-csl"
-version = "0.12.2"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78bd9725e87a76ab3010879b3e2785af2f325a539a6caa093a8a6fbb9d29a447"
+checksum = "ccd77f5e17240c9b2acf082d569ca8ea395a8b8845ba43b388cfbd1172a2a942"
 dependencies = [
  "codespan-reporting",
  "cpclib-common",
@@ -1906,9 +1932,9 @@ dependencies = [
 
 [[package]]
 name = "cpclib-dap"
-version = "0.12.2"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "059f420842f097e2503714d0b8df5d9dfb930ee5b31a03b88fa2f1f73fcf4ea9"
+checksum = "8ff3a5c469c19d75068887d14e0d361eed24ab92d5fa730f6065c33b050afd9b"
 dependencies = [
  "camino",
  "cpclib-asm",
@@ -1927,9 +1953,9 @@ dependencies = [
 
 [[package]]
 name = "cpclib-disc"
-version = "0.12.2"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e61f7b7fb0111ec926b1f1c1d2ea1562e24b1d0ae388196bd6826ec214d8392"
+checksum = "0622ebe246b7bb63cef30d0add7c729c813965bda35af04339d240d770571eaf"
 dependencies = [
  "arrayref",
  "built",
@@ -1950,10 +1976,11 @@ dependencies = [
 
 [[package]]
 name = "cpclib-files"
-version = "0.12.2"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5109a3d8d2dde99565e8901bc4d74c486d64abbd2e49643b6f0dcd812ea01e18"
+checksum = "382918286a5ba13d20bfce0e94131497f11474b178d238059157d7169057b387"
 dependencies = [
+ "cpclib-amsdos",
  "cpclib-common",
  "cpclib-disc",
  "delegate",
@@ -1963,9 +1990,9 @@ dependencies = [
 
 [[package]]
 name = "cpclib-image"
-version = "0.12.2"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea0da74e71d0fd4d6c61a74fea29b7c2e4a3e869e7d8b0c4dfc6a4a6300d1a37"
+checksum = "64a6c35811eb34553261e188cb76eeef671918b0f45108329cc16c52c3662562"
 dependencies = [
  "anyhow",
  "as-slice",
@@ -1985,9 +2012,9 @@ dependencies = [
 
 [[package]]
 name = "cpclib-macros"
-version = "0.12.2"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a714821659a31b5988bebf6b28cf6b6d87066d95dc6b98bee0031c98fbefcd9"
+checksum = "e443f22e5a9631cd8bca719f2ba78e5044bce8104f7608e3db1ffe2535e51568"
 dependencies = [
  "cpclib-asm",
  "cpclib-common",
@@ -1998,10 +2025,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "cpclib-sna"
-version = "0.12.2"
+name = "cpclib-parados"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3ae985c948d797b9a50fd32f86b1dd5fbe101eaa994b8a8f062882795b5c1883"
+checksum = "b62130d9ebb796a5c86ed20beb7bf242b1b34bf01f7de6400fadfbcaed46d74d"
+dependencies = [
+ "cpclib-amsdos",
+ "cpclib-disc",
+]
+
+[[package]]
+name = "cpclib-sna"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f1cc864ba514240679c163f618e87da88945bf78406325224dae8df50f7f135"
 dependencies = [
  "built",
  "cfg-if",
@@ -2016,9 +2053,9 @@ dependencies = [
 
 [[package]]
 name = "cpclib-sprite-compiler"
-version = "0.12.2"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "659cd748c16fb59d812444a9913779711d627655c83542fd74409497fc2ad754"
+checksum = "9b647907be0bac719447abb4a944c531a0099ccfc7a935b47248abc17d506f3c"
 dependencies = [
  "bon",
  "cpclib-asm",
@@ -2029,9 +2066,9 @@ dependencies = [
 
 [[package]]
 name = "cpclib-tokens"
-version = "0.12.2"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b2250c5fb12ad56734f85ff5e5ed2b45de7c3f536f855bdbeb5926ab3d08e25"
+checksum = "920ebb53157ea2a8d8f22757fe22cbf309481d349aa8e64e7b2263711680fd86"
 dependencies = [
  "ahash",
  "beef",
@@ -2051,9 +2088,9 @@ dependencies = [
 
 [[package]]
 name = "cpclib-z80emu"
-version = "0.12.2"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a249cf118fcfdbc4579c2b05297bd4c550c3248c310ec4c8dbc46cb92956040d"
+checksum = "bcb1c4467eca947b42b469b59e553656f7b1f1b87a51af8edb81fc88e5397c6c"
 dependencies = [
  "cfg-if",
  "cpclib-asm",
@@ -2067,9 +2104,9 @@ dependencies = [
 
 [[package]]
 name = "cpclib-z80flow"
-version = "0.12.2"
+version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a1443c6b66c3299bacd6bdaf005774a2ead7c02e2dde28c9015169c1c2fd0bd8"
+checksum = "4f62c5381c04a119b2c5ad9146bc302dfaf15f19e99faa4b8fc4fc9632482384"
 dependencies = [
  "cpclib-tokens",
 ]

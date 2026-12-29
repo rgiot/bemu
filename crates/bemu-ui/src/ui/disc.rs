@@ -14,6 +14,7 @@ use std::hash::{Hash, Hasher};
 
 use bemu_chips::fdc::FdcDrive;
 use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
+use bemu_core::motherboard::Motherboard;
 use bemu_media::amsdos::{self, Catalogue, FileInfo};
 use bemu_media::disc_image::{DiscImage, SectorEdit};
 use serde_json::{json, Value};
@@ -289,12 +290,28 @@ fn geometry(format: &str, disc: &DiscImage) -> String {
     )
 }
 
+/// Whether the DOS in AMSDOS's slot is ParaDOS, by the name in its ROM (any version of it): a
+/// ROM fitted there, else the page of a CPC+'s cartridge.
+fn has_parados(motherboard: &Motherboard) -> bool {
+    let named = |rom: &[u8]| rom.windows(7).any(|name| name.eq_ignore_ascii_case(b"parados"));
+    match (motherboard.upper_rom(7), motherboard.cartridge_page_of_upper_rom(7)) {
+        (Some(rom), _) => named(rom),
+        (None, Some(page)) => {
+            let rom: Vec<u8> = (0..0x4000)
+                .filter_map(|offset| motherboard.read_cartridge_byte(page, offset))
+                .collect();
+            named(&rom)
+        }
+        (None, None) => false,
+    }
+}
+
 impl DiscWindow {
     fn files(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus, disc: &DiscImage) {
         let catalogue = match self.cached.of(disc) {
             Ok(catalogue) => catalogue.clone(),
             Err(error) => {
-                ui.label(format!("Not an AMSDOS disc: {error}"));
+                ui.label(error);
                 ui.weak("Its sectors are in the Sector editor");
                 return;
             }
@@ -311,6 +328,12 @@ impl DiscWindow {
             .map(|f| f.key())
             .filter(|key| self.selected.contains(key))
             .collect();
+        if catalogue.format == "PARADOS" && !has_parados(target.motherboard()) {
+            super::widgets::warning(
+                ui,
+                "A ParaDOS disc, and the ROM in slot 7 is not ParaDOS: the CPC cannot read it (Machine > ROMs > ParaDOS)",
+            );
+        }
         let other = 1 - self.drive;
         let other_has_disc = target.motherboard().fdc().has_disk(drive_of(other));
         let files_here = target.has_file_system();
@@ -484,7 +507,7 @@ impl DiscWindow {
         let files = match self.cached.of(disc) {
             Ok(catalogue) => catalogue.files.clone(),
             Err(error) => {
-                ui.label(format!("Not an AMSDOS disc: {error}"));
+                ui.label(error);
                 return;
             }
         };
@@ -1540,6 +1563,39 @@ mod tests {
 
     /// Properties left as they are write nothing (the disc is not modified); an address that
     /// is none, or no name, stops OK.
+    #[test]
+    fn parados_is_known_by_its_rom() {
+        let mut motherboard = bemu_core::motherboard::MotherboardBuilder::default().build();
+        assert!(!has_parados(&motherboard), "AMSDOS");
+        let mut rom = vec![0; 0x4000];
+        rom[100..107].copy_from_slice(b"ParaDOS");
+        motherboard.set_upper_rom(7, Some(&rom)).unwrap();
+        assert!(has_parados(&motherboard));
+
+        // a CPC+ whose system cartridge has it in the place of AMSDOS
+        let mut builder = bemu_core::motherboard::MotherboardBuilder::default();
+        builder.set_model("6128plus".parse().unwrap());
+        let mut plus = builder.build();
+        assert!(!has_parados(&plus), "the system cartridge's AMSDOS");
+        let page = usize::from(plus.cartridge_page_of_upper_rom(7).unwrap());
+        // a CPR: a "cbNN" chunk for each page
+        let mut chunks = b"AMS!".to_vec();
+        for number in 0..=page {
+            let mut rom = vec![0; 0x4000];
+            if number == page {
+                rom[100..107].copy_from_slice(b"PARADOS");
+            }
+            chunks.extend_from_slice(format!("cb{number:02}").as_bytes());
+            chunks.extend_from_slice(&0x4000u32.to_le_bytes());
+            chunks.extend(rom);
+        }
+        let mut cpr = b"RIFF".to_vec();
+        cpr.extend_from_slice(&u32::try_from(chunks.len()).unwrap().to_le_bytes());
+        cpr.extend(chunks);
+        plus.fill_cartridge_device(bemu_chips::asic::Cartridge::from_bytes(&cpr, "test.cpr", None).unwrap());
+        assert!(has_parados(&plus));
+    }
+
     #[test]
     fn properties_write_what_changed() {
         let mut disc = DiscImage::formatted_data();

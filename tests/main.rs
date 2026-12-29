@@ -56,6 +56,7 @@ mod m4;
 mod maths;
 mod memory_write_times;
 mod mice;
+mod monsync;
 mod multiface;
 mod nmi;
 mod onescreen_colonies;

@@ -121,6 +121,7 @@ impl Emulator {
         let ui = (config.menu != Some(false) && gfx.backend() == "webgpu").then(|| {
             WebUi::new(bemu::commands::HostSettings {
                 display,
+                display_plus: config.display.is_none().then_some(false),
                 curvature,
                 black_level: config.black_level(),
                 brightness: config.brightness.unwrap_or(0),
@@ -210,6 +211,7 @@ impl Emulator {
         if let Some(ui) = &mut self.ui {
             ui.settings.keyboard = keyboard;
             ui.settings.display = display;
+            ui.settings.display_plus = self.config.display.is_none().then_some(false);
             ui.settings.curvature = curvature;
             ui.settings.black_level = self.config.black_level();
             ui.settings.brightness = self.config.brightness.unwrap_or(0);
@@ -235,6 +237,8 @@ impl Emulator {
         self.config = config;
         if let Some(ui) = &mut self.ui {
             ui.settings.display = self.display;
+            // (chosen for the machine as it is)
+            ui.settings.display_plus = None;
         }
         Ok(())
     }

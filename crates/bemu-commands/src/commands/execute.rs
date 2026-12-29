@@ -565,6 +565,7 @@ fn rom_set(id: Id, mb: &Mb) -> Vec<(u8, &'static str)> {
             (13, "inner://bricbrac"),
             (14, "inner://orgass"),
         ],
+        id!("rom-set-parados") => vec![(7, "inner://parados")],
         id!("rom-set-unidos") => {
             #[allow(unused_mut)]
             let mut set = vec![
@@ -1017,6 +1018,39 @@ mod archive_test {
             mode = mode.next();
         }
         assert_eq!(mode, DisplayMode::Raw);
+    }
+
+    /// A CPC with a CTM that becomes a CPC+ has a CM14, and the CTM again when it is a CPC.
+    #[test]
+    fn the_monitor_is_the_machine_s() {
+        const CM14: DisplayMode = DisplayMode::Crt(CrtProfile::Cm14Krusty);
+        let mut host = Host(Mb::default(), HostSettings::default());
+        // (the frontend's turn: the commands, then the display)
+        let run = |id: Id, host: &mut Host| {
+            Command::new(id).unwrap().execute(host).unwrap();
+            host.1.follow_machine(host.0.model().is_plus());
+            host.1.display
+        };
+        for ctm in [CrtProfile::Ctm644, CrtProfile::CtmKrusty].map(DisplayMode::Crt) {
+            host.1.display = ctm;
+            assert_eq!(run(id!("machine-platform-cpc664"), &mut host), ctm);
+            assert_eq!(run(id!("machine-platform-cpc6128plus"), &mut host), CM14);
+            assert_eq!(run(id!("machine-platform-cpc464plus"), &mut host), CM14);
+            assert_eq!(run(id!("machine-platform-cpc6128"), &mut host), ctm);
+        }
+        // chosen for the machine as it is: it stays until the machine is of the other kind
+        assert_eq!(run(id!("video-rendering-cm14"), &mut host), CM14);
+        assert_eq!(run(id!("machine-platform-cpc464"), &mut host), CM14);
+        assert_eq!(run(id!("machine-platform-cpc6128plus"), &mut host), CM14);
+        let ctm = DisplayMode::Crt(CrtProfile::Ctm644);
+        assert_eq!(run(id!("video-rendering-ctm"), &mut host), ctm);
+        assert_eq!(run(id!("machine-platform-cpc464plus"), &mut host), ctm);
+        // the other displays are nobody's
+        for id in [id!("video-rendering-raw"), id!("video-rendering-gt65"), id!("video-rendering-lcd")] {
+            let chosen = run(id, &mut host);
+            assert_eq!(run(id!("machine-platform-cpc6128"), &mut host), chosen);
+            assert_eq!(run(id!("machine-platform-cpc6128plus"), &mut host), chosen);
+        }
     }
 
     /// A demo released as a zip of its 3.5" and 3" discs: the first one goes in, the menu lists

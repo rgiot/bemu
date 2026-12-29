@@ -269,6 +269,7 @@ fn speed_state(_: &str, rest: &str, cx: &StateCx) -> CommandState {
 // video-rendering-*
 fn video_rendering_run(id: &str, rest: &str, target: &mut dyn CommandTarget) -> CommandResult {
     let panel = target.has_flat_panel();
+    let plus = target.motherboard().model().is_plus();
     let settings = settings(target)?;
     settings.display = match rest {
         "lcd" if !panel => return Err(CommandError::Unsupported),
@@ -282,6 +283,8 @@ fn video_rendering_run(id: &str, rest: &str, target: &mut dyn CommandTarget) -> 
             .map(|(_, mode)| *mode)
             .ok_or_else(|| CommandError::Unknown(id.into()))?,
     };
+    // chosen for this machine
+    settings.display_plus = Some(plus);
     // a CRT is seen through its curved glass (a flat panel has none)
     if matches!(settings.display, DisplayMode::Crt(_)) {
         settings.curvature = 1.0;
@@ -411,8 +414,8 @@ fn rom_set_run(id: &str, _: &str, target: &mut dyn CommandTarget) -> CommandResu
             slots.push((slot, Some(name.to_owned())));
         }
     }
-    // slot 7 was UniDOS: AMSDOS again (when the machine has a disc interface)
-    if id == id!("rom-set-unidos") && fitted {
+    // slot 7 was UniDOS or ParaDOS: AMSDOS again (when the machine has a disc interface)
+    if (id == id!("rom-set-unidos") || id == id!("rom-set-parados")) && fitted {
         let fitted = mb.has_disc_interface();
         mb.set_disc_interface(fitted);
     }

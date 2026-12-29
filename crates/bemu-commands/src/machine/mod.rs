@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use bemu_firmware::amsdos_file;
 use bemu_basic::autorun::{self, MediaKind};
-use bemu_display::display::{DisplayMode, Warp};
+use bemu_display::display::{CrtProfile, DisplayMode, Warp};
 use bemu_chips::fdc::FdcDrive;
 use crate::frame::FRAME_T_STATES;
 use bemu_input::joystick::JoystickState;
@@ -306,8 +306,13 @@ impl Machine {
         }
     }
 
+    /// The display of the settings; "ctm" is the colour monitor sold with the machine, so a CM14 on a
+    /// CPC+ (which a cartridge makes of any model).
     pub fn display(&self) -> (DisplayMode, Warp) {
-        let mode = self.config.display().unwrap_or(DisplayMode::Raw);
+        let mut mode = self.config.display().unwrap_or(DisplayMode::Raw);
+        if mode == DisplayMode::Crt(CrtProfile::Ctm644) && self.motherboard.model().is_plus() {
+            mode = DisplayMode::Crt(CrtProfile::Cm14Krusty);
+        }
         (mode, mode.warp(self.config.curvature()))
     }
 
@@ -826,7 +831,7 @@ mod tests {
 
     /// A data disc with GAME.BIN: LD A,&42 : LD (&9000),A : DI : JR $.
     fn game_disc() -> Vec<u8> {
-        use cpclib_disc::amsdos::{AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut};
+        use cpclib_amsdos::{AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut};
         let mut disc = cpclib_disc::builder::single_head_data_dsk();
         let name = AmsdosFileName::try_from("GAME.BIN").unwrap();
         let code = [0x3e, 0x42, 0x32, 0x00, 0x90, 0xf3, 0x18, 0xfe];
@@ -1002,6 +1007,19 @@ mod tests {
         assert!(machine.load("notes.txt", b"hello".to_vec()).is_err());
         assert!(machine.load("broken.dsk", b"MV - CPC garbage".to_vec()).is_err());
         assert!(!machine.motherboard.model().is_plus(), "the machine as it was");
+    }
+
+    /// "ctm" is the monitor sold with the machine.
+    #[test]
+    fn a_cpc_plus_has_its_own_monitor() {
+        let shown = |model: &str, display: &str| {
+            let config = Config { model: model.to_owned(), display: display.to_owned(), ..Config::default() };
+            Machine::new(config, sd()).unwrap().display().0
+        };
+        assert_eq!(shown("6128", "ctm"), DisplayMode::Crt(CrtProfile::Ctm644));
+        assert_eq!(shown("6128plus", "ctm"), DisplayMode::Crt(CrtProfile::Cm14Krusty));
+        assert_eq!(shown("6128plus", "raw"), DisplayMode::Raw);
+        assert_eq!(shown("6128plus", "gt65"), DisplayMode::Crt(CrtProfile::Gt65));
     }
 
     fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {

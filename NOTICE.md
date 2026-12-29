@@ -48,6 +48,7 @@ CPC+ system cartridges, five bytes of which start BASIC without their menu.
 | `os464`, `os664`, `os6128`, `basic464`, `basic664`, `basic6128`, `amsdos`; French: `os464_fr`, `basic464_fr`, `os6128_azerty`, `basic6128_azerty`; Spanish: `os6128_es`, `basic6128_es`; Danish: `os6128_dk` | The CPC's firmware, BASIC and AMSDOS | Amstrad and Locomotive Software. Amstrad has allowed their distribution with emulators that are not charged for, keeping its copyright. |
 | `plus_basic_uk.cpr`, `plus_basic_fr.cpr`, `plus_basic_es.cpr` | The system cartridge of the 464+ and 6128+ (English, French, Spanish): firmware, BASIC, AMSDOS, and the game Burnin' Rubber. bemu's change starts BASIC at once. `plus_system_*.cpr` are the originals, in this repository only | Amstrad and Locomotive Software, as above; Burnin' Rubber is Ocean Software's. |
 | `m4rom` | The M4 board's ROM, v2.0.8 | Duke (M4Duke); its source is published at <https://github.com/M4Duke/m4rom>. |
+| `parados` | ParaDOS 1.2+, a DOS in place of AMSDOS. No licence is stated. | Quantum Solutions; version 1.2+ by Richard Wilson (BitWise Systems, 2015) |
 | `unidos`, `unidos-nova`, `unidos-albireo`, `unidos-m4`, `unitools` | UniDOS 1.51, its nodes, UniTools | Futurs' |
 | `orgams`, `orgext`, `monogams`, `bricbrac`, `orgass` | The Orgams assembler and its ROMs | The Orgams authors |
 | `hxc` | The HxC manager 5.1 for the CPC (`HXC51.ROM` of `HxC_Manager_V51.zip`, 2026-12-01, <https://www.norecess464.com/productions/hxc-manager-v4/index.html>; its source is published there). No licence is stated. | Arnaud Storq (NoRecess), after Jean-François Del Nero's |
@@ -63,7 +64,7 @@ CPC+ system cartridges, five bytes of which start BASIC without their menu.
 | `symbos-a`, `symbos-b`, `symbos-c`, `symbos-d`, `symbos-plus.cpr` | SymbOS 4.0 for the CPC: its four ROMs, from the preview "4.0 (improved)" of 4 March 2025 (<https://www.symbos.org/store/get.php?file=14>, `symbos-d` padded to 16K with zeros), and its CPC Plus cartridge, from `SymbOS-CPC40-ROM.zip` of <http://www.symbos.de/download/20250131-V40/symbos-cpc40.zip>. Its applications for a mass storage are not here: bemu downloads them from the same site when they are asked for. | Prodatron / SymbiosiS (<http://www.symbos.org>) |
 
 Anyone who owns one of these and does not want it here can ask for its removal. Each sits behind
-a Cargo feature (`os-unidos`, `os-symbos`, `app-orgams`, `app-hxc`, `app-catrun`, `ext-m4`, `ext-m4-wifi`, `ext-multiface`, `ext-speech`, `ext-ulifac`, `ext-vortex`), so a build can also leave it out.
+a Cargo feature (`os-unidos`, `os-parados`, `os-symbos`, `app-orgams`, `app-hxc`, `app-catrun`, `ext-m4`, `ext-m4-wifi`, `ext-multiface`, `ext-speech`, `ext-ulifac`, `ext-vortex`), so a build can also leave it out.
 
 ### The disc drive's sounds
 

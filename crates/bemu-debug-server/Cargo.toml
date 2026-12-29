@@ -48,4 +48,5 @@ rewind = ["dep:bemu-rewind"]
 
 [dev-dependencies]
 # a disc built for the autorun test
+cpclib-amsdos = { workspace = true }
 cpclib-disc = { workspace = true }
