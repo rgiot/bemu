@@ -389,6 +389,10 @@ plus_programs! {
     /// The soft scroll written inside the lines.
     rewired_is_shown_alike_by_auto: "rewired" in "demos/rewired" from "RE-WIRED.zip";
     sappy_is_shown_alike_by_auto: "sappy" in "demos/sappy" from "sappy.zip";
+    /// Twelve minutes of sprites, splits, soft scrolls and samples through the DMA.
+    desert_dream_is_shown_alike_by_auto: "desert_dream" in "demos/desert_dream" from "desert-dream.xpr";
+    /// A split on every line, among others.
+    hardwired_is_shown_alike_by_auto: "hardwired" in "demos/hardwired" from "hardwired.xpr";
     /// Its music streamed by the three DMA channels, a value a line.
     tactical_transmissions_is_shown_alike_by_auto:
         "tactical_transmissions" in "demos/tactical_transmissions" from "tactical_tracker.xpr";

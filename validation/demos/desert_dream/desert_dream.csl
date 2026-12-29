@@ -1,0 +1,495 @@
+csl_version 1.4
+; Desert Dream (desert-dream.xpr) on a 6128+: the whole demo, both of its disks, up to the
+; end of the credits, which then scroll again for ever, a screenshot every 5 seconds.
+cpc_model 4
+rom_config C 0 'desert-dream.xpr'
+reset
+wait 5000000
+screenshot_name 'desert_dream_001'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_002'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_003'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_004'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_005'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_006'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_007'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_008'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_009'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_010'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_011'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_012'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_013'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_014'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_015'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_016'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_017'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_018'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_019'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_020'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_021'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_022'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_023'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_024'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_025'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_026'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_027'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_028'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_029'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_030'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_031'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_032'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_033'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_034'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_035'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_036'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_037'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_038'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_039'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_040'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_041'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_042'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_043'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_044'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_045'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_046'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_047'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_048'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_049'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_050'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_051'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_052'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_053'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_054'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_055'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_056'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_057'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_058'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_059'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_060'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_061'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_062'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_063'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_064'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_065'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_066'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_067'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_068'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_069'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_070'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_071'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_072'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_073'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_074'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_075'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_076'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_077'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_078'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_079'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_080'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_081'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_082'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_083'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_084'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_085'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_086'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_087'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_088'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_089'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_090'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_091'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_092'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_093'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_094'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_095'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_096'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_097'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_098'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_099'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_100'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_101'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_102'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_103'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_104'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_105'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_106'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_107'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_108'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_109'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_110'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_111'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_112'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_113'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_114'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_115'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_116'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_117'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_118'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_119'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_120'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_121'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_122'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_123'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_124'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_125'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_126'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_127'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_128'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_129'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_130'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_131'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_132'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_133'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_134'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_135'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_136'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_137'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_138'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_139'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_140'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_141'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_142'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_143'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_144'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_145'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_146'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_147'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_148'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_149'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_150'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_151'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_152'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_153'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_154'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_155'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_156'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_157'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_158'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_159'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_160'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_161'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_162'
+screenshot
+wait 5000000
+screenshot_name 'desert_dream_163'
+screenshot
