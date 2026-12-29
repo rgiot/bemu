@@ -111,7 +111,7 @@ pub fn show_chip(
                     COLOURS[index],
                     egui::RichText::new(["A", "B", "C"][index]).strong(),
                 );
-                ui.monospace(format!("{period} (&{period:03X})"));
+                ui.monospace(format!("{period} (0x{period:03X})"));
                 ui.monospace(format!("{:.1} Hz", channel.frequency_hz));
                 match (&channel.note, channel.cents) {
                     (Some(note), Some(cents)) => ui.monospace(format!("{note} {cents:+}¢")),
@@ -130,7 +130,14 @@ pub fn show_chip(
     ui.add_space(4.0);
     keyboard(ui, &notes);
     ui.add_space(4.0);
-    ui.horizontal_top(|ui| {
+    // the levels beside the noise and the envelope, under them in a pane too narrow for both
+    let beside = !super::widgets::in_pane(ui) || ui.available_width() >= 700.0;
+    let layout = if beside {
+        egui::Layout::left_to_right(egui::Align::Min)
+    } else {
+        egui::Layout::top_down(egui::Align::Min)
+    };
+    ui.with_layout(layout, |ui| {
         ui.vertical(|ui| {
             let (noise, envelope, shape) = (state.noise, state.env_period, state.env_shape);
             ui.monospace(format!(
@@ -144,7 +151,7 @@ pub fn show_chip(
             ));
             envelope_graph(ui, shape);
             ui.monospace(format!(
-                "Port A    &{:02X} ({})",
+                "Port A    0x{:02X} ({})",
                 reg(14),
                 match (state.port_a_input, port_a) {
                     (true, Some(source)) => format!("input: {source}"),
@@ -153,7 +160,7 @@ pub fn show_chip(
                 }
             ));
         });
-        ui.add_space(12.0);
+        ui.add_space(if beside { 12.0 } else { 4.0 });
         ui.vertical(|ui| {
             ui.weak(format!("Levels, the last {HISTORY} frames"));
             level_strip(ui, &memory.levels);
@@ -219,7 +226,7 @@ fn registers(ui: &mut egui::Ui, psg: &bemu_chips::psg::Psg, memory: &Memory) {
                     painter.text(
                         rect.center_bottom() - egui::vec2(0.0, 3.0),
                         egui::Align2::CENTER_BOTTOM,
-                        format!("&{value:02X}"),
+                        format!("0x{value:02X}"),
                         egui::FontId::monospace(12.0),
                         if lit {
                             egui::Color32::BLACK

@@ -71,9 +71,9 @@ fn sectors_under_head(ui: &mut egui::Ui, disc: &bemu_core::state::Disc, unit: us
                         } else {
                             ""
                         });
-                    ui.monospace(format!("&{:02X}", sector.c));
-                    ui.monospace(format!("&{:02X}", sector.h));
-                    ui.monospace(format!("&{:02X}", sector.r));
+                    ui.monospace(format!("0x{:02X}", sector.c));
+                    ui.monospace(format!("0x{:02X}", sector.h));
+                    ui.monospace(format!("0x{:02X}", sector.r));
                     ui.monospace(format!("{}", sector.n));
                     ui.monospace(format!("{}", sector.size));
                     ui.monospace(format!("{}", sector.data_len));
@@ -111,9 +111,8 @@ fn catalogue(ui: &mut egui::Ui, disc: &bemu_core::state::Disc, unit: usize) {
     }
 }
 
-/// The FDC: its status registers decoded, the drives, the last commands.
-pub fn fdc(ui: &mut egui::Ui, mb: &Motherboard, discs: &mut [DiscView; 2]) {
-    use bemu_chips::fdc::FdcDrive;
+/// The FDC's status registers decoded, and its motor.
+pub fn fdc_status(ui: &mut egui::Ui, mb: &Motherboard) {
     let fdc = mb.fdc();
     let msr = fdc.read_status();
     let [st0, st1, st2] = fdc.status_registers();
@@ -129,47 +128,31 @@ pub fn fdc(ui: &mut egui::Ui, mb: &Motherboard, discs: &mut [DiscView; 2]) {
         [
             ("Phase", format!("{} ({})", fdc.phase_name(), fdc.command_name())),
             ("MSR", format!(
-                "&{msr:02X}: {}",
+                "0x{msr:02X}: {}",
                 bits(msr, ["RQM", "DIO", "EXM", "CB", "D3B", "D2B", "D1B", "D0B"])
             )),
             ("ST0", format!(
-                "&{st0:02X}: {interrupt}, {}, head {}, unit {}",
+                "0x{st0:02X}: {interrupt}, {}, head {}, unit {}",
                 bits(st0 & 0x38, ["", "", "SE", "EC", "NR", "", "", ""]),
                 (st0 >> 2) & 1,
                 st0 & 3
             )),
             ("ST1", format!(
-                "&{st1:02X}: {}",
+                "0x{st1:02X}: {}",
                 bits(st1, ["EN", "", "DE", "OR", "", "ND", "NW", "MA"])
             )),
             ("ST2", format!(
-                "&{st2:02X}: {}",
+                "0x{st2:02X}: {}",
                 bits(st2, ["", "CM", "DD", "WC", "SH", "SN", "BC", "MD"])
             )),
             ("Motor", String::from(crate::ui::widgets::fmt::on_off(fdc.motor()))),
         ],
     );
-    crate::ui::widgets::rule(ui);
-    crate::ui::widgets::table("fdc-drives").show(ui, |ui| {
-        crate::ui::widgets::table_header(ui, &["Drive", "Kind", "Disc", "Track", "Side up", "Modified"]);
-        for (unit, drive) in [FdcDrive::A, FdcDrive::B].into_iter().enumerate() {
-            ui.monospace(crate::ui::widgets::drive_letter(unit));
-            ui.monospace(fdc.drive_kind(drive).name());
-            ui.monospace(yes(fdc.has_disk(drive)));
-            ui.monospace(fdc.track(unit).to_string());
-            ui.monospace(if fdc.disc_side(drive) == 0 { "A" } else { "B" });
-            ui.monospace(yes(fdc.is_modified(drive)));
-            ui.end_row();
-        }
-    });
-    // each disc as the head sees it
-    for unit in 0..2 {
-        if fdc.has_disk(if unit == 0 { FdcDrive::A } else { FdcDrive::B }) {
-            crate::ui::widgets::rule(ui);
-            disc_details(ui, mb, unit, &mut discs[unit]);
-        }
-    }
-    crate::ui::widgets::rule(ui);
+}
+
+/// The last commands the FDC was given.
+pub fn fdc_commands(ui: &mut egui::Ui, mb: &Motherboard) {
+    let fdc = mb.fdc();
     ui.strong("Last commands (the last first)");
     let hex = |bytes: &[u8]| {
         bytes
@@ -200,4 +183,33 @@ pub fn fdc(ui: &mut egui::Ui, mb: &Motherboard, discs: &mut [DiscView; 2]) {
                 ui.weak("none yet");
             }
         });
+}
+
+/// The FDC: its status registers decoded, the drives, the last commands.
+pub fn fdc(ui: &mut egui::Ui, mb: &Motherboard, discs: &mut [DiscView; 2]) {
+    use bemu_chips::fdc::FdcDrive;
+    let fdc = mb.fdc();
+    fdc_status(ui, mb);
+    crate::ui::widgets::rule(ui);
+    crate::ui::widgets::table("fdc-drives").show(ui, |ui| {
+        crate::ui::widgets::table_header(ui, &["Drive", "Kind", "Disc", "Track", "Side up", "Modified"]);
+        for (unit, drive) in [FdcDrive::A, FdcDrive::B].into_iter().enumerate() {
+            ui.monospace(crate::ui::widgets::drive_letter(unit));
+            ui.monospace(fdc.drive_kind(drive).name());
+            ui.monospace(yes(fdc.has_disk(drive)));
+            ui.monospace(fdc.track(unit).to_string());
+            ui.monospace(if fdc.disc_side(drive) == 0 { "A" } else { "B" });
+            ui.monospace(yes(fdc.is_modified(drive)));
+            ui.end_row();
+        }
+    });
+    // each disc as the head sees it
+    for unit in 0..2 {
+        if fdc.has_disk(if unit == 0 { FdcDrive::A } else { FdcDrive::B }) {
+            crate::ui::widgets::rule(ui);
+            disc_details(ui, mb, unit, &mut discs[unit]);
+        }
+    }
+    crate::ui::widgets::rule(ui);
+    fdc_commands(ui, mb);
 }

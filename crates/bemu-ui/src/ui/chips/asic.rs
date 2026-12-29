@@ -34,7 +34,7 @@ pub fn asic(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
                         heat.heat(index),
                     ));
                     swatch(ui, color(video.rgb(index)), index == pen).on_hover_text(format!(
-                        "{}: &{entry:03X} (green {}, red {}, blue {})",
+                        "{}: 0x{entry:03X} (green {}, red {}, blue {})",
                         match index {
                             16 => "border".to_owned(),
                             17.. => format!("sprite colour {}", index - 16),
@@ -65,11 +65,11 @@ pub fn asic(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
                 line => format!("line {line}"),
             }),
             ("Split (SPLT, SSA)", match asic.split() {
-                Some((line, address)) => format!("after line {line}, from &{address:04X}"),
+                Some((line, address)) => format!("after line {line}, from 0x{address:04X}"),
                 None => "no".to_owned(),
             }),
             ("Soft scroll (SSCR)", format!(
-                "&{sscr:02X}: {} pixels right, {} lines down{}",
+                "0x{sscr:02X}: {} pixels right, {} lines down{}",
                 sscr & 15,
                 (sscr >> 4) & 7,
                 if sscr & 0x80 != 0 {
@@ -79,17 +79,17 @@ pub fn asic(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
                 }
             )),
             ("RMR2", format!(
-                "&{rmr2:02X}: cartridge page {} {}",
+                "0x{rmr2:02X}: cartridge page {} {}",
                 rmr2 & 7,
                 match (rmr2 >> 3) & 3 {
-                    0 => "at &0000",
-                    1 => "at &4000",
-                    2 => "at &8000",
-                    _ => "at &0000, the registers at &4000",
+                    0 => "at 0x0000",
+                    1 => "at 0x4000",
+                    2 => "at 0x8000",
+                    _ => "at 0x0000, the registers at 0x4000",
                 }
             )),
             ("Interrupt vector (IVR)", format!(
-                "&{:02X}{}",
+                "0x{:02X}{}",
                 asic.ivr() & 0xf8,
                 if asic.ivr() & 1 != 0 {
                     ", DMA interrupts cleared by the acknowledge"

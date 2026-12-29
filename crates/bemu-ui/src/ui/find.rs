@@ -46,7 +46,7 @@ impl FindWindow {
         ui.horizontal(|ui| {
             let field = ui.add(
                 egui::TextEdit::singleline(&mut self.pattern)
-                    .hint_text("3E ?? CD &BB5A \"text\"")
+                    .hint_text("3E ?? CD 0xBB5A \"text\"")
                     .desired_width(280.0),
             );
             let go = widgets::submitted(&field);
@@ -121,7 +121,7 @@ impl FindWindow {
             return;
         };
         let symbols = target.debugger().map(|debugger| debugger.symbols());
-        let why = "Not an address: &4000, 16384 or a symbol";
+        let why = "Not an address: 0x4000, 16384 or a symbol";
         ui.horizontal(|ui| {
             ui.strong(format!("Block {block}"));
             ui.weak(fmt::plural(block.len(), "byte"));

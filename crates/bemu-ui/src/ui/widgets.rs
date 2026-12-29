@@ -9,6 +9,15 @@ use bemu_commands::commands::{self, Arg, CommandBus, CommandTarget, Kind};
 /// The tag of a docked window's `Ui`.
 pub(super) const PANE: &str = "bemu-pane";
 
+/// The tag of a `Ui` that draws a machine as it was once (a chip in the monitor's console):
+/// nothing there lights as changed.
+pub(super) const FROZEN: &str = "bemu-frozen";
+
+/// Whether `ui` draws a [`FROZEN`] machine.
+pub(super) fn is_frozen(ui: &egui::Ui) -> bool {
+    ui.stack().iter().any(|stack| stack.tags().contains(FROZEN))
+}
+
 /// Whether `ui` is in a docked window: it has the room of its pane, whatever its content.
 pub(super) fn in_pane(ui: &egui::Ui) -> bool {
     ui.stack().iter().any(|stack| stack.tags().contains(PANE))
@@ -23,7 +32,7 @@ pub(super) fn rows_in_pane(ui: &egui::Ui, row: f32, below: f32, range: std::ops:
 pub(crate) mod fmt {
     /// An address: `&C000`.
     pub(crate) fn address(address: u16) -> String {
-        format!("&{address:04X}")
+        format!("0x{address:04X}")
     }
 
     /// A byte of RAM by its bank: `B01:0010`.
@@ -45,7 +54,7 @@ pub(crate) mod fmt {
     /// A value, in hexadecimal then in decimal: `&3E 62`, `&C000 49152`.
     pub(crate) fn value<T: Hex>(value: T) -> String {
         let value: u32 = value.into();
-        format!("&{value:0digits$X} {value}", digits = T::DIGITS)
+        format!("0x{value:0digits$X} {value}", digits = T::DIGITS)
     }
 
     /// A byte's bits: `%00101101`.
@@ -325,7 +334,8 @@ pub(crate) fn kv_grid<N: Into<egui::WidgetText>, V: Into<String>>(
 ) {
     table(id).num_columns(2).show(ui, |ui| {
         for (name, value) in rows {
-            ui.label(name);
+            // (a name stays on its line where the values fold)
+            ui.add(egui::Label::new(name).extend());
             ui.monospace(value.into());
             ui.end_row();
         }
@@ -490,7 +500,7 @@ pub(crate) fn goto_buttons(ui: &mut egui::Ui, mb: &bemu_core::motherboard::Mothe
     let mut button = |ui: &mut egui::Ui, name: &str, value: u16| {
         if ui
             .small_button(name)
-            .on_hover_text(format!("&{value:04X}"))
+            .on_hover_text(format!("0x{value:04X}"))
             .clicked()
         {
             chosen = Some(value);
@@ -842,10 +852,10 @@ mod tests {
 
     #[test]
     fn numbers_are_written_one_way() {
-        assert_eq!(fmt::address(0xc0), "&00C0");
+        assert_eq!(fmt::address(0xc0), "0x00C0");
         assert_eq!(fmt::bank_address(1, 0x10), "B01:0010");
-        assert_eq!(fmt::value(0x3e_u8), "&3E 62");
-        assert_eq!(fmt::value(0xc000_u16), "&C000 49152");
+        assert_eq!(fmt::value(0x3e_u8), "0x3E 62");
+        assert_eq!(fmt::value(0xc000_u16), "0xC000 49152");
         assert_eq!(fmt::bin8(0x2d), "%00101101");
         assert_eq!(fmt::plural(1, "line"), "1 line");
         assert_eq!(fmt::plural(0, "line"), "0 lines");

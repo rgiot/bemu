@@ -265,7 +265,7 @@ fn texture(
 /// A bank's name: `B03`, and where the base 64K's banks are at power on.
 fn bank_name(bank: usize) -> String {
     if bank < 4 {
-        format!("Bank {bank:02X} (&{:04X}-&{:04X} in C0)", bank * BANK, bank * BANK + BANK - 1)
+        format!("Bank {bank:02X} (0x{:04X}-0x{:04X} in C0)", bank * BANK, bank * BANK + BANK - 1)
     } else {
         format!("Bank {bank:02X}")
     }
@@ -389,8 +389,8 @@ impl ViewWindow for CompareWindow {
                                     let text = format!(
                                         "B{:02X}:{offset:04X}: A {}, B {}",
                                         difference.bank,
-                                        byte(a).map_or("—".to_owned(), |v| format!("&{v:02X}")),
-                                        byte(b).map_or("—".to_owned(), |v| format!("&{v:02X}")),
+                                        byte(a).map_or("—".to_owned(), |v| format!("0x{v:02X}")),
+                                        byte(b).map_or("—".to_owned(), |v| format!("0x{v:02X}")),
                                     );
                                     response.clone().on_hover_text(text);
                                 }

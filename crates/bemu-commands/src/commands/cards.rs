@@ -820,7 +820,7 @@ pub const CARDS: &[Card] = &[
         unplug: id!("willy-opl3-toggle"),
         plug: built!("ext-willy", |mb, files| {
             fit(mb, opl3(files));
-            Ok(format!("Willy with an OPL3LPT at &{:04X}", files.opl3_base))
+            Ok(format!("Willy with an OPL3LPT at 0x{:04X}", files.opl3_base))
         }),
         kept: None,
     },
@@ -833,7 +833,7 @@ pub const CARDS: &[Card] = &[
         plug: built!("ext-willy", |mb, files| {
             fit(mb, s2p(files)?);
             let soundfont = files.s2p_soundfont.as_ref().map_or("", |(name, _)| name);
-            Ok(format!("Willy with an S2P at &{:04X} ({soundfont})", files.s2p_base))
+            Ok(format!("Willy with an S2P at 0x{:04X} ({soundfont})", files.s2p_base))
         }),
         kept: None,
     },

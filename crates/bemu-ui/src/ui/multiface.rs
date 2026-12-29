@@ -11,8 +11,8 @@ pub fn multiface(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
     #[cfg(feature = "ext-multiface")]
     show::<Multiface2>(ui, mb, bus, [name!("expansion-multiface-toggle"), name!("multiface-stop")], |card| {
         vec![
-            ("Card", if card.is_visible() { "visible (&FEE8 / &FEEA work)" } else { "hidden" }),
-            ("Paged in", if card.is_paged() { "yes: its ROM at &0000, its RAM at &2000" } else { "no" }),
+            ("Card", if card.is_visible() { "visible (0xFEE8 / 0xFEEA work)" } else { "hidden" }),
+            ("Paged in", if card.is_paged() { "yes: its ROM at 0x0000, its RAM at 0x2000" } else { "no" }),
         ]
     });
     #[cfg(not(feature = "ext-multiface"))]
@@ -23,7 +23,7 @@ pub fn multiface(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
 pub fn imager(ui: &mut egui::Ui, mb: &Motherboard, bus: &mut CommandBus) {
     #[cfg(feature = "ext-multiface")]
     show::<MirageImager>(ui, mb, bus, [name!("expansion-imager-toggle"), name!("imager-stop")], |card| {
-        vec![("Its ROM", if card.is_paged() { "at &0000-&3FFF" } else { "paged out" })]
+        vec![("Its ROM", if card.is_paged() { "at 0x0000-0x3FFF" } else { "paged out" })]
     });
     #[cfg(not(feature = "ext-multiface"))]
     left_out(ui, mb, bus);

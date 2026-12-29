@@ -127,9 +127,9 @@ fn address_link_to(
     let response = ui
         .add(egui::Link::new(egui::RichText::new(text).monospace()))
         .on_hover_text(if new {
-            format!("&{address:04X}: disassemble in a new window (right click: more)")
+            format!("0x{address:04X}: disassemble in a new window (right click: more)")
         } else {
-            format!("&{address:04X}: disassemble (right click: more)")
+            format!("0x{address:04X}: disassemble (right click: more)")
         });
     if response.clicked() {
         links.push(Link {
@@ -191,7 +191,7 @@ fn crtc_status(
     let ma = mb.crtc_vma();
     // the byte the CRTC addresses: its page, its offset, the raster line's 2K block
     let address = ((ma >> 12) & 3) * 0x4000 + ((ma & 0x3ff) << 1) + u16::from(c.vlc & 7) * 0x800;
-    let pair = |count: u8, register: u8| format!("&{count:02X} / &{register:02X}");
+    let pair = |count: u8, register: u8| format!("0x{count:02X} / 0x{register:02X}");
     widgets::table("crtc-status")
         .show(ui, |ui| {
             ui.label("Beam");
@@ -228,7 +228,7 @@ fn crtc_status(
             ui.label("Memory (VMA)");
             ui.horizontal(|ui| {
                 ui.monospace(widgets::fmt::address(address))
-                    .on_hover_text(format!("MA &{ma:04X}, RA {}", c.vlc & 7));
+                    .on_hover_text(format!("MA 0x{ma:04X}, RA {}", c.vlc & 7));
                 if ui
                     .small_button("›MEM")
                     .on_hover_text("Show it in the memory window")
@@ -244,16 +244,16 @@ fn crtc_status(
             ui.end_row();
             let r52 = mb.ga_r52();
             ui.label("IT (R52)");
-            ui.monospace(format!("{r52} (&{r52:02X})"));
+            ui.monospace(format!("{r52} (0x{r52:02X})"));
             ui.end_row();
             ui.label("HSync (C3l)");
-            ui.monospace(format!("{} (&{:02X})", c.hsc, c.hsc));
+            ui.monospace(format!("{} (0x{:02X})", c.hsc, c.hsc));
             ui.end_row();
             ui.label("VSync (C3h)");
-            ui.monospace(format!("{} (&{:02X})", c.vsc, c.vsc));
+            ui.monospace(format!("{} (0x{:02X})", c.vsc, c.vsc));
             ui.end_row();
             ui.label("VTA");
-            ui.monospace(format!("{} (&{:02X})", c.vtac, c.vtac));
+            ui.monospace(format!("{} (0x{:02X})", c.vtac, c.vtac));
             ui.end_row();
         });
 }
@@ -714,7 +714,7 @@ fn past_values(
         super::widgets::checked_field(
             ui,
             &mut followed.text,
-            "&C000, a symbol, B01:0010",
+            "0xC000, a symbol, B01:0010",
             90.0,
             valid,
             "Not a RAM byte: nothing is followed",
@@ -776,9 +776,9 @@ fn past_values(
     }
     let format = |value: u16| {
         if followed.word {
-            format!("&{value:04X} ({value})")
+            format!("0x{value:04X} ({value})")
         } else {
-            format!("&{value:02X} ({value})")
+            format!("0x{value:02X} ({value})")
         }
     };
     painter.text(
@@ -1055,7 +1055,7 @@ pub(super) fn stack(ui: &mut egui::Ui, cx: &mut Cx) {
         .map(|i| mb.read_byte(sp.wrapping_add(i)))
         .collect();
     let frames = cpclib_dap::callstack::walk(&stack, |address| Some(mb.read_byte(address)));
-    ui.strong(format!("Calls (SP = &{sp:04X})"));
+    ui.strong(format!("Calls (SP = 0x{sp:04X})"));
     if frames.is_empty() {
         ui.weak("no CALL found on the stack");
     }
@@ -1106,6 +1106,45 @@ pub(super) fn stack(ui: &mut egui::Ui, cx: &mut Cx) {
     });
 }
 
+/// The width of the CRTC's registers and status side by side.
+const CRTC_BESIDE: f32 = 640.0;
+
+/// The CRTC as its window draws it (and the monitor's `io crtc`): its registers, its status
+/// with the `beam` given, what the registers make.
+pub(super) fn crtc_body(
+    ui: &mut egui::Ui,
+    mb: &bemu_core::motherboard::Motherboard,
+    beam: Option<bemu_debug_server::debug_server::Beam>,
+    links: &mut Vec<Link>,
+) {
+    // side by side, or the status under the registers in a pane too narrow for both
+    let beside = !widgets::in_pane(ui) || ui.available_width() >= CRTC_BESIDE;
+    let layout = if beside {
+        egui::Layout::left_to_right(egui::Align::Min)
+    } else {
+        egui::Layout::top_down(egui::Align::Min)
+    };
+    ui.with_layout(layout, |ui| {
+        ui.vertical(|ui| {
+            ui.strong("Registers");
+            super::chips::crtc_registers(ui, mb);
+        });
+        ui.add_space(if beside { 16.0 } else { 8.0 });
+        ui.vertical(|ui| {
+            ui.strong("Status");
+            crtc_status(ui, mb, beam, links);
+        });
+    });
+    super::widgets::rule(ui);
+    ui.scope(|ui| {
+        // (a pane has the width it has: the long lines fold)
+        if widgets::in_pane(ui) {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+        }
+        super::chips::crtc(ui, mb);
+    });
+}
+
 pub(super) fn crtc(ui: &mut egui::Ui, cx: &mut Cx) {
     let (target, _, links) = cx.parts();
     let mb = target.motherboard();
@@ -1114,19 +1153,7 @@ pub(super) fn crtc(ui: &mut egui::Ui, cx: &mut Cx) {
         mb.crtc_chip_name(),
         mb.crtc_type()
     ));
-    ui.horizontal_top(|ui| {
-        ui.vertical(|ui| {
-            ui.strong("Registers");
-            super::chips::crtc_registers(ui, mb);
-        });
-        ui.add_space(16.0);
-        ui.vertical(|ui| {
-            ui.strong("Status");
-            crtc_status(ui, mb, target.debugger().and_then(|d| d.beam()), links);
-        });
-    });
-    super::widgets::rule(ui);
-    super::chips::crtc(ui, mb);
+    crtc_body(ui, mb, target.debugger().and_then(|d| d.beam()), links);
     super::widgets::raw_section(ui, target, &["crtc"]);
 }
 
@@ -1352,10 +1379,10 @@ fn history(
                         .iter()
                         .fold((u16::MAX, 0), |(low, high), &pc| (low.min(pc), high.max(pc)));
                     let text = if opened.contains(&key) {
-                        format!("fold the loop &{low:04X}-&{high:04X}")
+                        format!("fold the loop 0x{low:04X}-0x{high:04X}")
                     } else {
                         format!(
-                            "loop &{low:04X}-&{high:04X} again × {} ({} instructions, {nops} NOPs)",
+                            "loop 0x{low:04X}-0x{high:04X} again × {} ({} instructions, {nops} NOPs)",
                             found.passes - 1,
                             again.len()
                         )
@@ -1490,7 +1517,7 @@ impl ViewWindow for Counters {
         });
         ui.horizontal(|ui| {
             ui.label("Time from");
-            let place = |text| egui::TextEdit::singleline(text).hint_text("&4000 or a label").desired_width(110.0);
+            let place = |text| egui::TextEdit::singleline(text).hint_text("0x4000 or a label").desired_width(110.0);
             let mut entered = widgets::submitted(&ui.add(place(&mut self.from)));
             ui.label("to");
             entered |= widgets::submitted(&ui.add(place(&mut self.to)));
@@ -2057,7 +2084,12 @@ fn keyboard_view(
     let blocks_gap = 12.0;
     let row_gap = 3.0;
     let key_height_ratio = 0.74;
-    let key_width = 40.0;
+    // 18 keys wide: smaller ones in a pane too narrow for them
+    let key_width = if widgets::in_pane(ui) {
+        ((ui.available_width() - 2.0 * board_padding - blocks_gap) / 18.0).clamp(18.0, 40.0)
+    } else {
+        40.0
+    };
     let key_height = key_width * key_height_ratio;
     let quarter_width = key_width / 4.0;
     let board_size = egui::vec2(

@@ -270,7 +270,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let address = address(&arg, target)?;
             let (debugger, mb) = debugger(target)?;
             debugger.add_exec_breakpoint(address, mb);
-            said(format!("breakpoint at &{address:04X}"))
+            said(format!("breakpoint at 0x{address:04X}"))
         }
         id!("breakpoint-toggle") => {
             let arg = arg!(
@@ -281,10 +281,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let address = address(&arg, target)?;
             let (debugger, mb) = debugger(target)?;
             if debugger.remove_exec_breakpoint(address, mb) {
-                said(format!("breakpoint at &{address:04X} removed"))
+                said(format!("breakpoint at 0x{address:04X} removed"))
             } else {
                 debugger.add_exec_breakpoint(address, mb);
-                said(format!("breakpoint at &{address:04X}"))
+                said(format!("breakpoint at 0x{address:04X}"))
             }
         }
         id!("breakpoint-remove") => {
@@ -310,10 +310,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let address = address(&arg, target)?;
             let (debugger, mb) = debugger(target)?;
             if debugger.remove_exec_breakpoint(address, mb) {
-                said(format!("breakpoint at &{address:04X} removed"))
+                said(format!("breakpoint at 0x{address:04X} removed"))
             } else {
                 Err(CommandError::Unavailable(format!(
-                    "no breakpoint at &{address:04X}"
+                    "no breakpoint at 0x{address:04X}"
                 )))
             }
         }
@@ -373,7 +373,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     .api("POST", "/api/breakpoints", &[], &body.to_string(), mb)
                     .map_err(CommandError::Invalid)?;
             }
-            said(format!("{name}: timed from &{start:04X} to &{stop:04X}, in Debug > Counters"))
+            said(format!("{name}: timed from 0x{start:04X} to 0x{stop:04X}, in Debug > Counters"))
         }
         id!("counter-new") | id!("counter-toggle") | id!("counter-reset") | id!("counter-delete") => {
             let arg = arg!(
@@ -459,7 +459,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let debugger = debugger(target)?.0;
             let number = !debugger.notes().keeps_number(at);
             debugger.set_operand_number(at, number).map_err(CommandError::Failed)?;
-            said(format!("&{at:04X}: its operand is {}", if number { "a number" } else { "named" }))
+            said(format!("0x{at:04X}: its operand is {}", if number { "a number" } else { "named" }))
         }
         id!("project-open") | id!("project-save-as") => {
             let open = id == id!("project-open");
@@ -502,7 +502,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         id!("memory-poke") => {
             let arg = arg!(
                 command,
-                "Poke: ADDRESS then hexadecimal bytes (&4000 3E 01 C9)",
+                "Poke: ADDRESS then hexadecimal bytes (0x4000 3E 01 C9)",
                 ArgKind::Text
             );
             let text = arg.text();
@@ -529,7 +529,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             for (i, byte) in bytes.iter().enumerate() {
                 mb.write_byte(start.wrapping_add(i as u16), *byte);
             }
-            said(format!("{} bytes at &{start:04X}", bytes.len()))
+            said(format!("{} bytes at 0x{start:04X}", bytes.len()))
         }
         id!("screen-write-bytes") => {
             let arg = arg!(command, "Write in the RAM: BANK:OFFSET=BYTE, in hexadecimal but the bank", ArgKind::Text);
@@ -608,7 +608,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         id!("z80-set-register") => {
             let arg = arg!(
                 command,
-                "Register = value (HL=&C000, A=3, PC=label)",
+                "Register = value (HL=0xC000, A=3, PC=label)",
                 ArgKind::Text
             );
             let text = arg.text();
@@ -800,7 +800,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         id!("breakpoint-toggle-basic") => {
             let arg = arg!(
                 command,
-                "BASIC breakpoint: a line, or a statement (&HHHH)",
+                "BASIC breakpoint: a line, or a statement (0xHHHH)",
                 ArgKind::Text
             );
             let entry = arg.text();
@@ -808,6 +808,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let (debugger, _) = debugger(target)?;
             let statement = entry
                 .strip_prefix('&')
+                .or_else(|| entry.strip_prefix("0x"))
                 .map(|hex| u16::from_str_radix(hex, 16))
                 .transpose()
                 .map_err(|_| CommandError::Invalid(format!("{entry}: not a statement's address")))?;
@@ -815,7 +816,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 None
             } else {
                 Some(entry.parse::<u16>().map_err(|_| {
-                    CommandError::Invalid(format!("{entry}: a line number, or &HHHH"))
+                    CommandError::Invalid(format!("{entry}: a line number, or 0xHHHH"))
                 })?)
             };
             let mut lines = debugger.basic_line_breakpoints().clone();
@@ -1281,7 +1282,7 @@ mod history_file {
         );
         assert!(
             lines[3].trim_start().starts_with("2  4002  CD5ABB")
-                && lines[3].ends_with("; 5  w &BFFF=40 (00)  w &BFFE=05 (FF)"),
+                && lines[3].ends_with("; 5  w 0xBFFF=40 (00)  w 0xBFFE=05 (FF)"),
             "{text}"
         );
         // not traced: the instructions alone
@@ -1296,7 +1297,7 @@ mod history_file {
             "{csv}"
         );
         assert!(
-            rows[2].starts_with("1008,2,4002,CD5ABB,\"") && rows[2].ends_with("\",5,,w &BFFF=40 (00) | w &BFFE=05 (FF)"),
+            rows[2].starts_with("1008,2,4002,CD5ABB,\"") && rows[2].ends_with("\",5,,w 0xBFFF=40 (00) | w 0xBFFE=05 (FF)"),
             "{csv}"
         );
 
@@ -1305,7 +1306,7 @@ mod history_file {
         let port = [RanInstruction { pc: 0x4005, bytes: [0xed, 0x49, 0, 0], start: 1028, end: 1044 }];
         let text = history_text(&port, &[&out], &symbols, HistoryFormat::Text);
         // OUT (C),C reads no port: the input the board recorded is an interrupt acknowledge
-        assert!(text.trim_end().ends_with("out &7F8C=8C  int"), "{text}");
+        assert!(text.trim_end().ends_with("out 0x7F8C=8C  int"), "{text}");
         // IN A,(C) then an interrupt: its own input, then the acknowledge and the address pushed
         let read_port = [RanInstruction { pc: 0x4005, bytes: [0xed, 0x78, 0, 0], start: 1028, end: 1064 }];
         let taken = [
@@ -1315,7 +1316,7 @@ mod history_file {
             access(BusAccessKind::MemoryWrite, 0xbffe, 0x07, 0x00),
         ];
         let text = history_text(&read_port, &[&taken], &symbols, HistoryFormat::Text);
-        assert!(text.trim_end().ends_with("in &F500=7E  int  w &BFFF=40 (00)  w &BFFE=07 (00)"), "{text}");
+        assert!(text.trim_end().ends_with("in 0xF500=7E  int  w 0xBFFF=40 (00)  w 0xBFFE=07 (00)"), "{text}");
         let json = history_text(&read_port, &[&taken], &symbols, HistoryFormat::JsonLines);
         let line: serde_json::Value = serde_json::from_str(json.trim()).unwrap();
         let kinds: Vec<_> = line["bus"].as_array().unwrap().iter().map(|access| access["kind"].as_str().unwrap()).collect();

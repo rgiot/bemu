@@ -534,9 +534,9 @@ mod test {
     fn the_tools_are_the_monitor_and_the_api() {
         let (mut server, mut mb) = machine();
         let (text, wrong) = called(&mut server, &mut mb, "monitor", json!({ "lines": "> 4000 3e 07 00\nr pc = 4000\nm 4000 4001" }));
-        assert!(!wrong && text.starts_with(">C:4000  3e 07 ") && text.ends_with("(C:$4000) "), "{text}");
+        assert!(!wrong && text.starts_with("0x4000  3e 07 ") && text.ends_with("(PC=0x4000) "), "{text}");
         let (text, wrong) = called(&mut server, &mut mb, "monitor", json!({ "lines": ["> 4002 c9", "m 4002 4002"] }));
-        assert!(text.contains(">C:4002  c9") && !wrong, "{text}");
+        assert!(text.contains("0x4002  c9") && !wrong, "{text}");
         let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "monitor", "arguments": { "lines": 3 } } });
         assert_eq!(sent(&mut server, &mut mb, message).1["error"]["code"], json!(-32602));
         let (text, wrong) = called(&mut server, &mut mb, "monitor", json!({ "lines": "nosuch" }));
@@ -655,7 +655,7 @@ mod test {
         // one line an answer, in order; the notification and the empty line have none
         assert_eq!(answers.len(), 4, "{output}");
         assert_eq!(answers[0]["result"]["protocolVersion"], "2025-06-18");
-        assert_eq!((&answers[1]["id"], answers[1]["result"]["content"][0]["text"].as_str().map(|text| text.starts_with(">C:4000  01"))), (&json!(2), Some(true)));
+        assert_eq!((&answers[1]["id"], answers[1]["result"]["content"][0]["text"].as_str().map(|text| text.starts_with("0x4000  01"))), (&json!(2), Some(true)));
         assert_eq!((&answers[2]["id"], &answers[2]["error"]["code"]), (&Value::Null, &json!(-32700)));
         assert_eq!(answers[3], json!({ "jsonrpc": "2.0", "id": 3, "result": {} }));
         assert_eq!(mb.read_byte(0x4000), 1);
@@ -683,7 +683,7 @@ mod test {
         // what does not run the machine is answered at once
         let answer = call("> 4000 3e 07 00\nr pc = 4000");
         server.poll_with(&mut mb, None);
-        assert_eq!(text(&answer).as_deref(), Some("(C:$4000) "));
+        assert_eq!(text(&answer).as_deref(), Some("(PC=0x4000) "));
         // a step: nothing until it is made, then where the machine is
         let answer = call("z");
         server.poll_with(&mut mb, None);
@@ -692,7 +692,7 @@ mod test {
         server.after_instruction(&mut mb);
         server.poll_with(&mut mb, None);
         let told = text(&answer).unwrap();
-        assert!(told.starts_with(".C:4002  00 ") && told.ends_with("\n(C:$4002) "), "{told}");
+        assert!(told.starts_with("0x4002  00 ") && told.ends_with("\n(PC=0x4002) "), "{told}");
         // a run is answered at once, as one
         let answer = call("g");
         server.poll_with(&mut mb, None);

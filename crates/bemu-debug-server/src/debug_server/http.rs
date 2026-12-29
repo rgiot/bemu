@@ -439,7 +439,7 @@ fn typed_routes() -> ApiRouter<Shared> {
             "the BASIC breakpoints", "The BASIC line and statement breakpoints.";
         post_with "/api/basic_bp" (NoInput, TextBody) -> axum::Json<BasicBreakpointsSet>:
             "replace the BASIC breakpoints",
-            "The body: comma-separated line numbers and statement addresses (&HHHH, as /api/basic_listing gives them); empty clears.";
+            "The body: comma-separated line numbers and statement addresses (0xHHHH, as /api/basic_listing gives them); empty clears.";
         post_with "/api/basic_runto" (DocQuery<BasicRunTo>, NoInput) -> axum::Json<CommandAck>:
             "run to a BASIC line or statement, once", "Run to a line or a statement, once, then stop (a basic_bp event, reason runto).";
         get_with "/api/doc" (DocQuery<api::DocQuery>, NoInput) -> axum::Json<Value>:

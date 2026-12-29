@@ -570,7 +570,7 @@ impl Palette {
                     return true;
                 }
                 let hint = match prompt.kind {
-                    ArgKind::Address => "&BE00, #38, 1000, or a symbol".to_owned(),
+                    ArgKind::Address => "0xBE00, #38, 1000, or a symbol".to_owned(),
                     ArgKind::Number { min, max, .. } => format!("a number from {min} to {max}"),
                     ArgKind::Decimal { min, max, .. } => format!("a number from {min} to {max}"),
                     ArgKind::BeamPosition => "LINE,NOP: line 0-311, NOP 0-63".to_owned(),
@@ -619,7 +619,7 @@ impl Palette {
                 }
                 if let (ArgKind::Address, Some(debugger)) = (&prompt.kind, target.debugger()) {
                     if let Some(address) = debugger.symbols().resolve(self.query.trim()) {
-                        ui.weak(format!("= &{address:04X}"));
+                        ui.weak(format!("= 0x{address:04X}"));
                     }
                 }
                 ui.weak("Enter runs it, Escape cancels");

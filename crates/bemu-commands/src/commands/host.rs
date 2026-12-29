@@ -213,7 +213,7 @@ impl Default for Block {
 
 impl std::fmt::Display for Block {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "&{:04X}-&{:04X}", self.start, self.end)
+        write!(f, "0x{:04X}-0x{:04X}", self.start, self.end)
     }
 }
 

@@ -350,7 +350,7 @@ impl DiscImage {
         let end = start + bytes.len();
         if end > sector.data.len() {
             return Err(format!(
-                "&{:02X}: {} bytes stored, {end} written",
+                "0x{:02X}: {} bytes stored, {end} written",
                 sector.r,
                 sector.data.len()
             ));

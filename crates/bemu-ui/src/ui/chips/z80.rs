@@ -31,7 +31,7 @@ pub fn z80(ui: &mut egui::Ui, mb: &Motherboard, state: &bemu_core::state::Z80Reg
                 .map(|i| format!("{:02X}", mb.read_byte(at.wrapping_add(i))))
                 .collect();
             ui.label(name);
-            ui.monospace(format!("&{at:04X}: {}", bytes.join(" ")));
+            ui.monospace(format!("0x{at:04X}: {}", bytes.join(" ")));
             ui.end_row();
         }
     });
@@ -100,7 +100,7 @@ pub fn registers(
                 egui::DragValue::new(&mut edited)
                     .range(0..=0xffff)
                     .hexadecimal(4, false, true)
-                    .prefix("&")
+                    .prefix("0x")
                     .speed(1.0),
             )
         });
@@ -140,7 +140,7 @@ pub fn registers(
                         egui::DragValue::new(&mut edited)
                             .range(0..=0xff)
                             .hexadecimal(2, false, true)
-                            .prefix("&"),
+                            .prefix("0x"),
                     )
                 })
                 .changed()

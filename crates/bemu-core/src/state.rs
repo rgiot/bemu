@@ -166,7 +166,7 @@ pub(crate) fn format_name(track: &bemu_media::disc_image::Track) -> String {
     } else if all(0x01..=0x08) {
         "IBM".to_owned()
     } else if let (Some(first), Some(last)) = (ids.iter().min(), ids.iter().max()) {
-        format!("{} sectors &{first:02X}-&{last:02X}", ids.len())
+        format!("{} sectors 0x{first:02X}-0x{last:02X}", ids.len())
     } else {
         "no sector".to_owned()
     }
@@ -356,7 +356,7 @@ mod tests {
             &[0xc1, 0xc6, 0xc2, 0xc7, 0xc3, 0xc8, 0xc4, 0xc9, 0xc5, 0xca],
             2,
         );
-        assert_eq!(format_name(&packed), "10 sectors &C1-&CA");
+        assert_eq!(format_name(&packed), "10 sectors 0xC1-0xCA");
         assert_eq!(track_kind(Some(&packed)), TrackKind::AnotherLayout);
         assert_eq!(
             format_name(&track(

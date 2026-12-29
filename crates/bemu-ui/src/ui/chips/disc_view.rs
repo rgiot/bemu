@@ -627,7 +627,7 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, unit: usize, view: &mut DiscVie
                         Some((i, id)) => {
                             let s = &t.sectors[i];
                             format!(
-                                "track {track}, sector {} of {}: C &{:02X} H &{:02X} R &{:02X} N {} ({} bytes){}\n{}",
+                                "track {track}, sector {} of {}: C 0x{:02X} H 0x{:02X} R 0x{:02X} N {} ({} bytes){}\n{}",
                                 i + 1,
                                 t.sectors.len(),
                                 s.c,
@@ -638,7 +638,7 @@ pub fn show(ui: &mut egui::Ui, mb: &Motherboard, unit: usize, view: &mut DiscVie
                                 if id { ", its ID field" } else { "" },
                                 if arcs[i].empty {
                                     format!(
-                                        "{}, empty: all &{:02X}",
+                                        "{}, empty: all 0x{:02X}",
                                         arcs[i].kind.label(),
                                         s.data[0]
                                     )

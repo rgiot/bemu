@@ -31,7 +31,7 @@ fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
         #[cfg(feature = "ext-albireo")]
         "Albireo" => {
             let card = port?.device::<bemu_ext_albireo::ch376::Albireo>()?;
-            let (first, second) = ("&FE80, &FE81", "&FE40, &FE41");
+            let (first, second) = ("0xFE80, 0xFE81", "0xFE40, 0xFE41");
             Some(match (card.has_mouse(), card.has_volume()) {
                 (true, true) => vec![("USB mouse", first.into()), ("Key or card", second.into())],
                 (true, false) => vec![("USB mouse", first.into())],
@@ -82,7 +82,7 @@ fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
             Some(vec![
                 ("Cartridge", cartridge),
                 ("Page at the bottom", card.bottom_page().to_string()),
-                ("ROM chosen", format!("&{:02X}", card.rom())),
+                ("ROM chosen", format!("0x{:02X}", card.rom())),
                 ("NMI on the CURSOR", on(card.interrupts()).into()),
             ])
         }
@@ -132,7 +132,7 @@ fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
                 Model::BoosterPlus => "Booster+",
                 Model::MiniBooster => "MiniBooster",
             };
-            Some(vec![("Model", model.into()), ("Ports", "&FF00 to &FF27".into())])
+            Some(vec![("Model", model.into()), ("Ports", "0xFF00 to 0xFF27".into())])
         }
         #[cfg(feature = "ext-xmem")]
         "X-MEM" => {
@@ -175,7 +175,7 @@ fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
         #[cfg(feature = "ext-dandanator")]
         "Dandanator" => {
             let card = port?.device::<bemu_ext_dandanator::dandanator::Dandanator>()?;
-            let configuration: Vec<String> = card.configuration().iter().map(|byte| format!("&{byte:02X}")).collect();
+            let configuration: Vec<String> = card.configuration().iter().map(|byte| format!("0x{byte:02X}")).collect();
             Some(vec![("Flash", format!("{}K", card.flash().len() / 1024)), ("Configuration", configuration.join(" "))])
         }
         #[cfg(feature = "ext-multiface")]
@@ -222,7 +222,7 @@ fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
             let seen = match card.mapped_half() {
                 None => "the CPC's own".to_owned(),
                 Some(upper) => {
-                    format!("block {} at {}", card.block(), if upper { "&8000-&FFFF" } else { "&0000-&7FFF" })
+                    format!("block {} at {}", card.block(), if upper { "0x8000-0xFFFF" } else { "0x0000-0x7FFF" })
                 }
             };
             Some(vec![

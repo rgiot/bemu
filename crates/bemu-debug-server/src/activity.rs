@@ -326,10 +326,10 @@ impl Activity {
 pub fn describe(event: &Event) -> (&'static str, String) {
     let Event { kind, port, value, selected, .. } = *event;
     if kind == EventKind::Interrupt {
-        return ("Interrupt", format!("to &{port:04X}"));
+        return ("Interrupt", format!("to 0x{port:04X}"));
     }
     let write = kind == EventKind::Write;
-    let plain = format!("&{value:02X}");
+    let plain = format!("0x{value:02X}");
     if port & 0xc000 == 0x4000 && write {
         return (
             "Gate Array",
@@ -391,7 +391,7 @@ mod test {
     fn a_routine_has_its_time_and_its_callers() {
         let mut activity = Activity::default();
         run(&mut activity, 0x100, [0; 4], 0x101, 0xc000, 0);
-        // CALL &200, which calls &300, which throws its return address away
+        // CALL 0x200, which calls 0x300, which throws its return address away
         run(&mut activity, 0x101, [0xcd, 0, 2, 0], 0x200, 0xbffe, 0x104);
         run(&mut activity, 0x200, [0; 4], 0x201, 0xbffe, 0x104);
         run(&mut activity, 0x201, [0xcd, 0, 3, 0], 0x300, 0xbffc, 0x204);
@@ -410,7 +410,7 @@ mod test {
     fn an_interrupt_is_no_call_of_the_program() {
         let mut activity = Activity::default();
         run(&mut activity, 0x100, [0; 4], 0x101, 0xc000, 0);
-        // taken in place of the instruction at &101
+        // taken in place of the instruction at 0x101
         run(&mut activity, 0x101, [0x78, 0, 0, 0], 0x38, 0xbffe, 0x101);
         assert_eq!(activity.executed(0x101), 0);
         assert_eq!(activity.events()[0].kind, EventKind::Interrupt);
@@ -428,14 +428,14 @@ mod test {
         for (port, value, selected, chip, what) in [
             (0x7f00, 0x54, 1, "Gate Array", "pen 1 ink 20"),
             (0x7f00, 0x8d, 0, "Gate Array", "mode 1, lower ROM off, upper ROM off"),
-            (0xbd00, 0x30, 12, "CRTC", "R12 = 48 (&30)"),
+            (0xbd00, 0x30, 12, "CRTC", "R12 = 48 (0x30)"),
             (0xdf00, 7, 0, "ROM select", "upper ROM 7"),
-            (0xf600, 0x40, 0, "PPI", "port C &40"),
+            (0xf600, 0x40, 0, "PPI", "port C 0x40"),
             (0xfa7e, 1, 0, "FDC", "motor on"),
-            (0xfb7f, 6, 0, "FDC", "data &06"),
+            (0xfb7f, 6, 0, "FDC", "data 0x06"),
         ] {
             let said = describe(&event(EventKind::Write, port, value, selected));
-            assert_eq!(said, (chip, what.to_owned()), "&{port:04X}");
+            assert_eq!(said, (chip, what.to_owned()), "0x{port:04X}");
         }
     }
 }

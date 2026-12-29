@@ -80,7 +80,7 @@ impl EventsWindow {
                 let index = chip_index(chip);
                 let kept = self.shown[index]
                     && (needle.is_empty()
-                        || widgets::matches(needle, &format!("{chip} {what} &{:04X} &{:04X}", event.port, event.pc)));
+                        || widgets::matches(needle, &format!("{chip} {what} 0x{:04X} 0x{:04X}", event.port, event.pc)));
                 kept.then_some((*event, index, what))
             })
             .collect()
@@ -152,7 +152,14 @@ impl ViewWindow for EventsWindow {
         let events = self.wanted(activity, debugger.paused(), &needle);
         let mut run_to = None;
         let mut hovered = None;
-        ui.horizontal_top(|ui| {
+        // the plan beside the list, above it in a pane too narrow for both
+        let beside = !widgets::in_pane(ui) || ui.available_width() >= 900.0;
+        let layout = if beside {
+            egui::Layout::left_to_right(egui::Align::Min)
+        } else {
+            egui::Layout::top_down(egui::Align::Min)
+        };
+        ui.with_layout(layout, |ui| {
             if !self.all {
                 run_to = self.plan(ui, &events);
             }
@@ -179,8 +186,8 @@ impl ViewWindow for EventsWindow {
                                     cx.links.push(Link { view: View::Disassembly, address: event.pc, new: false });
                                 }
                                 let access = match event.kind {
-                                    EventKind::Read => format!("IN  &{:04X} &{:02X}", event.port, event.value),
-                                    EventKind::Write => format!("OUT &{:04X} &{:02X}", event.port, event.value),
+                                    EventKind::Read => format!("IN  0x{:04X} 0x{:02X}", event.port, event.value),
+                                    EventKind::Write => format!("OUT 0x{:04X} 0x{:02X}", event.port, event.value),
                                     EventKind::Interrupt => format!("{:<13}", "INT"),
                                 };
                                 ui.monospace(access);

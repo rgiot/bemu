@@ -215,7 +215,7 @@ impl AssemblerWindow {
                 );
             ui.label("At");
             let symbols = target.debugger().map(|d| d.symbols());
-            let why = "Not an address: &4000, 16384 or a symbol";
+            let why = "Not an address: 0x4000, 16384 or a symbol";
             let (field, address) =
                 widgets::address_field(ui, &mut self.address, "ORG", 60.0, symbols, why);
             field.on_hover_text("Where the program goes: empty, where its source says (ORG)");

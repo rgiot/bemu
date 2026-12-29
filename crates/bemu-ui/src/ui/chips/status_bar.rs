@@ -463,7 +463,7 @@ fn speed_part(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBu
     let text = if target.csl_running() {
         "CSL script".to_owned()
     } else if paused {
-        format!("paused &{:04X}", mb.pc())
+        format!("paused 0x{:04X}", mb.pc())
     } else {
         match settings.map(|s| s.speed) {
             Some(Speed::Max) => format!("{} (max)", figure(measured)),
@@ -472,7 +472,7 @@ fn speed_part(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBu
         }
     };
     // as wide as the widest it shows
-    let width = widest(ui, &["8888 % of 800 %", "paused &8888", "88888 % (max)", "CSL script"]);
+    let width = widest(ui, &["8888 % of 800 %", "paused 0x8888", "88888 % (max)", "CSL script"]);
     let slow = !paused && measured.is_some_and(|speed| {
         let asked = match settings.map(|s| s.speed) {
             Some(Speed::Factor(f)) => f * 100.0,

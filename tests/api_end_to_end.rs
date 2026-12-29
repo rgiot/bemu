@@ -182,7 +182,7 @@ fn api_end_to_end_over_the_standard_streams() {
     // a step is answered once made
     let answer = ask(call(3, "monitor", json!({ "lines": "z\nr" })));
     let text = answer["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(answer["result"]["isError"] == json!(false) && text.starts_with(".C:") && text.contains("AF:"), "{answer}");
+    assert!(answer["result"]["isError"] == json!(false) && text.starts_with("0x") && text.contains("AF:"), "{answer}");
     let picture = ask(call(4, "screenshot", json!({})));
     assert_eq!((&picture["result"]["content"][0]["type"], &picture["result"]["content"][0]["mimeType"]), (&json!("image"), &json!("image/png")));
     let state = ask(call(5, "api", json!({ "method": "GET", "path": "/api/machine" })));

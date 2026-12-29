@@ -54,8 +54,8 @@ pub fn address(text: &str) -> Result<u32, String> {
 /// `at` as [`address`] reads it.
 pub fn show(at: u32) -> String {
     match u16::try_from(at) {
-        Ok(at) => format!("&{at:04X}"),
-        Err(_) => format!("{}:&{:04X}", at as usize / BANK, at as usize % BANK),
+        Ok(at) => format!("0x{at:04X}"),
+        Err(_) => format!("{}:0x{:04X}", at as usize / BANK, at as usize % BANK),
     }
 }
 

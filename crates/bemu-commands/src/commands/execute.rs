@@ -71,13 +71,13 @@ const PRINTER_CHARSETS: [&str; 9] = [
 
 #[cfg_attr(not(feature = "ext-willy"), allow(dead_code))]
 const WILLY_BASES: &[(&str, &str)] = &[
-    ("&FEBC", "&FEBC"),
-    ("&FEAC", "&FEAC"),
-    ("&FEA4", "&FEA4"),
-    ("&FE9C", "&FE9C"),
-    ("&FE94", "&FE94"),
-    ("&FE8C", "&FE8C"),
-    ("&FE84", "&FE84"),
+    ("0xFEBC", "0xFEBC"),
+    ("0xFEAC", "0xFEAC"),
+    ("0xFEA4", "0xFEA4"),
+    ("0xFE9C", "0xFE9C"),
+    ("0xFE94", "0xFE94"),
+    ("0xFE8C", "0xFE8C"),
+    ("0xFE84", "0xFE84"),
 ];
 
 type Mb = Motherboard;

@@ -81,13 +81,13 @@ pub fn show(ui: &mut egui::Ui, id: &str, mb: &Motherboard, paging: &mut Paging) 
                                 ui.checkbox(&mut paging.lower_rom, "cartridge page");
                                 ui.add(egui::DragValue::new(&mut paging.lower_page).range(0..=7));
                                 egui::ComboBox::from_id_salt((id, "lower-block"))
-                                    .selected_text(format!("at &{:04X}", u16::from(paging.lower_block) * 0x4000))
+                                    .selected_text(format!("at 0x{:04X}", u16::from(paging.lower_block) * 0x4000))
                                     .show_ui(ui, |ui| {
                                         for block in 0..3u8 {
                                             ui.selectable_value(
                                                 &mut paging.lower_block,
                                                 block,
-                                                format!("at &{:04X}", u16::from(block) * 0x4000),
+                                                format!("at 0x{:04X}", u16::from(block) * 0x4000),
                                             );
                                         }
                                     });
@@ -95,7 +95,7 @@ pub fn show(ui: &mut egui::Ui, id: &str, mb: &Motherboard, paging: &mut Paging) 
                             ui.end_row();
                             ui.label("ASIC");
                             ui.horizontal(|ui| {
-                                ui.checkbox(&mut paging.registers, "registers at &4000-&7FFF");
+                                ui.checkbox(&mut paging.registers, "registers at 0x4000-0x7FFF");
                                 let unlocked = mb.ga_plus().is_some_and(|plus| plus.unlocked);
                                 if unlocked {
                                     ui.weak("(unlocked)");
@@ -109,12 +109,12 @@ pub fn show(ui: &mut egui::Ui, id: &str, mb: &Motherboard, paging: &mut Paging) 
                                 }
                             });
                         } else {
-                            ui.checkbox(&mut paging.lower_rom, "in &0000-&3FFF");
+                            ui.checkbox(&mut paging.lower_rom, "in 0x0000-0x3FFF");
                         }
                         ui.end_row();
                         ui.label("Upper ROM");
                         ui.horizontal(|ui| {
-                            ui.checkbox(&mut paging.upper_rom, "in &C000-&FFFF, slot");
+                            ui.checkbox(&mut paging.upper_rom, "in 0xC000-0xFFFF, slot");
                             ui.add(egui::DragValue::new(&mut paging.upper_number).range(0..=255))
                                 .on_hover_text(if mb.any_cartridge().is_some() {
                                     "128-159: the cartridge's pages 0-31; another number without a ROM of its own: BASIC (page 1)"
@@ -206,11 +206,11 @@ pub fn map(ui: &mut egui::Ui, mb: &Motherboard, paging: &Paging) {
         paging.clone()
     };
     if let Some(mmr) = shown.mmr() {
-        ui.label(format!("RAM &{mmr:02X}"))
-            .on_hover_text("The value written to &7Fxx: &C0 + 8 × page + configuration");
+        ui.label(format!("RAM 0x{mmr:02X}"))
+            .on_hover_text("The value written to 0x7Fxx: 0xC0 + 8 × page + configuration");
     }
     ui.weak(format!(
-        "RMR &{:02X} · upper ROM &{:02X}",
+        "RMR 0x{:02X} · upper ROM 0x{:02X}",
         mb.ga_rmr(),
         mb.upper_rom_number()
     ));
@@ -219,13 +219,13 @@ pub fn map(ui: &mut egui::Ui, mb: &Motherboard, paging: &Paging) {
     if let Some(plus) = mb.ga_plus() {
         let rmr2 = plus.rmr2;
         let place = match rmr2 >> 3 & 3 {
-            0 => "lower ROM at &0000".to_owned(),
-            1 => "lower ROM at &4000".to_owned(),
-            2 => "lower ROM at &8000".to_owned(),
-            _ => "ASIC registers at &4000".to_owned(),
+            0 => "lower ROM at 0x0000".to_owned(),
+            1 => "lower ROM at 0x4000".to_owned(),
+            2 => "lower ROM at 0x8000".to_owned(),
+            _ => "ASIC registers at 0x4000".to_owned(),
         };
         ui.weak(format!(
-            "RMR2 &{rmr2:02X} · cartridge page {} · {place}",
+            "RMR2 0x{rmr2:02X} · cartridge page {} · {place}",
             rmr2 & 7
         ));
     }

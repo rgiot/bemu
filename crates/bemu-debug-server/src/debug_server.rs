@@ -42,7 +42,7 @@ mod api_doc;
 mod http;
 mod mcp;
 mod monitor;
-pub use monitor::{Files, MonitorAnswer, MonitorCompleter, MonitorCompletion, MonitorLine, MonitorLineKind};
+pub use monitor::{Files, MonitorAnswer, MonitorCompleter, MonitorCompletion, MonitorLine, MonitorLineKind, MonitorShown};
 #[cfg(not(target_arch = "wasm32"))]
 pub use http::Access;
 
@@ -267,7 +267,7 @@ const ROUTES: &[Route] = &[
     Route { path: "/api/basic_pause", methods: &["POST"], summary: "stop the BASIC program at its next statement", extension: true },
     Route { path: "/api/basic_program", methods: &["GET"], summary: "the BASIC program's summary: lines (hidden ones), size, line run, the interpreter's areas and its GOSUB/FOR/WHILE stack", extension: true },
     Route { path: "/api/basic_vars", methods: &["GET"], summary: "the BASIC variables, DEF FNs and arrays, decoded (?limit= elements of an array)", extension: true },
-    Route { path: "/api/basic_bp", methods: &["GET", "POST"], summary: "BASIC breakpoints: comma-separated line numbers and statement addresses (&HHHH), empty clears", extension: false },
+    Route { path: "/api/basic_bp", methods: &["GET", "POST"], summary: "BASIC breakpoints: comma-separated line numbers and statement addresses (0xHHHH), empty clears", extension: false },
     Route { path: "/api/basic_runto", methods: &["POST"], summary: "run to a BASIC line (?line=) or statement (?addr=), once", extension: false },
     Route { path: "/api/doc", methods: &["GET"], summary: "this documentation: ?endpoint= one in detail, ?format=openapi|html", extension: false }
 ];
@@ -616,6 +616,9 @@ pub struct DebugServer {
     source_lines: std::sync::Arc<bemu_base::source_lines::SourceLines>,
     /// Run until the CPU reaches this address (step over, run to), then pause.
     run_to: Option<u16>,
+    /// A step over a `HALT` or an instruction that repeats itself is running: the bad syncs met
+    /// before its end do not stop it.
+    skip_sync_stops: bool,
     /// The beam kept is from before the debugger was idle (see `forget_beam`).
     beam_stale: bool,
     /// A typed key is held this long, then released this long (T-states).
@@ -893,6 +896,7 @@ impl DebugServer {
             names_firmware: true,
             source_lines: Default::default(),
             run_to: None,
+            skip_sync_stops: false,
             run_to_beam: None,
             key_press_t_states: KEY_T_STATES,
             key_gap_t_states: KEY_T_STATES,
@@ -993,6 +997,7 @@ impl DebugServer {
     /// position, a step of a frame: a later Run runs.
     fn cancel_run_targets(&mut self) {
         self.run_to = None;
+        self.skip_sync_stops = false;
         self.run_to_beam = None;
         self.step_out_sp = None;
         self.step_frame = false;
@@ -1373,7 +1378,11 @@ impl DebugServer {
         if !motherboard.watches_syncs() {
             motherboard.watch_syncs(true);
         }
+        // taken even when skipped: none is left to stop a later run
         let irregular = motherboard.take_irregular_syncs();
+        if self.skip_sync_stops {
+            return;
+        }
         let Some(sync) = irregular.into_iter().find(|sync| match sync.kind {
             SyncKind::Vsync => self.break_on_bad_vsync,
             SyncKind::Hsync => self.break_on_bad_hsync,
@@ -1432,12 +1441,12 @@ impl DebugServer {
         self.stop(
             motherboard,
             StopInfo {
-                name: Some(format!("interrupt at &{from:04X}")),
+                name: Some(format!("interrupt at 0x{from:04X}")),
                 ..StopInfo::of("interrupt")
             },
         );
         self.stop_note = Some(format!(
-            "interrupt ({source}) taken before &{from:04X}, its handler at &{handler:04X}"
+            "interrupt ({source}) taken before 0x{from:04X}, its handler at 0x{handler:04X}"
         ));
     }
 
@@ -1753,8 +1762,10 @@ impl DebugServer {
         self.command();
     }
 
-    /// Run one instruction, a `CALL`, `RST` or a `DJNZ` / block loop as a whole: a temporary
-    /// breakpoint after it (Debug > Step over).
+    /// Run one instruction, a `CALL`, `RST`, `HALT` or a `DJNZ` / block loop as a whole: a
+    /// temporary breakpoint after it (Debug > Step over). A `HALT`, a block instruction and a
+    /// `DJNZ` on itself only repeat until they are done: a stop on a bad sync, met on the way,
+    /// would leave the step inside them, so none is made before their end.
     pub fn step_over(&mut self, motherboard: &Motherboard) {
         let pc = motherboard.pc();
         let next = motherboard.disassemble_next_instruction();
@@ -1763,6 +1774,8 @@ impl DebugServer {
         // the firmware's RST &08 (LOW JUMP), &10 (SIDE CALL) and &18 (FAR CALL) are followed by
         // a 2-byte address and return after it; RST &00 (reset) and &28 (FIRM JUMP) don't return
         let rst = (opcode & 0b1100_0111 == 0b1100_0111).then_some(opcode & 0x38);
+        let block = opcode == 0xED && matches!(ed, 0xB0..=0xB3 | 0xB8..=0xBB); // LDIR...
+        let repeats = opcode == 0x76 || block || (opcode == 0x10 && ed == 0xFE);
         let after = match rst {
             Some(0x08 | 0x10 | 0x18) => Some(pc.wrapping_add(3)),
             Some(0x00 | 0x28) => None,
@@ -1771,7 +1784,8 @@ impl DebugServer {
                 let runs_whole = opcode == 0xCD                     // CALL nn
                     || opcode & 0b1100_0111 == 0b1100_0100          // CALL cc,nn
                     || opcode == 0x10                               // DJNZ
-                    || (opcode == 0xED && matches!(ed, 0xB0..=0xB3 | 0xB8..=0xBB)); // LDIR...
+                    || opcode == 0x76                               // HALT: until its interrupt
+                    || block;
                 runs_whole.then(|| pc.wrapping_add(next.len() as u16))
             }
         };
@@ -1779,6 +1793,7 @@ impl DebugServer {
             Some(address) => self.run_to(address),
             None => self.step(),
         }
+        self.skip_sync_stops = repeats;
     }
 
     /// Run until the current routine returns: the stack goes above where it is now (Debug >
@@ -1792,6 +1807,7 @@ impl DebugServer {
     /// Run until the CPU reaches `address`, then pause.
     pub fn run_to(&mut self, address: u16) {
         self.run_to = Some(address);
+        self.skip_sync_stops = false;
         self.paused = false;
         self.command();
     }
@@ -2920,7 +2936,7 @@ impl DebugServer {
                 .or_else(|| entry.strip_prefix("0X"));
             if let Some(hex) = hex {
                 statements.insert(u16::from_str_radix(hex, 16).map_err(|_| {
-                    ApiError::new(format!("{entry}: expected a statement's address (&HHHH)"))
+                    ApiError::new(format!("{entry}: expected a statement's address (0xHHHH)"))
                 })?);
             } else if let Some(decimal) = entry.strip_prefix('@') {
                 statements.insert(decimal.parse::<u16>().map_err(|_| {

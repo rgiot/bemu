@@ -2126,8 +2126,8 @@ mod tests {
             ]
         );
         assert_eq!(keys[1].title(), "Memory 2");
-        assert_eq!(memory_address(&mut gui, 0), "&4000");
-        assert_eq!(memory_address(&mut gui, 1), "&C000");
+        assert_eq!(memory_address(&mut gui, 0), "0x4000");
+        assert_eq!(memory_address(&mut gui, 1), "0xC000");
         // the first window, not a new one
         gui.windows.links.push(Link {
             view: View::Memory,
@@ -2136,7 +2136,7 @@ mod tests {
         });
         gui.follow_links();
         assert_eq!(gui.views.len(), 2);
-        assert_eq!(memory_address(&mut gui, 0), "&1234");
+        assert_eq!(memory_address(&mut gui, 0), "0x1234");
         // 8 at most
         for _ in 0..10 {
             gui.handle(&HostRequest::OpenAnother(View::Memory));

@@ -206,7 +206,7 @@ impl Prompt {
                             egui::TextEdit::singleline(&mut self.text)
                                 .desired_width(f32::INFINITY)
                                 .hint_text(match self.question.kind {
-                                    ArgKind::Address => "&BE00, #38, 1000, or a symbol",
+                                    ArgKind::Address => "0xBE00, #38, 1000, or a symbol",
                                     ArgKind::BeamPosition => "LINE,NOP: line 0-311, NOP 0-63",
                                     _ => "",
                                 }),
@@ -219,7 +219,7 @@ impl Prompt {
                             (&self.question.kind, target.debugger())
                         {
                             if let Some(address) = debugger.symbols().resolve(self.text.trim()) {
-                                ui.weak(format!("= &{address:04X}"));
+                                ui.weak(format!("= 0x{address:04X}"));
                             }
                         }
                         let entered =

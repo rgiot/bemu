@@ -90,7 +90,7 @@ impl Disc for DiscImage {
             .sectors
             .iter()
             .position(|s| s.r == sector_id)
-            .ok_or_else(|| format!("track {track}: no sector &{sector_id:02X}"))?;
+            .ok_or_else(|| format!("track {track}: no sector 0x{sector_id:02X}"))?;
         let sector = &mut t.sectors[index];
         let len = bytes.len().min(sector.nominal_len());
         if sector.data.len() < len {

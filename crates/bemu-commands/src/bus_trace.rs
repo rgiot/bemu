@@ -34,10 +34,10 @@ impl Told {
     pub fn text(self, access: &BusAccess) -> String {
         let (address, value) = (access.address, access.value);
         match self {
-            Told::Read => format!("r &{address:04X}={value:02X}"),
-            Told::Write => format!("w &{address:04X}={value:02X} ({:02X})", access.previous),
-            Told::In => format!("in &{address:04X}={value:02X}"),
-            Told::Out => format!("out &{address:04X}={value:02X}"),
+            Told::Read => format!("r 0x{address:04X}={value:02X}"),
+            Told::Write => format!("w 0x{address:04X}={value:02X} ({:02X})", access.previous),
+            Told::In => format!("in 0x{address:04X}={value:02X}"),
+            Told::Out => format!("out 0x{address:04X}={value:02X}"),
             Told::Interrupt => "int".to_owned(),
         }
     }

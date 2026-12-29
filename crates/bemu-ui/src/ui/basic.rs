@@ -628,7 +628,7 @@ impl ViewWindow for BasicWindow {
                                         label = label.sense(egui::Sense::click());
                                     }
                                     let response = ui.add(label).on_hover_text(format!(
-                                        "&{:04X}: {} bytes (length field {}){}",
+                                        "0x{:04X}: {} bytes (length field {}){}",
                                         line.addr,
                                         line.length,
                                         u16::from_le_bytes([
@@ -680,7 +680,7 @@ impl ViewWindow for BasicWindow {
                             let response = ui
                                 .add(egui::Label::new(shown).sense(egui::Sense::click()))
                                 .on_hover_text(format!(
-                                    "Statement {} at &{:04X}{}. Double-click: a breakpoint on it; right click: more",
+                                    "Statement {} at 0x{:04X}{}. Double-click: a breakpoint on it; right click: more",
                                     index + 1,
                                     statement.addr,
                                     if statement.vars.is_empty() {
@@ -856,7 +856,7 @@ fn returns_ui(ui: &mut egui::Ui, mb: &Motherboard, lines: &[ListedLine], returns
                     ui.monospace(statement_text(lines, at, 28));
                 }
                 None => {
-                    ui.weak(format!("→ &{:04X}", r.entry.resume));
+                    ui.weak(format!("→ 0x{:04X}", r.entry.resume));
                 }
             }
         });
@@ -1033,13 +1033,13 @@ fn interpreter(ui: &mut egui::Ui, info: &bemu_api::BasicProgramInfo) {
                     .unwrap_or_else(|| "direct mode".to_owned()),
             );
             ui.weak(match entry.kind {
-                BasicStackKind::Gosub => format!("returns to &{:04X}", entry.resume),
+                BasicStackKind::Gosub => format!("returns to 0x{:04X}", entry.resume),
                 BasicStackKind::For => format!(
-                    "loops at &{:04X}, variable at &{:04X}",
+                    "loops at 0x{:04X}, variable at 0x{:04X}",
                     entry.resume,
                     entry.detail.unwrap_or_default()
                 ),
-                BasicStackKind::While => format!("leaves to &{:04X}", entry.resume),
+                BasicStackKind::While => format!("leaves to 0x{:04X}", entry.resume),
             });
             ui.end_row();
         }
@@ -1185,7 +1185,7 @@ impl ViewWindow for BasicVariablesWindow {
                         ui.weak(kind_text(variable.kind));
                         match &variable.value {
                             Some(value) => ui.label(lit(value_text(value), heat)),
-                            None => ui.weak(format!("defined at &{:04X}", variable.addr)),
+                            None => ui.weak(format!("defined at 0x{:04X}", variable.addr)),
                         };
                         ui.weak(super::widgets::fmt::address(variable.addr));
                         ui.end_row();
@@ -1197,7 +1197,7 @@ impl ViewWindow for BasicVariablesWindow {
                     let count = array.dims.iter().fold(1usize, |n, &d| n.saturating_mul(d as usize + 1));
                     let array_heat = if no_heat { 0.0 } else { changes.array_heat(&array.name) };
                     egui::CollapsingHeader::new(lit(format!(
-                            "{}({})  {} · {} elements · &{:04X}",
+                            "{}({})  {} · {} elements · 0x{:04X}",
                             array.name,
                             dims.join(","),
                             kind_text(array.kind),

@@ -1157,15 +1157,19 @@ breakpoints: the monitor is another way to ask.
 
 ```text
 $ bemu --console
-.C:0000  01 89 7f     LD BC, 0x7f89      - AF:ffff BC:0000 DE:0000 HL:0000 IX:0000 IY:0000 SP:ffff SZ5H3PNC
-(C:$0000) break bb5a
-#0: Stop on exec bb5a (0 crossing(s))
-(C:$0000) goto
-#0 (Stop on exec bb5a)
-.TXT_OUTPUT:
-.C:bb5a  cf           RST 0x8            - AF:209b BC:0120 DE:016f HL:c034 IX:0000 IY:0000 SP:bfec S--H3-NC
-(C:$bb5a) mem c000 c00f
+0x0000  01 89 7f     LD BC, 0x7f89      - AF:0xffff BC:0x0000 DE:0x0000 HL:0x0000 IX:0x0000 IY:0x0000 SP:0xffff SZ5H3PNC
+(PC=0x0000) break bb5a
+#0: Stop on exec 0xbb5a (0 crossing(s))
+(PC=0x0000) goto
+#0 (Stop on exec 0xbb5a)
+TXT_OUTPUT:
+0xbb5a  cf           RST 0x8            - AF:0x209b BC:0x0120 DE:0x016f HL:0xc034 IX:0x0000 IY:0x0000 SP:0xbfec S--H3-NC
+(PC=0xbb5a) mem c000 c00f
 ```
+
+In the window, the console goes back to its end at each command. `disass` is drawn there as in
+the Disassembly window (the arrows of the jumps, the colours, the NOPs of each instruction), and
+`io` as in the chip's own window; both show the machine as it was when the line was run.
 
 While the machine runs, Ctrl+C stops it and gives the prompt back. In the terminal it runs as fast
 as the host can, with no picture and no sound (`warp` has nothing to change there; `screenshot` saves

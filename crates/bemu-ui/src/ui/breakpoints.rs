@@ -38,16 +38,16 @@ type Preset = (&'static str, &'static [(&'static str, &'static str)]);
 
 /// The VS Code manager's presets.
 const EXEC: &[Preset] = &[
-    ("Interrupt (IM 1 handler, &0038)", &[("address", "&0038")]),
-    ("Firmware: TXT OUTPUT (&BB5A)", &[("address", "&BB5A")]),
-    ("Firmware: KM WAIT KEY (&BB18)", &[("address", "&BB18")]),
-    ("Firmware: SCR SET MODE (&BC0E)", &[("address", "&BC0E")]),
-    ("Firmware: MC WAIT FLYBACK (&BD19)", &[("address", "&BD19")]),
-    ("Firmware: CAS IN OPEN (&BC77)", &[("address", "&BC77")]),
+    ("Interrupt (IM 1 handler, 0x0038)", &[("address", "0x0038")]),
+    ("Firmware: TXT OUTPUT (0xBB5A)", &[("address", "0xBB5A")]),
+    ("Firmware: KM WAIT KEY (0xBB18)", &[("address", "0xBB18")]),
+    ("Firmware: SCR SET MODE (0xBC0E)", &[("address", "0xBC0E")]),
+    ("Firmware: MC WAIT FLYBACK (0xBD19)", &[("address", "0xBD19")]),
+    ("Firmware: CAS IN OPEN (0xBC77)", &[("address", "0xBC77")]),
     (
-        "AMSDOS: BIOS READ SECTOR (&C03C, ROM 7)",
+        "AMSDOS: BIOS READ SECTOR (0xC03C, ROM 7)",
         &[
-            ("address", "&C03C"),
+            ("address", "0xC03C"),
             ("condition", "UpperROMOn AND UpperROMNum = 7"),
             ("name", "BIOS READ SECTOR"),
         ],
@@ -55,98 +55,98 @@ const EXEC: &[Preset] = &[
 ];
 const MEMORY: &[Preset] = &[
     (
-        "Screen memory written (&C000-&FFFF)",
-        &[("address", "&C000"), ("size", "16384"), ("access", "w")],
+        "Screen memory written (0xC000-0xFFFF)",
+        &[("address", "0xC000"), ("size", "16384"), ("access", "w")],
     ),
     (
-        "Firmware jumpblock written (&BB00-&BDFF)",
-        &[("address", "&BB00"), ("size", "768"), ("access", "w")],
+        "Firmware jumpblock written (0xBB00-0xBDFF)",
+        &[("address", "0xBB00"), ("size", "768"), ("access", "w")],
     ),
     (
-        "Restarts written (&0000-&003F)",
-        &[("address", "&0000"), ("size", "64"), ("access", "w")],
+        "Restarts written (0x0000-0x003F)",
+        &[("address", "0x0000"), ("size", "64"), ("access", "w")],
     ),
 ];
 const IO: &[Preset] = &[
     (
         "Gate Array: any write",
-        &[("address", "&4000"), ("mask", "&C000"), ("access", "w")],
+        &[("address", "0x4000"), ("mask", "0xC000"), ("access", "w")],
     ),
     (
         "Gate Array: pen select",
         &[
-            ("address", "&4000"),
-            ("mask", "&C000"),
+            ("address", "0x4000"),
+            ("mask", "0xC000"),
             ("access", "w"),
-            ("value", "&00"),
-            ("valmask", "&C0"),
+            ("value", "0x00"),
+            ("valmask", "0xC0"),
         ],
     ),
     (
         "Gate Array: ink (colour)",
         &[
-            ("address", "&4000"),
-            ("mask", "&C000"),
+            ("address", "0x4000"),
+            ("mask", "0xC000"),
             ("access", "w"),
-            ("value", "&40"),
-            ("valmask", "&C0"),
+            ("value", "0x40"),
+            ("valmask", "0xC0"),
         ],
     ),
     (
         "Gate Array: mode and ROMs (RMR)",
         &[
-            ("address", "&4000"),
-            ("mask", "&C000"),
+            ("address", "0x4000"),
+            ("mask", "0xC000"),
             ("access", "w"),
-            ("value", "&80"),
-            ("valmask", "&C0"),
+            ("value", "0x80"),
+            ("valmask", "0xC0"),
         ],
     ),
     (
         "RAM banking (MMR)",
         &[
-            ("address", "&4000"),
-            ("mask", "&C000"),
+            ("address", "0x4000"),
+            ("mask", "0xC000"),
             ("access", "w"),
-            ("value", "&C0"),
-            ("valmask", "&C0"),
+            ("value", "0xC0"),
+            ("valmask", "0xC0"),
         ],
     ),
     (
         "CRTC: register select",
-        &[("address", "&0000"), ("mask", "&4300"), ("access", "w")],
+        &[("address", "0x0000"), ("mask", "0x4300"), ("access", "w")],
     ),
     (
         "CRTC: register write",
-        &[("address", "&0100"), ("mask", "&4300"), ("access", "w")],
+        &[("address", "0x0100"), ("mask", "0x4300"), ("access", "w")],
     ),
     (
         "Upper ROM select",
-        &[("address", "&0000"), ("mask", "&2000"), ("access", "w")],
+        &[("address", "0x0000"), ("mask", "0x2000"), ("access", "w")],
     ),
     (
         "PPI port A (PSG data)",
-        &[("address", "&0000"), ("mask", "&0B00")],
+        &[("address", "0x0000"), ("mask", "0x0B00")],
     ),
     (
         "PPI port C (PSG control, keyboard line)",
-        &[("address", "&0200"), ("mask", "&0B00"), ("access", "w")],
+        &[("address", "0x0200"), ("mask", "0x0B00"), ("access", "w")],
     ),
     (
         "PPI control",
-        &[("address", "&0300"), ("mask", "&0B00"), ("access", "w")],
+        &[("address", "0x0300"), ("mask", "0x0B00"), ("access", "w")],
     ),
     (
         "FDC: data register",
-        &[("address", "&0101"), ("mask", "&0581")],
+        &[("address", "0x0101"), ("mask", "0x0581")],
     ),
     (
         "FDC: status read",
-        &[("address", "&0100"), ("mask", "&0581"), ("access", "r")],
+        &[("address", "0x0100"), ("mask", "0x0581"), ("access", "r")],
     ),
     (
         "FDC: motor",
-        &[("address", "&0000"), ("mask", "&0581"), ("access", "w")],
+        &[("address", "0x0000"), ("mask", "0x0581"), ("access", "w")],
     ),
 ];
 const RASTER: &[Preset] = &[
@@ -322,20 +322,20 @@ impl Manager {
 pub fn summary(breakpoint: &Value) -> String {
     let number = |key: &str| breakpoint[key].as_u64().unwrap_or(0);
     let mut text = format!(
-        "{} {} &{:04X}",
+        "{} {} 0x{:04X}",
         breakpoint["kind"].as_str().unwrap_or("?"),
         breakpoint["access"].as_str().unwrap_or(""),
         number("addr")
     );
     if number("mask") != 0xffff {
-        text.push_str(&format!("/&{:04X}", number("mask")));
+        text.push_str(&format!("/0x{:04X}", number("mask")));
     }
     if number("size") > 1 {
         text.push_str(&format!(" +{}", number("size")));
     }
     if number("valmask") != 0 {
         text.push_str(&format!(
-            " =&{:02X}/&{:02X}",
+            " =0x{:02X}/0x{:02X}",
             number("value"),
             number("valmask")
         ));
@@ -414,9 +414,9 @@ pub fn show(
                 } else {
                     "Address"
                 };
-                entered |= field(ui, address, &mut manager.address, "&C03C or a label");
+                entered |= field(ui, address, &mut manager.address, "0xC03C or a label");
                 if manager.tab != Tab::Exec {
-                    entered |= field(ui, "Mask", &mut manager.mask, "&FFFF");
+                    entered |= field(ui, "Mask", &mut manager.mask, "0xFFFF");
                     ui.label("Access");
                     egui::ComboBox::from_id_salt("access").show_index(
                         ui,
@@ -430,8 +430,8 @@ pub fn show(
                     entered |= field(ui, "Size", &mut manager.size, "1");
                 }
                 if manager.tab != Tab::Exec {
-                    entered |= field(ui, "Value", &mut manager.value, "&00");
-                    entered |= field(ui, "Value mask", &mut manager.valmask, "&00 (any)");
+                    entered |= field(ui, "Value", &mut manager.value, "0x00");
+                    entered |= field(ui, "Value mask", &mut manager.valmask, "0x00 (any)");
                 }
                 entered |= field(ui, "Condition", &mut manager.condition, "BC=7 AND FlagC");
                 ui.label("Mode");

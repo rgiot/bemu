@@ -26,7 +26,7 @@ impl PokesWindow {
         let (target, bus, _) = cx.parts();
         ui.horizontal(|ui| {
             let field = ui.add(
-                egui::TextEdit::singleline(&mut self.add).hint_text("&4000 9 Lives").desired_width(180.0),
+                egui::TextEdit::singleline(&mut self.add).hint_text("0x4000 9 Lives").desired_width(180.0),
             );
             let enter = widgets::submitted(&field);
             field.on_hover_text(widgets::command_hover(ui.ctx(), name!("poke-add")));
@@ -58,7 +58,7 @@ impl PokesWindow {
                     }
                     ui.label(&poke.name);
                     let bytes: Vec<String> =
-                        poke.bytes.iter().map(|(at, value)| format!("{}=&{value:02X}", pokes::show(*at))).collect();
+                        poke.bytes.iter().map(|(at, value)| format!("{}=0x{value:02X}", pokes::show(*at))).collect();
                     let shown = match &bytes[..] {
                         [first, _, ..] => format!("{first} and {} more", bytes.len() - 1),
                         _ => bytes.concat(),

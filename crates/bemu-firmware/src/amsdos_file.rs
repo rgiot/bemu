@@ -52,7 +52,7 @@ impl std::fmt::Display for Error {
         match self {
             Error::TooShort => write!(f, "no AMSDOS header (the file is shorter than 128 bytes)"),
             Error::Checksum => write!(f, "no valid AMSDOS header (wrong checksum)"),
-            Error::Type(t) => write!(f, "an AMSDOS file of type &{t:02X}: neither BASIC nor binary"),
+            Error::Type(t) => write!(f, "an AMSDOS file of type 0x{t:02X}: neither BASIC nor binary"),
             Error::Truncated { wanted, available } => {
                 write!(f, "the header says {wanted} bytes, the file holds {available}")
             }

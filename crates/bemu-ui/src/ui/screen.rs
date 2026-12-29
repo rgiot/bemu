@@ -619,7 +619,7 @@ fn tools(
             let lines: Vec<String> = bytes
                 .chunks(usize::from(selection.width()))
                 .map(|line| {
-                    let hex: Vec<String> = line.iter().map(|byte| format!("&{byte:02X}")).collect();
+                    let hex: Vec<String> = line.iter().map(|byte| format!("0x{byte:02X}")).collect();
                     format!("\tdb {}", hex.join(","))
                 })
                 .collect();
@@ -725,7 +725,7 @@ fn picture(
         let address = ScreenState::at(state.order, start, shape, line, column);
         let byte = read(state, address);
         response.clone().on_hover_text_at_pointer(format!(
-            "&{address:04X}: {} ({}) (line {line}, byte {column})",
+            "0x{address:04X}: {} ({}) (line {line}, byte {column})",
             super::widgets::fmt::value(byte),
             super::widgets::fmt::bin8(byte)
         ));
@@ -821,7 +821,7 @@ fn pen_colour(mb: &Motherboard, state: &ScreenState, pen: usize) -> (egui::Color
             let entry = if sprite { 16 + pen } else { pen };
             (
                 super::chips::rgb_color(video.rgb(entry)),
-                format!("pen {pen}: &{:03X} (the ASIC's; a click: an ink instead)", video.palette_entry(entry)),
+                format!("pen {pen}: 0x{:03X} (the ASIC's; a click: an ink instead)", video.palette_entry(entry)),
             )
         }
         (None, None) => {

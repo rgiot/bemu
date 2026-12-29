@@ -501,7 +501,7 @@
         "POST"
       ],
       "path": "/api/basic_bp",
-      "summary": "BASIC breakpoints: comma-separated line numbers and statement addresses (&HHHH), empty clears"
+      "summary": "BASIC breakpoints: comma-separated line numbers and statement addresses (0xHHHH), empty clears"
     },
     {
       "doc": "/api/doc?endpoint=basic_runto",
@@ -1360,8 +1360,8 @@ Allow: GET
 {
   "cmd_seq": 15,
   "error": "nosuch: no such command (help lists them)",
-  "output": "(Stop on exec 4002)\n.C:4002  3c           INC A              - AF:0909 BC:7f10 DE:0000 HL:1234 IX:0000 IY:0000 SP:ffff ----3--C\n  ADDR AF   BC   DE   HL   IX   IY   SP   AF'  BC'  DE'  HL'  I  R  IM IFF SZ5H3PNC\n.;4002 0909 7f10 0000 1234 0000 0000 ffff 0000 0000 0000 0000 00 04 0  00  ----3--C\n>C:4000  3e 07 3c 3c 18 fc 00 00                           >.<<....\n.start:\n.C:4000  3e 07        LD A, 0x7 ; load the counter\n.C:4002  3c           INC A\n.C:4003  3c           INC A\n.C:4004  18 fc        JR 0xfffffffe ; start+2\n",
-  "prompt": "(C:$4002) ",
+  "output": "(Stop on exec 0x4002)\n0x4002  3c           INC A               - AF:0x0909 BC:0x7f10 DE:0x0000 HL:0x1234 IX:0x0000 IY:0x0000 SP:0xffff ----3--C\n  PC     AF     BC     DE     HL     IX     IY     SP     AF'    BC'    DE'    HL'    I    R    IM IFF SZ5H3PNC\n  0x4002 0x0909 0x7f10 0x0000 0x1234 0x0000 0x0000 0xffff 0x0000 0x0000 0x0000 0x0000 0x00 0x04 0  00  ----3--C\n0x4000  3e 07 3c 3c 18 fc 00 00                           >.<<....\nstart:\n0x4000  3e 07        LD A, 0x7 ; load the counter\n0x4002  3c           INC A\n0x4003  3c           INC A\n0x4004  18 fc        JR 0xfffffffe ; start+2\n",
+  "prompt": "(PC=0x4002) ",
   "running": false
 }
 

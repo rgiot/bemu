@@ -140,7 +140,7 @@ fn edit(target: &mut dyn CommandTarget, change: &Value) -> CommandResult {
                 stored: number(change, "stored")? as usize,
             };
             change_disc(target, drive, |disc| disc.edit_sector(side, track, index, &edit))?;
-            said(format!("track {track}: sector &{:02X} changed", edit.r))
+            said(format!("track {track}: sector 0x{:02X} changed", edit.r))
         }
         "add-copy" | "remove-copy" => {
             let (side, track, index) = place(change)?;
