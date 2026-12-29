@@ -166,6 +166,10 @@ pub static ORGASS: PackedRom = rom!("orgass.rom");
 /// of a Gotek or of an HxC emulator from the CPC, |HXC.
 #[cfg(feature = "app-hxc")]
 pub static HXC: PackedRom = rom!("hxc.rom");
+/// CATRUN 2.0 (NoRecess), 2026-12-01: the files of a disc in a list, the one chosen run (|CATRUN,
+/// Ctrl+Tab, Shift+Tab on a 464).
+#[cfg(feature = "app-catrun")]
+pub static CATRUN: PackedRom = rom!("catrun.rom");
 
 /// BOS 2.1 (1987), the ROM of Vortex's RAM expansions, for the CPC 464.
 #[cfg(feature = "ext-vortex")]
@@ -193,6 +197,10 @@ pub static ULIFAC_KILLER_GORILLA: PackedFile = file!("ulifac-kgor.bin");
 
 /// The name of the HxC manager's ROM.
 pub const HXC_ROM: &str = "inner://hxc";
+/// The name of CATRUN's ROM, and the slot it goes in: one the firmware of every model looks in (up
+/// to 7 on a 464), under the other ROMs' as its author advises. SymbOS wants the same.
+pub const CATRUN_ROM: &str = "inner://catrun";
+pub const CATRUN_SLOT: u8 = 2;
 
 /// An embedded ROM: its name, its bytes, what it is.
 pub type Embedded = (&'static str, &'static PackedRom, &'static str);
@@ -270,6 +278,8 @@ pub fn embedded_roms() -> Vec<Embedded> {
     ]);
     #[cfg(feature = "app-hxc")]
     roms.push(("hxc", &HXC, "HxC manager 5.1, the discs of a Gotek's USB key (|HXC)"));
+    #[cfg(feature = "app-catrun")]
+    roms.push(("catrun", &CATRUN, "CATRUN 2.0, runs a file chosen in the disc's list (|CATRUN)"));
     #[cfg(feature = "ext-vortex")]
     roms.extend([
         ("bos21", &BOS21, "BOS 2.1, the ROM of Vortex's RAM card for the CPC 464 (--vortex)"),

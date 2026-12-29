@@ -589,6 +589,7 @@ fn rom_set(id: Id, mb: &Mb) -> Vec<(u8, &'static str)> {
         }
         id!("rom-set-rulezcharge") => vec![(5, "inner://rulezcharge")],
         id!("rom-set-hxc") => vec![(bemu_base::roms::hxc_slot(mb.model()), bemu_base::roms::HXC_ROM)],
+        id!("rom-set-catrun") => vec![(bemu_base::roms::CATRUN_SLOT, bemu_base::roms::CATRUN_ROM)],
         #[cfg(feature = "os-symbos")]
         id!("rom-set-symbos") => crate::symbos::ROMS.to_vec(),
         _ => Vec::new(),

@@ -1050,6 +1050,23 @@ fn a_watch_stops_the_machine_when_its_value_changes() {
     assert_eq!(host.debugger.advanced_named("watch &9000 #0"), Some(0));
 }
 
+/// CATRUN's ROM goes in its slot and out of it, and leaves there one that took its place.
+#[cfg(feature = "app-catrun")]
+#[test]
+fn catrun_is_plugged_and_unplugged() {
+    use bemu::roms::{load_rom, CATRUN_ROM, CATRUN_SLOT};
+    let mut host = Host::new();
+    let set = name!("rom-set-catrun");
+    let in_slot = |host: &Host| host.motherboard.upper_rom(CATRUN_SLOT).map(|rom| rom[..0x4000].to_vec());
+    host.run(set).unwrap();
+    assert!(state(set, &host).checked);
+    assert_eq!(in_slot(&host), Some(load_rom(CATRUN_ROM).unwrap()[..0x4000].to_vec()));
+    host.run(set).unwrap();
+    assert!(!state(set, &host).checked && in_slot(&host).is_none());
+    host.motherboard.set_upper_rom(CATRUN_SLOT, Some(&load_rom("inner://amsdos").unwrap())).unwrap();
+    assert!(!state(set, &host).checked, "another ROM is not CATRUN");
+}
+
 /// UniDOS comes out whole, whatever expansion is plugged now: its variant for an expansion (slot
 /// 1) was fitted with the set, or put there since.
 #[test]

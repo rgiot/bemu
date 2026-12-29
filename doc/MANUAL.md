@@ -1484,6 +1484,24 @@ writes in the FAT or a folder is lost then. Snapshots do not keep which
 disc the Gotek shows, and Debug > Step back does not work with it. Not emulated: FlashFloppy's own
 browsing of folders with the buttons, and its files `FF.CFG` and `IMG.CFG`.
 
+## CATRUN
+
+CATRUN 2.0, by NoRecess, saves typing `CAT` then `RUN"NAME`: it lists the files of the disc, and runs the one
+chosen. Its ROM comes with bemu: `--catrun`, or Machine > ROMs > CATRUN, puts it in slot 2, on every model.
+After a reset, Ctrl+Tab (Shift+Tab on a 464) or `|CATRUN` starts it, from the prompt of BASIC, in MODE 1 or 2:
+
+- the arrows choose a file, Return runs it, Esc goes back to BASIC;
+- H shows the other keys: A and B for the drive, R to rename, D to delete, S to choose several files, U for
+  the user number. With UniDOS it also browses the folders, and copies and moves files.
+
+SymbOS wants the same slot: the last one plugged has it. With the M4 it lists the
+files of the card, and runs them, in a folder that holds only files; where there are folders too it only shows
+a CAT. `|DISC` first goes back to the discs.
+
+```sh
+cargo run --release -- --catrun --dsk FILE.dsk
+```
+
 ## Vortex RAM card
 
 `--model 464 --vortex`, or Machine > Expansions > Memory and ROMs > Vortex RAM > Fitted: the RAM expansion

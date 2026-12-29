@@ -1278,6 +1278,7 @@ mod tests {
         name!("rom-set-symbos"),
         name!("rom-set-rulezcharge"),
         name!("rom-set-hxc"),
+        name!("rom-set-catrun"),
         name!("rom-set-futureos"),
         name!("rom-set-impdos"),
     ];

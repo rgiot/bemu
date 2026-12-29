@@ -196,9 +196,10 @@ overlay.jpg:
 linked = $(LINK) --link $(1) --disc $(V)/link/$(2) --display ctm --shots $(TMP)/$@ $(3) > /dev/null && \
          $(FFMPEG) -i $(TMP)/$@/cpc_0.png -i $(TMP)/$@/cpc_1.png -filter_complex \
          "[0]scale=800:-2:flags=lanczos,pad=816:ih[a];[1]scale=800:-2:flags=lanczos[b];[a][b]hstack" -q:v 3 $@
+# (a draw where the two dashers start near each other: they walk until each CPC shows both)
 link-shoulder-dash.jpg:
-	$(call linked,vn96,shoulder_dash.dsk,'type:RUN"SD\n' alone:6000 type:1 alone:20000 on 0:A 1:B \
-	  all:Return wait:2000 0:Space wait:6240 shot:cpc)
+	$(call linked,vn96,shoulder_dash.dsk,--seed 3 'type:RUN"SD\n' alone:6000 type:1 alone:20000 on 0:A 1:B \
+	  all:Return wait:2000 0:Space wait:6000 0:Right:700 1:Down:250 1:Left:500 0:Up:300 wait:300 shot:cpc)
 link-power-tetris.jpg:
 	$(call linked,cable,power_tetris.dsk,'type:RUN"PT\n' alone:6000 type:F alone:16000 \
 	  all:Joy0Down all:Joy0Down all:Joy0Down all:Joy0Fire2 wait:1500 1:Joy0Down all:Joy0Fire2 wait:1500 \

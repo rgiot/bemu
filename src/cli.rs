@@ -96,6 +96,11 @@ pub struct Args {
     #[arg(long, help_heading = MACHINE)]
     pub hxc: bool,
 
+    /// CATRUN (|CATRUN, or Ctrl+Tab, Shift+Tab on a 464): its ROM, in slot 2 unless --rom put one
+    /// there. It lists the files of the disc, and runs the one chosen.
+    #[arg(long, help_heading = MACHINE)]
+    pub catrun: bool,
+
     /// Lists the ROMs embedded in the executable.
     #[arg(long, help_heading = MACHINE)]
     list_roms: bool,
@@ -1024,12 +1029,21 @@ impl Args {
         drives.into_iter().filter(|(key, _)| key.is_some()).filter_map(|(_, disc)| disc.take()).collect()
     }
 
+    /// An embedded ROM in its slot, unless --rom put one there.
+    fn fit_rom(&mut self, slot: u8, rom: &str) {
+        if !self.roms.iter().any(|(fitted, _)| *fitted == slot) {
+            self.roms.push((slot, rom.to_owned()));
+        }
+    }
+
     /// What --hxc plugs.
     fn fit_hxc(&mut self) {
-        let slot = bemu::roms::hxc_slot(self.model);
-        if !self.roms.iter().any(|(fitted, _)| *fitted == slot) {
-            self.roms.push((slot, bemu::roms::HXC_ROM.to_owned()));
-        }
+        self.fit_rom(bemu::roms::hxc_slot(self.model), bemu::roms::HXC_ROM);
+    }
+
+    /// What --catrun plugs.
+    fn fit_catrun(&mut self) {
+        self.fit_rom(bemu::roms::CATRUN_SLOT, bemu::roms::CATRUN_ROM);
     }
 
     /// What --orgams plugs: its ROMs where it expects them, the RAM it uses.
@@ -1042,9 +1056,7 @@ impl Args {
             (14, "inner://orgass"),
         ];
         for (slot, rom) in ORGAMS_ROMS {
-            if !self.roms.iter().any(|(fitted, _)| *fitted == slot) {
-                self.roms.push((slot, rom.to_owned()));
-            }
+            self.fit_rom(slot, rom);
         }
         self.ram_kb.get_or_insert(576);
     }
@@ -1104,6 +1116,9 @@ pub fn parse_args() -> Args {
     }
     if args.hxc {
         args.fit_hxc();
+    }
+    if args.catrun {
+        args.fit_catrun();
     }
     for disc in args.take_discs_of_goteks() {
         eprintln!("{disc}: left out, its drive is a Gotek");
@@ -1336,6 +1351,16 @@ mod tests {
             let mut args = Args::try_parse_from(["bemu", "--model", model, "--hxc"]).unwrap();
             args.fit_hxc();
             assert_eq!(args.roms, [(slot, "inner://hxc".to_owned())]);
+        }
+    }
+
+    /// CATRUN's ROM leaves its slot to one that is named for it.
+    #[test]
+    fn catrun_has_its_slot() {
+        for (line, rom) in [(&["bemu", "--catrun"][..], "inner://catrun"), (&["bemu", "--catrun", "--rom", "2=inner://hxc"], "inner://hxc")] {
+            let mut args = Args::try_parse_from(line).unwrap();
+            args.fit_catrun();
+            assert_eq!(args.roms, [(2, rom.to_owned())]);
         }
     }
 
