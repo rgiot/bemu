@@ -456,6 +456,17 @@ pub struct Args {
     #[arg(long, help_heading = EXPANSIONS)]
     pub digiblaster: bool,
 
+    /// The device of Wizcat's Virtual Net 96 on the printer port (a transistor between /STROBE and
+    /// BUSY, and the wire to the other CPCs), its switch off: Machine > Expansions > Printer and
+    /// serial > Virtual Net 96 > Switch on, once the program of the network runs.
+    #[arg(long, conflicts_with_all = ["digiblaster", "dmp2000"], help_heading = EXPANSIONS)]
+    pub vn96: bool,
+
+    /// An end of the crossed cable of two CPCs on the printer port: D0 of each on BUSY of the other
+    /// (Power Tetris, Rubik's Race).
+    #[arg(long, conflicts_with_all = ["digiblaster", "dmp2000", "vn96"], help_heading = EXPANSIONS)]
+    pub link_cable: bool,
+
     /// Cheetah's AmDrum: a DAC on the expansion port (an unsigned byte written to &FFxx).
     #[arg(long, help_heading = EXPANSIONS)]
     pub amdrum: bool,

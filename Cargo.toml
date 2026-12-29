@@ -58,6 +58,7 @@ bemu-ext-playcity = { path = "crates/bemu-ext-playcity", version = "=1.0.0-rc1" 
 bemu-ext-speech = { path = "crates/bemu-ext-speech", version = "=1.0.0-rc1" }
 bemu-ext-willy = { path = "crates/bemu-ext-willy", version = "=1.0.0-rc1" }
 bemu-ext-vortex = { path = "crates/bemu-ext-vortex", version = "=1.0.0-rc1" }
+bemu-ext-link = { path = "crates/bemu-ext-link", version = "=1.0.0-rc1" }
 bemu-ext-xmem = { path = "crates/bemu-ext-xmem", version = "=1.0.0-rc1" }
 bemu-firmware = { path = "crates/bemu-firmware", version = "=1.0.0-rc1" }
 bemu-input = { path = "crates/bemu-input", version = "=1.0.0-rc1" }
@@ -153,6 +154,10 @@ name = "bemu"
 path = "src/main.rs"
 required-features = ["debug"]
 
+[[example]]
+name = "link"
+required-features = ["ext-link"]
+
 [dependencies]
 # the memory allocator, the fastest for each platform (src/lib.rs links it into every program,
 # test, example and library made with bemu): mimalloc on macOS, Windows, Android and Linux (glibc,
@@ -192,6 +197,7 @@ bemu-ext-c4cpc = { workspace = true, optional = true }
 bemu-ext-gotek = { workspace = true, optional = true }
 bemu-ext-xmem = { workspace = true, optional = true }
 bemu-ext-vortex = { workspace = true, optional = true }
+bemu-ext-link = { workspace = true, optional = true }
 bemu-ext-picogx = { workspace = true, optional = true }
 bemu-ext-willy = { workspace = true, optional = true }
 
@@ -286,7 +292,7 @@ default = ["native-dialogs", "audio", "databases", "ext-all", "os-all", "app-all
 debug = ["dep:bemu-debug-server", "bemu-commands/debug"]
 # Debug > Step back: the machine's past kept, gone back in. Left out of the Android app.
 rewind = ["debug", "bemu-debug-server/rewind", "bemu-commands/rewind", "bemu-ui?/rewind"]
-ext-all = ["ext-playcity", "ext-play2cpc", "ext-digiblaster", "ext-speech", "ext-m4", "ext-m4-wifi", "ext-albireo", "ext-nova", "ext-booster", "ext-willy", "ext-dandanator", "ext-multiface", "ext-c4cpc", "ext-picogx", "ext-gotek", "ext-xmem", "ext-vortex"]
+ext-all = ["ext-playcity", "ext-play2cpc", "ext-digiblaster", "ext-speech", "ext-m4", "ext-m4-wifi", "ext-albireo", "ext-nova", "ext-booster", "ext-willy", "ext-dandanator", "ext-multiface", "ext-c4cpc", "ext-picogx", "ext-gotek", "ext-xmem", "ext-vortex", "ext-link"]
 os-all = ["os-unidos", "os-symbos", "os-futureos", "os-impdos"]
 app-all = ["app-orgams", "app-hxc"]
 # The extensions, each of which can be left out of a build:
@@ -312,6 +318,8 @@ ext-picogx = ["dep:bemu-ext-picogx", "bemu-commands/ext-picogx", "bemu-ui?/ext-p
 ext-xmem = ["dep:bemu-ext-xmem", "bemu-commands/ext-xmem", "bemu-ui?/ext-xmem"]
 # Vortex's RAM expansions for the 464 and the 664 (SP 64 to SP 512), with their BOS ROM
 ext-vortex = ["dep:bemu-ext-vortex", "bemu-commands/ext-vortex", "bemu-ui?/ext-vortex"]
+# links between CPCs on their printer ports: Wizcat's Virtual Net 96 and the crossed cable
+ext-link = ["dep:bemu-ext-link", "bemu-commands/ext-link", "bemu-ui?/ext-link"]
 # a Gotek with the HxC firmware in place of a disc drive (its USB key a host folder)
 ext-gotek = ["dep:bemu-ext-gotek", "bemu-commands/ext-gotek", "bemu-ui?/ext-gotek"]
 # Willy (PulkoMandy's adapter for Serdaco's OPL3LPT and S2P)

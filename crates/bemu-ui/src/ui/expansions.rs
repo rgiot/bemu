@@ -194,6 +194,27 @@ fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
             let card = port?.device::<bemu_ext_multiface::mirage::MirageImager>()?;
             Some(vec![("Paged in", on(card.is_paged()).into()), ("Program stopped", on(card.is_stopped()).into())])
         }
+        #[cfg(feature = "ext-link")]
+        "Virtual Net 96" => {
+            let device = printer?.device_as::<bemu_ext_link::Vn96>()?;
+            let level = |one: bool| if one { "one" } else { "zero" };
+            Some(vec![
+                ("Switch", on(device.is_on()).into()),
+                ("Written by the CPC", level(!device.conducts()).into()),
+                ("Read by the CPC", level(device.level()).into()),
+                ("Other CPCs on the wire", device.others().to_string()),
+            ])
+        }
+        #[cfg(feature = "ext-link")]
+        "Link cable" => {
+            let end = printer?.device_as::<bemu_ext_link::CableEnd>()?;
+            let level = |one: bool| if one { "one" } else { "zero" };
+            Some(vec![
+                ("D0, written by the CPC", level(end.d0()).into()),
+                ("BUSY, read by the CPC", level(end.level()).into()),
+                ("Other end", if end.is_linked() { "in a CPC" } else { "free" }.into()),
+            ])
+        }
         #[cfg(feature = "ext-vortex")]
         "Vortex RAM" => {
             let card = port?.device::<bemu_ext_vortex::vortex::VortexRam>()?;
@@ -324,9 +345,9 @@ mod test {
         let names: Vec<&str> = cards().map(|(_, name, _)| name).collect();
         for name in ["Printer", "PlayCity", "C4CPC", "PicoGX", "Multiface II", "Kempston mouse", "M4", "Booster",
             "Dandanator", "Willy", "Nova", "Albireo", "Digiblaster", "AmDrum", "X-MEM", "X-MASS", "MultiPlay",
-            "SSA-1", "DK'Tronics speech", "Techni-Musique speech", "Play2CPC", "Mirage Imager", "Hackit", "Vortex RAM"] {
+            "SSA-1", "DK'Tronics speech", "Techni-Musique speech", "Play2CPC", "Mirage Imager", "Hackit", "Vortex RAM", "Virtual Net 96", "Link cable"] {
             assert!(names.contains(&name), "{name}");
         }
-        assert!(names.len() == 24, "a card with no facts: {names:?}");
+        assert!(names.len() == 26, "a card with no facts: {names:?}");
     }
 }

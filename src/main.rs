@@ -239,6 +239,18 @@ fn main() {
             Err(e) => panic!("{}: {e}", card.flag),
         }
     }
+    if args.vn96 {
+        #[cfg(feature = "ext-link")]
+        motherboard.plug_printer(Box::<bemu::link::Vn96>::default());
+        #[cfg(not(feature = "ext-link"))]
+        without_feature("--vn96", "link");
+    }
+    if args.link_cable {
+        #[cfg(feature = "ext-link")]
+        motherboard.plug_printer(Box::<bemu::link::CableEnd>::default());
+        #[cfg(not(feature = "ext-link"))]
+        without_feature("--link-cable", "link");
+    }
     #[cfg(feature = "ext-albireo")]
     if args.albireo_mouse {
         let port = motherboard.expansion_port_mut();

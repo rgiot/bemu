@@ -685,6 +685,7 @@ dependencies = [
  "bemu-ext-dandanator",
  "bemu-ext-dmp2000",
  "bemu-ext-gotek",
+ "bemu-ext-link",
  "bemu-ext-m4",
  "bemu-ext-multiface",
  "bemu-ext-nova",
@@ -802,6 +803,7 @@ dependencies = [
  "bemu-ext-dandanator",
  "bemu-ext-dmp2000",
  "bemu-ext-gotek",
+ "bemu-ext-link",
  "bemu-ext-m4",
  "bemu-ext-multiface",
  "bemu-ext-nova",
@@ -987,6 +989,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bemu-ext-link"
+version = "1.0.0-rc1"
+dependencies = [
+ "bemu-base",
+ "bemu-chips",
+ "serde",
+]
+
+[[package]]
 name = "bemu-ext-m4"
 version = "1.0.0-rc1"
 dependencies = [
@@ -1169,6 +1180,7 @@ dependencies = [
  "bemu-ext-dandanator",
  "bemu-ext-dmp2000",
  "bemu-ext-gotek",
+ "bemu-ext-link",
  "bemu-ext-m4",
  "bemu-ext-multiface",
  "bemu-ext-nova",

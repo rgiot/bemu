@@ -284,6 +284,64 @@ fn the_vortex_card_is_fitted_in_a_464_with_its_size_and_its_bos() {
     assert!(!host.motherboard.has_expansion::<VortexRam>(), "taken out");
 }
 
+/// The Virtual Net 96's device takes the printer port, its switch off; the settings keep it.
+#[cfg(feature = "ext-link")]
+#[test]
+fn the_virtual_net_s_device_is_plugged_and_has_a_switch() {
+    use bemu::link::Vn96;
+    let device = |host: &Host| host.motherboard.printer_port().and_then(|port| port.device_as::<Vn96>()).map(Vn96::is_on);
+    use bemu::chip::Chip;
+    use bemu::expansion_port::{PrinterPin, PrinterPort};
+    let busy_pin = |port: &PrinterPort| port.get_pin(PrinterPin::BUSY);
+    let busy = |host: &Host| host.motherboard.printer_port().is_some_and(busy_pin);
+    let mut host = Host::new();
+    assert!(!state(name!("vn96-switch-toggle"), &host).enabled);
+    assert!(host.run(name!("vn96-switch-toggle")).is_err(), "no device");
+    host.run(name!("expansion-vn96-toggle")).unwrap();
+    assert_eq!(device(&host), Some(false), "plugged, its switch off");
+    assert!(state(name!("expansion-vn96-toggle"), &host).checked);
+    // BASIC wrote nothing to the printer: the latch holds 0, BUSY is low, the wire is left alone
+    common::run_us(&mut host.motherboard, 1_000);
+    assert!(!busy(&host));
+    host.run(name!("vn96-switch-toggle")).unwrap();
+    assert_eq!(device(&host), Some(true));
+    assert!(state(name!("vn96-switch-toggle"), &host).checked);
+
+    let kept = commands::config::save(&mut host);
+    let mut other = Host::new();
+    commands::config::load(&mut other, &kept).unwrap();
+    assert_eq!(device(&other), Some(false), "plugged again, its switch off as a device just plugged");
+
+    host.run(name!("expansion-vn96-toggle")).unwrap();
+    assert_eq!(device(&host), None);
+    common::run_us(&mut host.motherboard, 1_000);
+    assert!(host.motherboard.printer_port().is_none_or(busy_pin), "BUSY's pull-up");
+}
+
+/// The crossed cable: an end of it takes the printer port, the Virtual Net's device leaves; kept with the
+/// settings.
+#[cfg(feature = "ext-link")]
+#[test]
+fn an_end_of_the_link_cable_is_plugged() {
+    use bemu::link::{CableEnd, Vn96};
+    let cable = |host: &Host| host.motherboard.printer_port().and_then(|port| port.device_as::<CableEnd>()).is_some();
+    let mut host = Host::new();
+    host.run(name!("expansion-vn96-toggle")).unwrap();
+    host.run(name!("expansion-link-cable-toggle")).unwrap();
+    assert!(cable(&host));
+    assert!(state(name!("expansion-link-cable-toggle"), &host).checked);
+    assert!(!state(name!("expansion-vn96-toggle"), &host).checked, "one device on the port");
+    assert!(host.motherboard.printer_port().and_then(|port| port.device_as::<Vn96>()).is_none());
+
+    let kept = commands::config::save(&mut host);
+    let mut other = Host::new();
+    commands::config::load(&mut other, &kept).unwrap();
+    assert!(cable(&other));
+
+    host.run(name!("expansion-link-cable-toggle")).unwrap();
+    assert!(!cable(&host));
+}
+
 /// The cards with a stop button come with their ROM: plugged without asking a file, the button works.
 #[cfg(feature = "ext-multiface")]
 #[test]

@@ -33,6 +33,7 @@ bemu-ext-c4cpc = { workspace = true, optional = true }
 bemu-ext-gotek = { workspace = true, optional = true }
 bemu-ext-xmem = { workspace = true, optional = true }
 bemu-ext-vortex = { workspace = true, optional = true }
+bemu-ext-link = { workspace = true, optional = true }
 bemu-ext-picogx = { workspace = true, optional = true }
 bemu-ext-willy = { workspace = true, optional = true }
 egui = { workspace = true, features = ["default_fonts"] }
@@ -84,6 +85,7 @@ ext-c4cpc = ["dep:bemu-ext-c4cpc", "bemu-commands/ext-c4cpc"]
 ext-picogx = ["dep:bemu-ext-picogx", "bemu-commands/ext-picogx"]
 ext-xmem = ["dep:bemu-ext-xmem", "bemu-commands/ext-xmem"]
 ext-vortex = ["dep:bemu-ext-vortex", "bemu-commands/ext-vortex"]
+ext-link = ["dep:bemu-ext-link", "bemu-commands/ext-link"]
 ext-gotek = ["dep:bemu-ext-gotek", "bemu-commands/ext-gotek"]
 ext-willy = ["dep:bemu-ext-willy", "bemu-core/ext-willy"]
 # open / save / folder questions asked by the system's file dialogs (rfd), not the egui browser
