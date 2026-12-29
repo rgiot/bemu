@@ -83,6 +83,8 @@ enum Role {
         /// What an address must end with (empty: nothing).
         code: String,
         beacon: Option<Beacon>,
+        /// Why the others of this network do not find it by themselves.
+        hidden: Option<String>,
         door: Option<Door>,
     },
     Guest {
@@ -120,6 +122,11 @@ struct Gathering {
     mine: Option<(u64, Vec<u8>)>,
     /// The turn they stop before (`None`: at once).
     at: Option<u64>,
+}
+
+/// What its user is told of a bemu that waits, and that the others do not find.
+fn not_found(why: String) -> String {
+    format!("the others of this network cannot find this bemu: {why}")
 }
 
 /// CPCs that play together over the network.
@@ -170,6 +177,10 @@ impl Session {
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let address = Address::here(port, &code);
         let beacon = Beacon::new(PORT, port, &code);
+        let hidden = match &beacon {
+            Ok(beacon) => beacon.try_network().err(),
+            Err(why) => Some(why.clone()),
+        };
         let guests = Vec::new();
         let role = Role::Host {
             listener,
@@ -177,10 +188,13 @@ impl Session {
             next: 0,
             address: Some(address),
             code,
-            beacon,
+            beacon: beacon.ok(),
+            hidden: hidden.clone(),
             door: None,
         };
-        Ok(Self::new(role, link))
+        let mut session = Self::new(role, link);
+        session.notes.extend(hidden.map(not_found));
+        Ok(session)
     }
 
     /// This bemu joins the one at `address` (`192.168.1.20`, `name:port`, `1.2.3.4/k7m2qx`), or, with
@@ -286,6 +300,11 @@ impl Session {
             } => {
                 format!("waiting for other bemus: from the Internet they join {address}")
             }
+            Role::Host {
+                address: Some(address),
+                hidden: Some(_),
+                ..
+            } => format!("waiting for other bemus: they do not find this one, and join {address}"),
             Role::Host {
                 address: Some(address),
                 ..
@@ -398,10 +417,15 @@ impl Session {
                 address,
                 code,
                 beacon,
+                hidden,
                 door,
             } => {
-                if let Some(beacon) = beacon {
-                    beacon.answer();
+                if let Some(sent) = beacon.as_ref().and_then(Beacon::answer) {
+                    let why = sent.err();
+                    if why.is_some() && *hidden != why {
+                        self.notes.extend(why.clone().map(not_found));
+                    }
+                    *hidden = why;
                 }
                 if let Some(news) = door.as_ref().and_then(Door::news) {
                     let port = listener.local_addr().map_or(PORT, |address| address.port());
@@ -504,6 +528,7 @@ impl Session {
                     (taken >= self.link.most()).then(|| format!("{taken} CPCs are linked already"))
                 });
                 if let Some(refusal) = refusal {
+                    self.notes.push(format!("a bemu could not join: {refusal}"));
                     gone = Some(Some(refusal));
                 } else {
                     guest.plays = true;

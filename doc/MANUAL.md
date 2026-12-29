@@ -1577,8 +1577,9 @@ on it themselves, one every 16 to 23 microseconds. Any number of CPCs share the 
 
 The device has a switch, off when it is plugged: Switch on, in the same menu, puts the CPC on the wire. As
 on the real one, switch it on once the program of the network runs: before, the CPC holds the wire at zero
-and the others cannot talk. Off, BUSY follows the CPC's own transistor. Plug the device before the program
-starts: on a port that had nothing plugged, bemu does not know what was written before, and takes it as 0.
+and the others cannot talk: Shoulder Dash then says "GAME RUNS ALREADY!" on one CPC and "DATA ERROR!" on the
+other, until the CPC that holds the wire is reset with its switch off, or runs the game too. Off, BUSY follows
+the CPC's own transistor. The device may be plugged before the program starts or after.
 
 ### The crossed cable
 
@@ -1612,8 +1613,13 @@ network:
 
 When it does not work:
 
+- **"No route to host" on a Mac**, whichever side it is on: macOS keeps bemu from the local network, and
+  bemu says so as soon as it waits or joins. In System Settings > Privacy & Security > Local Network, allow
+  the application bemu was started from (Visual Studio Code, for a bemu run in its terminal), or bemu itself,
+  then start both again. Programs run in macOS's own Terminal need no permission.
 - **No bemu found on the network**: join the address the one that waits shows (`192.168.1.20`). Its
-  computer's firewall must let bemu receive connections (the system asks the first time).
+  computer's firewall must let bemu receive connections (the system asks the first time): TCP port 6128, and
+  UDP port 6128 to be found without an address.
 - **The router does not open the port**: bemu asks it by UPnP, which some have off, and some Internet
   providers share one address between several customers, so that nobody can be reached. Either send the TCP
   port 6128 to the computer that waits in the router's settings, or have both computers on the same VPN and
@@ -1639,7 +1645,9 @@ What to know:
   Play with people you trust, and leave the session after: the router's port closes then. On the Internet
   only those who have the whole address, its end after the `/` too, are taken; on the same network, any
   bemu.
-- The same version of bemu is needed on all sides: another one is refused.
+- The same version of bemu is needed on all sides: another one is refused, and both players are shown the
+  two versions and which bemu is the older. Builds of one version may differ too: the machine format and
+  the network format the message gives must be the same.
 - The printer port's link is the only card of the CPC: the others (an M4, an Albireo, a mouse) have files or
   a clock of their computer's. Unplug them first; bemu names the one that prevents a session.
 - Each bemu runs all the CPCs: with many of them, or on a slow computer, choose Machine > Precision > auto

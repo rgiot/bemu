@@ -11,6 +11,7 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use bemu_core::motherboard::STATE_VERSION;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 use crate::machine::Link;
@@ -86,7 +87,7 @@ impl Message {
         Self::Hello {
             magic: MAGIC,
             protocol: PROTOCOL,
-            state: bemu_core::motherboard::STATE_VERSION,
+            state: STATE_VERSION,
             link,
             bemu,
             code,
@@ -110,11 +111,9 @@ impl Message {
                         "the address is not complete: its end, after the /, is needed too"
                             .to_owned(),
                     )
-                } else if (*protocol, *state) != (PROTOCOL, bemu_core::motherboard::STATE_VERSION) {
-                    Some("the two bemus are not of the same version".to_owned())
-                } else if bemu != VERSION {
+                } else if (*protocol, *state, bemu.as_str()) != (PROTOCOL, STATE_VERSION, VERSION) {
                     // (a CPC emulated a microsecond apart is another CPC)
-                    Some(format!("a bemu {bemu} cannot play with a bemu {VERSION}: the same version is needed"))
+                    Some(other_version(*protocol, *state, bemu))
                 } else if *link != mine {
                     Some(format!(
                         "the other CPC has the {}, this one the {}",
@@ -128,6 +127,25 @@ impl Message {
             _ => Some("not a bemu".to_owned()),
         }
     }
+}
+
+/// Both versions, that of this bemu (which waits) and that of the one that joins: builds of the same
+/// version may differ by what they say, and those numbers tell which is the older. Read on both
+/// sides, so that neither is "this one".
+fn other_version(protocol: u32, state: u32, bemu: &str) -> String {
+    let (mine, other) = ((PROTOCOL, STATE_VERSION), (protocol, state));
+    let is_older = |older: bool| {
+        if older {
+            " (the older one: update it)"
+        } else {
+            ""
+        }
+    };
+    format!(
+        "the same version is needed. The bemu that waits is {VERSION}, machine format {STATE_VERSION}, network format {PROTOCOL}{}; the one that joins is {bemu}, machine format {state}, network format {protocol}{}",
+        is_older(mine < other),
+        is_older(other < mine),
+    )
 }
 
 /// `value` as bytes, compressed.

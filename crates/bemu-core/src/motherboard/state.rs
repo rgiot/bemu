@@ -8,7 +8,7 @@ use bemu_chips::expansion_port::DeviceState;
 
 /// The encoding of [`Motherboard::save_state`]: a state of another version is refused (the
 /// snapshot then loads from its standard chunks only).
-pub const STATE_VERSION: u32 = 30;
+pub const STATE_VERSION: u32 = 31;
 
 /// The tape deck's head, as saved: index, remaining, level, PLAY down, the motor's spin-up and
 /// coasting.
@@ -105,6 +105,7 @@ impl<V: VideoChips> Board<V> {
             tape_recorder: _,
             expansion_port,
             printer_port,
+            printer_byte,
             joystick_port: _,
             cartridge_device: _,
             io_write_serviced,
@@ -162,9 +163,14 @@ impl<V: VideoChips> Board<V> {
         if let (Some(mine), Some(saved)) = (&mut self.expansion_port, expansion_port) {
             mine.restore(*saved);
         }
-        if let (Some(mine), Some(saved)) = (&mut self.printer_port, printer_port) {
-            mine.restore(*saved);
+        if let Some(mine) = &mut self.printer_port {
+            match printer_port {
+                Some(saved) => mine.restore(*saved),
+                // (its device was plugged since)
+                None => mine.hold(printer_byte),
+            }
         }
+        self.printer_byte = printer_byte;
         self.io_write_serviced = io_write_serviced;
         self.us = us;
         self.floating_bus = floating_bus;
@@ -198,6 +204,7 @@ impl<V: VideoChips> Board<V> {
             ("large_ram_expansion", postcard::to_allocvec(&self.large_ram_expansion).expect("encodes")),
             ("expansion_port", postcard::to_allocvec(&self.expansion_port).expect("encodes")),
             ("printer_port", postcard::to_allocvec(&self.printer_port).expect("encodes")),
+            ("printer_byte", postcard::to_allocvec(&self.printer_byte).expect("encodes")),
             ("fdc", postcard::to_allocvec(&self.fdc).expect("encodes")),
             ("io_write_serviced", postcard::to_allocvec(&self.io_write_serviced).expect("encodes")),
             ("us", postcard::to_allocvec(&self.us).expect("encodes")),
