@@ -37,7 +37,7 @@ bemu-droid/
   - Open still restarts the CPC with the file chosen.
 - **The CTM644** (on by default): the colour monitor's picture is drawn by the GPU, using the same CRT model as the desktop
   and the web page. It needs Vulkan with compute shaders. Without them the picture is shown raw. If the phone is too
-  slow, turn it off in the settings to get the raw picture, which is the cheapest.
+  slow, turn it off in the settings to get the raw picture, which is the cheapest. A CPC+ (or a cartridge) has its CM14.
 - **M4 board, RulezCharge, UniDOS** (all on by default). `|RZ`, or the toolbar's `|RZ` button, starts RulezCharge. It
   searches cpcrulez.fr and downloads games and demos onto the M4's SD card. On a `.dsk`, "Reset + Open .DSK" runs it.
   The SD card is the app's `m4sd` folder (`Android/data/org.bemu.droid/files/m4sd`), which you can see over USB.
