@@ -24,6 +24,10 @@ use crate::motherboard::Motherboard;
 
 pub use bemu_ext_link::*;
 
+/// The CPCs of several bemus, linked over the network.
+#[cfg(feature = "ext-link-net")]
+pub use bemu_link_net as net;
+
 /// The ticks of a microsecond.
 const TICKS: u64 = 16;
 

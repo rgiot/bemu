@@ -50,7 +50,7 @@ pub mod flag {
 /// Where the sectors of a track lie, in microseconds after the index hole, when the medium says
 /// it (a bitstream image): the first byte of each ID field, the byte after its CRC, the first data
 /// byte, and the length of a revolution.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TrackTiming {
     pub id_start: Vec<u64>,
     pub id_end: Vec<u64>,
@@ -74,7 +74,7 @@ pub(crate) fn size_code_from_len(len: usize) -> u8 {
 }
 
 /// One sector: its ID as recorded, the flags of the medium and the data.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Sector {
     pub c: u8,
     pub h: u8,
@@ -164,7 +164,7 @@ impl SectorEdit {
 }
 
 /// A formatted track.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Track {
     pub track: u8,
     pub head: u8,
@@ -174,8 +174,9 @@ pub struct Track {
     pub sectors: Vec<Sector>,
 }
 
-/// A whole disc, indexed by (head, track).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A whole disc, indexed by (head, track). Its serde form is all of it, to the last cell (an image
+/// file keeps less); one that comes from elsewhere is to be looked at with [`Self::is_whole`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DiscImage {
     nb_tracks: u8,
     nb_heads: u8,
@@ -202,6 +203,23 @@ impl DiscImage {
             disc.set_track(0, track.track, track).expect("a track of the disc");
         }
         disc
+    }
+
+    /// Whether its parts agree with one another: a disc read by serde may be anything.
+    pub fn is_whole(&self) -> bool {
+        let slots = usize::from(self.nb_tracks) * usize::from(self.nb_heads);
+        (1..=2).contains(&self.nb_heads)
+            && [self.tracks.len(), self.timings.len(), self.marks.len()] == [slots; 3]
+            && self.tracks.iter().zip(self.timings.iter().zip(&self.marks)).all(|(track, (timing, marks))| {
+                let sectors = track.as_ref().map_or(0, |track| track.sectors.len());
+                let timed = timing.as_ref().is_none_or(|timing| {
+                    [timing.id_start.len(), timing.id_end.len(), timing.data_start.len()] == [sectors; 3]
+                });
+                timed && (marks.is_empty() || marks.len() == sectors)
+            })
+            && self.bitstream.as_ref().is_none_or(|bitstream| {
+                bitstream.is_whole() && bitstream.tracks.len() >= usize::from(self.nb_tracks)
+            })
     }
 
     /// An unformatted disc.

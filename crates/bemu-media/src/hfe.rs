@@ -13,7 +13,7 @@
 use std::fmt;
 
 /// The bit cells of one side of a track, LSB first in each byte.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct BitTrack {
     pub cells: Vec<u8>,
     /// Cells that read as random each time (weak bits), same layout as `cells`.
@@ -212,7 +212,7 @@ pub(crate) struct FoundSector {
 }
 
 /// A sector write waiting to go to the image through the library (see [`Bitstream::save`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct PendingWrite {
     track: usize,
     side: usize,
@@ -222,7 +222,7 @@ struct PendingWrite {
 
 /// The medium of a disc loaded from an HFE image: its cells, and what changed since it was loaded
 /// (the source file is what the library loads again to save).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Bitstream {
     source: Vec<u8>,
     pub tracks: Vec<[BitTrack; 2]>,
@@ -236,6 +236,15 @@ pub(crate) struct Bitstream {
 }
 
 impl Bitstream {
+    /// Whether each track has the cells it says it has (see `DiscImage::is_whole`).
+    pub(crate) fn is_whole(&self) -> bool {
+        let tracks = self.tracks.len();
+        self.tracks.iter().flatten().all(|track| {
+            [track.cells.len(), track.weak.len()] == [track.len.div_ceil(8); 2]
+        }) && self.rebuilt.iter().all(|(track, side)| *track < tracks && *side < 2)
+            && self.writes.iter().all(|write| write.track < tracks && write.side < 2)
+    }
+
     /// Microseconds a cell lasts.
     pub(crate) fn cell_us(&self) -> f64 {
         500_000.0 / f64::from(self.bitrate.max(1))

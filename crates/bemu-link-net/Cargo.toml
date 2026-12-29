@@ -1,0 +1,28 @@
+# CPCs of bemus on several computers, linked by their printer ports: each bemu runs all of them,
+# only the keys travel.
+[package]
+name = "bemu-link-net"
+version.workspace = true
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Part of bemu, an emulator of the Amstrad CPC. CPCs of bemus on several computers, linked by their printer ports: each bemu runs all of them, only the keys travel."
+repository.workspace = true
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+# the messages, and the machines given (as the machines' states are encoded)
+postcard = { workspace = true, features = ["use-std"] }
+lz4_flex = { workspace = true, features = ["std", "checked-decode"] }
+image = { workspace = true }
+# the router asked to let the other bemus in (UPnP)
+igd-next = { workspace = true }
+bemu-base = { workspace = true }
+bemu-chips = { workspace = true }
+bemu-core = { workspace = true }
+bemu-input = { workspace = true }
+bemu-media = { workspace = true }
+bemu-ext-link = { workspace = true }
+
+[dev-dependencies]
+# what is typed on a CPC (examples/soak.rs)
+bemu-basic = { workspace = true }

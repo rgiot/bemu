@@ -416,6 +416,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         id!("expansion-vn96-toggle") | id!("vn96-switch-toggle") => vn96(command, target),
         #[cfg(feature = "ext-link")]
         id!("expansion-link-cable-toggle") => link_cable(target),
+        #[cfg(feature = "ext-link-net")]
+        id!("link-host") | id!("link-host-internet") | id!("link-join") | id!("link-leave") => link_net(command, target),
         #[cfg(feature = "ext-digiblaster")]
         id!("expansion-amdrum-toggle") => toggle::<bemu_core::sound_cards::AmDrum>(target),
         #[cfg(feature = "ext-playcity")]
@@ -686,6 +688,35 @@ fn link_cable(target: &mut dyn CommandTarget) -> CommandResult {
         true => "an end of the link cable is plugged on the printer port",
         false => "the link cable is unplugged",
     })
+}
+
+/// The CPCs of other bemus, linked over the network: waited for, joined, left. The host does it.
+#[cfg(feature = "ext-link-net")]
+fn link_net(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
+    /// (the port bemu-link-net waits on by default)
+    const PORT: i64 = 6128;
+    if command.id == id!("link-leave") {
+        return host(target, HostRequest::LinkLeave);
+    }
+    if !is_linkable(target.motherboard()) {
+        return Err(CommandError::Unavailable("plug the Virtual Net 96 or the link cable first".to_owned()));
+    }
+    if command.id == id!("link-join") {
+        let title = "The address the other bemu shows (nothing: the one that waits on this network)";
+        let address = arg!(command, title, ArgKind::Text).text();
+        return host(target, HostRequest::LinkJoin(address));
+    }
+    // (another port is for a script or the command line: nothing to ask)
+    let port = command.arg.as_ref().map_or(Ok(PORT), |arg| arg.number())?;
+    let port = u16::try_from(port).ok().filter(|port| *port > 0);
+    let port = port.ok_or_else(|| CommandError::Invalid("a port from 1 to 65535".to_owned()))?;
+    host(target, HostRequest::LinkHost { port, internet: command.id == id!("link-host-internet") })
+}
+
+/// Whether the printer port has what links a CPC to others.
+#[cfg(feature = "ext-link-net")]
+fn is_linkable(mb: &Motherboard) -> bool {
+    on_printer_port::<bemu_ext_link::Vn96>(mb).is_some() || on_printer_port::<bemu_ext_link::CableEnd>(mb).is_some()
 }
 
 /// The commands of Hackit: plugged with its ROM (bemu comes with none, the first time asks for it), its
@@ -1020,6 +1051,14 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
             let device = on_printer_port::<bemu_ext_link::Vn96>(mb);
             CommandState { enabled: device.is_some(), checked: device.is_some_and(|device| device.is_on()) }
         }
+        #[cfg(feature = "ext-link-net")]
+        id!("link-host") | id!("link-host-internet") => {
+            CommandState::enabled(is_linkable(mb) && target.can(&HostRequest::LinkHost { port: 0, internet: false }))
+        }
+        #[cfg(feature = "ext-link-net")]
+        id!("link-join") => CommandState::enabled(is_linkable(mb) && target.can(&HostRequest::LinkJoin(String::new()))),
+        #[cfg(feature = "ext-link-net")]
+        id!("link-leave") => CommandState::enabled(target.can(&HostRequest::LinkLeave)),
         #[cfg(feature = "ext-digiblaster")]
         id!("expansion-amdrum-toggle") => CommandState::checked(mb.has_expansion::<bemu_core::sound_cards::AmDrum>()),
         #[cfg(feature = "ext-playcity")]

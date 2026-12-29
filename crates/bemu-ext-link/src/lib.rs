@@ -158,6 +158,15 @@ impl Line {
         }
     }
 
+    /// The CPC of `place` is at the microsecond `clock` of the line, and did there before what it
+    /// does now.
+    fn start_at(&self, place: usize, clock: u64) {
+        let node = &mut self.nodes()[place];
+        node.clock = clock;
+        node.changes.clear();
+        node.before = node.pulls;
+    }
+
     fn devices(&self) -> usize {
         self.nodes().iter().filter(|node| !node.free).count()
     }
@@ -271,6 +280,12 @@ impl Vn96 {
             (self.on, self.conducts) = (on, conducts);
             self.tell();
         }
+    }
+
+    /// Its CPC is at the microsecond `clock` of the wire from now on (see [`Wire::align`], for
+    /// CPCs that are not all at the same one).
+    pub fn start_at(&mut self, clock: u64) {
+        self.wire.0.start_at(self.node, clock);
     }
 
     pub fn is_on(&self) -> bool {
@@ -435,6 +450,26 @@ impl CableEnd {
     /// The cable it is an end of.
     pub fn cable(&self) -> &Cable {
         &self.cable
+    }
+
+    /// Moves the end to `cable` (the other end is in another CPC), what the CPC writes on it kept:
+    /// `false` when both ends of that one are taken.
+    pub fn move_to(&mut self, cable: &Cable) -> bool {
+        if self.cable.is(cable) {
+            return true;
+        }
+        let Some(mut end) = Self::on(cable) else {
+            return false;
+        };
+        end.d0 = self.d0;
+        *self = end;
+        self.cable.0.change(self.node, self.d0);
+        true
+    }
+
+    /// Its CPC is at the microsecond `clock` of the cable from now on (see [`Vn96::start_at`]).
+    pub fn start_at(&mut self, clock: u64) {
+        self.cable.0.start_at(self.node, clock);
     }
 
     /// The bit 0 of what the CPC last wrote to its printer port: what the other one reads.

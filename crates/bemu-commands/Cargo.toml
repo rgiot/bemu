@@ -92,6 +92,8 @@ ext-picogx = ["dep:bemu-ext-picogx"]
 ext-xmem = ["dep:bemu-ext-xmem"]
 ext-vortex = ["dep:bemu-ext-vortex"]
 ext-link = ["dep:bemu-ext-link"]
+# (the commands only: the host has the session, bemu-link-net)
+ext-link-net = ["ext-link"]
 ext-gotek = ["dep:bemu-ext-gotek"]
 # the ROMs embedded
 os-unidos = ["bemu-base/os-unidos"]

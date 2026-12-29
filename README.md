@@ -52,7 +52,7 @@
 - M4 board, with Wi-Fi
 - Multiface II, Mirage Imager and Hackit (with your dump of its ROM)
 - Vortex RAM card (SP 64 to SP 512, in a 464 or a 664), with BOS 1.0 and 2.1
-- Virtual Net 96 and the crossed printer cable, which link CPCs to play together ([between CPCs run by a script for now](#cpcs-linked-by-their-printer-ports), not yet from the window)
+- Virtual Net 96 and the crossed printer cable, which link CPCs to play together, [each in its bemu, over the network](#cpcs-linked-by-their-printer-ports)
 - MultiPlay (two more joysticks, or mice)
 - Nova, on this computer's time
 - PlayCity
@@ -222,7 +222,7 @@ Every window can be docked beside the picture, and every shortcut chosen. Saved 
 
 ### CPCs linked by their printer ports
 
-Two CPCs side by side, run by [`examples/link.rs`](examples/link.rs); bemu's window runs one for now ([how to play them, and the two links](validation/link/README.md)).
+Games several CPCs play together, on the Virtual Net 96 or on the crossed cable: each player has their CPC in their own bemu, on the same computer or on others ([how](doc/MANUAL.md#playing-with-other-bemus)). Here two CPCs side by side, run by [`examples/link.rs`](examples/link.rs) ([the games, and the two links](validation/link/README.md)).
 
 | |
 |:---:|
