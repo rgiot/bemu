@@ -197,6 +197,19 @@
    "url": "https://www.norecess464.com/productions/hxc-manager-v4/index.html"
   },
   {
+   "kind": "rom",
+   "name": "CATRUN",
+   "version": "2.0",
+   "license": "Owner's terms (see the text)",
+   "owner": "Arnaud Storq (NoRecess)",
+   "builds": [
+    "desktop"
+   ],
+   "text": "Copyright Arnaud Storq (NoRecess). Distributed with bemu, unmodified, as a free download from its author, whose source is published at https://www.norecess464.com; it remains their property under their terms. Its author can ask for its removal.",
+   "note": "catrun",
+   "url": "https://www.norecess464.com/assets/downloads/CATRUN20.zip"
+  },
+  {
    "kind": "c-library",
    "name": "MAME's SP0256 and MEA 8000 (ported)",
    "license": "BSD-3-Clause",

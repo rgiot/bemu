@@ -18,6 +18,7 @@ mod bigcart;
 mod bit_instruction;
 mod boot;
 mod c4cpc;
+mod catrun;
 mod checksum;
 mod claudestrad;
 mod commands;
