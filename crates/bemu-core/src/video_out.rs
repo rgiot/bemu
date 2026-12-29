@@ -12,6 +12,10 @@ pub trait VideoOut: sealed::Sealed {
     /// One tick of the Gate Array: what it shows, and the syncs it sends.
     fn tick(&mut self, shown: (RgbLevels, Sync));
 
+    /// The machine whose ticks come is a CPC+ (`plus`), or a CPC: said each time it starts to run.
+    #[inline(always)]
+    fn machine(&mut self, _plus: bool) {}
+
     /// Ticks in a row, with the same syncs through them, in one call: what [`Self::tick`]
     /// would get one by one. A monitor paints them at once.
     ///

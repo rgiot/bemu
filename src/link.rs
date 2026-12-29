@@ -50,6 +50,9 @@ pub fn run_together<C: BorrowMut<Motherboard>>(cpcs: &mut [C], us: u64) {
 pub fn screens<C: BorrowMut<Motherboard>>(cpcs: &mut [C]) -> Vec<image::RgbImage> {
     const TWO_FRAMES_US: u64 = 2 * 20_000;
     let mut monitors: Vec<_> = cpcs.iter().map(|_| Monitor::debug()).collect();
+    for (cpc, monitor) in cpcs.iter_mut().zip(&mut monitors) {
+        monitor.plugged_into(cpc.borrow_mut().model().is_plus());
+    }
     for _ in 0..TWO_FRAMES_US * TICKS {
         for (cpc, monitor) in cpcs.iter_mut().zip(&mut monitors) {
             let (rgb, sync) = cpc.borrow_mut().tick();

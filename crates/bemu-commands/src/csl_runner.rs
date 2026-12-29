@@ -36,10 +36,10 @@ use crate::shakerland::Manifest;
 /// Z80 T-states per CSL time unit (4MHz clock, microsecond unit).
 const T_STATES_PER_UNIT: usize = 4;
 
-/// Ticks (1/16 µs) after which a screenshot gives up waiting for a whole
+/// T-states after which a screenshot gives up waiting for a whole
 /// frame (two are needed): several frames' worth, for a machine that never
 /// synchronises.
-const MAX_FRAME_TICKS: usize = 4_000_000;
+const MAX_FRAME_T_STATES: usize = 1_000_000;
 
 /// How long a drive stays empty when a script changes its disc, in emulated microseconds.
 const DISC_CHANGE_US: u64 = 500_000;
@@ -1645,9 +1645,9 @@ impl CslRunner {
         if self.no_screenshots {
             return Ok(());
         }
-        let mut ticks = 0;
+        let start = self.motherboard.t_state_counter().value();
         while self.last_frame.is_none() {
-            if ticks > MAX_FRAME_TICKS {
+            if self.motherboard.t_state_counter().value() - start > MAX_FRAME_T_STATES {
                 let crtc = self.motherboard.crtc_registers();
                 return Err(format!(
                     "the machine displays no complete frame (R0-R9: {:?}, PC {:04X})",
@@ -1655,14 +1655,8 @@ impl CslRunner {
                     self.motherboard.pc()
                 ));
             }
-            let monitor = &mut self.monitor;
-            self.motherboard
-                .execute_next_opcode_with_video(|(rgb, sync)| {
-                    monitor.receive(rgb, sync);
-                    ticks += 1;
-                });
+            self.last_frame = self.monitor.step(&mut self.motherboard);
             self.apply_due_key_events();
-            self.last_frame = self.monitor.take_frame();
             self.new_frame |= self.last_frame.is_some();
         }
         let frame = self.last_frame.clone().unwrap();
