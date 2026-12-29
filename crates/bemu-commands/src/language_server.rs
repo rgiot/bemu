@@ -127,6 +127,8 @@ pub struct Server {
     asked: Option<(i64, String)>,
     /// The text changed since they were.
     again: bool,
+    /// The answers in a row that had no tokens: the source was not read yet.
+    unready: u8,
     id: i64,
     /// The request of candidates whose answer is waited for: the last one.
     completing: Option<i64>,
@@ -205,6 +207,7 @@ impl Server {
             version: 0,
             asked: None,
             again: false,
+            unready: 0,
             id: 0,
             completing: None,
             candidates: None,
@@ -426,6 +429,14 @@ impl Server {
                     return;
                 }
                 let (_, text) = self.asked.take().expect("asked");
+                // no answer: the server takes its messages side by side, and this one was asked
+                // before the source was read. A source that does not change asks only here
+                if message["result"].is_null() && self.unready < UNREADY {
+                    self.unready += 1;
+                    self.ask();
+                    return;
+                }
+                self.unready = 0;
                 let data: Vec<usize> = message["result"]["data"]
                     .as_array()
                     .map(|data| data.iter().filter_map(Value::as_u64).map(|n| n as usize).collect())
@@ -439,6 +450,9 @@ impl Server {
         }
     }
 }
+
+/// How many times tokens are asked again before the server is taken to have none.
+const UNREADY: u8 = 200;
 
 impl Drop for Server {
     fn drop(&mut self) {
@@ -672,6 +686,30 @@ mod test {
             .map(|(start, end, kind)| Token { start, end, kind });
         assert_eq!(lines[0].tokens, tokens, "é is two bytes, one unit");
         assert_eq!(lines[1].tokens.len(), 1);
+    }
+
+    /// The server answers nothing while it has not read the source: it is asked again, and
+    /// not for ever.
+    #[cfg(unix)]
+    #[test]
+    fn tokens_are_asked_again_until_the_source_is_read() {
+        let mut server = Server::start(Path::new("true"), Language::Basic, || ()).unwrap();
+        server.legend = Some(vec![Kind::Instruction]);
+        server.source = Some(("untitled:a".into(), "CLS".into()));
+        server.ask();
+        let answer = |server: &mut Server, result: Value| {
+            let id = server.asked.as_ref().expect("waiting").0;
+            server.take(&json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+        };
+        answer(&mut server, Value::Null);
+        answer(&mut server, json!({ "data": [0, 0, 3, 0, 0] }));
+        assert_eq!(server.tokens(0, "CLS").len(), 1);
+        assert!(server.asked.is_none());
+        server.ask();
+        for _ in 0..=UNREADY {
+            answer(&mut server, Value::Null);
+        }
+        assert!(server.asked.is_none(), "given up");
     }
 
     #[test]
