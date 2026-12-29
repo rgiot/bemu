@@ -335,7 +335,7 @@ impl Emulator {
             .map(|deck| vec![deck.position_seconds(), deck.tape().duration_seconds(), f64::from(u8::from(deck.playing()))])
     }
 
-    /// A CPC+ cartridge (a CPR file, or a zip holding one) in the machine, which restarts to boot it.
+    /// A CPC+ cartridge (a CPR or XPR file, or a zip holding one) in the machine, which restarts to boot it.
     pub fn insert_cartridge(&mut self, bytes: &[u8], entry: Option<String>) -> Result<(), JsError> {
         if !self.machine().model().is_plus() {
             return Err(JsError::new("a cartridge goes in a CPC+ (model 464plus, 6128plus or gx4000)"));

@@ -318,6 +318,9 @@ fn card(ui: &mut egui::Ui, cx: &mut Cx, name: &str, specs: &[&CommandSpec], fact
     });
 }
 
+/// Not a card: the CPCs at the other end of the wire or the cable.
+const NETWORK_PLAY: &str = "Network play";
+
 /// Every card: its kind, its name, its commands.
 fn cards() -> impl Iterator<Item = (&'static str, &'static str, Vec<&'static CommandSpec>)> {
     machine::groups("Expansions").into_iter().filter_map(|(menus, specs)| match menus {
@@ -329,8 +332,13 @@ fn cards() -> impl Iterator<Item = (&'static str, &'static str, Vec<&'static Com
 impl ViewWindow for ExpansionsWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let mb = cx.target.motherboard();
-        let cards: Vec<_> = cards().map(|(kind, name, specs)| (kind, name, specs, facts(mb, name))).collect();
-        let count = cards.iter().filter(|(.., facts)| facts.is_some()).count();
+        let session = cx.target.settings().and_then(|settings| settings.link_session.as_ref());
+        let of = |name| match name {
+            NETWORK_PLAY => session.map(|session| vec![("Session", session.clone())]),
+            _ => facts(mb, name),
+        };
+        let cards: Vec<_> = cards().map(|(kind, name, specs)| (kind, name, specs, of(name))).collect();
+        let count = cards.iter().filter(|(_, name, _, facts)| *name != NETWORK_PLAY && facts.is_some()).count();
         ui.horizontal(|ui| {
             ui.label(format!("{count} plugged"));
             ui.checkbox(&mut self.plugged, "Plugged only");
@@ -380,7 +388,7 @@ mod test {
     /// Every submenu of the cards has its facts (all the features in).
     #[test]
     fn the_windows_are_the_menus() {
-        let names: Vec<&str> = cards().map(|(_, name, _)| name).collect();
+        let names: Vec<&str> = cards().map(|(_, name, _)| name).filter(|name| *name != NETWORK_PLAY).collect();
         for name in ["Printer", "PlayCity", "C4CPC", "PicoGX", "Multiface II", "Kempston mouse", "M4", "Booster",
             "Dandanator", "Willy", "Nova", "Albireo", "Digiblaster", "AmDrum", "X-MEM", "X-MASS", "MultiPlay",
             "SSA-1", "DK'Tronics speech", "Techni-Musique speech", "Play2CPC", "Mirage Imager", "Hackit", "Vortex RAM", "ULIfAC", "Virtual Net 96", "Link cable"] {

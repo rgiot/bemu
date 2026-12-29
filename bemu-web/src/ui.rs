@@ -245,6 +245,8 @@ impl CommandTarget for Target<'_> {
             HostRequest::SavePrintout => true,
             HostRequest::DebugServer(_) | HostRequest::Quit => false,
             HostRequest::StopCsl => self.csl_running,
+            // (a page has no socket)
+            HostRequest::LinkHost { .. } | HostRequest::LinkJoin(_) | HostRequest::LinkLeave => false,
             _ => true,
         }
     }

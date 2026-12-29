@@ -10,7 +10,7 @@
 use crate::common;
 use bemu::fdc::FdcDrive;
 use bemu::keyboard::CpcKey;
-use bemu::link::{Cable, CableEnd, Vn96, Wire};
+use bemu::link::{run_together, screens, Cable, CableEnd, Vn96, Wire};
 use bemu::motherboard::{CpcModel, Motherboard, MotherboardBuilder};
 use bemu::z80::{HasValue, Reg16};
 
@@ -156,16 +156,6 @@ fn cpc(model: CpcModel, wire: &Wire, entry: u16) -> Motherboard {
     mb
 }
 
-/// The CPCs run together for `us` microseconds, a tick each in turn (from the same time: see
-/// [`Wire::align`] for CPCs that ran alone before).
-fn together(cpcs: &mut [&mut Motherboard], us: usize) {
-    for _ in 0..us * 16 {
-        for cpc in cpcs.iter_mut() {
-            cpc.tick();
-        }
-    }
-}
-
 /// Two CPCs talk both ways on the one wire, whatever the place of one's clock in the other's
 /// microsecond.
 #[test]
@@ -177,7 +167,7 @@ fn two_cpcs_send_each_other_bytes() {
         for _ in 0..late {
             second.tick();
         }
-        together(&mut [&mut first, &mut second], 12_000);
+        run_together(&mut [&mut first, &mut second], 12_000);
         let received: [u8; 12] = std::array::from_fn(|at| second.read_byte(0x9000 + at as u16));
         let answered: [u8; 12] = std::array::from_fn(|at| first.read_byte(0x9100 + at as u16));
         assert_eq!(received, SENT, "{late} ticks late");
@@ -201,7 +191,7 @@ fn the_cpcs_meet_when_the_last_one_lets_the_wire_go() {
     let mut met = [None; 3];
     for us in 0..6_000 {
         let [a, b, c] = &mut cpcs;
-        together(&mut [a, b, c], 1);
+        run_together(&mut [a, b, c], 1);
         for (cpc, met) in cpcs.iter().zip(&mut met) {
             if met.is_none() && cpc.read_byte(0x9202) == 1 {
                 *met = Some(us);
@@ -228,15 +218,34 @@ fn a_cpc_switched_off_leaves_the_wire_to_the_others() {
     // (the other one runs nothing of the network: its latch holds 0)
     let mut other = cpc(CpcModel::Cpc6128, &wire, 0x4000);
     other.write_buffer(0x4000, &[0xf3, 0x18, 0xfe]);
-    together(&mut [&mut waits, &mut other], 2_000);
+    run_together(&mut [&mut waits, &mut other], 2_000);
     assert_eq!(waits.read_byte(0x9202), 0, "held by the other CPC");
     let device = other
         .printer_port_mut()
         .and_then(|port| port.device_as_mut::<Vn96>())
         .unwrap();
     device.set_on(false);
-    together(&mut [&mut waits, &mut other], 100);
+    run_together(&mut [&mut waits, &mut other], 100);
     assert_eq!(waits.read_byte(0x9202), 1);
+}
+
+/// The RESET line clears the printer port's latch, a network program running or not: the CPC pulls
+/// the wire again, as one just switched on, and the byte it held on the cable is gone.
+#[test]
+fn a_reset_puts_the_printer_port_back_to_zero() {
+    let wire = Wire::default();
+    let mut mb = MotherboardBuilder::default().build();
+    mb.plug_printer(Box::new(Vn96::on(&wire)));
+    mb.printer_port_mut()
+        .unwrap()
+        .device_as_mut::<Vn96>()
+        .unwrap()
+        .set_on(true);
+    mb.printer_port_mut().unwrap().out(0x80);
+    assert!(wire.level(), "the program lets the wire go");
+    mb.reset();
+    assert_eq!(mb.printer_port().unwrap().data(), 0);
+    assert!(!wire.level(), "after a reset the CPC pulls it");
 }
 
 /// The crossed cable between two whole CPCs: what one writes on its D0 is on BUSY of the other,
@@ -255,18 +264,18 @@ fn the_cable_crosses_d0_and_busy_of_two_cpcs() {
     let [a, b] = &mut both;
     let cpcs = &mut [a, b];
     let busy = |cpc: &Motherboard| cpc.printer_port().unwrap().get_pin(PrinterPin::BUSY);
-    together(cpcs, 2);
+    run_together(cpcs, 2);
     assert_eq!(
         cpcs.each_ref().map(|cpc| busy(cpc)),
         [false, false],
         "each D0 is low after a reset"
     );
     cpcs[0].printer_port_mut().unwrap().out(0x01);
-    together(cpcs, 2);
+    run_together(cpcs, 2);
     assert_eq!(cpcs.each_ref().map(|cpc| busy(cpc)), [false, true]);
     cpcs[1].printer_port_mut().unwrap().out(0xff);
     cpcs[0].printer_port_mut().unwrap().out(0xfe);
-    together(cpcs, 2);
+    run_together(cpcs, 2);
     assert_eq!(cpcs.each_ref().map(|cpc| busy(cpc)), [true, false]);
 }
 
@@ -309,10 +318,10 @@ fn wizcat_s_dialog_between_two_cpcs() {
         while !typist.is_done() {
             typist.update(&mut cpcs[from]);
             let [a, b] = &mut cpcs;
-            together(&mut [a, b], 5_000);
+            run_together(&mut [a, b], 5_000);
         }
         let [a, b] = &mut cpcs;
-        together(&mut [a, b], 200_000);
+        run_together(&mut [a, b], 200_000);
     }
     let screens = cpcs
         .each_ref()
@@ -371,10 +380,10 @@ const fn late(nth: u64) -> u64 {
 }
 
 /// `key` held on one CPC for `ms`, all running together, then released for as long.
-fn press(cpcs: &mut [&mut Motherboard], on: usize, key: CpcKey, ms: usize) {
+fn press(cpcs: &mut [&mut Motherboard], on: usize, key: CpcKey, ms: u64) {
     for pressed in [true, false] {
         cpcs[on].keyboard_mut().set_pressed(key, pressed);
-        together(cpcs, ms * 1000);
+        run_together(cpcs, ms * 1000);
     }
 }
 
@@ -382,14 +391,14 @@ fn press(cpcs: &mut [&mut Motherboard], on: usize, key: CpcKey, ms: usize) {
 /// it did.
 fn until(
     cpcs: &mut [&mut Motherboard],
-    ms: usize,
+    ms: u64,
     done: impl Fn(&[&mut Motherboard]) -> bool,
 ) -> bool {
     for _ in 0..ms / 50 {
         if done(cpcs) {
             return true;
         }
-        together(cpcs, 50_000);
+        run_together(cpcs, 50_000);
     }
     done(cpcs)
 }
@@ -401,21 +410,8 @@ fn shots(cpcs: &mut [&mut Motherboard], name: &str) {
     let Ok(folder) = std::env::var("BEMU_LINK_SHOTS") else {
         return;
     };
-    let mut monitors: Vec<_> = cpcs
-        .iter()
-        .map(|_| bemu::monitor::Monitor::debug())
-        .collect();
-    for _ in 0..2 * 20_000 * 16 {
-        for (cpc, monitor) in cpcs.iter_mut().zip(&mut monitors) {
-            let (rgb, sync) = cpc.tick();
-            monitor.receive(rgb, sync);
-        }
-    }
-    for (nth, monitor) in monitors.iter().enumerate() {
-        monitor
-            .image()
-            .save(format!("{folder}/{name}_{nth}.png"))
-            .unwrap();
+    for (nth, screen) in screens(cpcs).iter().enumerate() {
+        screen.save(format!("{folder}/{name}_{nth}.png")).unwrap();
     }
 }
 
@@ -468,7 +464,7 @@ fn rubik_s_race_sends_its_board_to_the_other_cpc() {
         bytes(cpcs[1], PATTERN, 25) != pattern_before
     });
     assert!(came, "no pattern came");
-    together(cpcs, 500_000);
+    run_together(cpcs, 500_000);
     shots(cpcs, "rubik_3_both_play");
     let board = bytes(cpcs[0], BOARD, 25);
     let pattern = bytes(cpcs[0], PATTERN, 25);
@@ -524,24 +520,24 @@ fn power_tetris_waits_for_the_other_cpc_to_start() {
         }
         press(cpcs, nth, CpcKey::Joy0Fire2, 150);
     }
-    together(cpcs, 1_500_000);
+    run_together(cpcs, 1_500_000);
     shots(cpcs, "tetris_1_which_cpc");
     press(cpcs, 1, CpcKey::Joy0Down, 150);
     for _ in 0..2 {
         for nth in 0..2 {
             press(cpcs, nth, CpcKey::Joy0Fire2, 150);
         }
-        together(cpcs, 1_500_000);
+        run_together(cpcs, 1_500_000);
     }
     shots(cpcs, "tetris_2_main_menu");
 
     // Start Game on the first: its wells, and nothing moves
     press(cpcs, 0, CpcKey::Joy0Fire2, 150);
-    together(cpcs, 1_500_000);
+    run_together(cpcs, 1_500_000);
     shots(cpcs, "tetris_3_one_waits");
     let waiting = screen(cpcs[0]);
     assert_ne!(waiting, screen(cpcs[1]), "the first one left its menu");
-    together(cpcs, 1_000_000);
+    run_together(cpcs, 1_000_000);
     assert_eq!(
         screen(cpcs[0]),
         waiting,
@@ -550,11 +546,11 @@ fn power_tetris_waits_for_the_other_cpc_to_start() {
 
     // Start Game on the other: the pieces of both fall
     press(cpcs, 1, CpcKey::Joy0Fire2, 150);
-    together(cpcs, 2_500_000);
+    run_together(cpcs, 2_500_000);
     shots(cpcs, "tetris_4_both_play");
     let falling = cpcs.each_ref().map(|cpc| screen(cpc));
     assert_ne!(falling[0], waiting, "the first one plays");
-    together(cpcs, 1_000_000);
+    run_together(cpcs, 1_000_000);
     shots(cpcs, "tetris_5_later");
     for (cpc, before) in cpcs.iter().zip(&falling) {
         assert_ne!(&screen(cpc), before, "its pieces fall");
@@ -601,7 +597,7 @@ fn shoulder_dash_is_played_by_two_cpcs() {
     for nth in 0..2 {
         press(cpcs, nth, CpcKey::Return, 150);
     }
-    together(cpcs, 2_000_000);
+    run_together(cpcs, 2_000_000);
     shots(cpcs, "shoulder_1_menu");
     assert_eq!(cpcs.each_ref().map(|cpc| cpc.read_byte(DASHERS)), [0, 0]);
 
@@ -625,7 +621,7 @@ fn shoulder_dash_is_played_by_two_cpcs() {
     assert_eq!(bytes(cpcs[0], TABLE + u16::from(own[0]) * 32, 1), [b'A']);
 
     // the game: the dasher of the first CPC moves, on the other CPC too
-    together(cpcs, 4_000_000);
+    run_together(cpcs, 4_000_000);
     shots(cpcs, "shoulder_2_game");
     let place = |cpc: &Motherboard| bytes(cpc, TABLE + u16::from(own[0]) * 32 + 10, 2);
     let from = place(cpcs[0]);
@@ -641,8 +637,70 @@ fn shoulder_dash_is_played_by_two_cpcs() {
             break;
         }
     }
-    together(cpcs, 300_000);
+    run_together(cpcs, 300_000);
     shots(cpcs, "shoulder_3_moved");
     assert_ne!(place(cpcs[0]), from, "the dasher moved");
     assert_eq!(place(cpcs[1]), place(cpcs[0]), "and the other CPC saw it");
+}
+
+/// Shoulder Dash again, its two CPCs in two bemus that only have the network between them: the
+/// game of both starts by the key of one, and each bemu has the same table of the dashers.
+#[cfg(feature = "ext-link-net")]
+#[test]
+#[ignore = "long: two CPCs load the game"]
+fn shoulder_dash_is_played_over_the_network() {
+    use bemu::link::net::{Ran, Session};
+    use bemu::monitor::Monitor;
+    use bemu::motherboard::Precision;
+    // (see `shoulder_dash_is_played_by_two_cpcs`)
+    const DASHERS: u16 = 0x967d;
+    const TABLE: u16 = 0x9680;
+    let mut cpcs = [0, 1].map(|nth| {
+        let device = Box::<Vn96>::default();
+        let mut mb = cpc_with_disc("shoulder_dash.dsk", device, late(nth), "RUN\"SD\n", 6_000_000);
+        mb.set_precision(Precision::Nop);
+        type_text(&mut mb, "1");
+        common::run_us(&mut mb, 20_000_000);
+        let device = mb.printer_port_mut().and_then(|port| port.device_as_mut::<Vn96>());
+        device.unwrap().set_on(true);
+        mb
+    });
+    let host = Session::host(&cpcs[0], 0).unwrap();
+    let address = format!("127.0.0.1:{}", host.port().unwrap());
+    let mut sessions = [host, Session::join(&cpcs[1], &address).unwrap()];
+    let mut monitors = [(); 2].map(|()| Monitor::debug());
+    let mut notes = Vec::new();
+    // both to their next `frames` frames, each its turn as its own window would
+    let mut play = |cpcs: &mut [Motherboard; 2], frames: usize| {
+        let give_up = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let mut ran = [0; 2];
+        while ran.iter().any(|ran| *ran < frames) {
+            for nth in 0..2 {
+                match sessions[nth].run_frame(&mut cpcs[nth], &mut monitors[nth]) {
+                    Ran::Frame(_) => ran[nth] += 1,
+                    Ran::Alone => common::run_us(&mut cpcs[nth], 20_000),
+                    Ran::Waiting => {}
+                }
+                notes.extend(sessions[nth].take_notes());
+            }
+            assert!(std::time::Instant::now() < give_up, "{ran:?} of {frames} frames: {notes:?}");
+        }
+        assert!(!notes.iter().any(|note| note.contains("not the same")), "{notes:?}");
+        assert!(sessions.iter().all(|session| session.players() == 2), "{notes:?}");
+    };
+    play(&mut cpcs, 10);
+    for (nth, key) in [(0, CpcKey::A), (1, CpcKey::B), (0, CpcKey::Return), (1, CpcKey::Return), (0, CpcKey::Space)] {
+        for pressed in [true, false] {
+            cpcs[nth].keyboard_mut().set_pressed(key, pressed);
+            play(&mut cpcs, 10);
+        }
+        play(&mut cpcs, 50);
+    }
+    play(&mut cpcs, 150);
+    assert_eq!(cpcs.each_ref().map(|cpc| cpc.read_byte(DASHERS)), [2, 2], "each knows of both");
+    let table = |cpc: &Motherboard| [0, 1].map(|nth| bytes(cpc, TABLE + nth * 32, 16));
+    assert_eq!(table(&cpcs[0]), table(&cpcs[1]), "the same table in both bemus");
+    let mut names = table(&cpcs[0]).map(|dasher| dasher[0]);
+    names.sort_unstable();
+    assert_eq!(names, [b'A', b'B']);
 }

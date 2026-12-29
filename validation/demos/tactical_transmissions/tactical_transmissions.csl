@@ -1,0 +1,29 @@
+csl_version 1.4
+; Tactical Transmissions (tactical_tracker.xpr): the tracker screen on a 6128+, its music
+; streamed by the three DMA channels of the ASIC. Then its keys: the cursor right goes to the
+; next pattern, held to the ones after, the cursor left to the one before.
+cpc_model 4
+rom_config C 0 'tactical_tracker.xpr'
+reset
+wait 3000000
+screenshot_name 'tactical_01_start'
+screenshot
+wait 12000000
+screenshot_name 'tactical_02_plays'
+screenshot
+wait 15000000
+screenshot_name 'tactical_03_half_a_minute'
+screenshot
+key_delay 200000
+key_output '\(ARR)'
+wait 2000000
+screenshot_name 'tactical_04_next_pattern'
+screenshot
+key_output '\(ARR)\(ARR)\(ARR)'
+wait 5000000
+screenshot_name 'tactical_05_four_further'
+screenshot
+key_output '\(ARL)'
+wait 5000000
+screenshot_name 'tactical_06_one_back'
+screenshot

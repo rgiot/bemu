@@ -54,8 +54,7 @@
 - Vortex RAM card (SP 64 to SP 512, in a 464 or a 664), with BOS 1.0 and 2.1
 - ULIfAC (512K of RAM, a board of 32 ROMs, a USB key: a folder or a disc image, its DSK images in the drive;
   a PC's folder or a WiFi module on its serial port)
-- Links between CPCs on the printer port: Virtual Net 96 (Wizcat's network, the device and its wire) and the
-  crossed cable (D0 on BUSY: Power Tetris, Rubik's Race)
+- Virtual Net 96 and the crossed printer cable, which link CPCs to play together, [each in its bemu, over the network](#cpcs-linked-by-their-printer-ports)
 - MultiPlay (two more joysticks, or mice)
 - Nova, on this computer's time
 - PlayCity
@@ -223,6 +222,15 @@ Every window can be docked beside the picture, and every shortcut chosen. Saved 
 |:---:|:---:|:---:|
 | <img src="doc/screenshots/symbos.jpg" width="270"><br>*SymbOS on an M4* | <img src="doc/screenshots/unidos.jpg" width="270"><br>*UniDOS on an Albireo* | <img src="doc/screenshots/orgams.jpg" width="270"><br>*Orgams* |
 
+### CPCs linked by their printer ports
+
+Games several CPCs play together, on the Virtual Net 96 or on the crossed cable: each player has their CPC in their own bemu, on the same computer or on others ([how](doc/MANUAL.md#playing-with-other-bemus)). Here two CPCs side by side, run by [`examples/link.rs`](examples/link.rs) ([the games, and the two links](validation/link/README.md)).
+
+| |
+|:---:|
+| <img src="doc/screenshots/link-shoulder-dash.jpg" width="768"><br>*Shoulder Dash, Hage of Wizcat, on the Virtual Net 96* |
+| <img src="doc/screenshots/link-power-tetris.jpg" width="768"><br>*Power Tetris, Andreas Stroiczek, four players on the crossed cable* |
+
 ### Monitors and tools
 
 | | |
@@ -289,7 +297,7 @@ The ROMs are built in: one file is all you need.
 ```sh
 bemu                                       # a CPC 6128
 bemu --dsk demo.dsk --autorun              # start a disc
-bemu --cart game.cpr                       # a CPC+ cartridge
+bemu --cart game.cpr                       # a CPC+ cartridge (or an .xpr)
 bemu --model 464 --ram 128 --ddi           # an expanded 464
 bemu --crtc 1 --dsk demo.dsk --autorun     # choose the CRTC
 bemu --debug-server --sna prog.sna --watch # while you code

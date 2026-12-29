@@ -271,6 +271,9 @@ pub struct HostSettings {
     /// What made the picture last shown, as the frontend says it ("GPU · name", "CPU (software
     /// rendering)"; empty: not known): not a choice, shown in the status bar.
     pub crt_renderer: String,
+    /// The CPCs of other bemus linked to this one, in a line (`None`: no session): not a choice,
+    /// said by the frontend.
+    pub link_session: Option<String>,
     /// How many frames ran with no picture made since the start, the machine too slow for real
     /// time (Video > Skip frames when too slow): not a choice, counted by the frontend for the
     /// status bar.
@@ -544,6 +547,7 @@ impl Default for HostSettings {
             shortcuts: Shortcuts::default(),
             crt_gpu: true,
             crt_renderer: String::new(),
+            link_session: None,
             pictures_skipped: 0,
             frame_times: FrameTimes::default(),
             free_zoom: false,
@@ -960,6 +964,13 @@ pub enum HostRequest {
     Build { target: String, open: bool },
     /// The language server of the windows that show a source is that program.
     LanguageServer(PathBuf),
+    /// Wait on that TCP port for other bemus, whose CPCs are linked to this one: those of the local
+    /// network, or of the Internet too, the router asked to let them in.
+    LinkHost { port: u16, internet: bool },
+    /// Join the bemu that waits at that address, or, with none, on the local network.
+    LinkJoin(String),
+    /// Leave the other bemus.
+    LinkLeave,
     /// Write to `file` what the command `id` saves of a window: the window gives it.
     SaveFrom {
         view: View,

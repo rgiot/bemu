@@ -17,6 +17,8 @@ flate2 = { workspace = true }
 rar-reader = { workspace = true }
 fatfs = { workspace = true, features = ["std", "alloc"] }
 bemu-base = { workspace = true }
+# a disc or a tape given to another bemu (bemu-link-net)
+serde = { workspace = true, features = ["derive"] }
 
 # HFE disc images, read and written by the HxC floppy library (a C library: desktop only)
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

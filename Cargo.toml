@@ -60,6 +60,8 @@ bemu-ext-willy = { path = "crates/bemu-ext-willy", version = "=1.0.0-rc1" }
 bemu-ext-vortex = { path = "crates/bemu-ext-vortex", version = "=1.0.0-rc1" }
 bemu-ext-ulifac = { path = "crates/bemu-ext-ulifac", version = "=1.0.0-rc1" }
 bemu-ext-link = { path = "crates/bemu-ext-link", version = "=1.0.0-rc1" }
+bemu-link-net = { path = "crates/bemu-link-net", version = "=1.0.0-rc1" }
+igd-next = "0.18"
 bemu-ext-xmem = { path = "crates/bemu-ext-xmem", version = "=1.0.0-rc1" }
 bemu-firmware = { path = "crates/bemu-firmware", version = "=1.0.0-rc1" }
 bemu-input = { path = "crates/bemu-input", version = "=1.0.0-rc1" }
@@ -200,6 +202,7 @@ bemu-ext-xmem = { workspace = true, optional = true }
 bemu-ext-vortex = { workspace = true, optional = true }
 bemu-ext-ulifac = { workspace = true, optional = true }
 bemu-ext-link = { workspace = true, optional = true }
+bemu-link-net = { workspace = true, optional = true }
 bemu-ext-picogx = { workspace = true, optional = true }
 bemu-ext-willy = { workspace = true, optional = true }
 
@@ -294,7 +297,7 @@ default = ["native-dialogs", "audio", "databases", "ext-all", "os-all", "app-all
 debug = ["dep:bemu-debug-server", "bemu-commands/debug"]
 # Debug > Step back: the machine's past kept, gone back in. Left out of the Android app.
 rewind = ["debug", "bemu-debug-server/rewind", "bemu-commands/rewind", "bemu-ui?/rewind"]
-ext-all = ["ext-playcity", "ext-play2cpc", "ext-digiblaster", "ext-speech", "ext-m4", "ext-m4-wifi", "ext-albireo", "ext-nova", "ext-booster", "ext-willy", "ext-dandanator", "ext-multiface", "ext-c4cpc", "ext-picogx", "ext-gotek", "ext-xmem", "ext-vortex", "ext-ulifac", "ext-link"]
+ext-all = ["ext-playcity", "ext-play2cpc", "ext-digiblaster", "ext-speech", "ext-m4", "ext-m4-wifi", "ext-albireo", "ext-nova", "ext-booster", "ext-willy", "ext-dandanator", "ext-multiface", "ext-c4cpc", "ext-picogx", "ext-gotek", "ext-xmem", "ext-vortex", "ext-ulifac", "ext-link", "ext-link-net"]
 os-all = ["os-unidos", "os-symbos", "os-futureos", "os-impdos"]
 app-all = ["app-orgams", "app-hxc"]
 # The extensions, each of which can be left out of a build:
@@ -324,6 +327,8 @@ ext-vortex = ["dep:bemu-ext-vortex", "bemu-commands/ext-vortex", "bemu-ui?/ext-v
 ext-ulifac = ["dep:bemu-ext-ulifac", "bemu-commands/ext-ulifac", "bemu-ui?/ext-ulifac"]
 # links between CPCs on their printer ports: Wizcat's Virtual Net 96 and the crossed cable
 ext-link = ["dep:bemu-ext-link", "bemu-commands/ext-link", "bemu-ui?/ext-link"]
+# the CPCs of several bemus linked over the network (sockets and threads: not in a web page)
+ext-link-net = ["ext-link", "dep:bemu-link-net", "bemu-commands/ext-link-net"]
 # a Gotek with the HxC firmware in place of a disc drive (its USB key a host folder)
 ext-gotek = ["dep:bemu-ext-gotek", "bemu-commands/ext-gotek", "bemu-ui?/ext-gotek"]
 # Willy (PulkoMandy's adapter for Serdaco's OPL3LPT and S2P)

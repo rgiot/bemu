@@ -221,12 +221,36 @@ fn run_frame_once(
         }
     }
     if let (Some(frame), Some(debugger)) = (&frame, debugger) {
-        debugger.frame_completed(motherboard);
-        debugger.keep_picture(frame, motherboard);
-        if debugger.is_active() {
-            debugger.set_frame(frame);
-        }
+        completed(debugger, motherboard, frame);
     }
+    frame
+}
+
+/// The debugger has the frame that ended, and its picture.
+fn completed(debugger: &mut DebugServer, motherboard: &Motherboard, frame: &RgbImage) {
+    debugger.frame_completed(motherboard);
+    debugger.keep_picture(frame, motherboard);
+    if debugger.is_active() {
+        debugger.set_frame(frame);
+    }
+}
+
+/// [`run_frame`] where another has the machine run (`run`: to its next frame, or `None`), as a
+/// session with other bemus does. The debugger sees where it starts and ends, not each
+/// instruction: neither a breakpoint nor a step stops it.
+#[cfg(feature = "debug")]
+pub fn run_frame_by(
+    debugger: &mut DebugServer,
+    motherboard: &mut Motherboard,
+    monitor: &mut dyn AnyMonitor,
+    run: impl FnOnce(&mut Motherboard, &mut dyn AnyMonitor) -> Option<RgbImage>,
+) -> Option<RgbImage> {
+    debugger.before_running(motherboard);
+    let frame = run(motherboard, monitor);
+    if let Some(frame) = &frame {
+        completed(debugger, motherboard, frame);
+    }
+    debugger.after_running(motherboard);
     frame
 }
 

@@ -223,7 +223,12 @@ impl CommandTarget for Core<'_> {
             | HostRequest::OpenUrl(_)
             | HostRequest::CopyScreenshot
             | HostRequest::PasteClipboard => self.gui,
-            HostRequest::RunCsl { .. } => self.csl.is_none(),
+            HostRequest::LinkHost { .. } | HostRequest::LinkJoin(_) => {
+                cfg!(feature = "ext-link-net") && self.csl.is_none() && self.settings.link_session.is_none()
+            }
+            HostRequest::LinkLeave => self.settings.link_session.is_some(),
+            // (a script has a machine of its own: the others would wait for this one)
+            HostRequest::RunCsl { .. } => self.csl.is_none() && self.settings.link_session.is_none(),
             HostRequest::StopCsl => self.csl.is_some(),
         }
     }
@@ -324,6 +329,9 @@ struct Window {
     /// Faster than real time, the frames not shown run without a picture, several to one shown
     /// (see `frames_per_picture`): whether the machine allows it now.
     batched: bool,
+    /// The CPCs of other bemus this one is linked to, over the network.
+    #[cfg(feature = "ext-link-net")]
+    session: Option<bemu::link::net::Session>,
     quit: bool,
     #[cfg(feature = "gui")]
     gui: Option<bemu::ui::Gui>,
@@ -527,6 +535,25 @@ impl Window {
                 if let Some(runner) = core.csl.take() {
                     self.adopt(runner, core);
                     self.notify("CSL script stopped".into(), false);
+                }
+            }
+            #[cfg(feature = "ext-link-net")]
+            HostRequest::LinkHost { port, internet } => {
+                use bemu::link::net::Session;
+                let wait = if internet { Session::host_on_the_internet } else { Session::host };
+                self.link(wait(core.motherboard, port), core);
+            }
+            #[cfg(feature = "ext-link-net")]
+            HostRequest::LinkJoin(address) => {
+                let session = bemu::link::net::Session::join(core.motherboard, &address);
+                self.link(session, core);
+            }
+            #[cfg(feature = "ext-link-net")]
+            HostRequest::LinkLeave => {
+                if let Some(session) = self.session.take() {
+                    session.leave(core.motherboard);
+                    core.settings.link_session = None;
+                    self.notify("this CPC left the other bemus".into(), false);
                 }
             }
             other => self.notify(format!("{other:?}: not available here"), true),
@@ -890,11 +917,68 @@ impl Window {
         samples
     }
 
+    /// A session with other bemus starts, or why it does not is said.
+    #[cfg(feature = "ext-link-net")]
+    fn link(&mut self, session: Result<bemu::link::net::Session, String>, core: &mut Core) {
+        match session {
+            Ok(session) => {
+                let status = session.status();
+                self.notify(status.clone(), false);
+                core.settings.link_session = Some(status);
+                self.session = Some(session);
+            }
+            Err(e) => self.notify(e, true),
+        }
+    }
+
+    /// Whether other bemus may have a part in each frame: all are seen, none runs ahead.
+    fn is_linked(&self) -> bool {
+        #[cfg(feature = "ext-link-net")]
+        return self.session.is_some();
+        #[cfg(not(feature = "ext-link-net"))]
+        false
+    }
+
+    /// The machine to its next frame together with those of the other bemus (`Some(None)`: they are
+    /// waited for). `None`: it runs alone.
+    #[cfg(feature = "ext-link-net")]
+    fn run_linked(&mut self, core: &mut Core) -> Option<Option<image::RgbImage>> {
+        use bemu::link::net::Ran;
+        let session = self.session.as_mut()?;
+        let mut alone = false;
+        let frame = bemu::frame::run_frame_by(
+            &mut core.debugger,
+            core.motherboard,
+            &mut *self.monitor,
+            |motherboard, monitor| match session.run_frame(motherboard, monitor) {
+                Ran::Frame(frame) => Some(frame),
+                Ran::Waiting => None,
+                Ran::Alone => {
+                    alone = true;
+                    None
+                }
+            },
+        );
+        let (notes, over) = (session.take_notes(), session.is_over());
+        core.settings.link_session = (!over).then(|| session.status());
+        for note in notes {
+            self.notify(note, over);
+        }
+        if over {
+            self.session = None;
+        }
+        (!alone).then_some(frame)
+    }
+
     /// The machine (a script's while one plays) to its next picture, the debugger's stops told:
     /// `None` when it paused before, or the script's frame is not over.
     fn run_seen(&mut self, core: &mut Core) -> Option<image::RgbImage> {
         if core.csl.is_some() {
             return self.csl_frame(core);
+        }
+        #[cfg(feature = "ext-link-net")]
+        if let Some(frame) = self.run_linked(core) {
+            return frame;
         }
         let frame = bemu::frame::run_frame(
             core.motherboard,
@@ -985,6 +1069,7 @@ impl Window {
     /// Whether every frame must have its picture: something records, draws on or looks at each.
     fn needs_every_picture(&self, core: &Core) -> bool {
         core.settings.logs_inputs()
+            || self.is_linked()
             || core.csl.is_some()
             || self.recorder.is_some()
             || self.series.is_some()
@@ -1372,6 +1457,8 @@ pub fn run_window(
         frame_clock: FrameClock::default(),
         pace_trace: std::env::var_os("BEMU_PACE_DEBUG").map(|_| PaceTrace::default()),
         batched: false,
+        #[cfg(feature = "ext-link-net")]
+        session: None,
         audio,
         recorder: None,
         encodings: Vec::new(),
@@ -1464,6 +1551,9 @@ pub fn run_window(
     if let Some(path) = record {
         window.start_recording(Recording::Video, Some(PathBuf::from(path)), &mut core);
     }
+    let link_host = |port| HostRequest::LinkHost { port, internet: args.link_internet };
+    core.requests.extend(args.link_host.map(link_host));
+    core.requests.extend(args.link_join.clone().map(HostRequest::LinkJoin));
     if recording_wav() {
         core.recording.insert(Recording::Wav);
     }
@@ -1710,6 +1800,7 @@ pub fn run_window(
         let inputs_logged = core.settings.logs_inputs();
         let unseen = turbo
             && !inputs_logged
+            && !window.is_linked()
             && core.csl.is_none()
             && window.recorder.is_none()
             && window.series.is_none()
@@ -1745,6 +1836,7 @@ pub fn run_window(
         CommandTarget::motherboard_mut(&mut core).set_fallback(fallback);
         let batched = fast > 1
             && !inputs_logged
+            && !window.is_linked()
             && core.csl.is_none()
             && window.recorder.is_none()
             && window.series.is_none()
@@ -1767,6 +1859,7 @@ pub fn run_window(
         let emulation_starts = std::time::Instant::now();
         let skipped = core.settings.frame_skip
             && !inputs_logged
+            && !window.is_linked()
             && !turbo
             && core.settings.speed == Speed::Factor(1.0)
             && core.csl.is_none()
@@ -1798,13 +1891,19 @@ pub fn run_window(
             core.motherboard.take_audio_samples();
             continue;
         }
-        let scripted = core.csl.is_some();
+        // (a script has its own time; a frame of linked CPCs has the wait for the others in its)
+        let timed = core.csl.is_none() && !window.is_linked();
         let frame = window.run_seen(&mut core);
-        if real_time && !scripted {
+        if real_time && timed {
             auto_precision.frame(emulation_starts.elapsed().as_secs_f64() * 1e3, behind);
         }
         let Some(mut frame) = frame else {
-            continue; // paused mid-frame, or the script's frame not over
+            // paused mid-frame, the script's frame not over, or other bemus waited for: the
+            // window stays alive
+            if window.is_linked() {
+                window.show_again(&core.settings);
+            }
+            continue;
         };
         core.settings.frame_times.push(frame_time(emulation_starts, last_turn, true));
         let samples = window.frame_sound(&mut core);

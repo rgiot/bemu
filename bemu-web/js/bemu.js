@@ -472,7 +472,7 @@ export class Bemu {
     get tape() { return this.#state.tape ?? undefined; }
 
     /**
-     * A CPC+ cartridge (a .cpr, or a zip holding one: the first .cpr, or the one named `entry`), from a
+     * A CPC+ cartridge (a .cpr or an .xpr, or a zip holding one: the first, or the one named `entry`), from a
      * URL, a File/Blob or bytes. The machine must be a CPC+ (`model: '6128plus'`, '464plus' or 'gx4000');
      * it restarts to boot the cartridge.
      */

@@ -35,7 +35,7 @@ pub use bemu_ext_vortex::vortex;
 #[cfg(feature = "ext-ulifac")]
 pub use bemu_ext_ulifac::ulifac;
 #[cfg(feature = "ext-link")]
-pub use bemu_ext_link as link;
+pub mod link;
 #[cfg(feature = "ext-picogx")]
 pub use bemu_ext_picogx::picogx;
 #[cfg(feature = "ext-dandanator")]

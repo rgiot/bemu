@@ -455,6 +455,23 @@ fn an_end_of_the_link_cable_is_plugged() {
     assert!(!cable(&host));
 }
 
+/// The commands of a session with other bemus: a link first, then the host is asked.
+#[cfg(feature = "ext-link-net")]
+#[test]
+fn other_bemus_are_met_with_a_link_plugged() {
+    let mut host = Host::new();
+    for id in [name!("link-host"), name!("link-host-internet"), name!("link-join")] {
+        assert!(!state(id, &host).enabled, "{id}: nothing on the printer port");
+        assert!(host.run(id).is_err());
+    }
+    for device in [name!("expansion-vn96-toggle"), name!("expansion-link-cable-toggle")] {
+        host.run(device).unwrap();
+        for id in [name!("link-host"), name!("link-join")] {
+            assert!(state(id, &host).enabled, "{id} with {device}");
+        }
+    }
+}
+
 /// The cards with a stop button come with their ROM: plugged without asking a file, the button works.
 #[cfg(feature = "ext-multiface")]
 #[test]

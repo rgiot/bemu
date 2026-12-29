@@ -180,6 +180,54 @@ impl<V: VideoChips> Board<V> {
         }
     }
 
+    /// Instructions, their picture going to `out`, until the next one reads the PPI's port B once
+    /// the T-state counter passed `free` (`true`), or until that counter reaches `end` or a
+    /// trigger on the PC is due (`false`). Machines wired to one another by their printer ports
+    /// run so, each as far as it does not see what another may still do: the wire comes in by
+    /// that port alone (BUSY, bit 6).
+    pub fn run_to_input<O: VideoOut>(&mut self, out: &mut O, free: usize, end: usize) -> bool {
+        let sees = |board: &Self| board.t_state_counter.value() > free && board.next_reads_port_b();
+        if self.t_state_counter.value() < end && !sees(self) {
+            self.instructions_until(out, |board, _| {
+                board.pc_trigger_due() || board.t_state_counter.value() >= end || sees(board)
+            });
+        }
+        sees(self)
+    }
+
+    /// Whether the instruction at the PC reads the PPI's port B (&F5xx: A11 low, A9 low, A8 high):
+    /// `IN`, `INI`, `IND` and theirs that repeat.
+    fn next_reads_port_b(&self) -> bool {
+        let mut at = self.cpu.pc();
+        let mut next = || {
+            let byte = self.read_byte(at);
+            at = at.wrapping_add(1);
+            byte
+        };
+        let mut opcode = next();
+        // (a prefix of IX or IY that such an instruction does not heed: a few of them at most)
+        for _ in 0..4 {
+            if !matches!(opcode, 0xdd | 0xfd) {
+                break;
+            }
+            opcode = next();
+        }
+        use bemu_chips::z80::{HasValue, Reg8};
+        // (what is on A15-A8 in the input: A, or B. One that repeats counts B down: any port)
+        let high = match opcode {
+            0xdb => self.cpu.reg8(Reg8::A).value(),
+            // IN r,(C) every eighth from &40; INI, IND, INIR, INDR
+            0xed => match next() {
+                0xa2 | 0xaa => self.cpu.reg8(Reg8::B).value(),
+                0xb2 | 0xba => return true,
+                opcode if opcode & 0xc7 == 0x40 => self.cpu.reg8(Reg8::B).value(),
+                _ => return false,
+            },
+            _ => return false,
+        };
+        high & 0b1011 == 0b0001
+    }
+
     /// The trigger on the PC is due (see `Board::due_pc_trigger`, which takes it).
     #[inline]
     fn pc_trigger_due(&self) -> bool {
@@ -237,6 +285,13 @@ impl Motherboard {
     /// See [`Board::run_to`], without a picture.
     pub fn run_unseen_to(&mut self, end: usize) -> RunEnd {
         self.run_to(&mut |_: (RgbLevels, Sync)| {}, end)
+    }
+
+    /// See [`Board::run_to_input`]: a due trigger is fired before this returns.
+    pub fn run_to_input<O: VideoOut>(&mut self, out: &mut O, free: usize, end: usize) -> bool {
+        let reads = on_board!(self, board => board.run_to_input(out, free, end));
+        self.fire_due_pc_trigger();
+        reads
     }
 
     /// See [`Board::run_to`]: a due trigger is fired before this returns.

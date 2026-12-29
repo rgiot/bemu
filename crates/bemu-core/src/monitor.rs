@@ -1875,6 +1875,15 @@ pub trait AnyMonitor: Send {
         notes: Option<&mut dyn crate::motherboard::IoWriteNotes>,
         end: usize,
     ) -> crate::motherboard::RunEnd;
+    /// The board's instructions to the next that reads the PPI's port B; a frame they complete is
+    /// left to [`Self::take_frame`]. See
+    /// [`Motherboard::run_to_input`](crate::motherboard::Motherboard::run_to_input).
+    fn run_to_input(
+        &mut self,
+        motherboard: &mut crate::motherboard::Motherboard,
+        free: usize,
+        end: usize,
+    ) -> bool;
     /// See [`MonitorOf::receive`].
     fn receive(&mut self, rgb: RgbLevels, sync: Sync);
     /// See [`MonitorOf::take_frame`].
@@ -1939,6 +1948,15 @@ impl<M: MonitorModel, F: FullFrame> AnyMonitor for MonitorOf<M, F> {
         end: usize,
     ) -> crate::motherboard::RunEnd {
         motherboard.run_to_frame(self, notes, end)
+    }
+
+    fn run_to_input(
+        &mut self,
+        motherboard: &mut crate::motherboard::Motherboard,
+        free: usize,
+        end: usize,
+    ) -> bool {
+        motherboard.run_to_input(self, free, end)
     }
 
     fn receive(&mut self, rgb: RgbLevels, sync: Sync) {

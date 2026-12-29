@@ -106,7 +106,7 @@ pub struct Args {
     #[arg(long = "dsk", value_name = "PATH", help_heading = MEDIA)]
     pub dsk_a: Option<String>,
 
-    /// A CPC+ cartridge: a .cpr or an .xpr, a zip archive (its first .cpr) or `archive.zip#name.cpr`,
+    /// A CPC+ cartridge: a .cpr or an .xpr, a zip archive (its first one) or `archive.zip#name.cpr`,
     /// instead of the system cartridge (firmware, BASIC, AMSDOS). The machine is a 6128+ unless
     /// --model names another CPC+.
     #[arg(long, value_name = "PATH", help_heading = MEDIA)]
@@ -466,6 +466,21 @@ pub struct Args {
     /// (Power Tetris, Rubik's Race).
     #[arg(long, conflicts_with_all = ["digiblaster", "dmp2000", "vn96"], help_heading = EXPANSIONS)]
     pub link_cable: bool,
+
+    /// Wait on this TCP port (6128 by default) for other bemus, whose CPCs are then on the same
+    /// wire or cable as this one: with --vn96 or --link-cable, in the window.
+    #[arg(long, value_name = "PORT", num_args = 0..=1, default_missing_value = "6128", value_parser = clap::value_parser!(u16).range(1..), help_heading = EXPANSIONS)]
+    pub link_host: Option<u16>,
+
+    /// With --link-host: the router lets bemus of the Internet in too (by UPnP, until the session
+    /// ends), and the address to give the other players is shown.
+    #[arg(long, requires = "link_host", help_heading = EXPANSIONS)]
+    pub link_internet: bool,
+
+    /// Join the bemu that waits at this address, the one it shows (none: the one that waits on this
+    /// network): with the same of --vn96 or --link-cable as it has, in the window.
+    #[arg(long, value_name = "ADDRESS", num_args = 0..=1, default_missing_value = "", conflicts_with = "link_host", help_heading = EXPANSIONS)]
+    pub link_join: Option<String>,
 
     /// Cheetah's AmDrum: a DAC on the expansion port (an unsigned byte written to &FFxx).
     #[arg(long, help_heading = EXPANSIONS)]

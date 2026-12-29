@@ -593,7 +593,7 @@ fn breakpoints_of_snapshot(snapshot: &Snapshot) -> SnapshotBreakpoints {
     )
 }
 
-/// The breakpoints and symbols of a cartridge: its CPR's chunks other than its pages (REMU,
+/// The breakpoints and symbols of a cartridge: its file's chunks other than its pages (REMU,
 /// BRKC...), as a snapshot's.
 pub fn breakpoints_of_cartridge(cartridge: &bemu_chips::asic::Cartridge) -> SnapshotBreakpoints {
     breakpoints_of_chunks(

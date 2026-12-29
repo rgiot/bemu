@@ -51,6 +51,13 @@ tests start each one a third of a second after the one before, and `examples/lin
 
 ## Running them
 
+Each player in their own bemu, on one computer or several (the manual's "Playing with other bemus"):
+
+    bemu --vn96 --dsk validation/link/shoulder_dash.dsk --autorun --link-host
+    bemu --vn96 --dsk validation/link/shoulder_dash.dsk --autorun --link-join
+
+Switch the Virtual Net 96's device on once the game shows its menu.
+
 The tests (long, so ignored by default); with `BEMU_LINK_SHOTS=folder` each also saves the screens of its
 CPCs at each step:
 

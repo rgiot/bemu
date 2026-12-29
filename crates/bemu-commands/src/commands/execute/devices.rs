@@ -1,6 +1,9 @@
 //! The expansions: Albireo, M4, Nova, the printer, Dandanator, Willy, the boosters...: what each
 //! command does ([`run`]), then when it is available ([`state`]).
 
+#[cfg(any(feature = "ext-digiblaster", feature = "ext-link"))]
+use bemu_chips::expansion_port::PrinterDevice;
+
 use super::*;
 
 /// Run `command` if it is one of this area's ([`elsewhere`] otherwise).
@@ -422,17 +425,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         id!("expansion-digiblaster-toggle") => {
             #[cfg(feature = "ext-digiblaster")]
             {
-                use bemu_core::sound_cards::Digiblaster;
-                let plugged = target
-                    .motherboard()
-                    .printer_port()
-                    .is_some_and(|port| port.device_as::<Digiblaster>().is_some());
-                let mb = target.motherboard_mut();
-                if plugged {
-                    mb.unplug_printer();
-                } else {
-                    mb.plug_printer(Box::new(Digiblaster::default()));
-                }
+                toggle_on_printer_port::<bemu_core::sound_cards::Digiblaster>(target.motherboard_mut());
                 done()
             }
             #[cfg(not(feature = "ext-digiblaster"))]
@@ -442,6 +435,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         id!("expansion-vn96-toggle") | id!("vn96-switch-toggle") => vn96(command, target),
         #[cfg(feature = "ext-link")]
         id!("expansion-link-cable-toggle") => link_cable(target),
+        #[cfg(feature = "ext-link-net")]
+        id!("link-host") | id!("link-host-internet") | id!("link-join") | id!("link-leave") => link_net(command, target),
         #[cfg(feature = "ext-digiblaster")]
         id!("expansion-amdrum-toggle") => toggle::<bemu_core::sound_cards::AmDrum>(target),
         #[cfg(feature = "ext-playcity")]
@@ -665,10 +660,23 @@ fn stop_card<T: bemu_ext_multiface::StopCard>(
     said(format!("the {name} is plugged"))
 }
 
-/// The Virtual Net 96's device, when it is the one on the printer port.
-#[cfg(feature = "ext-link")]
-fn vn96_of(mb: &Motherboard) -> Option<&bemu_ext_link::Vn96> {
+/// The printer port's device, when it is a `T`.
+#[cfg(any(feature = "ext-digiblaster", feature = "ext-link"))]
+fn on_printer_port<T: PrinterDevice>(mb: &Motherboard) -> Option<&T> {
     mb.printer_port().and_then(|port| port.device_as())
+}
+
+/// A `T` plugged on the printer port, in place of what is there, or taken out: whether it is
+/// there now.
+#[cfg(any(feature = "ext-digiblaster", feature = "ext-link"))]
+fn toggle_on_printer_port<T: PrinterDevice + Default>(mb: &mut Motherboard) -> bool {
+    let plug = on_printer_port::<T>(mb).is_none();
+    if plug {
+        mb.plug_printer(Box::<T>::default());
+    } else {
+        mb.unplug_printer();
+    }
+    plug
 }
 
 /// The Virtual Net 96: its device on the printer port (in place of what is there), its switch.
@@ -686,30 +694,48 @@ fn vn96(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             "the Virtual Net 96's switch is off"
         });
     }
-    if vn96_of(mb).is_some() {
-        mb.unplug_printer();
-        return said("the Virtual Net 96 is unplugged");
-    }
-    mb.plug_printer(Box::new(Vn96::default()));
-    said("the Virtual Net 96 is plugged on the printer port, its switch off")
-}
-
-/// An end of the crossed cable of two CPCs, when it is what the printer port has.
-#[cfg(feature = "ext-link")]
-fn link_cable_of(mb: &Motherboard) -> Option<&bemu_ext_link::CableEnd> {
-    mb.printer_port().and_then(|port| port.device_as())
+    said(match toggle_on_printer_port::<Vn96>(mb) {
+        true => "the Virtual Net 96 is plugged on the printer port, its switch off",
+        false => "the Virtual Net 96 is unplugged",
+    })
 }
 
 /// The crossed cable: an end of one on the printer port (in place of what is there).
 #[cfg(feature = "ext-link")]
 fn link_cable(target: &mut dyn CommandTarget) -> CommandResult {
-    let mb = target.motherboard_mut();
-    if link_cable_of(mb).is_some() {
-        mb.unplug_printer();
-        return said("the link cable is unplugged");
+    said(match toggle_on_printer_port::<bemu_ext_link::CableEnd>(target.motherboard_mut()) {
+        true => "an end of the link cable is plugged on the printer port",
+        false => "the link cable is unplugged",
+    })
+}
+
+/// The CPCs of other bemus, linked over the network: waited for, joined, left. The host does it.
+#[cfg(feature = "ext-link-net")]
+fn link_net(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
+    /// (the port bemu-link-net waits on by default)
+    const PORT: i64 = 6128;
+    if command.id == id!("link-leave") {
+        return host(target, HostRequest::LinkLeave);
     }
-    mb.plug_printer(Box::new(bemu_ext_link::CableEnd::default()));
-    said("an end of the link cable is plugged on the printer port")
+    if !is_linkable(target.motherboard()) {
+        return Err(CommandError::Unavailable("plug the Virtual Net 96 or the link cable first".to_owned()));
+    }
+    if command.id == id!("link-join") {
+        let title = "The address the other bemu shows (nothing: the one that waits on this network)";
+        let address = arg!(command, title, ArgKind::Text).text();
+        return host(target, HostRequest::LinkJoin(address));
+    }
+    // (another port is for a script or the command line: nothing to ask)
+    let port = command.arg.as_ref().map_or(Ok(PORT), |arg| arg.number())?;
+    let port = u16::try_from(port).ok().filter(|port| *port > 0);
+    let port = port.ok_or_else(|| CommandError::Invalid("a port from 1 to 65535".to_owned()))?;
+    host(target, HostRequest::LinkHost { port, internet: command.id == id!("link-host-internet") })
+}
+
+/// Whether the printer port has what links a CPC to others.
+#[cfg(feature = "ext-link-net")]
+fn is_linkable(mb: &Motherboard) -> bool {
+    on_printer_port::<bemu_ext_link::Vn96>(mb).is_some() || on_printer_port::<bemu_ext_link::CableEnd>(mb).is_some()
 }
 
 /// The commands of Hackit: plugged with its ROM (bemu comes with none, the first time asks for it), its
@@ -1309,19 +1335,26 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
             CommandState::enabled(has_dmp2000(mb) && target.can(&HostRequest::SavePrintout))
         }
         #[cfg(feature = "ext-digiblaster")]
-        id!("expansion-digiblaster-toggle") => CommandState::checked(
-            mb.printer_port()
-                .is_some_and(|p| p.device_as::<bemu_core::sound_cards::Digiblaster>().is_some()),
-        ),
+        id!("expansion-digiblaster-toggle") => {
+            CommandState::checked(on_printer_port::<bemu_core::sound_cards::Digiblaster>(mb).is_some())
+        }
         #[cfg(feature = "ext-link")]
-        id!("expansion-vn96-toggle") => CommandState::checked(vn96_of(mb).is_some()),
+        id!("expansion-vn96-toggle") => CommandState::checked(on_printer_port::<bemu_ext_link::Vn96>(mb).is_some()),
         #[cfg(feature = "ext-link")]
-        id!("expansion-link-cable-toggle") => CommandState::checked(link_cable_of(mb).is_some()),
+        id!("expansion-link-cable-toggle") => CommandState::checked(on_printer_port::<bemu_ext_link::CableEnd>(mb).is_some()),
         #[cfg(feature = "ext-link")]
         id!("vn96-switch-toggle") => {
-            let device = vn96_of(mb);
+            let device = on_printer_port::<bemu_ext_link::Vn96>(mb);
             CommandState { enabled: device.is_some(), checked: device.is_some_and(|device| device.is_on()) }
         }
+        #[cfg(feature = "ext-link-net")]
+        id!("link-host") | id!("link-host-internet") => {
+            CommandState::enabled(is_linkable(mb) && target.can(&HostRequest::LinkHost { port: 0, internet: false }))
+        }
+        #[cfg(feature = "ext-link-net")]
+        id!("link-join") => CommandState::enabled(is_linkable(mb) && target.can(&HostRequest::LinkJoin(String::new()))),
+        #[cfg(feature = "ext-link-net")]
+        id!("link-leave") => CommandState::enabled(target.can(&HostRequest::LinkLeave)),
         #[cfg(feature = "ext-digiblaster")]
         id!("expansion-amdrum-toggle") => CommandState::checked(mb.has_expansion::<bemu_core::sound_cards::AmDrum>()),
         #[cfg(feature = "ext-playcity")]

@@ -609,6 +609,7 @@ dependencies = [
  "flate2",
  "hxcfe",
  "rar-reader",
+ "serde",
  "sevenz-rust2",
  "tar",
  "zip",
