@@ -219,7 +219,8 @@ impl Bemu {
 }
 
 fn run_until(bemus: &mut [Bemu], what: &str, mut until: impl FnMut(&[Bemu]) -> bool) {
-    let give_up = Instant::now() + Duration::from_secs(60);
+    // (long: only for a session that hangs, not for a slow computer)
+    let give_up = Instant::now() + Duration::from_secs(300);
     while !until(bemus) {
         for bemu in bemus.iter_mut() {
             bemu.turn();
@@ -302,15 +303,26 @@ fn three_bemus_have_the_same_cpcs() {
         .all(|bemu| read(bemu).iter().any(|byte| byte & 0x40 == 0)));
 }
 
-/// Over a network that takes 60 ms each way, the CPCs run at their speed, their keys later.
+/// Over a network that takes 60 ms each way, the CPCs run at their speed, their keys later: the
+/// frames do not wait for the network, which has the keys of the turns to come on its way.
 #[test]
 fn a_slow_network_makes_the_keys_late_not_the_cpcs() {
     const LAG: Duration = Duration::from_millis(60);
+    /// The time of a frame, in what a CPC alone takes to run it: each bemu has two CPCs, linked.
+    const PACE: u32 = 6;
     // each on its thread, a frame every 20 ms as a window has it
     let both = std::sync::Arc::new(std::sync::Barrier::new(2));
     let play = |mut machine: Motherboard, session: Session, both: &std::sync::Barrier| {
         // (on the ticks, four CPCs in this build ask more than two cores have: see `speed`)
         machine.set_precision(Precision::Nop);
+        // a frame every 20 ms, or less often on a computer too slow for that (the tests of a pull
+        // request run on one, several at a time): from what a CPC alone takes there
+        let mut sample = cpc(CpcModel::Cpc6128, &talker(3));
+        sample.set_precision(Precision::Nop);
+        both.wait();
+        let alone = Instant::now();
+        sample.run_unseen(10 * 80_000);
+        let pace = Duration::from_micros(19_968).max(alone.elapsed() / 10 * PACE);
         let mut bemu = Bemu::new(session.with_lag(LAG), machine);
         while bemu.session.players() < 2 {
             bemu.turn();
@@ -318,14 +330,15 @@ fn a_slow_network_makes_the_keys_late_not_the_cpcs() {
         let delay = bemu.session.play.as_ref().unwrap().delay();
         let (start, from) = (Instant::now(), bemu.frames);
         while start.elapsed() < Duration::from_secs(4) {
-            let due = start + Duration::from_micros(19_968) * (bemu.frames - from) as u32;
+            let due = start + pace * (bemu.frames - from) as u32;
             std::thread::sleep(due.saturating_duration_since(Instant::now()));
             bemu.turn();
         }
         // (the first to end does not leave the other alone)
         both.wait();
         assert_alike(std::slice::from_ref(&bemu));
-        (bemu.frames - from, delay)
+        let asked = (4.0 / pace.as_secs_f64()) as usize;
+        (bemu.frames - from, asked, delay)
     };
     let (tell, port) = channel();
     let ends = both.clone();
@@ -342,9 +355,15 @@ fn a_slow_network_makes_the_keys_late_not_the_cpcs() {
         play(machine, session, &both)
     });
     for thread in [host, guest] {
-        let (frames, delay) = thread.join().unwrap();
-        assert!((5..=8).contains(&delay), "{delay} turns for 60 ms");
-        assert!(frames >= 170, "{frames} frames of 200 in four seconds");
+        let (frames, asked, delay) = thread.join().unwrap();
+        eprintln!("{frames} frames of {asked}, keys {delay} turns later");
+        // (more on a busy computer, whose answers are late)
+        assert!(delay >= 5, "{delay} turns for 60 ms");
+        // (a frame that waited for the keys to go and come would take 120 ms: 33 of 200)
+        assert!(
+            frames * 2 >= asked,
+            "{frames} frames of {asked} in four seconds"
+        );
     }
 }
 
