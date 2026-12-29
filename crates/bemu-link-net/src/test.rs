@@ -164,14 +164,61 @@ fn another_version_is_refused() {
         .refusal(Link::Cable, "")
         .unwrap()
         .contains("Virtual Net 96"));
-    let mut older = hello(Link::Cable);
-    if let Message::Hello { bemu, .. } = &mut older {
+    let mut other = hello(Link::Cable);
+    if let Message::Hello { bemu, .. } = &mut other {
         *bemu = "0.9.0".to_owned();
     }
-    assert!(older
-        .refusal(Link::Cable, "")
-        .unwrap()
-        .contains("the same version is needed"));
+    let refusal = other.refusal(Link::Cable, "").unwrap();
+    let mine = env!("CARGO_PKG_VERSION");
+    assert!(refusal.contains(&format!("waits is {mine},")), "{refusal}");
+    assert!(refusal.contains("joins is 0.9.0,"), "{refusal}");
+}
+
+/// Two builds of the same version whose machines differ: both players are told the two formats, and
+/// which bemu is the older.
+#[test]
+fn both_are_told_the_versions() {
+    use bemu_core::motherboard::STATE_VERSION;
+    let machine = cpc(CpcModel::Cpc6128, &talker(3));
+    for theirs in [STATE_VERSION - 1, STATE_VERSION + 1] {
+        let host = Session::host(&machine, 0).unwrap();
+        let stream = TcpStream::connect(("127.0.0.1", host.port().unwrap())).unwrap();
+        let mut bemus = [Bemu::new(host, cpc(CpcModel::Cpc6128, &talker(3)))];
+        let (says, said) = channel();
+        let guest = wire::Peer::new(stream, 0, says, Duration::ZERO).unwrap();
+        let mut hello = Message::hello(Link::VirtualNet, "");
+        if let Message::Hello { state, .. } = &mut hello {
+            *state = theirs;
+        }
+        guest.say(hello);
+        let mut told = None;
+        run_until(&mut bemus, "the refusal", |_| {
+            if let Ok((_, Event::Said(Message::Refused(why)))) = said.try_recv() {
+                told = Some(why);
+            }
+            told.is_some()
+        });
+        let told = told.unwrap();
+        for format in [STATE_VERSION, theirs] {
+            assert!(
+                told.contains(&format!("machine format {format},")),
+                "{told}"
+            );
+        }
+        let (waits, joins) = told.split_once("; the one that joins").unwrap();
+        assert_eq!(
+            waits.contains("the older"),
+            theirs > STATE_VERSION,
+            "{told}"
+        );
+        assert_eq!(
+            joins.contains("the older"),
+            theirs < STATE_VERSION,
+            "{told}"
+        );
+        let noted = bemus[0].notes.iter().any(|note| note.contains(&told));
+        assert!(noted, "{:?}", bemus[0].notes);
+    }
 }
 
 /// A CPC with a card, or without a link, is not given.
