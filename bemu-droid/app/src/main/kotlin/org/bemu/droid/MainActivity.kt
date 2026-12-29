@@ -111,7 +111,7 @@ class MainActivity : ComponentActivity(), Controls {
     /** A finger on the picture moves the CPC's mouse (or aims the Gunstick). */
     override val mouse: Boolean
         get() = settings.mouse != "none"
-    /** Whether a cartridge (CPR) is inserted: BemuScreen shows the joystick then. */
+    /** Whether a cartridge (CPR, XPR) is inserted: BemuScreen shows the joystick then. */
     override var cartridgeLoaded: Boolean
         get() = _cartridgeLoaded
         set(value) {

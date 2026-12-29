@@ -55,7 +55,7 @@ pub enum MediaKind {
     Disc,
     /// A CDT / TZX tape.
     Tape,
-    /// A CPC+ / GX4000 cartridge (CPR).
+    /// A CPC+ / GX4000 cartridge (CPR, XPR).
     Cartridge,
     /// A SNA snapshot.
     Snapshot,

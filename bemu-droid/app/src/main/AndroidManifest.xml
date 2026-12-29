@@ -54,6 +54,10 @@
                 <data android:pathPattern=".*\\..*\\.cpr" />
                 <data android:pathPattern=".*\\..*\\..*\\.cpr" />
                 <data android:pathPattern=".*\\..*\\..*\\..*\\.cpr" />
+                <data android:pathPattern=".*\\.xpr" />
+                <data android:pathPattern=".*\\..*\\.xpr" />
+                <data android:pathPattern=".*\\..*\\..*\\.xpr" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.xpr" />
                 <data android:pathPattern=".*\\.hfe" />
                 <data android:pathPattern=".*\\..*\\.hfe" />
                 <data android:pathPattern=".*\\..*\\..*\\.hfe" />
@@ -90,6 +94,10 @@
                 <data android:pathPattern=".*\\..*\\.CPR" />
                 <data android:pathPattern=".*\\..*\\..*\\.CPR" />
                 <data android:pathPattern=".*\\..*\\..*\\..*\\.CPR" />
+                <data android:pathPattern=".*\\.XPR" />
+                <data android:pathPattern=".*\\..*\\.XPR" />
+                <data android:pathPattern=".*\\..*\\..*\\.XPR" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.XPR" />
                 <data android:pathPattern=".*\\.HFE" />
                 <data android:pathPattern=".*\\..*\\.HFE" />
                 <data android:pathPattern=".*\\..*\\..*\\.HFE" />

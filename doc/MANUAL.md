@@ -160,23 +160,33 @@ under another. In the library: `MotherboardBuilder::set_precision`, `Motherboard
 
 ### CPC+ and GX4000
 
-`--model 6128plus|464plus|gx4000` is a CPC+: its ASIC (`src/asic.rs`) replaces the CRTC
+`--model 6128plus|464plus|gx4000` is a CPC+: its ASIC (`crates/bemu-chips/src/asic.rs`) replaces the CRTC
 (always type 3), the Gate Array, the PAL and the PPI, and a cartridge replaces the ROMs. The
 6128+ has 128K and a disc interface, the 464+ and the GX4000 64K (Arnold V specification).
 The system cartridge (firmware, BASIC, AMSDOS, Burnin' Rubber; French with `--french`) is built
-in; `--cart game.cpr` (or a zip archive, `archive.zip#game.cpr`) puts another one in the slot
+in; `--cart game.cpr` (or a `.xpr`, or a zip archive, `archive.zip#game.cpr`) puts another one in the slot
 and makes the machine a 6128+ unless `--model` names another CPC+. In a CSL script:
-`cpc_model 4|5|6` and `rom_config C 0 'game.cpr'` (`rom_dir`), at the next `reset`.
+`cpc_model 4|5|6` and `rom_config C 0 'game.cpr'` (or `'game.xpr'`; `rom_dir`), at the next `reset`.
 
 ```sh
 cargo run --release -- --cart sonic.cpr
+cargo run --release -- --cart validation/demos/tactical_transmissions/tactical_tracker.xpr
 cargo run --release -- --model 6128plus --dsk demo.dsk   # f1 for BASIC, then RUN"
 ```
 
 A cartridge of more than 512K, which no Amstrad machine knows, works as in ACE-DL: it is in slots of
 512K, and reading one of the last bytes of page 0 (`&3FFF` for the first slot, `&3FFE` for the
-second, and so on) puts another slot there, with its own page 0. A `.cpr` holds 100 pages (1.6 MB);
-an `.xpr`, ACE-DL's extended format, more. A reset goes back to the first slot.
+second, and so on) puts another slot there, with its own page 0. A reset goes back to the first slot.
+
+Two formats of cartridge files are read, wherever a cartridge goes in (`--cart`, the File menu, a file
+dropped on the window, a zip archive, a CSL script, the debug server, the Play2CPC and the PicoGX), and
+told apart by what they hold, not by their names:
+
+- `.cpr`, the usual one: up to 100 pages of 16K (1.6 MB);
+- `.xpr`, ACE-DL's extended format, for larger cartridges: bemu takes up to 1024 pages (16 MB). The file
+  can say that its slots are of fewer than 32 pages.
+
+In the machine's own slot both are read only. The C4CPC takes no `.xpr`.
 
 What the ASIC adds is emulated: the lock (the sequence on `&BCxx`), RMR2 (`&7Fxx`, `&A0-&BF`:
 the cartridge page of the lower ROM, where it is, the register page at `&4000`), the cartridge

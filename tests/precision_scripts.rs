@@ -389,6 +389,9 @@ plus_programs! {
     /// The soft scroll written inside the lines.
     rewired_is_shown_alike_by_auto: "rewired" in "demos/rewired" from "RE-WIRED.zip";
     sappy_is_shown_alike_by_auto: "sappy" in "demos/sappy" from "sappy.zip";
+    /// Its music streamed by the three DMA channels, a value a line.
+    tactical_transmissions_is_shown_alike_by_auto:
+        "tactical_transmissions" in "demos/tactical_transmissions" from "tactical_tracker.xpr";
     sonic_is_shown_alike_by_auto: "sonic" in "games/sonic"
         from "Sonic the Hedgehog (UK) (64K) (2025) [Original].cpr";
     /// The rings lost on the spikes: sprites used several times in a frame.

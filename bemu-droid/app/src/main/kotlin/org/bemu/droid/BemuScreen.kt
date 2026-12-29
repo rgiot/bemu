@@ -54,7 +54,7 @@ interface Controls {
     fun rotate()
     fun settings()
     fun catalogues()
-    /** Whether a cartridge (CPR) is inserted: the joystick is then shown by default. */
+    /** Whether a cartridge (CPR, XPR) is inserted: the joystick is then shown by default. */
     var cartridgeLoaded: Boolean
     /** Whether a finger on the picture moves a CPC mouse or aims the Gunstick (settings). */
     val mouse: Boolean
@@ -65,7 +65,7 @@ interface Controls {
  * the joystick below it; in landscape the picture in the middle, the stick on its left and the fire
  * buttons on its right. The CPC keyboard, when asked for, is drawn over the picture, translucent.
  * The joystick is hidden by default: the user asks for it with the toolbar, as for the keyboard; a
- * cartridge (CPR) brings it back because a game is likely.
+ * cartridge (CPR, XPR) brings it back because a game is likely.
  */
 @Composable
 fun BemuScreen(controls: Controls) {
