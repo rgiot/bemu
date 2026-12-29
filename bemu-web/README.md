@@ -163,6 +163,7 @@ have the focus, to the CPC otherwise.
 | `typeText(text)` | type `text` on the CPC's keyboard (`\n` is RETURN), a paste; not while a script plays |
 | `screenshot()` | the last frame as a PNG file (`Uint8Array`, the raw 768×272 picture), or `undefined` |
 | `getDisc(drive)` | the DSK image in drive `'A'` or `'B'`, with what the CPC wrote on it (`Uint8Array`), or `undefined` |
+| `driveLeds` | the LEDs of the drives A and B, `[a, b]` from 0 (dark) to 1, as on the machine: lit while the disc controller selects the drive, the motor on or off (Big Cheese 2 makes a level meter of A's). A's glimmers at rest, B's is dark without a disc |
 | `driveActive` | `true` while the drive motor runs, i.e. the drive is being accessed |
 | `fullscreen()` | toggle fullscreen (also `F11` on the emulator) |
 | `enableAudio()` | start the sound from a click or key handler of the page, instead of waiting for the first click in the emulator |

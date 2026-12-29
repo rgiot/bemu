@@ -64,23 +64,24 @@ export function unmountEmulator() {
 }
 
 /**
- * The drive light and the frame rate of `emu` in `bar` (an `.indicators` element under the picture).
- * The light is on while the drive's motor runs, and bright while sectors move (each transfer the
- * controller begins keeps it bright a moment). Returns what stops them.
+ * The LEDs of the drives and the frame rate of `emu` in `bar` (an `.indicators` element under the
+ * picture). The LEDs are the machine's (`emu.driveLeds`). Returns what stops them.
  */
 function indicators(emu, bar) {
-  const led = document.createElement('span');
-  led.className = 'led';
-  const drive = document.createElement('span');
-  drive.textContent = 'Drive';
+  const leds = ['A', 'B'].map((name) => {
+    const drive = document.createElement('span');
+    drive.className = 'drive';
+    const led = document.createElement('span');
+    led.className = 'led';
+    drive.append(led, `Drive ${name}`);
+    return { drive, led };
+  });
   const rate = document.createElement('span');
   rate.className = 'rate';
   const cost = document.createElement('span');
   cost.className = 'cost';
-  bar.replaceChildren(led, drive, rate, cost);
+  bar.replaceChildren(...leds.map(({ drive }) => drive), rate, cost);
   bar.hidden = false;
-  let transfers = emu.driveTransfers;
-  let brightUntil = 0;
   let frame = 0;
   let lastTick = 0;
   let lastStats = 0;
@@ -93,12 +94,7 @@ function indicators(emu, bar) {
       rate.textContent = 'the emulator does not answer';
       cost.textContent = '';
     }
-    if (emu.driveTransfers !== transfers) {
-      transfers = emu.driveTransfers;
-      brightUntil = now + 150;
-    }
-    led.classList.toggle('on', Boolean(emu.driveActive));
-    led.classList.toggle('busy', now < brightUntil);
+    leds.forEach(({ led }, i) => led.style.setProperty('--lit', emu.driveLeds?.[i] ?? 0));
     frame = requestAnimationFrame(tick);
   };
   frame = requestAnimationFrame(tick);

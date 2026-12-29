@@ -876,36 +876,10 @@ fn measured_speed(ui: &egui::Ui, mb: &bemu_core::motherboard::Motherboard, runni
     speed
 }
 
-/// The LED of each drive, 0 to 1 as the eye sees it: lit while the FDC selects that drive. The FDC
-/// goes round the drives every 2 ms and ends on drive B: A only glimmers at rest, and a program can
-/// play with it (Big Cheese 2 makes a level meter of it). A drive B with no disc is dark, as if there
-/// were none.
+/// The LED of each drive, 0 to 1 as the eye sees it (see [`bemu_chips::fdc::LedMeter`]).
 pub(super) fn drive_brightness(ui: &egui::Ui, fdc: &bemu_chips::fdc::Fdc) -> [f32; 2] {
-    #[derive(Clone, Copy, Default)]
-    struct Seen {
-        time_us: u64,
-        lit_us: [u64; 2],
-        brightness: [f32; 2],
-    }
     let id = egui::Id::unique("drive-leds-seen");
-    let mut seen: Seen = ui.data(|d| d.get_temp(id)).unwrap_or_default();
-    let (time_us, lit_us) = (fdc.time_us(), [0, 1].map(|drive| fdc.led_us(drive)));
-    if time_us != seen.time_us {
-        let elapsed = time_us.saturating_sub(seen.time_us);
-        let brightness = [0, 1].map(|drive| perceived(lit_us[drive].saturating_sub(seen.lit_us[drive]), elapsed));
-        seen = Seen { time_us, lit_us, brightness };
-        ui.data_mut(|d| d.insert_temp(id, seen));
-    }
-    let [a, b] = seen.brightness;
-    [a, if fdc.has_disk(bemu_chips::fdc::FdcDrive::B) { b } else { 0.0 }]
-}
-
-/// How bright a light on `lit_us` of `elapsed_us` looks (the eye's response, as a screen's gamma).
-fn perceived(lit_us: u64, elapsed_us: u64) -> f32 {
-    if elapsed_us == 0 {
-        return 0.0;
-    }
-    (lit_us as f32 / elapsed_us as f32).min(1.0).powf(1.0 / 2.2)
+    ui.data_mut(|d| d.get_temp_mut_or_default::<bemu_chips::fdc::LedMeter>(id).look(fdc))
 }
 
 /// The drives, right to left (B at the edge): the LED as bright as the drive's (see

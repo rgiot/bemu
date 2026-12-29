@@ -53,6 +53,23 @@
   }
  },
  {
+  "id": "bigcheese2",
+  "title": "Big Cheese 2 (Mortel)",
+  "category": "Demos",
+  "description": "A 128K demo of 1996. In its second part (SPACE after the credits, the script presses it) the LED of drive A, under the picture, follows the music: it flashes on the loud notes, the drive's motor off. The first ones come some 25 seconds in.",
+  "files": [
+   "validation/demos/bigcheese2/bigcheese2.dsk"
+  ],
+  "config": {
+   "model": "6128",
+   "crtc": 0
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/bigcheese2/bigcheese2.csl"
+  }
+ },
+ {
   "id": "borderline",
   "title": "Borderline (Pulpo Corrosivo)",
   "category": "Demos",

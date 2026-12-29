@@ -101,6 +101,8 @@ pub struct Emulator {
     mouse: crate::mouse::PageMouse,
     /// The canvas's device pixels per CSS pixel.
     pixel_ratio: f32,
+    /// See [`Self::drive_leds`].
+    drive_leds: bemu::fdc::LedMeter,
 }
 
 #[wasm_bindgen]
@@ -166,6 +168,7 @@ impl Emulator {
             overlay_shown: (false, false),
             mouse: Default::default(),
             pixel_ratio: 1.0,
+            drive_leds: bemu::fdc::LedMeter::default(),
         })
     }
 
@@ -1052,6 +1055,13 @@ impl Emulator {
             .write_to(&mut png, image::ImageOutputFormat::Png)
             .map_err(|e| JsError::new(&e.to_string()))?;
         Ok(Some(png))
+    }
+
+    /// The LEDs of the drives A and B since the last call, 0 (dark) to 1, as the desktop shows them:
+    /// lit while the FDC selects the drive, the motor on or off.
+    pub fn drive_leds(&mut self) -> Vec<f32> {
+        let machine = self.csl.as_ref().map_or(&self.motherboard, CslRunner::motherboard);
+        self.drive_leds.look(machine.fdc()).to_vec()
     }
 
     /// Whether the disc drive motor is running, i.e. the drive is being accessed.

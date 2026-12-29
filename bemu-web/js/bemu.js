@@ -589,6 +589,11 @@ export class Bemu {
 
     /** The DSK image in drive 'A' or 'B' with what the CPC wrote on it (a Promise of a Uint8Array), or undefined. */
     getDisc(drive) { return this.#transport.call('getDisc', [driveNumber(drive)]); }
+    /**
+     * The LEDs of the drives A and B, 0 (dark) to 1, as on the machine: lit while the disc controller
+     * selects the drive, the motor on or off. Drive A's glimmers at rest; B's is dark without a disc.
+     */
+    get driveLeds() { return this.#state.driveLeds; }
     /** Whether the drive motor runs (the drive is being accessed). */
     get driveActive() { return this.#state.driveActive; }
     /** How many disc transfers began so far (wrapping): the drive light flashes when it changes. */
