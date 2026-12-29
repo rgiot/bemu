@@ -430,6 +430,10 @@ pub struct DeviceFiles {
     pub ulifac_lower: bool,
     pub ulifac_roms: std::collections::BTreeMap<u8, String>,
     pub ulifac_slot: Option<u8>,
+    /// What is at the other end of the ULIfAC's serial port (see `cards::UlifacSerial`), and what
+    /// was written in its EEPROM when the card was last looked at.
+    pub ulifac_serial: Option<String>,
+    pub ulifac_eeprom: String,
     /// The cartridge of the Play2CPC, a file.
     pub play2cpc: Option<String>,
     /// The upper ROMs fitted by name (Machine > ROMs: a file, or `inner://NAME`), by slot: what
@@ -514,6 +518,8 @@ impl Default for DeviceFiles {
             ulifac_lower: false,
             ulifac_roms: Default::default(),
             ulifac_slot: None,
+            ulifac_serial: None,
+            ulifac_eeprom: String::new(),
             play2cpc: None,
             roms: Default::default(),
         }

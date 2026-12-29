@@ -92,6 +92,9 @@ const ULIFAC_ROMS: &str = "ulifacRoms";
 /// The keys of its USB key and of the program of its microcontroller.
 const ULIFAC_USB: &str = "ulifacUsb";
 const ULIFAC_FIRMWARE: &str = "ulifacFirmware";
+/// The keys of what is at its serial port, and of what is written in its EEPROM.
+const ULIFAC_SERIAL: &str = "ulifacSerial";
+const ULIFAC_EEPROM: &str = "ulifacEeprom";
 
 /// The drives as `devices.gotek` names them, and the commands of their Goteks' USB keys.
 const GOTEKS: [(&str, &str, &str); 2] = [
@@ -132,6 +135,11 @@ fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
     if !ulifac.is_empty() {
         devices.insert(ULIFAC_ROMS.to_owned(), Value::Object(ulifac));
     }
+    // (its EEPROM is kept with the card out too)
+    let eeprom = ulifac_eeprom(target).unwrap_or_else(|| files.ulifac_eeprom.clone());
+    if !eeprom.is_empty() {
+        devices.insert(ULIFAC_EEPROM.to_owned(), json!(eeprom));
+    }
     if let Some((opl3, s2p)) = files.willy_bases() {
         let defaults = super::DeviceFiles::default().willy_bases();
         let mut willy = serde_json::Map::new();
@@ -160,6 +168,9 @@ fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
         }
         if let Some(firmware) = &files.ulifac_firmware {
             devices.insert(ULIFAC_FIRMWARE.to_owned(), json!(firmware));
+        }
+        if let Some(serial) = &files.ulifac_serial {
+            devices.insert(ULIFAC_SERIAL.to_owned(), json!(serial));
         }
     }
     // the cards of the registry that come with a file
@@ -224,7 +235,8 @@ fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
 /// The jumpers and the files of the cards that `devices` names, before the cards are plugged
 /// by their radio items and switches (which plug them with what the settings say): the
 /// Booster's link and files, Willy's bases, the M4's ROM, slot and WiFi, the Dandanator
-/// writable or not, the C4CPC's switches, the ULIfAC's ROMs, key and firmware. Left out: as by default.
+/// writable or not, the C4CPC's switches, the ULIfAC's ROMs, key, firmware, serial port and
+/// EEPROM. Left out: as by default.
 fn load_device_settings(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec<String>) {
     let Some(now) = target.settings().map(|s| s.devices.clone()) else {
         return;
@@ -261,12 +273,15 @@ fn load_device_settings(target: &mut dyn CommandTarget, devices: &Value, notes: 
             .collect(),
         ulifac_usb,
         ulifac_firmware: ulifac_firmware.map(|path| path.display().to_string()),
+        ulifac_serial: text(&devices[ULIFAC_SERIAL]),
+        ulifac_eeprom: text(&devices[ULIFAC_EEPROM]).unwrap_or_default(),
         ..now.clone()
     };
     // a ULIfAC plugged with other files: plugged again with these (its switch finds it in)
     #[cfg(feature = "ext-ulifac")]
-    if (&wanted.ulifac_roms, &wanted.ulifac_usb, &wanted.ulifac_firmware)
-        != (&now.ulifac_roms, &now.ulifac_usb, &now.ulifac_firmware)
+    if ((&wanted.ulifac_roms, &wanted.ulifac_usb, &wanted.ulifac_firmware, &wanted.ulifac_serial)
+        != (&now.ulifac_roms, &now.ulifac_usb, &now.ulifac_firmware, &now.ulifac_serial)
+        || ulifac_eeprom(target).is_some_and(|eeprom| eeprom != wanted.ulifac_eeprom))
         && state(name!("expansion-ulifac-toggle"), target).checked {
         if let Err(error) = super::cards::fit_ulifac(target.motherboard_mut(), &wanted) {
             notes.push(format!("the ULIfAC: {error}"));
@@ -289,6 +304,14 @@ fn load_device_settings(target: &mut dyn CommandTarget, devices: &Value, notes: 
             run(target, id, Some(Arg::Text(wanted)), key, notes);
         }
     }
+}
+
+/// What is written in the EEPROM of the ULIfAC plugged.
+fn ulifac_eeprom(target: &dyn CommandTarget) -> Option<String> {
+    #[cfg(feature = "ext-ulifac")]
+    return Some(target.motherboard().expansion_port()?.device::<bemu_ext_ulifac::ulifac::Ulifac>()?.eeprom_text());
+    #[cfg(not(feature = "ext-ulifac"))]
+    return None.filter(|_: &String| target.has_file_system());
 }
 
 type Rom = Option<(String, std::sync::Arc<[u8]>)>;
@@ -1240,6 +1263,8 @@ mod tests {
         name!("xmem-hidden-toggle"),
         name!("expansion-xmass-toggle"),
         name!("willy-s2p-toggle"),
+        name!("ulifac-serial-none"),
+        name!("ulifac-serial-wifi"),
         name!("rom-set-orgams"),
         name!("rom-set-unidos"),
         name!("rom-set-symbos"),
@@ -1255,6 +1280,7 @@ mod tests {
         (name!("debug-pause-toggle"), "where the run is, not a choice"),
         (name!("video-fullscreen-toggle"), "the window's state: a start in fullscreen is asked, not kept"),
         (name!("snapshot-save-on-exit-toggle"), "names the file of this run's end"),
+        (name!("ulifac-receive-toggle"), "said once |2PC is about to send"),
         (name!("audio-channel-a-toggle"), "to listen to a part of a tune: every start plays all of it"),
         (name!("audio-channel-b-toggle"), "as channel A"),
         (name!("audio-channel-c-toggle"), "as channel A"),

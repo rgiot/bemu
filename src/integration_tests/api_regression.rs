@@ -88,6 +88,13 @@ fn steady(value: &mut Value) {
             }
         }
         Value::Array(items) => items.iter_mut().for_each(steady),
+        // (the answers of the MCP: JSON in a text)
+        Value::String(text) => {
+            if let Some((before, after)) = text.split_once("\"fps\":") {
+                let rest = after.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+                *text = format!("{before}\"fps\":0.0{rest}");
+            }
+        }
         _ => {}
     }
 }

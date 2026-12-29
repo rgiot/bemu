@@ -12,8 +12,8 @@ use std::sync::{Arc, OnceLock};
 const FLASH: usize = 0x2_0000;
 pub const ROM_SIZE: usize = 0x4000;
 
-/// The card's own ROM: where it is in the flash, and its length (&C000 to &FA01).
-const ROM: (usize, usize) = (0x1_8905, 0x3a02);
+/// The card's own ROM: where it is in the flash, and its length (&C000 to &FA00).
+const ROM: (usize, usize) = (0x1_8905, 0x3a01);
 const AMSDOS: usize = 0x0_435f;
 const PARADOS: usize = 0x1_22e5;
 
@@ -31,25 +31,26 @@ pub struct Overlay {
 
 /// The overlays, by the order of their commands' jumps at &C158: |TER, |HELP, |GALA, |PACMAN,
 /// |KGOR, |WF, |FORMAT, |DISK, |SET, |FM, |FSM, |ROM, |DIA, |R, |COM, |FMG; then the second parts
-/// of |FM and |FSM.
+/// of |FM and |FSM. (Zeros are read after the last byte of each, and |R's program needs one. The
+/// table ends where the function that reads the next one starts: `MOVFF 7,5`, &07 &C0.)
 pub const OVERLAYS: [Overlay; 18] = [
     Overlay { trigger: 0x015a, table: (0x1_dddb, 0x6d3), end: 0x2b, then: None },
-    Overlay { trigger: 0x015d, table: (0x1_08f3, 0xf92), end: 0x53, then: None },
+    Overlay { trigger: 0x015d, table: (0x1_08f3, 0xf91), end: 0x53, then: None },
     Overlay { trigger: 0x0160, table: (0x1_0349, 0x75), end: 0x3e, then: None },
     Overlay { trigger: 0x0163, table: (0x1_223d, 0x75), end: 0x3e, then: None },
     Overlay { trigger: 0x0166, table: (0x1_084b, 0x75), end: 0x3e, then: None },
     Overlay { trigger: 0x0169, table: (0x1_cc15, 0xc67), end: 0x34, then: None },
-    Overlay { trigger: 0x016c, table: (0x0_fc9b, 0x23e), end: 0x18, then: None },
+    Overlay { trigger: 0x016c, table: (0x0_fc9b, 0x23d), end: 0x18, then: None },
     Overlay { trigger: 0x016f, table: (0x1_03f1, 0x405), end: 0x0d, then: None },
     Overlay { trigger: 0x0172, table: (0x1_c74d, 0x463), end: 0x2b, then: None },
-    Overlay { trigger: 0x0175, table: (0x0_cc5b, 0x21c), end: 0x2f, then: Some(16) },
-    Overlay { trigger: 0x0178, table: (0x0_cc5b, 0x21c), end: 0x2f, then: Some(17) },
-    Overlay { trigger: 0x017b, table: (0x1_682f, 0x2072), end: 0x36, then: None },
-    Overlay { trigger: 0x017e, table: (0x0_9559, 0x3682), end: 0x36, then: None },
-    Overlay { trigger: 0x0181, table: (0x1_c36b, 0x10e), end: 0x36, then: None },
+    Overlay { trigger: 0x0175, table: (0x0_cc5b, 0x21b), end: 0x2f, then: Some(16) },
+    Overlay { trigger: 0x0178, table: (0x0_cc5b, 0x21b), end: 0x2f, then: Some(17) },
+    Overlay { trigger: 0x017b, table: (0x1_682f, 0x2071), end: 0x36, then: None },
+    Overlay { trigger: 0x017e, table: (0x0_9559, 0x3681), end: 0x36, then: None },
+    Overlay { trigger: 0x0181, table: (0x1_c36b, 0x10d), end: 0x36, then: None },
     Overlay { trigger: 0x0184, table: (0x0_9243, 0x2b1), end: 0x2c, then: None },
-    Overlay { trigger: 0x0187, table: (0x0_ff3d, 0x3b8), end: 0x0d, then: None },
-    Overlay { trigger: 0xffff, table: (0x0_cedb, 0x14a4), end: 0x0d, then: None },
+    Overlay { trigger: 0x0187, table: (0x0_ff3d, 0x3b7), end: 0x0d, then: None },
+    Overlay { trigger: 0xffff, table: (0x0_cedb, 0x14a3), end: 0x0d, then: None },
     Overlay { trigger: 0xffff, table: (0x0_e3e3, 0x1853), end: 0x0d, then: None },
 ];
 
@@ -160,7 +161,7 @@ impl Firmware {
         &self.flash[at..at + length]
     }
 
-    /// The card's ROM: &3A02 bytes, zeros after them.
+    /// The card's ROM: &3A01 bytes, zeros after them.
     pub fn rom(&self) -> &[u8] {
         self.table(ROM)
     }
@@ -194,6 +195,8 @@ mod tests {
         // |GALA asks the second chip for the game
         assert_eq!(&firmware.overlay(2)[..5], [0x01, 0x51, 0xef, 0xed, 0x49]);
         assert_eq!(firmware.patch(11), [0x3f, 0xc9]);
+        // |R's BASIC program ends with the spaces of its last line
+        assert_eq!(firmware.overlay(13).last(), Some(&b' '));
         for overlay in &OVERLAYS {
             assert!(usize::from(overlay.end) < overlay.table.1);
         }

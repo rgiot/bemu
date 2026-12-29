@@ -289,7 +289,7 @@ fn the_vortex_card_is_fitted_in_a_464_with_its_size_and_its_bos() {
 #[cfg(feature = "ext-ulifac")]
 #[test]
 fn the_ulifac_is_plugged_with_its_mode_and_its_roms() {
-    use bemu::ulifac::{Mode, Ulifac};
+    use bemu::ulifac::{FarEnd, Mode, Ulifac};
     use bemu::z80::HasValue;
     let dir = std::env::temp_dir().join(format!("bemu-ulifac-commands-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -302,9 +302,9 @@ fn the_ulifac_is_plugged_with_its_mode_and_its_roms() {
         assert!(!state(button, &host).enabled && host.run(button).is_err(), "{button}: no card");
     }
     // chosen with the card out, kept for when it is plugged
-    host.run_with(name!("ulifac-set-rom"), Arg::Text(format!("&05={}", rom.display()))).unwrap();
+    host.run_with(name!("ulifac-set-rom"), Arg::Text(format!("&06={}", rom.display()))).unwrap();
     assert!(host.run_with(name!("ulifac-set-rom"), Arg::Text(format!("32={}", rom.display()))).is_err());
-    assert!(host.run_with(name!("ulifac-set-rom"), Arg::Text("6=no-such.rom".into())).is_err());
+    assert!(host.run_with(name!("ulifac-set-rom"), Arg::Text("7=no-such.rom".into())).is_err());
     host.run(name!("expansion-ulifac-toggle")).unwrap();
     assert_eq!((card(&host), host.motherboard.total_ram_kb()), (Some(Mode::Ram), 576));
     assert!(state(name!("expansion-ulifac-toggle"), &host).checked && state(name!("ulifac-mode-rom32"), &host).checked);
@@ -317,10 +317,10 @@ fn the_ulifac_is_plugged_with_its_mode_and_its_roms() {
     host.run(name!("ulifac-mode-rom32")).unwrap();
     assert_eq!((card(&host), host.motherboard.total_ram_kb()), (Some(Mode::Rom32), 128), "the mode it is in changes");
     assert!(state(name!("ulifac-ram-rom-toggle"), &host).checked);
-    // the ROM of slot 5 is the upper ROM 5 of the machine
+    // the ROM of slot 6 is the upper ROM 6 of the machine (5 is the card's own)
     let read = |host: &mut Host| {
-        // DI: LD BC,&DF05: OUT (C),C: LD BC,&7F84: OUT (C),C: LD A,(&C000): LD (&9000),A: JR $
-        let program = [0xf3, 0x01, 0x05, 0xdf, 0xed, 0x49, 0x01, 0x84, 0x7f, 0xed, 0x49, 0x3a, 0x00, 0xc0, 0x32, 0x00, 0x90, 0x18, 0xfe];
+        // DI: LD BC,&DF06: OUT (C),C: LD BC,&7F84: OUT (C),C: LD A,(&C000): LD (&9000),A: JR $
+        let program = [0xf3, 0x01, 0x06, 0xdf, 0xed, 0x49, 0x01, 0x84, 0x7f, 0xed, 0x49, 0x3a, 0x00, 0xc0, 0x32, 0x00, 0x90, 0x18, 0xfe];
         host.motherboard.write_buffer(0x8000, &program);
         host.motherboard.cpu_mut().reg16_mut(bemu::z80::Reg16::Pc).set(0x8000);
         common::run_us(&mut host.motherboard, 1_000);
@@ -347,6 +347,29 @@ fn the_ulifac_is_plugged_with_its_mode_and_its_roms() {
     host.run_with(name!("ulifac-select-usb"), Arg::Text(dir.display().to_string())).unwrap();
     assert!(host.run_with(name!("ulifac-select-firmware"), Arg::Text(rom.display().to_string())).is_err(), "not a HEX file");
 
+    // its serial port: nothing, the WiFi module, a PC in a folder
+    fn port(host: &mut Host) -> &mut Ulifac {
+        host.motherboard.expansion_port_mut().unwrap().device_mut::<Ulifac>().unwrap()
+    }
+    assert!(state(name!("ulifac-serial-none"), &host).checked && !state(name!("ulifac-send-file"), &host).enabled);
+    assert!(host.run_with(name!("ulifac-send-file"), Arg::Text(rom.display().to_string())).is_err(), "no PC");
+    host.run(name!("ulifac-serial-wifi")).unwrap();
+    assert!(state(name!("ulifac-serial-wifi"), &host).checked && matches!(port(&mut host).far_end(), FarEnd::Wifi(_)));
+    for wrong in ["pc=/tmp", "nowhere", "connect:127.0.0.1:0"] {
+        assert!(host.run_with(name!("ulifac-serial-tcp"), Arg::Text(wrong.into())).is_err(), "{wrong}");
+        assert!(matches!(port(&mut host).far_end(), FarEnd::Wifi(_)), "{wrong}: what was there stays");
+    }
+    host.run_with(name!("ulifac-serial-pc"), Arg::Text(dir.display().to_string())).unwrap();
+    host.run_with(name!("ulifac-send-file"), Arg::Text(rom.display().to_string())).unwrap();
+    host.run(name!("ulifac-receive-toggle")).unwrap();
+    assert!(state(name!("ulifac-receive-toggle"), &host).checked);
+    assert_eq!(port(&mut host).pc_mut().unwrap().files_to_send(), 1);
+    // and a program wrote in its EEPROM, which a card taken out keeps
+    port(&mut host).set_eeprom_text("000:C905").unwrap();
+    host.run(name!("expansion-ulifac-toggle")).unwrap();
+    host.run(name!("expansion-ulifac-toggle")).unwrap();
+    assert_eq!(port(&mut host).eeprom_text(), "000:C905");
+
     // the settings keep the card, its mode, its key and its ROMs: another machine is made the same
     let kept = commands::config::save(&mut host);
     let mut other = Host::new();
@@ -354,6 +377,8 @@ fn the_ulifac_is_plugged_with_its_mode_and_its_roms() {
     assert!(notes.is_empty(), "{notes:?}");
     assert_eq!((card(&other), other.motherboard.total_ram_kb()), (Some(Mode::Rom32), 128));
     assert!(has_key(&other));
+    assert!(matches!(port(&mut other).far_end(), FarEnd::Pc(_)));
+    assert_eq!(port(&mut other).eeprom_text(), "000:C905");
     assert_eq!(read(&mut other), 0x42);
     // the same file loaded again changes nothing; without the slot, it is emptied
     assert!(commands::config::load(&mut other, &kept).unwrap().is_empty());
@@ -363,7 +388,7 @@ fn the_ulifac_is_plugged_with_its_mode_and_its_roms() {
     assert!(commands::config::load(&mut other, &without.to_string()).unwrap().is_empty());
     assert_ne!(read(&mut other), 0x42);
 
-    host.run_with(name!("ulifac-set-rom"), Arg::Text("5=none".into())).unwrap();
+    host.run_with(name!("ulifac-set-rom"), Arg::Text("6=none".into())).unwrap();
     assert_ne!(read(&mut host), 0x42);
     host.run(name!("ulifac-ram-rom-toggle")).unwrap();
     assert_eq!((card(&host), host.motherboard.total_ram_kb()), (Some(Mode::Ram), 576));

@@ -17,3 +17,5 @@ bemu-chips = { workspace = true }
 bemu-ext-albireo = { workspace = true }
 # the USB key (a folder, a FAT image) and the disc images in it
 bemu-media = { workspace = true }
+# the headers of the files the PC of its serial port gives
+cpclib-disc = { workspace = true }

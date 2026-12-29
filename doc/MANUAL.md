@@ -305,7 +305,7 @@ shows what was chosen: an option is not kept, unless the menus change the same c
 the run). The session is the machine (platform, CRTC,
 Gate Array, RAM, disc interface, drives, ROM language, brand, speed), its cards and its media.
 The cards: the AMX mouse, the Gunstick, the Kempston mouse, the Digiblaster, the AmDrum, the PlayCity, the
-Play2CPC (and its cartridge), the speech synthesisers, the Multiface II and the Mirage Imager (and their ROMs), Hackit (its ROM and switch), the Vortex RAM card (its size and ROM), the ULIfAC (its mode, the ROMs of its slots, its key and firmware), Willy's OPL3LPT and S2P (their bases, the SoundFont), the Booster
+Play2CPC (and its cartridge), the speech synthesisers, the Multiface II and the Mirage Imager (and their ROMs), Hackit (its ROM and switch), the Vortex RAM card (its size and ROM), the ULIfAC (its mode, the ROMs of its slots, its key, serial port, EEPROM and firmware), Willy's OPL3LPT and S2P (their bases, the SoundFont), the Booster
 (its UART and files), the Albireo's USB key, the M4 (its folder, ROM, slot and WiFi), the Nova's
 NVRAM file, the DMP2000 (its printout's prefix, character set and real-time printing), the
 Dandanator (its romset, writable or not), the C4CPC (its folder and switches) and the PicoGX (its
@@ -1515,10 +1515,24 @@ mode of a 464; here it has.
 
 The serial port: `OUT &FBD0,x` sends a byte, `INP(&FBD1)` is 255 when one was received and 1 when none,
 `INP(&FBD0)` reads it; `OUT &FBD1,x` is a command of the interface, `OUT &FBD2,x` the number of the card's
-ROM (5). With the key connected, the USB chip is at its other end. Without, nothing is: what the CPC sends is
-kept in the card, for the library (`Ulifac::take_sent`, `Ulifac::receive`); the link to a PC (`|EN2`, `|2PC`,
-`|2CPC`) and the WiFi module are not there. The card's EEPROM is erased when the card is plugged: what
-`|WROM` or a ROM number writes in it is not kept from a run to the next.
+ROM (5). With the USB key connected (`|USB`), the USB chip is at its other end. Without, it is what
+`--ulifac-serial`, or the card's menu, puts there:
+
+- `pc=FOLDER`, or PC folder…: the author's PC program, serving that folder. `|EN` (or `|EN2`), then `CAT`, `LOAD`, `RUN`,
+  `SAVE`, `|CD` and `|DEL` are about its files, and `|MG,"DISC.DSK"` with `|FDC` puts one of its disc images in
+  the drive (`|CAT,1` lists them). `|2PC` copies files of a floppy to the folder once Receive files
+  from the CPC is ticked in the menu (hold RETURN to send); `|2CPC` and `|DSK` write to the floppy the files, or
+  the disc image, chosen with Send a file to the CPC….
+- `wifi`, or WiFi module: an ESP8266 module, with its AT commands, on the network of the computer: `AT+CIPSTART` connects,
+  `AT+CIPSERVER` serves. It joins any access point, whatever its name and password. `|COM` and `|TER` talk to
+  it, `|WF,1` configures it and connects to a host, `|WF` does it again.
+- `listen:ADDRESS:PORT` or `connect:ADDRESS:PORT`, or TCP null modem…: a TCP socket, one byte of it a byte of the port.
+
+A USB key is connected before the serial port is: with one, `OUT &FBD1,93` stops the card from looking for it
+at each start (`OUT &FBD1,92` starts again), and `|USB` lets it go.
+
+The card's EEPROM (1K: `|WROM` and `|LROM`, the settings `|WF,1` saves, the number of the card's ROM, "auto
+USB") is kept with the session. `|WF,1` saves the password it was given there, as typed: any will do.
 
 Its buttons are in its menu: Reset (the CPC is reset), Pause (the emulation is paused, or runs again), and
 Disc swap, which goes to the next of the four images named (`|MG`, `|MG2`, `|MG3`, `|MG4`). The Expansions

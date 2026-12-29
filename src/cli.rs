@@ -582,6 +582,12 @@ pub struct Args {
     #[arg(long, value_name = "FILE.hex", requires = "ulifac", help_heading = EXPANSIONS)]
     pub ulifac_firmware: Option<String>,
 
+    /// What is at the other end of the serial port of --ulifac while no USB key is in use: a PC with
+    /// the card's utility in a folder (|EN2, |2CPC), its WiFi module on this computer's network
+    /// (|WF), or a TCP null modem (listen:127.0.0.1:2323, connect:HOST:PORT).
+    #[arg(long, value_name = "pc=DIR|wifi|listen:ADDR|connect:ADDR", value_parser = parse_ulifac_serial, requires = "ulifac", help_heading = EXPANSIONS)]
+    pub ulifac_serial: Option<String>,
+
     /// A Play2CPC (FM sound, 512K of V-ROM, an NMI at any line). With a cartridge in it (.cpr, or .xpr:
     /// one a program can write, in memory), the CPC boots on it.
     #[arg(long, value_name = "CARTRIDGE", num_args = 0..=1, default_missing_value = "", help_heading = EXPANSIONS)]
@@ -943,6 +949,7 @@ impl Args {
         devices.ulifac_lower = args.ulifac_lower;
         devices.ulifac_usb = args.ulifac_usb.as_ref().map(PathBuf::from);
         devices.ulifac_firmware = args.ulifac_firmware.clone();
+        devices.ulifac_serial = args.ulifac_serial.clone();
         #[cfg(feature = "ext-willy")]
         {
             use bemu::willy::{parse_base, S2P_BASE};
@@ -1131,6 +1138,10 @@ fn parse_rom(value: &str) -> Result<(u8, String), String> {
         .split_once('=')
         .and_then(|(slot, path)| Some((slot.trim().parse::<u8>().ok()?, path.to_owned())))
         .ok_or_else(|| "SLOT=FILE (slot 0-255)".to_owned())
+}
+
+fn parse_ulifac_serial(value: &str) -> Result<String, String> {
+    value.parse::<bemu_commands::commands::cards::UlifacSerial>().map(|_| value.to_owned())
 }
 
 fn parse_every(value: &str) -> Result<Every, String> {

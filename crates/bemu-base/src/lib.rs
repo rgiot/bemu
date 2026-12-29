@@ -9,6 +9,7 @@
 pub mod chip;
 pub mod device;
 pub mod serde_arrays;
+pub mod serial_link;
 pub mod bits;
 pub mod counter;
 pub mod calendar;

@@ -5,7 +5,9 @@
 
 pub mod board;
 pub mod firmware;
+pub mod pc;
 pub mod pic;
 pub mod rom;
 pub mod streams;
 pub mod ulifac;
+pub mod wifi;

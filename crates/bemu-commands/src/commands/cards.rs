@@ -113,8 +113,78 @@ pub fn ulifac_key(path: &std::path::Path) -> Result<Box<dyn bemu_media::volume::
     volume::open(path, volume::FolderWrites::Refused)
 }
 
+/// What is at the other end of the ULIfAC's serial port, as the command line and the menus say it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UlifacSerial {
+    /// `pc=FOLDER`: its author's utility on a PC, in a folder.
+    Pc(std::path::PathBuf),
+    /// `wifi`: the ESP8266 module.
+    Wifi,
+    /// `listen:ADDRESS`, `connect:ADDRESS`: a TCP null modem.
+    Listen(String),
+    Connect(String),
+}
+
+impl std::str::FromStr for UlifacSerial {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        Ok(match (text, text.split_once('='), text.split_once(':')) {
+            ("wifi", ..) => Self::Wifi,
+            (_, Some(("pc", folder)), _) if !folder.is_empty() => Self::Pc(folder.into()),
+            (.., Some(("listen", address))) if !address.is_empty() => Self::Listen(address.to_owned()),
+            (.., Some(("connect", address))) if !address.is_empty() => Self::Connect(address.to_owned()),
+            _ => return Err(format!("{text}: pc=FOLDER, wifi, listen:ADDRESS or connect:ADDRESS")),
+        })
+    }
+}
+
+/// The other end of the ULIfAC's serial port, connected.
+#[cfg(feature = "ext-ulifac")]
+fn ulifac_far_end(serial: Option<&str>) -> Result<bemu_ext_ulifac::ulifac::FarEnd, String> {
+    use bemu_ext_ulifac::ulifac::FarEnd;
+    let Some(serial) = serial else {
+        return Ok(FarEnd::Nothing);
+    };
+    match serial.parse()? {
+        UlifacSerial::Pc(folder) if !folder.is_dir() => Err(format!("{}: not a folder", folder.display())),
+        UlifacSerial::Pc(folder) => Ok(FarEnd::Pc(bemu_ext_ulifac::pc::Pc::new(ulifac_key(&folder)?))),
+        #[cfg(target_arch = "wasm32")]
+        _ => Err("a page has no network for the ULIfAC".to_owned()),
+        #[cfg(not(target_arch = "wasm32"))]
+        UlifacSerial::Wifi => Ok(FarEnd::Wifi(Box::default())),
+        #[cfg(not(target_arch = "wasm32"))]
+        UlifacSerial::Listen(address) => {
+            let link = bemu_base::serial_link::TcpLink::listen(&address).map_err(|e| format!("{address}: {e}"))?;
+            Ok(FarEnd::Socket(Box::new(link)))
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        UlifacSerial::Connect(address) => {
+            let link = bemu_base::serial_link::TcpLink::connect(&address).map_err(|e| format!("{address}: {e}"))?;
+            Ok(FarEnd::Socket(Box::new(link)))
+        }
+    }
+}
+
+/// `serial` ([`UlifacSerial`]) at the other end of the serial port of the ULIfAC plugged, in place
+/// of what is there: nothing, when it cannot be.
+#[cfg(feature = "ext-ulifac")]
+pub fn connect_ulifac(mb: &mut Motherboard, serial: Option<&str>) -> Result<(), String> {
+    use bemu_ext_ulifac::ulifac::{FarEnd, Ulifac};
+    // (a disc image of the PC's folder goes with it)
+    if mb.expansion_port().and_then(|port| port.device::<Ulifac>()).is_some_and(Ulifac::image_is_the_pcs) {
+        eject_ulifac_disc(mb);
+    }
+    if let Some(card) = mb.expansion_port_mut().and_then(|port| port.device_mut::<Ulifac>()) {
+        // (the address the one before listens to is free first)
+        card.connect(FarEnd::Nothing);
+        card.connect(ulifac_far_end(serial)?);
+    }
+    Ok(())
+}
+
 /// The ULIfAC as the settings have it: its mode, its slots filled from their files, its lower
-/// ROM, its USB key, the program of its microcontroller.
+/// ROM, its USB key, the program of its microcontroller, its EEPROM.
 #[cfg(feature = "ext-ulifac")]
 pub fn ulifac(files: &DeviceFiles) -> Result<bemu_ext_ulifac::ulifac::Ulifac, String> {
     use bemu_ext_ulifac::firmware::Firmware;
@@ -133,6 +203,7 @@ pub fn ulifac(files: &DeviceFiles) -> Result<bemu_ext_ulifac::ulifac::Ulifac, St
         card.set_rom(*slot, Some(&bemu_base::roms::load_rom(name)?)).map_err(|e| format!("{name}: {e}"))?;
     }
     card.set_lower(files.ulifac_lower);
+    card.set_eeprom_text(&files.ulifac_eeprom)?;
     Ok(card)
 }
 
@@ -160,11 +231,14 @@ pub fn fit_ulifac(mb: &mut Motherboard, files: &DeviceFiles) -> Result<String, S
         Some(key) => format!(", its USB key {}", key.display()),
         None => String::new(),
     };
-    let said = format!("the ULIfAC is plugged: {}{key}", card.mode().name());
+    let mut said = format!("the ULIfAC is plugged: {}{key}", card.mode().name());
     eject_ulifac_disc(mb);
     mb.unplug_expansion::<Ulifac>();
     mb.try_plug_expansion(Box::new(card))?;
     fit_ulifac_ram(mb)?;
+    if let Err(error) = connect_ulifac(mb, files.ulifac_serial.as_deref()) {
+        said += &format!(", its serial port connected to nothing: {error}");
+    }
     mb.restart();
     Ok(said)
 }

@@ -1067,6 +1067,7 @@ dependencies = [
  "bemu-chips",
  "bemu-ext-albireo",
  "bemu-media",
+ "cpclib-disc",
  "serde",
 ]
 

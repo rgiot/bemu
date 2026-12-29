@@ -161,7 +161,7 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "albireo-select-path" | "ulifac-select-usb" | "drive-a-gotek-image" | "drive-b-gotek-image" => &["img", "ima", "bin", "fat"],
         "snapshot-load" | "compare-file-a" | "compare-file-b" => &["sna"],
         // any file: the header tells whether it is one
-        "load-file" | "run-file" | "program-put" | "program-start" | "memory-block-load" | "assembler-language-server" | "file-open" | "drive-a-import-file" | "drive-b-import-file" => &[],
+        "load-file" | "run-file" | "program-put" | "program-start" | "memory-block-load" | "assembler-language-server" | "file-open" | "ulifac-send-file" | "drive-a-import-file" | "drive-b-import-file" => &[],
         "music-open" => execute::open::SONGS,
         "config-load" => &["json"],
         "csl-load" | "csl-open" => &["csl"],

@@ -4,6 +4,7 @@
 
 use crate::common;
 use bemu::commands::{cards, DeviceFiles};
+use bemu::fdc::FdcDrive;
 use bemu::motherboard::{CpcModel, Motherboard, MotherboardBuilder, Precision};
 use bemu::ulifac::{Mode, Ulifac};
 use bemu::z80::{HasValue, Reg16};
@@ -322,6 +323,17 @@ fn typed_until(mb: &mut Motherboard, text: &str, at_most_us: u64, done: impl Fn(
     panic!("{text}: {}", screen(mb));
 }
 
+/// `key` pressed, again and again, until `done` says so.
+fn pressed(mb: &mut Motherboard, key: &str, done: impl Fn(&Motherboard) -> bool) {
+    for _ in 0..12 {
+        if done(mb) {
+            return;
+        }
+        typed(mb, key, 1_000_000);
+    }
+    panic!("{key}: {}", screen(mb));
+}
+
 /// A 6128 with the card in RAM mode, started.
 fn started(files: &DeviceFiles) -> Motherboard {
     let mut mb = machine(CpcModel::Cpc6128, files);
@@ -491,4 +503,144 @@ fn the_command_6128_makes_a_6128_of_a_464() {
     typed(&mut mb, "|6128\n", 10_000_000);
     let started = screen(&mb);
     assert!(started.contains("128K") && started.contains("BASIC 1.1"), "{:?}: {started}", card(&mut mb).mode());
+}
+
+/// The folders of the key made, gone in, emptied and removed: |UCOPY copies in one, |DEL leaves a
+/// name half sent to the USB chip, which |DELD goes on from.
+#[test]
+fn folders_are_made_filled_and_removed() {
+    let (folder, files) = key("folders", &[("TEXT.TXT", b"some text")]);
+    let mut mb = started(&files);
+    typed(&mut mb, "|MD,\"NEWDIR\"\n", 500_000);
+    typed(&mut mb, "|UCOPY,\"TEXT.TXT\",\"/NEWDIR\",\"COPY.TXT\"\n", 1_000_000);
+    let copy = folder.join("NEWDIR").join("COPY.TXT");
+    assert_eq!(std::fs::read(&copy).ok().as_deref(), Some(&b"some text"[..]), "{}", screen(&mb));
+    typed(&mut mb, "|CD,\"NEWDIR\"\n|DEL,\"COPY.TXT\"\n", 1_000_000);
+    assert!(!copy.exists(), "{}", screen(&mb));
+    typed(&mut mb, "|CD\n|DELD,\"NEWDIR\"\n", 1_000_000);
+    assert!(screen(&mb).contains("Directory Deleted") && !folder.join("NEWDIR").exists(), "{}", screen(&mb));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// |FM lists the files; the arrows go to one, which RETURN runs.
+#[test]
+fn the_file_manager_runs_a_file() {
+    let program = b"10 PRINT \"FROM\";\" THE MANAGER\"\r\n";
+    let (folder, files) = key("manager", &[("A.TXT", b"a"), ("HELLO.BAS", program), ("LAST.TXT", b"z")]);
+    let mut mb = started(&files);
+    typed_until(&mut mb, "|FM\n", 6_000_000, |mb| screen(mb).contains("LAST"));
+    typed(&mut mb, r"\(ARD)", 500_000);
+    typed_until(&mut mb, r"\(RET)", 6_000_000, |mb| screen(mb).contains("FROM THE MANAGER"));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// |EXT,…,1 puts a program of the key in the disc image, whose file has it.
+#[test]
+fn a_program_of_the_key_goes_in_a_disc_image() {
+    // (|EXT reads the length in the header of AMSDOS)
+    let mut disc = bemu::disc_image::DiscImage::formatted_data();
+    bemu_media::amsdos::add_file(&mut disc, "HELLO.BIN", &[0xc9; 200], true).unwrap();
+    bemu_media::amsdos::set_header(&mut disc, "HELLO.BIN", 2, 0x4000, 0x4000).unwrap();
+    let program = bemu_media::amsdos::read_file(&disc, "HELLO.BIN", true).unwrap();
+    let blank = bemu::disc_image::DiscImage::formatted_data().to_bytes();
+    let (folder, files) = key("ext", &[("HELLO.BIN", &program), ("DISC.DSK", &blank)]);
+    let mut mb = started(&files);
+    typed(&mut mb, "|MG,\"DISC.DSK\"\n", 500_000);
+    typed_until(&mut mb, "|EXT,\"HELLO.BIN\",1\n", 12_000_000, |mb| screen(mb).contains("File Copied"));
+    run(&mut mb, 100_000);
+    let image = std::fs::read(folder.join("DISC.DSK")).unwrap();
+    assert!(image.windows(11).any(|name| name == b"HELLO   BIN"), "{}", screen(&mb));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// |R lets the BASIC of the 464 give a command its text: its program ends where the card's does.
+#[test]
+fn a_464_gives_its_commands_a_text_after_r() {
+    let (folder, files) = key("r464", &[("HELLO.TXT", b"hello"), ("OTHER.TXT", b"other")]);
+    let mut mb = machine(CpcModel::Cpc464, &files);
+    run(&mut mb, 3_000_000);
+    typed(&mut mb, "|R\n", 1_500_000);
+    typed(&mut mb, "MODE 2\n|CAT,\"H\"\n", 1_500_000);
+    let listed = screen(&mb);
+    assert!(listed.contains("HELLO") && !listed.contains("OTHER") && !listed.contains("error"), "{listed}");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// A folder of the host as the PC of the serial port.
+fn pc(name: &str, files: &[(&str, &[u8])]) -> (std::path::PathBuf, DeviceFiles) {
+    let (folder, mut devices) = key(name, files);
+    devices.ulifac_usb = None;
+    devices.ulifac_serial = Some(format!("pc={}", folder.display()));
+    (folder, devices)
+}
+
+/// The PC's folder, once |EN is given: its files are read, run and written.
+#[test]
+fn the_files_of_the_pc_are_catalogued_run_and_saved() {
+    let (folder, files) = pc("pc", &[("HELLO.BAS", b"10 PRINT \"FROM\";\" THE PC\"\r\n")]);
+    let mut mb = started(&files);
+    typed(&mut mb, "MODE 2\n|EN\nCAT\n", 1_500_000);
+    assert!(screen(&mb).contains("HELLO"), "{}", screen(&mb));
+    typed_until(&mut mb, "RUN\"HELLO.BAS\n", 5_000_000, |mb| screen(mb).contains("FROM THE PC"));
+    typed(&mut mb, "SAVE\"KEPT\n", 2_000_000);
+    let kept = std::fs::read(folder.join("KEPT")).unwrap_or_else(|e| panic!("{e}: {}", screen(&mb)));
+    assert!(kept.windows(7).any(|text| text == b" THE PC"), "{kept:02x?}");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// |2PC sends the files chosen on the floppy to the PC, |2CPC writes on it those the PC sends.
+#[test]
+fn files_go_from_the_floppy_to_the_pc_and_back() {
+    let (folder, files) = pc("2pc", &[]);
+    let mut mb = started(&files);
+    let mut disc = bemu::disc_image::DiscImage::formatted_data();
+    bemu_media::amsdos::add_file(&mut disc, "ONDISC.TXT", b"text of the disc\r\n", false).unwrap();
+    mb.insert_disc(FdcDrive::A, Some(disc));
+    card(&mut mb).pc_mut().unwrap().receive_files(true);
+    typed_until(&mut mb, "|2PC\n", 8_000_000, |mb| screen(mb).contains("Files to transfer"));
+    // (its program looks at the keys from time to time: each is pressed until it is seen)
+    pressed(&mut mb, " ", |mb| screen(mb).contains("transfer:ONDISC"));
+    pressed(&mut mb, r"\(RET)", |_| folder.join("ONDISC.TXT").exists());
+    let sent = std::fs::read(folder.join("ONDISC.TXT")).unwrap_or_else(|e| panic!("{e}: {}", screen(&mb)));
+    assert!(sent.starts_with(b"text of the disc\r\n"), "{sent:02x?}");
+
+    let mut mb = started(&files);
+    mb.insert_disc(FdcDrive::A, Some(bemu::disc_image::DiscImage::formatted_data()));
+    card(&mut mb).pc_mut().unwrap().give("GIVEN.TXT", b"given by the PC\r\n", None).unwrap();
+    let written = |mb: &Motherboard| {
+        mb.fdc().image(FdcDrive::A).is_some_and(|disc| disc.to_bytes().windows(11).any(|name| name == b"GIVEN   TXT"))
+    };
+    typed_until(&mut mb, "|2CPC\n", 12_000_000, written);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// |WF,1 has the WiFi module join the network and connect to a host, whose bytes are then the
+/// serial port's; what it was told is in the EEPROM.
+#[test]
+fn wf_connects_the_wifi_module_to_a_host() {
+    use std::io::{Read, Write};
+    let host = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = host.local_addr().unwrap().port();
+    let heard = std::thread::spawn(move || {
+        let (mut stream, _) = host.accept().unwrap();
+        // (|EN, which |WF ends with, says so to the PC: 3 bytes)
+        let mut came = [0; 5];
+        stream.read_exact(&mut came).unwrap();
+        stream.write_all(b"yo").unwrap();
+        came
+    });
+    let mut files = DeviceFiles::default();
+    files.ulifac_serial = Some("wifi".to_owned());
+    let mut mb = started(&files);
+    typed(&mut mb, "|WF,1\n", 1_000_000);
+    for answer in ["home\n", "secret\n", "127.0.0.1\n"] {
+        typed(&mut mb, answer, 400_000);
+    }
+    typed(&mut mb, &format!("{port}\n"), 1_000_000);
+    typed_until(&mut mb, "yy", 15_000_000, |mb| screen(mb).contains("Module connected"));
+    // (the settings end with the port)
+    let saved = card(&mut mb).eeprom_text();
+    assert!(saved.contains(&port.to_string().bytes().map(|b| format!("{b:02X}")).collect::<String>()), "{saved}");
+    typed(&mut mb, "\nOUT &FBD0,104:OUT &FBD0,105\n", 500_000);
+    assert_eq!(&heard.join().unwrap(), b"\x98\x02\x02hi", "{}", screen(&mb));
 }

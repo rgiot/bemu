@@ -212,7 +212,7 @@ fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
         }
         #[cfg(feature = "ext-ulifac")]
         "ULIfAC" => {
-            use bemu_ext_ulifac::ulifac::{RomMode, SLOTS};
+            use bemu_ext_ulifac::ulifac::{FarEnd, RomMode, SLOTS};
             let card = port?.device::<bemu_ext_ulifac::ulifac::Ulifac>()?;
             let slots: Vec<String> = (0..SLOTS).filter(|&slot| card.enabled(slot)).map(|slot| slot.to_string()).collect();
             let lower = if card.lower() { format!("slot 0, upper ROM 0 from slot {}", card.mapping()) } else { "the CPC's".into() };
@@ -225,6 +225,16 @@ fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
                 ("Upper ROMs enabled", if slots.is_empty() { "none".into() } else { slots.join(" ") }),
                 ("Lower ROM", lower),
                 ("Serial port", format!("{} bps, {} waiting", card.speed(), widgets::fmt::plural(card.waiting(), "byte"))),
+                ("Connected to", match card.far_end() {
+                    FarEnd::Nothing => "nothing".into(),
+                    FarEnd::Pc(pc) if pc.receives_files() => "a PC, which receives files (|2PC)".into(),
+                    FarEnd::Pc(pc) => format!("a PC, in {}, {} to send", pc.folder(), widgets::fmt::plural(pc.files_to_send(), "file")),
+                    FarEnd::Wifi(wifi) => match wifi.joined() {
+                        None => "the WiFi module, on no network".into(),
+                        Some(name) => format!("the WiFi module, on {name}, {}", widgets::fmt::plural(wifi.connected(), "connection")),
+                    },
+                    FarEnd::Socket(_) => "a TCP null modem".into(),
+                }),
                 ("Its own ROM", format!("number {}", card.rom_number())),
                 ("USB key", match (card.has_key(), card.usb()) {
                     (false, _) => "none".into(),

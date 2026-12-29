@@ -1,7 +1,7 @@
 //! What the ULIfAC's microcontroller answers to a read of a ROM: it holds the Z80 with /WAIT and
 //! works the byte out, so what is read depends on what was read before.
 //!
-//! - The card's own ROM is &3A02 bytes, zeros up to &FBFF, then the EEPROM (&FC00 to &FFFF).
+//! - The card's own ROM is &3A01 bytes, zeros up to &FBFF, then the EEPROM (&FC00 to &FFFF).
 //!   Sixteen of its commands are a `JP &C000`: the read of the jump's last byte brings an overlay,
 //!   which is then read whatever the address until the byte at its end offset is; the ROM comes
 //!   back after it (or a second overlay: the file managers).
@@ -126,7 +126,7 @@ mod tests {
         (eeprom[0], eeprom[0x3ff]) = (0x12, 0x34);
         let mut server = RomServer::default();
         let mut read = |offset| server.read(&firmware, &reading(&eeprom, false, false), offset);
-        assert_eq!([read(0), read(2), read(0x3a01), read(0x3a02), read(0x3bff)], [1, 5, firmware.rom()[0x3a01], 0, 0]);
+        assert_eq!([read(0), read(2), read(0x3a00), read(0x3a01), read(0x3bff)], [1, 5, 0xe9, 0, 0]);
         assert_eq!([read(0x3c00), read(0x3fff)], [0x12, 0x34]);
     }
 

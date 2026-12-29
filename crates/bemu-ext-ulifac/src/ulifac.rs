@@ -27,6 +27,9 @@
 //!   machine, whose own FDC reads and writes it ([`Request::Disc`]); what is written goes back to
 //!   the file of the key ([`Ulifac::store_image`]). When the emulation is turned off the drive is
 //!   left empty.
+//! - **The other end of the serial port** while the USB mode is off ([`FarEnd`]): the utility of the
+//!   author's PC and its folder ([`crate::pc`]), the WiFi module ([`crate::wifi`]), a TCP socket for
+//!   the real ones, or nothing.
 //! - **A reset** of the CPC restarts the PIC: the USB mode, the direct mode once the key was
 //!   found, the folder, the names of the images stay; the board stays as it was configured.
 //!
@@ -36,8 +39,8 @@
 //! other commands of &EFxx, the defaults (ROM 5, 1065600 bps, the key looked for at start).
 //!
 //! Assumed, where neither says:
-//! - the EEPROM is erased when the card is plugged (which gives the guide's defaults) and is not
-//!   kept by the host from a run to the next;
+//! - the EEPROM of a new card is erased, which gives the guide's defaults (the host keeps what is
+//!   written in it: [`Ulifac::eeprom_text`]);
 //! - &FBxx is compared whole (the PIC's program checks A8 to A13 for &FBD2 only);
 //! - the PIC's ROM comes before a slot of the board with the same number;
 //! - the card starts with the 32 ROMs as the ROM mode chosen, every slot off but those the host
@@ -54,19 +57,22 @@
 //! - the board's BASIC mode (189) starts as the machine's (who plugs the card says it);
 //! - 40 and 41 are kept and read back (194), no more;
 //! - the real PIC holds the Z80 (/WAIT) while it works, and for good where a read of &FBD0 waits
-//!   for a byte that does not come: here a read never waits, and such a read gives 0;
+//!   for a byte that does not come: here the network is waited for a moment ([`NETWORK`]), and such
+//!   a read gives 0;
 //! - control &C8 resets the CPC: the card holds the Z80 (it reads DI and HALT wherever it reads)
 //!   until the machine it is plugged in does it ([`Request::Reset`]);
-//! - without a key, what the Z80 sends is kept for who takes it ([`Ulifac::take_sent`]), and what
-//!   is to be received is given ([`Ulifac::receive`]): the PC at the other end of the serial
-//!   port, and its protocol, are not here. Nor are the WiFi module and the speed of the port: a
-//!   byte comes as soon as it is sent.
+//! - with nothing at the other end, what the Z80 sends is kept for who takes it
+//!   ([`Ulifac::take_sent`]), and what is to be received is given ([`Ulifac::receive`]);
+//! - the speed of the port is not there: a byte comes as soon as it is sent, whatever the speed of
+//!   what is at the other end, and only while the ring has the room for it.
 
 use std::any::Any;
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use bemu_base::chip::Chip;
+use bemu_base::serial_link::SerialLink;
 use bemu_base::shortcut::Shortcuts;
 use bemu_chips::expansion_port::{decode_state, decode_with_memory, encode_state, encode_with_memory};
 use bemu_chips::expansion_port::{DeviceState, ExpansionDevice, ExpansionPin, ExpansionPort};
@@ -78,10 +84,15 @@ use crate::board::Board;
 pub use crate::board::{is_464_mode, ram_kb, Mode, RomMode, ROM_SIZE, SLOTS};
 use crate::firmware::Firmware;
 pub use crate::pic::{DEFAULT_ROM_NUMBER, DEFAULT_SPEED, RING};
+use crate::pc::Pc;
 use crate::pic::{control, port, Asked, Pic};
+use crate::wifi::Wifi;
 
 /// The bytes sent that are kept for who takes them: the oldest go first.
 pub const SENT_KEPT: usize = 0x1_0000;
+
+/// The code of the card's ROM that |EN2 puts in RAM.
+const DIRECT_MODE_2: std::ops::Range<usize> = 0x03cc..0x0538;
 
 /// The high bytes of the card's ports: the board's, the PIC's.
 const BOARD_PORTS: u8 = 0xef;
@@ -96,6 +107,59 @@ pub enum Request {
     Reset,
     /// The disc image of the FDC emulation goes in drive A (none: it leaves it).
     Disc(Option<Box<DiscImage>>),
+}
+
+/// How long the network is waited for where the card holds the Z80 for a byte. It is not waited for
+/// again until something comes.
+pub const NETWORK: Duration = Duration::from_millis(300);
+
+/// The byte the PIC sends to have [`RING`] of them.
+const NEXT_BLOCK: u8 = 0x02;
+
+/// What is at the other end of the serial port while the USB mode is off.
+#[derive(Default)]
+pub enum FarEnd {
+    #[default]
+    Nothing,
+    /// The author's PC utility, and a folder.
+    Pc(Pc),
+    /// The ESP8266 module, on the host's network.
+    Wifi(Box<Wifi>),
+    /// A socket: the real utility, a terminal.
+    Socket(Box<dyn SerialLink>),
+}
+
+impl FarEnd {
+    /// What comes of it for the CPC, `room` bytes at most.
+    fn take(&mut self, room: usize) -> Vec<u8> {
+        match self {
+            FarEnd::Nothing => Vec::new(),
+            FarEnd::Pc(pc) => pc.take(room),
+            FarEnd::Wifi(wifi) => wifi.take(room),
+            FarEnd::Socket(socket) => std::iter::from_fn(|| socket.receive()).take(room).collect(),
+        }
+    }
+
+    /// `count` bytes of it, waited for a moment where they come from the network.
+    fn wait(&mut self, count: usize) -> Vec<u8> {
+        if let FarEnd::Wifi(wifi) = self {
+            wifi.wait(count, NETWORK);
+        }
+        let mut came = self.take(count);
+        if let FarEnd::Socket(socket) = self {
+            let mut end = Instant::now() + NETWORK;
+            while came.len() < count && Instant::now() < end {
+                match socket.receive() {
+                    Some(byte) => {
+                        came.push(byte);
+                        end = Instant::now() + NETWORK;
+                    }
+                    None => std::thread::sleep(Duration::from_millis(1)),
+                }
+            }
+        }
+        came
+    }
 }
 
 /// What is neither the board's nor the PIC's.
@@ -113,6 +177,8 @@ struct Link {
     /// it went in: another disc put there since is not the card's.
     mounted: Option<Vec<String>>,
     given: u64,
+    /// The file is one of the PC at the other end of the serial port, not of the key.
+    of_the_pc: bool,
     /// The file that was not found, or is no disc image: not tried again as it is.
     refused: Option<Vec<String>>,
 }
@@ -123,6 +189,9 @@ pub struct Ulifac {
     usb: SerialCh376,
     firmware: Arc<Firmware>,
     link: Link,
+    far: FarEnd,
+    /// The network was waited for in vain, and nothing came since.
+    silent: bool,
     requests: Vec<Request>,
     notices: Vec<String>,
 }
@@ -141,6 +210,8 @@ impl Ulifac {
             usb,
             firmware: Firmware::embedded(),
             link: Link::default(),
+            far: FarEnd::Nothing,
+            silent: false,
             requests: Vec::new(),
             notices: Vec::new(),
         }
@@ -156,6 +227,40 @@ impl Ulifac {
     pub fn plug_key(&mut self, key: Option<Box<dyn Volume>>) {
         (self.link.mounted, self.link.refused, self.pic.image_open) = (None, None, false);
         self.usb.chip.plug(key);
+    }
+
+    /// What is at the other end of the serial port while the USB mode is off.
+    pub fn connect(&mut self, mut far: FarEnd) {
+        if let FarEnd::Pc(pc) = &mut far {
+            pc.set_direct_mode_2(&self.firmware.rom()[DIRECT_MODE_2]);
+        }
+        if self.image_is_the_pcs() {
+            (self.link.mounted, self.pic.image_open) = (None, false);
+        }
+        (self.far, self.silent) = (far, false);
+    }
+
+    pub fn far_end(&self) -> &FarEnd {
+        &self.far
+    }
+
+    /// The PC of the serial port, when it is what is there.
+    pub fn pc_mut(&mut self) -> Option<&mut Pc> {
+        match &mut self.far {
+            FarEnd::Pc(pc) => Some(pc),
+            _ => None,
+        }
+    }
+
+    /// What was written in the EEPROM, to give it back to the next card
+    /// ([`Self::set_eeprom_text`]).
+    pub fn eeprom_text(&self) -> String {
+        self.pic.eeprom_text()
+    }
+
+    /// The EEPROM of another card, before the CPC starts with this one.
+    pub fn set_eeprom_text(&mut self, text: &str) -> Result<(), String> {
+        self.pic.set_eeprom_text(text)
     }
 
     pub fn has_key(&self) -> bool {
@@ -299,7 +404,10 @@ impl Ulifac {
     /// frame): the disc image of the FDC emulation is looked for here, as the PIC does at the
     /// first access to the FDC.
     pub fn take_requests(&mut self) -> Vec<Request> {
-        if self.pic.fdc && self.pic.usb && !self.pic.image_open {
+        if !self.pic.usb {
+            self.poll_far_end();
+        }
+        if self.pic.fdc && !self.pic.image_open && (self.pic.usb || self.pc_image().is_some()) {
             self.open_image();
         }
         if !self.pic.fdc && self.link.mounted.take().is_some() {
@@ -311,6 +419,11 @@ impl Ulifac {
     /// Whether a disc image of the key is in drive A.
     pub fn has_image_mounted(&self) -> bool {
         self.link.mounted.is_some()
+    }
+
+    /// Whether it is one of the PC of the serial port, not of the key.
+    pub fn image_is_the_pcs(&self) -> bool {
+        self.link.mounted.is_some() && self.link.of_the_pc
     }
 
     /// The image asked in drive A is there: `swaps` discs were put in the drives so far.
@@ -332,10 +445,14 @@ impl Ulifac {
 
     /// The disc of drive A, written by the FDC, goes back to its file of the key.
     pub fn store_image(&mut self, disc: &DiscImage) -> Result<(), String> {
-        let (Some(path), Some(key)) = (&self.link.mounted, self.usb.chip.volume_mut()) else {
+        let files = match &mut self.far {
+            FarEnd::Pc(pc) if self.link.of_the_pc => Some(pc.volume_mut()),
+            _ => self.usb.chip.volume_mut(),
+        };
+        let (Some(path), Some(files)) = (&self.link.mounted, files) else {
             return Err("the ULIfAC has no disc image in the drive".to_owned());
         };
-        key.replace(path, &disc.to_bytes()).map_err(|e| format!("the ULIfAC: {}: {e}", path.join("/")))?;
+        files.replace(path, &disc.to_bytes()).map_err(|e| format!("the ULIfAC: {}: {e}", path.join("/")))?;
         self.usb.chip.count_host_write();
         Ok(())
     }
@@ -346,20 +463,34 @@ impl Ulifac {
         self.pic.path().split('/').filter(|part| !part.is_empty()).map(str::to_owned).chain([name]).collect()
     }
 
+    /// The disc image chosen on the PC.
+    fn pc_image(&self) -> Option<&Vec<String>> {
+        match &self.far {
+            FarEnd::Pc(pc) => pc.image(),
+            _ => None,
+        }
+    }
+
     /// The PIC opens the disc image named (a read of &FBC2, the first access to the FDC): found
     /// and a disc image, it is the one the FDC reads. The ring is emptied by it.
     fn open_image(&mut self) -> bool {
-        let path = self.image_path();
+        let usb = self.pic.usb;
+        let path = if usb { self.image_path() } else { self.pc_image().cloned().unwrap_or_default() };
         if self.link.refused.as_ref() == Some(&path) {
             return false;
         }
         self.pic.control(control::EMPTY);
-        let file = self.usb.chip.volume_mut().filter(|_| self.pic.usb).and_then(|key| key.read_all(&path).ok());
+        let files = match &mut self.far {
+            _ if usb => self.usb.chip.volume_mut(),
+            FarEnd::Pc(pc) => Some(pc.volume_mut()),
+            _ => None,
+        };
+        let file = files.and_then(|files| files.read_all(&path).ok());
         let name = path.last().cloned().unwrap_or_default();
         match file.map(|bytes| load_disc_bytes(&bytes, &name, None)) {
             Some(Ok(image)) => {
                 self.requests.push(Request::Disc(Some(Box::new(image))));
-                (self.link.mounted, self.pic.image_open) = (Some(path), true);
+                (self.link.mounted, self.pic.image_open, self.link.of_the_pc) = (Some(path), true, !usb);
             }
             refused => {
                 if let Some(Err(error)) = refused {
@@ -378,17 +509,71 @@ impl Ulifac {
         self.link.refused = None;
     }
 
-    /// A byte for the serial port: the CH376 takes it and answers at once, or it is kept.
+    /// What the other end of the serial port sent comes in the ring, as far as there is room.
+    fn hear_far_end(&mut self) {
+        let came = self.far.take(self.pic.room());
+        self.silent &= came.is_empty();
+        came.into_iter().for_each(|byte| self.pic.receive(byte));
+    }
+
+    /// A frame passes for the other end of the serial port.
+    fn poll_far_end(&mut self) {
+        match &mut self.far {
+            FarEnd::Nothing => return,
+            FarEnd::Pc(pc) => {
+                pc.poll(self.pic.waiting() == 0);
+                self.notices.extend(pc.take_notice());
+            }
+            FarEnd::Wifi(wifi) => wifi.poll(),
+            FarEnd::Socket(_) => {}
+        }
+        self.hear_far_end();
+    }
+
+    /// The Z80 is to read a byte of the serial port, or whether there is one.
+    fn listen(&mut self, reads: bool) {
+        self.hear_far_end();
+        if reads && self.pic.waits_for_a_block() {
+            self.send(NEXT_BLOCK);
+            // (given in answer to it, when it was at once)
+            let mut block = self.pic.take_waiting();
+            if !self.silent && block.len() < usize::from(RING) {
+                block.extend(self.far.wait(usize::from(RING) - block.len()));
+                self.silent = block.is_empty();
+            }
+            self.pic.receive_block(&block);
+        } else if reads && self.pic.waits_for_a_byte() && !self.silent {
+            let byte = self.far.wait(1);
+            self.silent = byte.is_empty();
+            byte.into_iter().for_each(|byte| self.pic.receive(byte));
+        }
+    }
+
+    /// A byte for the serial port: the CH376 takes it and answers at once, what else is at the
+    /// other end takes it, or it is kept.
     fn send(&mut self, byte: u8) {
         if self.pic.usb {
             let answer = self.usb.send(byte);
             answer.into_iter().for_each(|byte| self.pic.receive(byte));
             return;
         }
-        if self.link.sent.len() == SENT_KEPT {
-            self.link.sent.pop_front();
+        match &mut self.far {
+            FarEnd::Nothing => {
+                if self.link.sent.len() == SENT_KEPT {
+                    self.link.sent.pop_front();
+                }
+                self.link.sent.push_back(byte);
+            }
+            FarEnd::Pc(pc) => {
+                pc.send(byte);
+                if pc.take_image_chosen() {
+                    (self.pic.image_open, self.link.refused) = (false, None);
+                }
+            }
+            FarEnd::Wifi(wifi) => wifi.send(byte),
+            FarEnd::Socket(socket) => socket.send(byte),
         }
-        self.link.sent.push_back(byte);
+        self.hear_far_end();
     }
 
     /// An output of the Z80: the card's own ports, the upper ROM selected, the RAM chosen.
@@ -437,6 +622,9 @@ impl Ulifac {
         if low == port::IMAGE_OPEN {
             self.link.refused = None;
             self.open_image();
+        }
+        if !self.pic.usb && matches!(low, port::DATA | port::CONTROL) && !matches!(self.far, FarEnd::Nothing) {
+            self.listen(low == port::DATA);
         }
         self.pic.read(low, &self.firmware)
     }
@@ -524,11 +712,18 @@ impl DeviceState for Ulifac {
     }
 
     /// The key is the host's: what a replay reads or writes in a file open on it is no more what
-    /// the run did, as the run wrote on it.
+    /// the run did, as the run wrote on it. So is what is exchanged by the serial port.
     fn replayable(&self) -> Result<(), String> {
-        match self.usb.chip.has_file_open() {
-            true => Err("the ULIfAC has a file open on its key".to_owned()),
-            false => Ok(()),
+        let far_rests = match &self.far {
+            FarEnd::Nothing => true,
+            FarEnd::Pc(pc) => pc.rests(),
+            FarEnd::Wifi(wifi) => wifi.rests(),
+            FarEnd::Socket(_) => false,
+        };
+        match (self.usb.chip.has_file_open(), far_rests) {
+            (true, _) => Err("the ULIfAC has a file open on its key".to_owned()),
+            (_, false) => Err("what the ULIfAC's serial port is connected to is the host's".to_owned()),
+            _ => Ok(()),
         }
     }
 
@@ -632,6 +827,77 @@ mod tests {
 
     fn received(card: &mut Ulifac) -> Vec<u8> {
         std::iter::from_fn(|| (card.input(0xfbd1) == 0xff).then(|| card.input(0xfbd0))).collect()
+    }
+
+    /// The utility of the PC at the other end: its commands go out by the port, what it answers is
+    /// read there, and a program's bytes come by whole rings, asked by the reads themselves.
+    #[test]
+    fn a_pc_serves_its_folder() {
+        let program: Vec<u8> = (0..3_000_u32).map(|at| (at % 251) as u8).collect();
+        let disc = DiscImage::formatted_data();
+        let (folder, files) = key("far-pc", &[("PROG", &program), ("GAME.DSK", &disc.to_bytes())]);
+        let mut card = Ulifac::new(RomMode::Rom32, false);
+        card.connect(FarEnd::Pc(Pc::new(files)));
+        assert!(card.replayable().is_ok());
+        sent(&mut card, b"\x5a\x04PROG");
+        let opened = received(&mut card);
+        assert_eq!((opened.len(), opened[0], &opened[129..]), (132, 0, &[0, 0xb8, 0x0b][..]));
+        card.output(0xfbd1, control::BURST);
+        let read: Vec<u8> = (0..3_000).map(|_| card.input(0xfbd0)).collect();
+        assert!(read == program);
+        // the code of direct mode 2 is the ROM's
+        card.output(0xfbd1, control::BURST_OFF);
+        sent(&mut card, &[0x62]);
+        let code = received(&mut card);
+        assert_eq!((code.len(), &code[..]), (0x16c, &Firmware::embedded().rom()[DIRECT_MODE_2]));
+        // the disc image it chose is the FDC's
+        sent(&mut card, b"\x67\x08GAME.DSK");
+        assert_eq!(received(&mut card), [0]);
+        assert!(card.take_requests().is_empty());
+        card.output(0xfbd1, control::FDC_TOGGLE);
+        assert!(matches!(&card.take_requests()[..], [Request::Disc(Some(_))]));
+        std::fs::remove_file(folder.join("GAME.DSK")).unwrap();
+        card.store_image(&disc).unwrap();
+        assert!(folder.join("GAME.DSK").exists());
+        // once the USB key is what the port has, the PC hears nothing
+        card.output(0xfbd1, control::USB_TOGGLE);
+        sent(&mut card, &[0x62]);
+        assert!(received(&mut card).is_empty());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A real network: the reads that wait wait for it, and give up on one that says nothing.
+    #[test]
+    fn a_socket_is_waited_for() {
+        use bemu_base::serial_link::TcpLink;
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut card = Ulifac::new(RomMode::Rom32, false);
+        card.connect(FarEnd::Socket(Box::new(TcpLink::connect(server.local_addr().unwrap()).unwrap())));
+        assert!(card.replayable().is_err());
+        let (mut peer, _) = server.accept().unwrap();
+        let answering = std::thread::spawn(move || {
+            let mut asked = [0; 2];
+            peer.read_exact(&mut asked).unwrap();
+            peer.write_all(&[asked[0] + 1]).unwrap();
+            peer.write_all(&[7; RING as usize]).unwrap();
+            (asked, peer)
+        });
+        card.output(0xfbd1, control::WAITING_READS);
+        sent(&mut card, b"a");
+        card.output(0xfbd1, control::BURST);
+        assert_eq!(card.input(0xfbd0), b'b');
+        let (asked, _peer) = answering.join().unwrap();
+        assert_eq!(asked, [b'a', NEXT_BLOCK]);
+        assert!((1..2_899).all(|_| card.input(0xfbd0) == 7));
+        card.output(0xfbd1, control::WAITING_READS);
+        let start = Instant::now();
+        // (the one byte of the answers left over, then nothing)
+        assert_eq!([(); 3].map(|()| card.input(0xfbd0))[1..], [0, 0]);
+        assert!((NETWORK..NETWORK * 5).contains(&start.elapsed()));
+        let start = Instant::now();
+        assert!((0..100).all(|_| card.input(0xfbd0) == 0));
+        assert!(start.elapsed() < NETWORK, "not waited for again");
     }
 
     #[test]

@@ -326,6 +326,17 @@ impl Ch376 {
         self.parameters_complete();
     }
 
+    /// Whether what comes ends a file name with the first byte of the serial link's sync.
+    pub(crate) fn name_ends_with(&self, byte: u8) -> bool {
+        self.command == CMD_SET_FILE_NAME && self.expects_data() && self.input.last() == Some(&byte)
+    }
+
+    /// The command under way is forgotten.
+    pub(crate) fn abandon_command(&mut self) {
+        self.command = 0;
+        self.input.clear();
+    }
+
     /// A data byte written.
     pub fn write_data(&mut self, value: u8) {
         self.input.push(value);

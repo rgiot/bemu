@@ -332,6 +332,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         | id!("ulifac-select-usb")
         | id!("ulifac-eject-usb")
         | id!("ulifac-select-firmware")
+        | id!("ulifac-serial-none")
+        | id!("ulifac-serial-wifi")
+        | id!("ulifac-serial-pc")
+        | id!("ulifac-serial-tcp")
+        | id!("ulifac-send-file")
+        | id!("ulifac-receive-toggle")
         | id!("ulifac-reset")
         | id!("ulifac-pause")
         | id!("ulifac-disc-swap") => ulifac(command, target),
@@ -756,7 +762,12 @@ fn ulifac(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
         said(format!("the ULIfAC: {}", mode.name()))
     }
     let id = command.id;
-    let plugged = card(target).is_some();
+    // what its programs wrote in the EEPROM is the next card's too
+    let eeprom = card(target).map(|card| card.eeprom_text());
+    let plugged = eeprom.is_some();
+    if let (Some(eeprom), Some(settings)) = (eeprom, target.settings_mut()) {
+        settings.devices.ulifac_eeprom = eeprom;
+    }
     let buttons = [id!("ulifac-reset"), id!("ulifac-pause"), id!("ulifac-disc-swap")];
     if buttons.contains(&id) && !plugged {
         return Err(CommandError::Unavailable("no ULIfAC: plug it (Machine > Expansions)".into()));
@@ -808,6 +819,64 @@ fn ulifac(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             let plugged = cards::fit_ulifac(target.motherboard_mut(), &files).map_err(failed)?;
             settings(target)?.devices = files;
             said(format!("{plugged}, with the firmware {}", path.display()))
+        }
+        id!("ulifac-serial-none") | id!("ulifac-serial-wifi") | id!("ulifac-serial-pc") | id!("ulifac-serial-tcp") => {
+            let serial = match id {
+                id!("ulifac-serial-none") => None,
+                id!("ulifac-serial-wifi") => Some("wifi".to_owned()),
+                id!("ulifac-serial-pc") => {
+                    let folder = arg!(command, "The folder of the PC at the ULIfAC's serial port", ArgKind::Folder).path()?;
+                    Some(format!("pc={}", folder.display()))
+                }
+                _ => {
+                    let title = "TCP null modem of the ULIfAC: listen:ADDRESS or connect:ADDRESS";
+                    let text = arg!(command, title, ArgKind::Text).text();
+                    match text.parse().map_err(CommandError::Invalid)? {
+                        cards::UlifacSerial::Listen(_) | cards::UlifacSerial::Connect(_) => Some(text),
+                        _ => return Err(CommandError::Invalid("listen:ADDRESS or connect:ADDRESS".into())),
+                    }
+                }
+            };
+            let mut files = devices(target)?;
+            let before = std::mem::replace(&mut files.ulifac_serial, serial);
+            if plugged {
+                if let Err(error) = cards::connect_ulifac(target.motherboard_mut(), files.ulifac_serial.as_deref()) {
+                    // (what was there comes back, if it can)
+                    let _ = cards::connect_ulifac(target.motherboard_mut(), before.as_deref());
+                    return Err(failed(error));
+                }
+            } else if files.ulifac_serial.is_some() {
+                cards::fit_ulifac(target.motherboard_mut(), &files).map_err(failed)?;
+            }
+            let usb = card(target).is_some_and(|card| card.usb());
+            let what = files.ulifac_serial.clone().unwrap_or_else(|| "nothing".to_owned());
+            settings(target)?.devices = files;
+            let when = if usb { ", once its USB key is not the one in use (|USB)" } else { "" };
+            said(format!("the ULIfAC's serial port is connected to {what}{when}"))
+        }
+        id!("ulifac-send-file") | id!("ulifac-receive-toggle") => {
+            let no_pc = || CommandError::Unavailable("no PC at the ULIfAC's serial port: choose its folder".into());
+            if card(target).and_then(|card| card.pc_mut()).is_none() {
+                return Err(no_pc());
+            }
+            if id == id!("ulifac-receive-toggle") {
+                let pc = card(target).and_then(|card| card.pc_mut()).ok_or_else(no_pc)?;
+                pc.receive_files(!pc.receives_files());
+                return said(if pc.receives_files() {
+                    "the PC writes the files |2PC sends in its folder"
+                } else {
+                    "the PC serves its folder again"
+                });
+            }
+            let title = "A file for |2CPC, or a disc image for |DSK";
+            let path = arg!(command, title, ArgKind::OpenFile(&[])).path()?;
+            let bytes = std::fs::read(&path).map_err(|e| failed(format!("{}: {e}", path.display())))?;
+            let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            let is_disc = std::path::Path::new(&name).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("dsk"));
+            let disc = is_disc.then(|| bemu_media::disc_image::load_disc_bytes(&bytes, &name, None)).transpose().map_err(failed)?;
+            let pc = card(target).and_then(|card| card.pc_mut()).ok_or_else(no_pc)?;
+            let for_whom = pc.give(&name, &bytes, disc.as_ref()).map_err(failed)?;
+            said(format!("{name}: {for_whom} on the CPC takes it"))
         }
         id!("ulifac-reset") => execute_one(Command::new(id!("machine-reset-soft"))?, target),
         id!("ulifac-pause") => execute_one(Command::new(id!("debug-pause-toggle"))?, target),
@@ -1082,7 +1151,28 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
             checked: mb.has_expansion::<bemu_ext_ulifac::ulifac::Ulifac>(),
         },
         #[cfg(feature = "ext-ulifac")]
-        id!("ulifac-set-rom") | id!("ulifac-select-usb") | id!("ulifac-select-firmware") => needs_settings,
+        id!("ulifac-set-rom")
+        | id!("ulifac-select-usb")
+        | id!("ulifac-select-firmware")
+        | id!("ulifac-serial-pc")
+        | id!("ulifac-serial-tcp") => needs_settings,
+        #[cfg(feature = "ext-ulifac")]
+        id!("ulifac-serial-none") | id!("ulifac-serial-wifi") => {
+            let serial = settings.and_then(|s| s.devices.ulifac_serial.as_deref());
+            CommandState {
+                enabled: has_settings,
+                checked: serial == (id == id!("ulifac-serial-wifi")).then_some("wifi"),
+            }
+        }
+        #[cfg(feature = "ext-ulifac")]
+        id!("ulifac-send-file") | id!("ulifac-receive-toggle") => {
+            use bemu_ext_ulifac::ulifac::{FarEnd, Ulifac};
+            let far = mb.expansion_port().and_then(|port| port.device::<Ulifac>()).map(Ulifac::far_end);
+            CommandState {
+                enabled: matches!(far, Some(FarEnd::Pc(_))),
+                checked: matches!(far, Some(FarEnd::Pc(pc)) if pc.receives_files()) && id == id!("ulifac-receive-toggle"),
+            }
+        }
         #[cfg(feature = "ext-ulifac")]
         id!("ulifac-eject-usb") => CommandState::enabled(
             mb.expansion_port()

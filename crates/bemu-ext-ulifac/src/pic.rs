@@ -7,6 +7,8 @@
 //! The serial port itself (what is at its other end) and the disc image are the card's
 //! ([`crate::ulifac`]): a write to &FBD0 and a read of &FBC2 are its to do.
 
+use bemu_base::numbers;
+
 use crate::rom::{Reading, RomServer};
 
 /// The ring the serial port receives in: its cells are 1 to 2900, never emptied.
@@ -246,6 +248,36 @@ impl Pic {
         self.burst
     }
 
+    /// The next read of &FBD0 has nothing to give, and is one that waits: for a byte.
+    pub fn waits_for_a_byte(&self) -> bool {
+        self.burst && self.waiting_reads && self.head == self.tail
+    }
+
+    /// It is one that has the other end send [`RING`] bytes, by a byte &02.
+    pub fn waits_for_a_block(&self) -> bool {
+        self.burst && !self.waiting_reads && self.head == self.tail
+    }
+
+    /// The bytes that may come without going over those not read yet.
+    pub fn room(&self) -> usize {
+        usize::from(RING) - 1 - self.waiting()
+    }
+
+    /// The bytes not read yet, taken out of the ring.
+    pub fn take_waiting(&mut self) -> Vec<u8> {
+        let waiting = (0..self.waiting()).map(|at| (usize::from(self.tail) - 1 + at) % usize::from(RING) + 1);
+        let bytes = waiting.filter_map(|at| self.ring.get(at).copied()).collect();
+        self.empty_ring();
+        bytes
+    }
+
+    /// The block asked, whole (assumed: zeros where the other end sends less, while the real PIC
+    /// holds the Z80 until it has them all).
+    pub fn receive_block(&mut self, block: &[u8]) {
+        self.empty_ring();
+        (0..usize::from(RING)).for_each(|at| self.receive(block.get(at).copied().unwrap_or(0)));
+    }
+
     /// Back to the root folder after a reset.
     pub fn returns_to_root(&self) -> bool {
         self.eeprom[SETTINGS] & 0x80 != 0
@@ -258,6 +290,43 @@ impl Pic {
 
     pub fn eeprom(&self) -> &[u8] {
         &self.eeprom
+    }
+
+    /// What was written in the EEPROM, as a text: the bytes that are not erased, each run of them
+    /// after its address (`012:AB12 3FE:C5`). Empty: an erased one.
+    pub fn eeprom_text(&self) -> String {
+        let mut text = String::new();
+        let mut follows = false;
+        for (at, &byte) in self.eeprom.iter().enumerate() {
+            if byte != 0xff {
+                if !follows {
+                    text += &format!("{}{at:03X}:", if text.is_empty() { "" } else { " " });
+                }
+                text += &format!("{byte:02X}");
+            }
+            follows = byte != 0xff;
+        }
+        text
+    }
+
+    /// The EEPROM as [`Self::eeprom_text`] tells it, and the PIC started with it.
+    pub fn set_eeprom_text(&mut self, text: &str) -> Result<(), String> {
+        let mut eeprom = vec![0xff; EEPROM_SIZE];
+        let hexadecimal = |digits: &str| numbers::parse_in(digits, 16).map(|number| number as usize);
+        for run in text.split_whitespace() {
+            let written = run.split_once(':').and_then(|(at, bytes)| {
+                let bytes = bytes.is_ascii().then_some(bytes.as_bytes())?.chunks(2);
+                let bytes = bytes.map(|digits| hexadecimal(std::str::from_utf8(digits).ok()?).map(|byte| byte as u8));
+                let bytes = bytes.collect::<Option<Vec<u8>>>()?;
+                let at = hexadecimal(at)?;
+                eeprom.get_mut(at..at.checked_add(bytes.len())?)?.copy_from_slice(&bytes);
+                Some(())
+            });
+            written.ok_or_else(|| format!("{run}: not what an EEPROM of the ULIfAC has"))?;
+        }
+        self.eeprom = eeprom;
+        self.reset();
+        Ok(())
     }
 
     /// The text of a register that ends with its first byte under a space.
@@ -542,9 +611,9 @@ impl Pic {
         let cell = |ring: &[u8], at: u16| ring.get(usize::from(at)).copied().unwrap_or(0);
         match port {
             port::DATA => {
-                // assumed: a read that waits and has nothing gets 0, where the real PIC holds the
-                // Z80 until a byte comes
-                if self.burst && self.waiting_reads && self.head == self.tail {
+                // assumed: a read that waits and has nothing (after who holds the card waited for
+                // it) gets 0, where the real PIC holds the Z80 until a byte comes
+                if self.waits_for_a_byte() {
                     return 0;
                 }
                 let byte = cell(&self.ring, self.tail);
@@ -676,6 +745,25 @@ mod tests {
         (0..=RING).for_each(|at| drop(pic.write(0xd7, at as u8)));
         assert_eq!(pic.waiting(), 1);
         assert_eq!(read(&mut pic, 0xd0), (RING % 256) as u8, "the last one, in the first cell");
+    }
+
+    #[test]
+    fn the_eeprom_is_told_as_a_text_and_comes_back() {
+        let mut pic = Pic::new();
+        assert_eq!(pic.eeprom_text(), "");
+        [3, 0, 201, 5, 0xff].iter().for_each(|&byte| drop(pic.write(0xd7, byte)));
+        pic.write(0xd1, control::WRITE_EEPROM);
+        pic.write(0xd2, 9);
+        pic.write(0xd1, control::NO_AUTO_USB);
+        let text = pic.eeprom_text();
+        assert_eq!(text, "000:C905 3FE:C97F");
+        let mut other = Pic::new();
+        other.set_eeprom_text(&text).unwrap();
+        assert_eq!((other.eeprom(), other.rom_number(), other.auto_usb()), (pic.eeprom(), 9, false));
+        for wrong in ["3FF:0102", "C905", "0:XY", "FFFFFFFF:01"] {
+            assert!(other.set_eeprom_text(wrong).is_err(), "{wrong}");
+        }
+        assert_eq!(other.eeprom_text(), text, "left as it was");
     }
 
     #[test]

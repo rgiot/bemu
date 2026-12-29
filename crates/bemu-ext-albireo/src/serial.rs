@@ -38,6 +38,13 @@ impl SerialCh376 {
     /// A byte sent to the chip, and what the chip sends back at once. A byte that is neither of
     /// a command under way nor the start of one is lost.
     pub fn send(&mut self, byte: u8) -> Vec<u8> {
+        // (no name has the two bytes of the sync: the ULIfAC's |DEL leaves one half sent, and its next
+        // command starts with them; the data of a file may have them)
+        if byte == SYNC[1] && self.chip.name_ends_with(SYNC[0]) {
+            self.chip.abandon_command();
+            self.awaits = Awaits::Command;
+            return Vec::new();
+        }
         if self.chip.expects_data() {
             self.chip.write_data(byte);
             return self.chip.take_answer();
@@ -106,6 +113,17 @@ mod tests {
         assert_eq!(sent(&mut link, &[0x57, 0xab, 0x27]).len(), 73, "the 72 left");
         assert_eq!(sent(&mut link, &[0x57, 0xab, 0x3a, 0x80, 0x00]), [0x14], "the end");
         assert_eq!(sent(&mut link, &[0x57, 0xab, 0x27]), [0]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_name_half_sent_is_forgotten_by_the_next_command() {
+        let (folder, mut link) = key("A.TXT", b"a");
+        sent(&mut link, &[0x57, 0xab, 0x15, 0x06, 0x57, 0xab, 0x31]);
+        sent(&mut link, b"\x57\xab\x2f/NO");
+        assert_eq!(sent(&mut link, &[0x57, 0xab, 0x36, 0x00]), [0x14], "the next command is heard");
+        sent(&mut link, b"\x57\xab\x2f/A.TXT\0");
+        assert_eq!(sent(&mut link, &[0x57, 0xab, 0x32]), [0x14]);
         std::fs::remove_dir_all(folder).unwrap();
     }
 
