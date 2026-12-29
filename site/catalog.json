@@ -120,6 +120,38 @@
   }
  },
  {
+  "id": "desert-dream",
+  "title": "Desert Dream (Kefrens, CPC+ version by ASiC)",
+  "category": "Demos",
+  "description": "The whole Amiga demo of 1993, both of its disks, on a CPC+ cartridge of 1.5 MB by ASiC (2026): live 3D, sprites, splits, samples through the sound DMA. 12 minutes, then its credits scroll for ever.",
+  "files": [
+   "validation/demos/desert_dream/desert-dream.xpr"
+  ],
+  "config": {
+   "model": "6128plus"
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/desert_dream/desert_dream.csl"
+  }
+ },
+ {
+  "id": "hardwired",
+  "title": "Hardwired (Crionics & The Silents, CPC+ version by ASiC)",
+  "category": "Demos",
+  "description": "The whole Amiga demo of 1991 on a CPC+ cartridge of 1.5 MB by ASiC (2026): shaded and transparent vectors, a twister split on every line, samples through the sound DMA. 11 minutes, up to THE END.",
+  "files": [
+   "validation/demos/hardwired/hardwired.xpr"
+  ],
+  "config": {
+   "model": "6128plus"
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/hardwired/hardwired.csl"
+  }
+ },
+ {
   "id": "crtc-robots",
   "title": "Can Robots Take Control? (Benediction)",
   "category": "Demos",
