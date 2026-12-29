@@ -120,6 +120,22 @@
   }
  },
  {
+  "id": "delirium-tremens",
+  "title": "Delirium Tremens, main part preview (BDC Iron / Hard'OS)",
+  "category": "Demos",
+  "description": "The preview of a CPC+ demo of 2001 that was never finished: columns that wave over a waving background. Its keys change them: 2 and 1, F0, F., F1, F3, F4 and F6. The strip at the bottom is a split its author calls broken.",
+  "files": [
+   "validation/demos/delirium_tremens/delirium_tremens.dsk"
+  ],
+  "config": {
+   "model": "6128plus"
+  },
+  "start": {
+   "kind": "csl",
+   "csl": "validation/demos/delirium_tremens/delirium_tremens.csl"
+  }
+ },
+ {
   "id": "desert-dream",
   "title": "Desert Dream (Kefrens, CPC+ version by ASiC)",
   "category": "Demos",

@@ -26,6 +26,16 @@ pub struct Asic {
     crtc_type: CrtcType,
     /// Register writes waiting for the next character edge (ticks left, register, value).
     pending: Vec<(u8, u8, u8, bool)>,
+    /// The address the line that begins takes from the screen split, for that character only.
+    #[serde(skip)]
+    split_at_line_end: Option<u16>,
+}
+
+/// The address the CPC+'s screen split gives after this line, when it is SPLT's: the line number
+/// is 5 bits of C4 and 3 of C9 ("Extra CPC Plus Hardware Information").
+fn split_address(core: &Core) -> Option<u16> {
+    let line = ((core.vcc.value() & 0x1f) << 3) | (core.vlc.value() & 7);
+    core.plus_split.filter(|(split, _)| *split == line).map(|(_, address)| address & 0x3fff)
 }
 
 impl Asic {
@@ -33,6 +43,7 @@ impl Asic {
         Asic {
             crtc_type,
             pending: Vec::new(),
+            split_at_line_end: None,
         }
     }
 }
@@ -286,6 +297,7 @@ impl CrtcChip for Asic {
     /// on ParityC9, which follows ParityFrame at the frame start and swaps on each C4 when R9 is
     /// odd. ACCC 11.1: C4 stays on R4 through the adjustment.
     fn count_line(&mut self, core: &mut Core) -> bool {
+        self.split_at_line_end = split_address(core).filter(|_| core.regs[1] > core.regs[0]);
         if core.in_vertical_adjust {
             // ACCC 11.2.6: the adjustment counts its lines with C9 itself (from 0, compared with R5),
             // so the last character goes on growing with them: C9 is on the address bus (Shaker
@@ -357,14 +369,11 @@ impl CrtcChip for Asic {
     /// moves to the line whose scrolled C9 is R9: the picture moves up a line at a time, the
     /// next row's address coming that much earlier (CPCSE's reading of the ASIC).
     ///
-    /// The screen split takes VMA' instead, at C0=R1 on the programmed line (the line number
-    /// being 5 bits of C4 and 3 of C9: "Extra CPC Plus Hardware Information").
+    /// The screen split takes VMA' instead, at C0=R1 on the programmed line ([`split_address`]).
     fn r1_reached(&mut self, core: &mut Core) {
-        if let Some((line, address)) = core.plus_split {
-            if ((core.vcc.value() & 0x1f) << 3) | (core.vlc.value() & 7) == line {
-                core.crtc_vma_prime = address & 0x3fff;
-                return;
-            }
+        if let Some(address) = split_address(core) {
+            core.crtc_vma_prime = address;
+            return;
         }
         let last = if core.plus_vscroll == 0 {
             self.c9_is_last(core)
@@ -374,6 +383,24 @@ impl CrtcChip for Asic {
         // (ACCC 11.2.6: the adjustment's lines all start from the same address, whatever C9 is)
         if last && !core.in_vertical_adjust {
             core.crtc_vma_prime = core.crtc_vma;
+        }
+    }
+
+    /// A line whose C0 never comes to R1 (R1 > R0) has its split all the same: VMA' takes SSA as
+    /// the line ends. A frame that begins there has its first line from R12/R13 and the others
+    /// from SSA: Delirium Tremens (BDC Iron, 2001) has frames of 4 lines of 16 characters, one a
+    /// line of the monitor, SPLT=3 on the last of them, R1=63, and an SSA a frame. On the captures
+    /// of cpc-power.com its background waves but for a strip at the left, the end of the frame's
+    /// first line, which is still and shows what is at R12/R13. What a split does on a frame's last
+    /// line whose C0 comes to R1 is not known: R12/R13 are taken for the whole row.
+    fn reload_vma(&mut self, core: &mut Core) {
+        let split = self.split_at_line_end.take();
+        if core.vcc == 0 && core.vlc == 0 {
+            core.crtc_vma = core.base_address();
+            core.crtc_vma_prime = split.unwrap_or(core.crtc_vma);
+        } else {
+            core.crtc_vma_prime = split.unwrap_or(core.crtc_vma_prime);
+            core.crtc_vma = core.crtc_vma_prime;
         }
     }
 

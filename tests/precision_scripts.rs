@@ -272,6 +272,8 @@ demos_shown_alike! {
     /// line: the mode is taken in the middle of a displayed byte (`Ga::shortcut_mode_taken`).
     camembert_meeting_4_is_shown_alike: "camenbert4" in "camenbert4" from "camenbert4.dsk";
     checkmate_is_shown_alike: "checkmate" in "checkmate" from "checkmate.dsk";
+    /// A demo of a CPC+, with no sound: a split its author calls broken.
+    delirium_tremens_is_shown_alike: "delirium_tremens" in "delirium_tremens" from "delirium_tremens.dsk";
     dream_end_is_shown_alike: "dreamend" in "dreamend" from "dreamend.dsk";
     /// Two modes on a line: an HSYNC in the middle of the display takes the second one.
     dsc_4_is_shown_alike: "dsc4" in "dsc4" from "dsc4.dsk";
