@@ -993,5 +993,11 @@ impl Chip for PrinterPort {
         &self.pins
     }
 
-    fn reset(&mut self) {}
+    /// The RESET line is on the latch's clear pin (IC106 of the 6128's diagram): it holds 0 again,
+    /// whatever the program had left on the port, and the device sees it.
+    fn reset(&mut self) {
+        self.latch(0);
+        self.drive_busy();
+        self.save_pins_state();
+    }
 }

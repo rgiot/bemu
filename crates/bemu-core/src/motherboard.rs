@@ -622,6 +622,9 @@ impl<V: VideoChips> Board<V> {
         if let Some(port) = &mut self.expansion_port {
             port.reset();
         }
+        if let Some(port) = &mut self.printer_port {
+            port.reset();
+        }
         self.cpu.reset();
 
         for _ in 0..2 {
