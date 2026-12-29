@@ -198,6 +198,18 @@
   },
   {
    "kind": "rom",
+   "name": "ParaDOS",
+   "version": "1.2+",
+   "license": "No licence stated",
+   "owner": "Quantum Solutions; version 1.2+ by Richard Wilson (BitWise Systems)",
+   "builds": [
+    "desktop"
+   ],
+   "text": "ParaDOS, a DOS in place of AMSDOS, by Quantum Solutions; version 1.2+ by Richard Wilson (BitWise Systems, 2015). Distributed with bemu, unmodified. No licence is stated; it remains its authors' property, and they can ask for its removal.",
+   "note": "parados"
+  },
+  {
+   "kind": "rom",
    "name": "CATRUN",
    "version": "2.0",
    "license": "Owner's terms (see the text)",

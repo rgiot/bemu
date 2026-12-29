@@ -717,6 +717,7 @@ dependencies = [
  "core-graphics 0.25.0",
  "cpal",
  "cpclib",
+ "cpclib-amsdos",
  "cpclib-asm",
  "cpclib-csl",
  "cpclib-disc",
@@ -832,6 +833,7 @@ dependencies = [
  "bemu-snapshot",
  "camino",
  "cpclib",
+ "cpclib-amsdos",
  "cpclib-bndbuild",
  "cpclib-csl",
  "cpclib-disc",
@@ -912,6 +914,7 @@ dependencies = [
  "bemu-rewind",
  "bemu-snapshot",
  "cpclib",
+ "cpclib-amsdos",
  "cpclib-bemu-api",
  "cpclib-disc",
  "futures-util",
@@ -1020,6 +1023,7 @@ dependencies = [
  "bemu-chips",
  "bemu-media",
  "cpclib",
+ "cpclib-amsdos",
  "cpclib-disc",
  "serde",
  "ureq 2.12.1",
@@ -1091,6 +1095,7 @@ dependencies = [
  "bemu-chips",
  "bemu-ext-albireo",
  "bemu-media",
+ "cpclib-amsdos",
  "cpclib-disc",
  "serde",
 ]
@@ -1166,8 +1171,10 @@ name = "bemu-media"
 version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
+ "cpclib-amsdos",
  "cpclib-common",
  "cpclib-disc",
+ "cpclib-parados",
  "fatfs",
  "flate2",
  "hxcfe",
@@ -2221,14 +2228,14 @@ dependencies = [
 [[package]]
 name = "cpclib"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "725126dca84bff1d7739c81f564e3db0c14d144b23c5d27b4008517f875662a2"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "anyhow",
  "arrayref",
  "built",
  "camino-tempfile",
  "cfg-if",
+ "cpclib-amsdos",
  "cpclib-asm",
  "cpclib-basic",
  "cpclib-common",
@@ -2236,6 +2243,7 @@ dependencies = [
  "cpclib-disc",
  "cpclib-image",
  "cpclib-macros",
+ "cpclib-parados",
  "cpclib-sna",
  "cpclib-sprite-compiler",
  "cpclib-xfer",
@@ -2249,10 +2257,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpclib-amsdos"
+version = "0.12.2"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
+dependencies = [
+ "arrayref",
+ "cpclib-common",
+ "cpclib-disc",
+ "cpclib-tokens",
+ "custom_error",
+ "delegate",
+ "either",
+ "fs-err",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "cpclib-amstrad-database"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e341229e8dbabd8ec2aa29d5316ac4cefb9076539f18bcaa49bd5853095e88ce"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "encoding_rs",
  "png 0.17.16",
@@ -2266,8 +2289,7 @@ dependencies = [
 [[package]]
 name = "cpclib-asm"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e9e3933302cb255ef03c2fa6df60f5026874abc9e5ecef5b9860f4afd9c952c"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "aho-corasick",
  "arrayref",
@@ -2276,6 +2298,7 @@ dependencies = [
  "built",
  "cfg-if",
  "codespan-reporting",
+ "cpclib-amsdos",
  "cpclib-basic",
  "cpclib-chunks",
  "cpclib-common",
@@ -2314,8 +2337,7 @@ dependencies = [
 [[package]]
 name = "cpclib-asmfmt"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df95e2489f31f948a043758226a711c4d51325d507c5fc280b6271e69b52c18f"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "bon",
  "clap",
@@ -2331,8 +2353,7 @@ dependencies = [
 [[package]]
 name = "cpclib-asmoptim"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2eae36ac7c158379f69591c03be9e501cd972024c2666fd4927906273ed5592"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "cpclib-asm",
  "cpclib-common",
@@ -2344,11 +2365,11 @@ dependencies = [
 [[package]]
 name = "cpclib-basic"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "651f66b2f1287e41342e10487fecbf74a403d7a94a6f3fbc478f554c24478d4f"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "built",
  "cfg-if",
+ "cpclib-amsdos",
  "cpclib-common",
  "cpclib-disc",
  "cpclib-files",
@@ -2363,12 +2384,12 @@ dependencies = [
 [[package]]
 name = "cpclib-basm"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a45cb8da9ee77cdc1bba7d6dd17cdfd150206a413aabcfc734b45db205b50fbb"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "build-deps",
  "built",
  "const_format",
+ "cpclib-amsdos",
  "cpclib-asm",
  "cpclib-common",
  "cpclib-disc",
@@ -2384,8 +2405,7 @@ dependencies = [
 [[package]]
 name = "cpclib-basmdoc"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f39db33a6210116a5c35952b66332396dee115beee3ba9077c6919978ca663a0"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "cpclib-asm",
  "cpclib-common",
@@ -2398,8 +2418,7 @@ dependencies = [
 [[package]]
 name = "cpclib-basmopt"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02e24d420df1b530b8be9b77912ee27f705f91171a8390bc05674b5d7e24bdd1"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "camino",
  "clap",
@@ -2415,12 +2434,12 @@ dependencies = [
 [[package]]
 name = "cpclib-bdasm"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5f20884e1ffcc3c7ee0d6b0ff53d8342237d811cda368dacbe8522227ce090b8"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "built",
  "clap",
  "const_format",
+ "cpclib-amsdos",
  "cpclib-asm",
  "cpclib-common",
  "cpclib-disc",
@@ -2433,8 +2452,7 @@ dependencies = [
 [[package]]
 name = "cpclib-bemu-api"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1bb01f5b461c8e50b0ec38e436427a44b225b59db2e4693adc7218ec7f5e500d"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "schemars",
  "serde",
@@ -2444,8 +2462,7 @@ dependencies = [
 [[package]]
 name = "cpclib-bndbuild"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d75c98385215857d6501a8c9ef88b39a041dbdcb285463494bafbf1f2535cb68"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "anstyle",
  "anyhow",
@@ -2456,6 +2473,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "codespan-reporting",
+ "cpclib-amsdos",
  "cpclib-asm",
  "cpclib-asmfmt",
  "cpclib-basic",
@@ -2505,8 +2523,7 @@ dependencies = [
 [[package]]
 name = "cpclib-build-argv-derive"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7db08b6c4044ebbfe011546de584c68e7f66afd32f39afe0251239853ac3c1d"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "quote",
  "syn 3.0.10",
@@ -2515,11 +2532,11 @@ dependencies = [
 [[package]]
 name = "cpclib-catalog"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ebab8ae966594e8a2bfcc97b230b7838a673aeaa134e2469d957fe535594d96"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "built",
  "clap",
+ "cpclib-amsdos",
  "cpclib-basic",
  "cpclib-catart",
  "cpclib-common",
@@ -2532,8 +2549,7 @@ dependencies = [
 [[package]]
 name = "cpclib-catart"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2699d54dd43ee07b79afa79b47039b0d559e91f9d99e3c2d08f50946175f9a8e"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "bon",
  "built",
@@ -2548,8 +2564,7 @@ dependencies = [
 [[package]]
 name = "cpclib-chunks"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "adfc36288315f16c91b77ac76e1def45b75542cc9d7610a3ced9c8b2820ced3d"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "cpclib-common",
  "delegate",
@@ -2560,8 +2575,7 @@ dependencies = [
 [[package]]
 name = "cpclib-common"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e98343ec07a28b6b17a6c37a6361e974efa9bf3c1e3660844d3d8e0a45a32527"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "bitfield",
  "bitflags 2.13.2",
@@ -2588,8 +2602,7 @@ dependencies = [
 [[package]]
 name = "cpclib-cpr"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f07efe6f51da734171c62eb5ad43e7c799ede20cd6dcf5628e334ed8aeb886b"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "cpclib-chunks",
  "cpclib-common",
@@ -2599,8 +2612,7 @@ dependencies = [
 [[package]]
 name = "cpclib-cprcli"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b169d8437756f61a3082c6a802b0704f2922e196ad409a24efbb064384c8932d"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "colored",
  "cpclib-common",
@@ -2610,10 +2622,10 @@ dependencies = [
 [[package]]
 name = "cpclib-crunch"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cefac2bcb4eef8178e70ed9e1488d52e87bdf7ec8eeaf6ae421bdadaf9aa5c48"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "built",
+ "cpclib-amsdos",
  "cpclib-asm",
  "cpclib-basmopt",
  "cpclib-common",
@@ -2631,8 +2643,7 @@ dependencies = [
 [[package]]
 name = "cpclib-crunchers"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "608830ddd0782edf62a2913ea938be9182fd0a3840c2bb01868abfa0e257141a"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "built",
  "cc",
@@ -2646,8 +2657,7 @@ dependencies = [
 [[package]]
 name = "cpclib-csl"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78bd9725e87a76ab3010879b3e2785af2f325a539a6caa093a8a6fbb9d29a447"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "codespan-reporting",
  "cpclib-common",
@@ -2656,8 +2666,7 @@ dependencies = [
 [[package]]
 name = "cpclib-cslcli"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f486c5ad18f766754a4e034a2e06ed01387b500d942176821b3d5bed1078597"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "anyhow",
  "clap",
@@ -2669,8 +2678,7 @@ dependencies = [
 [[package]]
 name = "cpclib-dap"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "059f420842f097e2503714d0b8df5d9dfb930ee5b31a03b88fa2f1f73fcf4ea9"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "camino",
  "cpclib-asm",
@@ -2690,8 +2698,7 @@ dependencies = [
 [[package]]
 name = "cpclib-disc"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e61f7b7fb0111ec926b1f1c1d2ea1562e24b1d0ae388196bd6826ec214d8392"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "arrayref",
  "built",
@@ -2713,9 +2720,9 @@ dependencies = [
 [[package]]
 name = "cpclib-files"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5109a3d8d2dde99565e8901bc4d74c486d64abbd2e49643b6f0dcd812ea01e18"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
+ "cpclib-amsdos",
  "cpclib-common",
  "cpclib-disc",
  "delegate",
@@ -2726,8 +2733,7 @@ dependencies = [
 [[package]]
 name = "cpclib-image"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea0da74e71d0fd4d6c61a74fea29b7c2e4a3e869e7d8b0c4dfc6a4a6300d1a37"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "anyhow",
  "as-slice",
@@ -2748,8 +2754,7 @@ dependencies = [
 [[package]]
 name = "cpclib-imgconverter"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7995df45e16a9364a597d37e8a07533a8df5505ce08c88cc3271665e55d873be"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "anyhow",
  "built",
@@ -2767,10 +2772,10 @@ dependencies = [
 [[package]]
 name = "cpclib-locomotive"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "315d4fc8f020f21a4e03abbbcdc1f8e6823de559fddf62b03942b613e9f93f72"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "clap",
+ "cpclib-amsdos",
  "cpclib-basic",
  "cpclib-common",
  "cpclib-disc",
@@ -2781,8 +2786,7 @@ dependencies = [
 [[package]]
 name = "cpclib-macros"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a714821659a31b5988bebf6b28cf6b6d87066d95dc6b98bee0031c98fbefcd9"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "cpclib-asm",
  "cpclib-common",
@@ -2795,14 +2799,21 @@ dependencies = [
 [[package]]
 name = "cpclib-ocr"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "04ec72641d3436c3c7d3d18ae1cd96f463bfd30d1f1b99beccb2c6c70c05446a"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
+
+[[package]]
+name = "cpclib-parados"
+version = "0.12.2"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
+dependencies = [
+ "cpclib-amsdos",
+ "cpclib-disc",
+]
 
 [[package]]
 name = "cpclib-runner"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aaccce42609bf6a12ce0d6eabe0cdb23d2fc165c2996107d1b413d1eb89b48a8"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "bon",
  "camino-tempfile",
@@ -2834,8 +2845,7 @@ dependencies = [
 [[package]]
 name = "cpclib-sna"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3ae985c948d797b9a50fd32f86b1dd5fbe101eaa994b8a8f062882795b5c1883"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "built",
  "cfg-if",
@@ -2853,8 +2863,7 @@ dependencies = [
 [[package]]
 name = "cpclib-sprite-compiler"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "659cd748c16fb59d812444a9913779711d627655c83542fd74409497fc2ad754"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "bon",
  "cpclib-asm",
@@ -2866,8 +2875,7 @@ dependencies = [
 [[package]]
 name = "cpclib-tokens"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b2250c5fb12ad56734f85ff5e5ed2b45de7c3f536f855bdbeb5926ab3d08e25"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "ahash",
  "beef",
@@ -2888,13 +2896,13 @@ dependencies = [
 [[package]]
 name = "cpclib-xfer"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df545ba311bf22880d06bbf9c6d7bcbcf40e8055953e55f63259fc286d3bcd94"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "arrayref",
  "built",
  "camino-tempfile",
  "cfg-if",
+ "cpclib-amsdos",
  "cpclib-common",
  "cpclib-disc",
  "cpclib-sna",
@@ -2910,8 +2918,7 @@ dependencies = [
 [[package]]
 name = "cpclib-xfertool"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "171ccd0be5b84ec8e582f458c390ef5326f31128deeb825cd77214383350d859"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "anyhow",
  "arrayref",
@@ -2937,8 +2944,7 @@ dependencies = [
 [[package]]
 name = "cpclib-z80emu"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a249cf118fcfdbc4579c2b05297bd4c550c3248c310ec4c8dbc46cb92956040d"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "cfg-if",
  "cpclib-asm",
@@ -2953,8 +2959,7 @@ dependencies = [
 [[package]]
 name = "cpclib-z80flow"
 version = "0.12.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a1443c6b66c3299bacd6bdaf005774a2ead7c02e2dde28c9015169c1c2fd0bd8"
+source = "git+https://github.com/cpcsdk/rust.cpclib?branch=claude%2Fparados-discs#7df57a4ad4df31258249a3ac42d896e56931bc48"
 dependencies = [
  "cpclib-tokens",
 ]

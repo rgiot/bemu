@@ -411,8 +411,8 @@ fn rom_set_run(id: &str, _: &str, target: &mut dyn CommandTarget) -> CommandResu
             slots.push((slot, Some(name.to_owned())));
         }
     }
-    // slot 7 was UniDOS: AMSDOS again (when the machine has a disc interface)
-    if id == id!("rom-set-unidos") && fitted {
+    // slot 7 was UniDOS or ParaDOS: AMSDOS again (when the machine has a disc interface)
+    if (id == id!("rom-set-unidos") || id == id!("rom-set-parados")) && fitted {
         let fitted = mb.has_disc_interface();
         mb.set_disc_interface(fitted);
     }

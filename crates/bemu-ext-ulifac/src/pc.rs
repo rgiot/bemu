@@ -38,7 +38,7 @@ use std::collections::VecDeque;
 
 use bemu_media::disc_image::DiscImage;
 use bemu_media::volume::Volume;
-use cpclib_disc::amsdos::AmsdosHeader;
+use cpclib_amsdos::AmsdosHeader;
 
 use crate::pic::RING;
 

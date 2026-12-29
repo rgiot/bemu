@@ -242,6 +242,9 @@ and the M4, whose ROMs boot for longer), before `--type`.
 cargo run --release -- --dsk validation/Benediction/bnd4_package.dsk --autorun
 ```
 
+Machine > ROMs > ParaDOS puts ParaDOS 1.2+ in place of AMSDOS (slot 7): it reads AMSDOS's formats and its own,
+up to 400K (10 sectors a track, numbered from &91). Choosing it again gives AMSDOS back.
+
 ### Tapes
 
 `--cdt` (or File > Tape > Insert) puts a tape (CDT/TZX, or WAV/VOC) in the deck, rewound, PLAY down: it runs

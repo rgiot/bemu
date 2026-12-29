@@ -12,7 +12,7 @@ use bemu::typist::T_STATES_PER_SECOND;
 const MARKER: [u8; 8] = [0x3e, 0x42, 0x32, 0x00, 0x90, 0xf3, 0x18, 0xfe];
 
 fn disc() -> Vec<u8> {
-    use cpclib_disc::amsdos::{AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut};
+    use cpclib_amsdos::{AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut};
     let mut disc = cpclib_disc::builder::single_head_data_dsk();
     let name = AmsdosFileName::try_from("GAME.BIN").unwrap();
     let game = AmsdosFile::binary_file_from_buffer(&name, 0x4000, 0x4000, &MARKER).unwrap();

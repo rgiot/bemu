@@ -13,6 +13,7 @@ serde = { workspace = true, features = ["derive"] }
 bemu-base = { workspace = true, features = ["ext-m4"] }
 bemu-chips = { workspace = true }
 bemu-media = { workspace = true }
+cpclib-amsdos = { workspace = true }
 cpclib-disc = { workspace = true }
 # the WiFi: plain HTTP as the board, and HTTPS when a site redirects to it
 ureq = { workspace = true, features = ["tls", "native-certs", "proxy-from-env"], optional = true }

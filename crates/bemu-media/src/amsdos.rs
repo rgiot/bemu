@@ -4,7 +4,7 @@
 //! writes one).
 
 use cpclib_common::camino::Utf8Path;
-use cpclib_disc::amsdos::{
+use cpclib_amsdos::{
     AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosLayout, AmsdosManagerMut,
     AmsdosManagerNonMut,
 };
@@ -168,7 +168,7 @@ impl FileInfo {
 /// The catalogue of a disc: its format and files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Catalogue {
-    /// `DATA`, `SYSTEM`, `IBM`.
+    /// `DATA`, `SYSTEM`, `IBM`, `PARADOS`.
     pub format: &'static str,
     pub files: Vec<FileInfo>,
     pub free_kilobytes: usize,
@@ -186,51 +186,35 @@ fn format_name(layout: &AmsdosLayout) -> &'static str {
     match layout.first_sector {
         0x41 => "SYSTEM",
         0x01 => "IBM",
-        _ => "DATA",
+        0xc1 => "DATA",
+        _ => "PARADOS",
     }
 }
 
-/// Whether side 0 is numbered as AMSDOS numbers it. cpclib-disc takes any other numbering for
-/// DATA's: a ParaDOS or ROMDOS disc (blocks of 2K) would be read wrong, and written over.
-fn amsdos_disc(disc: &DiscImage) -> Result<(), String> {
+/// How side 0 is laid out, by the lowest sector number of its first track. Any other than these
+/// cpclib takes for DATA's, which would be read wrong, and written over.
+fn layout_of(disc: &DiscImage) -> Result<AmsdosLayout, String> {
     match disc.track_min_sector(Head::A, 0) {
         None => Err("Unformatted disc: no sector on its first track".into()),
-        Some(0x01 | 0x41 | 0xc1) => Ok(()),
-        Some(first) => Err(format!(
-            "Not an AMSDOS disc: its sectors are numbered from &{first:02X} (ParaDOS, ROMDOS and custom formats are not read)"
-        )),
+        Some(first @ (0x01 | 0x41 | 0xc1)) => Ok(AmsdosLayout::from_first_sector(first)),
+        Some(first) => cpclib_parados::layout_from_first_sector(first).ok_or_else(|| {
+            format!("Not an AMSDOS or ParaDOS disc: its sectors are numbered from &{first:02X}")
+        }),
     }
 }
 
-/// Whether the directory entry has the blocks its records take; cpclib-disc asserts it when
-/// it reads them.
-fn has_its_blocks(entry: &[u8]) -> bool {
-    let blocks = usize::from(entry[15]).div_ceil(8);
-    entry
-        .get(16..16 + blocks)
-        .is_some_and(|blocks| blocks.iter().all(|&block| block != 0 && block != 0xe5))
+fn reader(disc: &DiscImage) -> Result<AmsdosManagerNonMut<'_, DiscImage>, String> {
+    Ok(AmsdosManagerNonMut::with_layout(disc, Head::A, layout_of(disc)?))
 }
 
-/// `name` can be read: each of its entries has its blocks.
-fn whole(disc: &DiscImage, name: AmsdosFileName) -> Result<(), String> {
-    let directory = AmsdosManagerNonMut::new_from_disc(disc, Head::A)
-        .catalog_slice()
-        .map_err(error)?;
-    let damaged = directory.as_chunks::<32>().0.iter().any(|entry| {
-        let mut bytes = [0; 12];
-        bytes.copy_from_slice(&entry[..12]);
-        entry[0] != 0xe5 && AmsdosFileName::from_entry_format(&bytes) == name && !has_its_blocks(entry)
-    });
-    if damaged {
-        return Err(format!("{}: its directory entry is damaged", name.filename_with_user()));
-    }
-    Ok(())
+fn writer(disc: &mut DiscImage) -> Result<AmsdosManagerMut<'_, DiscImage>, String> {
+    let layout = layout_of(disc)?;
+    Ok(AmsdosManagerMut::with_layout(disc, Head::A, layout))
 }
 
 /// The files of side 0 of a disc, in the order of the directory.
 pub fn catalogue(disc: &DiscImage) -> Result<Catalogue, String> {
-    amsdos_disc(disc)?;
-    let manager = AmsdosManagerNonMut::new_from_disc(disc, Head::A);
+    let manager = reader(disc)?;
     let layout = manager.layout().map_err(error)?;
     let free_kilobytes = manager.free_space().map_err(error)?;
     let catalog = manager.catalog().map_err(error)?.to_amsdos_catalog();
@@ -250,7 +234,7 @@ pub fn catalogue(disc: &DiscImage) -> Result<Catalogue, String> {
         .map(|entry| {
             let name = entry.file_name();
             // a damaged file is listed, without its content
-            let file = whole(disc, *name).ok().and_then(|()| manager.get_file(*name).ok().flatten());
+            let file = manager.get_file(*name).ok().flatten();
             let header = file.as_ref().and_then(AmsdosFile::header).map(|h| HeaderInfo {
                 file_type: h.file_type_value(),
                 type_name: h.file_type_name(),
@@ -261,7 +245,7 @@ pub fn catalogue(disc: &DiscImage) -> Result<Catalogue, String> {
             let first = entry
                 .blocs()
                 .first()
-                .map(|b| layout.place(usize::from(b.value()) * 2));
+                .map(|b| layout.place(usize::from(b.value()) * usize::from(layout.block_sectors)));
             FileInfo {
                 user: name.user(),
                 name: name.ibm_filename(),
@@ -289,10 +273,8 @@ pub fn catalogue(disc: &DiscImage) -> Result<Catalogue, String> {
 /// The bytes of the file `key` (`user:NAME.EXT`): with its header (as on the disc), or without
 /// it (its data, to the length the header says).
 pub fn read_file(disc: &DiscImage, key: &str, with_header: bool) -> Result<Vec<u8>, String> {
-    amsdos_disc(disc)?;
     let name = name_of(key)?;
-    whole(disc, name)?;
-    let manager = AmsdosManagerNonMut::new_from_disc(disc, Head::A);
+    let manager = reader(disc)?;
     let file = manager
         .get_file(name)
         .map_err(error)?
@@ -308,7 +290,6 @@ pub fn read_file(disc: &DiscImage, key: &str, with_header: bool) -> Result<Vec<u
 /// `add_header`, data that has no AMSDOS header gets a binary one (loaded and run at `&0000`).
 /// A disc without the room is left as it is.
 pub fn add_file(disc: &mut DiscImage, key: &str, data: &[u8], add_header: bool) -> Result<(), String> {
-    amsdos_disc(disc)?;
     let name = name_of(key)?;
     // 128 zeros pass the checksum (0 = 0): data that starts so has no header
     let has_header = data.iter().take(128).any(|&b| b != 0)
@@ -318,8 +299,10 @@ pub fn add_file(disc: &mut DiscImage, key: &str, data: &[u8], add_header: bool) 
     } else {
         AmsdosFile::from_buffer_with_name(data, name)
     };
-    let needed = file.header_and_content().len().div_ceil(1024).max(1);
-    let manager = AmsdosManagerNonMut::new_from_disc(disc, Head::A);
+    let manager = reader(disc)?;
+    // whole blocs are taken
+    let block = layout_of(disc)?.block_size() / 1024;
+    let needed = file.header_and_content().len().div_ceil(1024 * block).max(1) * block;
     let replaced = manager
         .catalog()
         .map_err(error)?
@@ -331,22 +314,20 @@ pub fn add_file(disc: &mut DiscImage, key: &str, data: &[u8], add_header: bool) 
     if needed > free {
         return Err(format!("{key}: {needed}K needed, {free}K free"));
     }
-    AmsdosManagerMut::new_from_disc(disc, Head::A)
+    writer(disc)?
         .add_file(&file, Some(&name), false, false, AmsdosAddBehavior::ReplaceIfPresent)
         .map_err(error)
 }
 
 /// Erase the file `key`.
 pub fn delete_file(disc: &mut DiscImage, key: &str) -> Result<(), String> {
-    amsdos_disc(disc)?;
-    AmsdosManagerMut::new_from_disc(disc, Head::A)
+    writer(disc)?
         .erase_file(name_of(key)?, false)
         .map_err(error)
 }
 
 /// Rename the file `key` to `to` (`user:NAME.EXT`, or `NAME.EXT` for the user it has).
 pub fn rename_file(disc: &mut DiscImage, key: &str, to: &str) -> Result<(), String> {
-    amsdos_disc(disc)?;
     let from = name_of(key)?;
     let to = if to.contains(':') {
         name_of(to)?
@@ -356,8 +337,7 @@ pub fn rename_file(disc: &mut DiscImage, key: &str, to: &str) -> Result<(), Stri
     if from == to {
         return Ok(());
     }
-    whole(disc, to)?;
-    let mut manager = AmsdosManagerMut::new_from_disc(disc, Head::A);
+    let mut manager = writer(disc)?;
     if manager.get_file(to).map_err(error)?.is_some() {
         return Err(format!("{}: already on the disc", to.filename_with_user()));
     }
@@ -366,18 +346,15 @@ pub fn rename_file(disc: &mut DiscImage, key: &str, to: &str) -> Result<(), Stri
 
 /// Set the read-only and system attributes of the file `key`.
 pub fn set_attributes(disc: &mut DiscImage, key: &str, read_only: bool, system: bool) -> Result<(), String> {
-    amsdos_disc(disc)?;
-    AmsdosManagerMut::new_from_disc(disc, Head::A)
+    writer(disc)?
         .set_attributes(name_of(key)?, read_only, system)
         .map_err(error)
 }
 
 /// Change the type, load and execution address in the header of the file `key`.
 pub fn set_header(disc: &mut DiscImage, key: &str, file_type: u8, load: u16, exec: u16) -> Result<(), String> {
-    amsdos_disc(disc)?;
     let name = name_of(key)?;
-    whole(disc, name)?;
-    let mut manager = AmsdosManagerMut::new_from_disc(disc, Head::A);
+    let mut manager = writer(disc)?;
     let mut header = manager
         .get_file(name)
         .map_err(error)?
@@ -447,23 +424,23 @@ mod tests {
         assert_eq!(catalogue(&disc).unwrap().files.len(), 1, "nothing written");
     }
 
-    /// A disc numbered otherwise (here as ParaDOS 400K, from &91) is neither read nor
+    /// A disc numbered otherwise (here from &31) is neither read nor
     /// written; a file whose entry lacks blocks is listed, and refused.
     #[test]
     fn a_disc_it_cannot_read_is_refused() {
         let mut disc = data_disc();
         add_file(&mut disc, "GAME.BIN", &[0xc9; 3000], true).unwrap();
-        let mut parados = disc.clone();
-        for track in 0..parados.nb_tracks() {
-            for sector in &mut parados.track_mut(0, track).unwrap().sectors {
-                sector.r -= 0x30;
+        let mut other = disc.clone();
+        for track in 0..other.nb_tracks() {
+            for sector in &mut other.track_mut(0, track).unwrap().sectors {
+                sector.r -= 0x90;
             }
         }
-        assert!(catalogue(&parados).unwrap_err().contains("&91"));
-        parados.track_mut(0, 0).unwrap().sectors.clear();
-        assert!(catalogue(&parados).unwrap_err().starts_with("Unformatted"));
-        assert!(add_file(&mut parados, "MORE.BIN", &[1], true).is_err());
-        assert!(delete_file(&mut parados, "GAME.BIN").is_err());
+        assert!(catalogue(&other).unwrap_err().contains("&31"));
+        other.track_mut(0, 0).unwrap().sectors.clear();
+        assert!(catalogue(&other).unwrap_err().starts_with("Unformatted"));
+        assert!(add_file(&mut other, "MORE.BIN", &[1], true).is_err());
+        assert!(delete_file(&mut other, "GAME.BIN").is_err());
 
         // the first entry of the directory (sector &C1) loses its blocks
         let mut sector = disc.sector_read_bytes(Head::A, 0, 0xc1).unwrap();
@@ -471,7 +448,26 @@ mod tests {
         disc.sector_write_bytes(Head::A, 0, 0xc1, &sector).unwrap();
         let files = catalogue(&disc).unwrap().files;
         assert_eq!((files[0].name.as_str(), files[0].bytes), ("GAME.BIN", 0));
-        assert!(read_file(&disc, "GAME.BIN", false).unwrap_err().contains("damaged"));
+        assert!(read_file(&disc, "GAME.BIN", false).unwrap_err().contains("Corrupted"));
+    }
+
+    /// ParaDOS's 400K format: blocs of 2K, the files read back and counted by it.
+    #[test]
+    fn a_parados_disc_is_read_and_written() {
+        let mut disc = DiscImage::new(80, 1);
+        for track in 0..80 {
+            let sectors = (0x91..=0x9a).map(|r| crate::disc_image::Sector::new(track, 0, r, 2, 0xe5)).collect();
+            let track = crate::disc_image::Track { track, head: 0, gap3: 0x26, filler: 0xe5, sectors };
+            disc.set_track(0, track.track, track).unwrap();
+        }
+        let data: Vec<u8> = (0..60_000u32).map(|i| (i * 7) as u8).collect();
+        add_file(&mut disc, "BIG.BIN", &data, true).unwrap();
+        let list = catalogue(&disc).unwrap();
+        assert_eq!((list.format, list.free_kilobytes), ("PARADOS", 396 - 60));
+        assert_eq!((list.files[0].kilobytes, list.files[0].first), (60, Some((0, 0x99))));
+        assert_eq!(read_file(&disc, "BIG.BIN", false).unwrap(), data);
+        delete_file(&mut disc, "BIG.BIN").unwrap();
+        assert_eq!(catalogue(&disc).unwrap().free_kilobytes, 396);
     }
 
     /// BASIC and binary files start, a binary if it says where; data does not.

@@ -826,7 +826,7 @@ mod tests {
 
     /// A data disc with GAME.BIN: LD A,&42 : LD (&9000),A : DI : JR $.
     fn game_disc() -> Vec<u8> {
-        use cpclib_disc::amsdos::{AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut};
+        use cpclib_amsdos::{AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut};
         let mut disc = cpclib_disc::builder::single_head_data_dsk();
         let name = AmsdosFileName::try_from("GAME.BIN").unwrap();
         let code = [0x3e, 0x42, 0x32, 0x00, 0x90, 0xf3, 0x18, 0xfe];

@@ -176,7 +176,7 @@ fn start_state(motherboard: &Motherboard) -> (String, u8, u8, u16) {
 
 #[test]
 fn run_file_starts_a_binary_as_a_typed_run_does() {
-    use cpclib_disc::amsdos::{AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut};
+    use cpclib_amsdos::{AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut};
     // the real path: a disc, RUN"GAME.BIN typed
     let mut disc = cpclib_disc::builder::single_head_data_dsk();
     let name = AmsdosFileName::try_from("GAME.BIN").unwrap();

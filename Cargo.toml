@@ -80,7 +80,9 @@ cpclib-chunks = "0.12.2"
 cpclib-common = { version = "0.12.2", default-features = false }
 cpclib-csl = "0.12.2"
 cpclib-dap = { version = "0.12.2", default-features = false }
+cpclib-amsdos = { version = "0.12.2", default-features = false }
 cpclib-disc = { version = "0.12.2", default-features = false }
+cpclib-parados = "0.12.2"
 cpclib-macros = "0.12.2"
 cpclib-ocr = "0.12.2"
 cpclib-runner = { version = "0.12.2", default-features = false }
@@ -170,6 +172,7 @@ swc_malloc = { workspace = true }
 ureq = { workspace = true, features = ["tls", "native-certs", "proxy-from-env"], optional = true }
 num = { workspace = true }
 cpclib-macros = { workspace = true }
+cpclib-amsdos = { workspace = true }
 cpclib-disc = { workspace = true }
 cpclib-csl = { workspace = true }
 serde_json = { workspace = true }
@@ -298,7 +301,7 @@ debug = ["dep:bemu-debug-server", "bemu-commands/debug"]
 # Debug > Step back: the machine's past kept, gone back in. Left out of the Android app.
 rewind = ["debug", "bemu-debug-server/rewind", "bemu-commands/rewind", "bemu-ui?/rewind"]
 ext-all = ["ext-playcity", "ext-play2cpc", "ext-digiblaster", "ext-speech", "ext-m4", "ext-m4-wifi", "ext-albireo", "ext-nova", "ext-booster", "ext-willy", "ext-dandanator", "ext-multiface", "ext-c4cpc", "ext-picogx", "ext-gotek", "ext-xmem", "ext-vortex", "ext-ulifac", "ext-link", "ext-link-net"]
-os-all = ["os-unidos", "os-symbos", "os-futureos", "os-impdos"]
+os-all = ["os-unidos", "os-parados", "os-symbos", "os-futureos", "os-impdos"]
 app-all = ["app-orgams", "app-hxc", "app-catrun"]
 # The extensions, each of which can be left out of a build:
 # the PlayCity (two more AYs and a CTC, on the expansion port)
@@ -343,6 +346,8 @@ ext-multiface = ["dep:bemu-ext-multiface", "bemu-commands/ext-multiface", "bemu-
 ext-booster = ["dep:bemu-ext-booster", "bemu-commands/ext-booster", "bemu-ui?/ext-booster"]
 # the UniDOS ROMs and its nodes, embedded (inner://unidos...)
 os-unidos = ["bemu-base/os-unidos", "bemu-commands/os-unidos"]
+# ParaDOS in place of AMSDOS (Machine > ROMs): its ROM embedded
+os-parados = ["bemu-base/os-parados", "bemu-commands/os-parados"]
 # SymbOS 4.0: its ROMs and its CPC Plus cartridge embedded (inner://symbos-a...), its applications
 # downloaded for a mass storage when they are asked for
 os-symbos = ["bemu-base/os-symbos", "bemu-commands/os-symbos"]
@@ -381,3 +386,47 @@ gpu-window = ["crt-gpu", "dep:winit", "gui", "dep:egui-winit", "dep:gilrs", "dep
 native-dialogs = ["bemu-ui?/native-dialogs"]
 # The menu bar, the command palette and the debugger's windows (egui), drawn by the GPU.
 gui = ["crt-gpu", "dep:egui", "bemu-commands/gui", "dep:bemu-ui", "debug"]
+
+# TEMPORARY, not to be merged: cpclib-amsdos and cpclib-parados are not released yet (cpcsdk/rust.cpclib#186)
+[patch.crates-io]
+cpclib = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-amsdos = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-amstrad-database = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-asm = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-asmfmt = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-asmoptim = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-basic = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-basm = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-basmdoc = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-basmopt = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-bdasm = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-bemu-api = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-bndbuild = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-build-argv-derive = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-catalog = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-catart = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-chunks = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-common = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-cpr = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-cprcli = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-crunch = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-crunchers = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-csl = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-cslcli = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-dap = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-disc = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-files = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-image = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-imgconverter = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-locomotive = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-macros = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-ocr = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-parados = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-runner = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-sna = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-sprite-compiler = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-tokens = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-xfer = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-xfertool = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-z80emu = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }
+cpclib-z80flow = { git = "https://github.com/cpcsdk/rust.cpclib", branch = "claude/parados-discs" }

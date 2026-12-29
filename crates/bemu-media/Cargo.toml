@@ -8,6 +8,8 @@ description = "Part of bemu, an emulator of the Amstrad CPC. The media of a CPC,
 repository.workspace = true
 
 [dependencies]
+cpclib-parados = { workspace = true }
+cpclib-amsdos = { workspace = true }
 cpclib-disc = { workspace = true }
 cpclib-common = { workspace = true }
 zip = { workspace = true, features = ["deflate"] }
