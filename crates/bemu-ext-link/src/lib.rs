@@ -29,7 +29,8 @@
 //!
 //! # The time
 //!
-//! The programs send their bits themselves, one every 11 to 23 microseconds, the interrupts off.
+//! The programs send their bits themselves, the interrupts off: one every 11 microseconds for
+//! Power Tetris, 23 for Wizcat's, a millisecond for Rubik's Race.
 //! So a line is counted by the microsecond: each device tells it when its output changes, on the
 //! clock of its own CPC, and reads what the others did at that same time. CPCs run in turn, tick
 //! by tick, from [`Wire::align`] (or [`Cable::align`]) on see one another as on real wires; one
