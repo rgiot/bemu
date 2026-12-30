@@ -234,9 +234,11 @@ const MONITOR_NEAR_CREEP_LIMIT: i32 = 71;
 /// Further ahead, from 13 to 28 characters before the line sync (two HSYNC positions a line, the
 /// screen splitting of Onescreen Colonies #1), a second sync pulls the picture right by
 /// [`MONITOR_AHEAD_PULL`] (1/16 ticks, interpolated on the pulse's width in ticks), tapered by
-/// [`MONITOR_AHEAD_TAPER`] (thousandths) from 28 to 33 characters ahead; the beam covers 3/8 of the
-/// way left each line, both ways, from the line after (AMSpiriT Lite 1.16,
-/// validation/fuzz/gen_pull3_probe.py: 3, 6, 10, 13 px for 1 to 4 usec pulses).
+/// [`MONITOR_AHEAD_TAPER`] (thousandths) from 28 to 33 characters ahead; the picture
+/// goes there and back as for the other pulls ([`Pulled`]). The strengths are AMSpiriT Lite's (3, 6, 10,
+/// 13 px for 1 to 4 usec pulses): the real CTM 644's photo of Shaker AT F has 13 to 16 for 4 usec,
+/// nobody measured the others, nor what lines that miss the pulse do in between
+/// (validation/hardware_tests/farsync asks for it).
 const MONITOR_AHEAD_PULL: [(i64, i64); 5] = [(0, 0), (16, 43), (32, 98), (48, 159), (64, 209)];
 /// (At 33 characters ahead the real CTM 644 still pulls 10, 6, 3 and 1 ticks for 4 to 1 usec pulses:
 /// Shaker D3 A7-D7, where AMSpiriT Lite's taper had ended, and 31 usec after the line sync, a
@@ -267,21 +269,21 @@ impl Pulled {
         (self.place + 8 * self.place.signum()) / 16
     }
 
-    /// A line with a pull of `target` ticks (0: no second sync).
+    /// A line with a pull of `target` sixteenths of a tick (0: no second sync).
     fn line(&mut self, target: i32) {
         let pace = if target == 0 {
             Self::COMING_BACK
         } else {
             Self::GOING
         };
-        self.aiming += (target * 16 - self.aiming) * pace / 16;
+        self.aiming += (target - self.aiming) * pace / 16;
         self.place += (self.aiming - self.place) * pace / 16;
     }
 
-    /// The same for a pulse glued behind the line sync, which pulls at once, in one stage (Shaker DH
+    /// [`Self::line`] for a pulse glued behind the line sync, which pulls at once, in one stage (Shaker DH
     /// B1 on CRTC 1, the photo: 7 pixels on its first line).
     fn at_once(&mut self, target: i32) {
-        self.aiming = target * 16;
+        self.aiming = target;
         self.place += (self.aiming - self.place) * Self::GOING / 16;
     }
 
@@ -291,78 +293,6 @@ impl Pulled {
             aiming: ticks * 16,
             place: ticks * 16,
         }
-    }
-}
-
-/// How AMSpiriT Lite 1.16 moves the picture with a second sync far ahead of the line sync
-/// ([`MONITOR_AHEAD_PULL`]), line after line, measured with validation/fuzz/gen_pull3_probe.py
-/// (every row of 22 probe pictures: runs of pulses, gaps of 1 to 4 lines, two gaps, 3 positions,
-/// 1 and 4 usec pulses):
-/// * with the pulse, the picture covers 3/8 of the way to the pull each line (1/16 tick steps,
-///   floored), shown a line later; without, 3/8 of the way back;
-/// * a single line without the pulse changes nothing; a longer gap takes the picture back up the
-///   way it went down from its last line on, then 3/8 of the first step down above where it was,
-///   and the pull keeps that much more (Onescreen Colonies #1: 4, 5, 6 pixels after two gaps);
-/// * after 8 lines without the pulse, the picture is back where it would be without it.
-#[derive(Clone, Debug, Default)]
-struct AheadPull {
-    /// Where the picture is, in 1/16 ticks.
-    state: i32,
-    /// The pull of the previous line's pulse (`None`: there was none).
-    previous: Option<i32>,
-    /// What the gaps added to the pull.
-    boost: i32,
-    /// Lines without the pulse in a row.
-    missing: u32,
-    /// The state before the gap, its first step down, the states it went down through.
-    before: i32,
-    first_drop: i32,
-    path: Vec<i32>,
-    /// The states it goes back up through after a gap.
-    queue: std::collections::VecDeque<i32>,
-}
-
-impl AheadPull {
-    const SNAP_LINES: u32 = 8;
-
-    /// A line sync: `pull` is that of the pulse ahead of it (1/16 ticks, `None`: no pulse). The
-    /// state shown is the previous line's, which is decided knowing whether this one has the pulse.
-    /// Returns the shift (ticks) of the line drawn next.
-    fn line(&mut self, pull: Option<i32>) -> i32 {
-        let previous = std::mem::replace(&mut self.previous, pull);
-        let next_present = pull.is_some();
-        if let Some(state) = self.queue.pop_front() {
-            self.state = state;
-        } else if let Some(pull) = previous {
-            self.missing = 0;
-            self.state += ((pull + self.boost - self.state) * 3).div_euclid(8);
-        } else {
-            self.missing += 1;
-            if self.missing == 1 {
-                self.before = self.state;
-                self.path.clear();
-            }
-            if self.missing >= Self::SNAP_LINES {
-                self.state = 0;
-                self.boost = 0;
-            } else if next_present && self.missing >= 2 {
-                // the gap's last line: back up the way down, then above where it was
-                let bonus = (self.first_drop * 3).div_euclid(8);
-                self.boost += bonus;
-                self.queue = self.path.iter().rev().skip(1).copied().collect();
-                self.queue.push_back(self.before + bonus);
-                self.state = self.queue.pop_front().unwrap_or(self.state);
-            } else if !next_present {
-                let drop = -((self.boost - self.state) * 3).div_euclid(8);
-                if self.missing == 1 {
-                    self.first_drop = drop;
-                }
-                self.state -= drop;
-                self.path.push(self.state);
-            }
-            // (a single line without the pulse changes nothing)
-        }
-        (self.state + 8).div_euclid(16)
     }
 }
 
@@ -835,8 +765,6 @@ pub struct MonitorOf<M: MonitorModel, F: FullFrame = Cropped> {
     /// Where a second sync has pulled the picture at the last line sync: the beam follows it
     /// from the next line (the pulses the discriminator looks at come after the flyback).
     pulled: Pulled,
-    /// The pull of a second sync far ahead of the line sync (see [`AheadPull`]).
-    ahead: AheadPull,
     /// Where the picture of a CM14 is, which has a way of its own.
     bend: cm14::Bend,
     /// The machine is a CPC+ (see [`Self::plugged_into`]).
@@ -1003,7 +931,6 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             creep_restarts: false,
             long_sync_at: 0,
             pulled: Pulled::default(),
-            ahead: AheadPull::default(),
             bend: cm14::Bend::default(),
             plus: false,
             hhold: 0,
@@ -1847,7 +1774,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
                 let width = i64::from((*width).clamp(0, 64));
                 target = interpolate(&MONITOR_NEAR_AHEAD_PULL, width) as i32;
             }
-            // further ahead (two HSYNC positions a line): a pull of its own, see `MONITOR_AHEAD_PULL` and `AheadPull`
+            // further ahead (two HSYNC positions a line): see `MONITOR_AHEAD_PULL`
             if target == 0 && before > MONITOR_PULL_END_EARLY {
                 let full = interpolate(&MONITOR_AHEAD_PULL, i64::from((*width).clamp(0, 64)));
                 let pull = full * interpolate(&MONITOR_AHEAD_TAPER, before) / 1000;
@@ -1868,7 +1795,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             }
         }
         self.creep_restarts = matches!(creeping, Some((_, _, true)) if !train);
-        self.shift = self.pulled.shift() + self.ahead.line(ahead_target) + crept;
+        self.shift = self.pulled.shift() + crept;
         self.train_lines = if train { self.train_lines + 1 } else { 0 };
         if train {
             // (12 for the 4 usec pulses of Shaker D4, the only train measured)
@@ -1881,9 +1808,10 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
                 / 12;
             self.pulled = Pulled::at(place);
         } else if glued {
-            self.pulled.at_once(target);
+            self.pulled.at_once(target * 16);
         } else {
-            self.pulled.line(target);
+            // (far ahead of the line sync the pull is finer than a tick)
+            self.pulled.line(ahead_target.unwrap_or(target * 16));
         }
     }
 
@@ -2629,34 +2557,6 @@ mod test {
         frame(&mut mon, 312, 64);
         feed(&mut mon, MONITOR_MIN_VSYNC_TICKS, (0., 0., 0.), true, false);
         assert!(!mon.is_frame_complete());
-    }
-
-    /// The far pull line by line, as AMSpiriT Lite 1.16 shows gen_pull3_probe.py's pulses 29
-    /// characters ahead, 2 us wide (pull 73/16 ticks): a ramp to 4, a single line without the
-    /// pulse changes nothing, a gap of two takes it down a step then one pixel above (5), a gap
-    /// of four down three steps, back up two, then 5; 8 lines without the pulse end it.
-    #[test]
-    fn the_far_pull_follows_amspirit_through_gaps() {
-        let shown = |pattern: &[bool]| {
-            let mut pull = AheadPull::default();
-            pattern
-                .iter()
-                .map(|&present| pull.line(present.then_some(73)))
-                .collect::<Vec<_>>()
-        };
-        let run = |before: usize, gap: usize, after: usize| {
-            let mut pattern = vec![true; before];
-            pattern.extend(vec![false; gap]);
-            pattern.extend(vec![true; after]);
-            shown(&pattern)
-        };
-        assert_eq!(shown(&[true; 8]), [0, 2, 3, 3, 4, 4, 4, 4]);
-        assert_eq!(run(20, 1, 6)[20..], [4; 7]);
-        assert_eq!(run(20, 2, 6)[20..], [4, 3, 5, 5, 5, 5, 5, 5]);
-        assert_eq!(run(20, 4, 6)[20..], [4, 3, 2, 1, 2, 3, 5, 5, 5, 5]);
-        let mut pattern = vec![true; 20];
-        pattern.extend(vec![false; 12]);
-        assert_eq!(shown(&pattern)[20..], [4, 3, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0]);
     }
 
     /// Once the second sync is gone the picture holds on, then comes back: what is left of its way on the
