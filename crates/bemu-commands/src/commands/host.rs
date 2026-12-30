@@ -331,6 +331,8 @@ pub struct HostSettings {
     pub keyboard_sounds: bool,
     /// The menu bar shown.
     pub menu_visible: bool,
+    /// The menus in the menu bar of the system, where it has one (macOS), not in the window.
+    pub system_menu: bool,
     /// The interface's zoom (menus, windows), 0.5-3: the emulator's picture keeps its size.
     pub ui_zoom: f32,
     /// The colours of the interface.
@@ -580,6 +582,7 @@ impl Default for HostSettings {
             drive_sounds: false,
             keyboard_sounds: false,
             menu_visible: true,
+            system_menu: true,
             pokes: Vec::new(),
             inputs: Arc::default(),
             chosen_keys: Vec::new(),

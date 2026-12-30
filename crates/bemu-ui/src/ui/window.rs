@@ -463,7 +463,7 @@ impl Windows {
     }
 
     /// The Assembler window (made when it first opens).
-    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    #[cfg(all(test, feature = "assembler", not(target_arch = "wasm32")))]
     pub(super) fn assembler(&mut self, key: ViewKey) -> &mut super::assembler::AssemblerWindow {
         let window: &mut dyn Any = self.get(key);
         window.downcast_mut::<super::tabs::Tabs<_>>().expect("the Assembler window").shown()

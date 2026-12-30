@@ -19,6 +19,31 @@ See [NOTICE.md](../NOTICE.md) for the bundled ROMs and library licences.
 The web demo must be served over HTTP, as described in [bemu-web/README.md](../bemu-web/README.md). The Android
 app, bemu-droid, is described in [bemu-droid/README.md](../bemu-droid/README.md). `bemu-libretro` is a libretro core (RetroArch...): `cd crates/bemu-libretro && cargo build --release`, then `retroarch -L target/release/libbemu_libretro.dylib game.dsk`; its options are the model, the CRTC, the language and the autorun.
 
+### On a Mac
+
+`bemu-macos-arm64.app.zip` holds `bemu.app`, to put in Applications; `bemu-macos-arm64.tar.gz` the program
+alone. They are the same bemu. Neither has a certificate of Apple's: macOS refuses a downloaded one at its
+first start, until it is allowed in System Settings > Privacy & Security, or with
+`xattr -dr com.apple.quarantine bemu.app`.
+
+The application takes the options of the command line (its files by their whole path with `open`):
+
+```sh
+/Applications/bemu.app/Contents/MacOS/bemu --dsk demo.dsk --autorun
+open -a bemu --args --dsk "$PWD/demo.dsk" --autorun
+open -a bemu demo.dsk                      # as File > Open file
+```
+
+A disc, a tape, a snapshot or a cartridge opens with bemu from the Finder too (Open With), or dropped on
+its icon.
+
+`--update` works from the application too: its program is replaced and it is signed again.
+
+The menus are in the Mac's menu bar. Tools > Menus in the Mac's menu bar (in the Preferences too) puts them
+in bemu's window instead, and back; the choice is kept. The CPC waits while one of the Mac's menus is open.
+Cmd+O opens a file, Cmd+, the Preferences; Cmd+W closes a window other than the main one; Cmd+Q quits as
+File > Exit does (a disc not saved is asked about).
+
 ## Running the emulator
 
 Use the example binary below to test the emulator:
@@ -1864,8 +1889,6 @@ saves a snapshot, F4 toggles the maximum speed, Enter the fullscreen, P opens th
 O a file, Q quits. The menus and the buttons say each command's; Help > Keyboard shortcuts lists
 them all and changes them (kept with the preferences).
 
-- On macOS, Cmd+W closes a window other than the main one, and Cmd+Q quits as File > Exit does (a disc not saved is
-  asked about).
 - The keys are the CPC's while its picture has the keyboard. In a debugger's window, or a window
   docked beside the picture once it was clicked, they are not: the function keys and Enter do
   without right Alt there (F5, F10...). Beside docked windows, the picture has a frame while it has

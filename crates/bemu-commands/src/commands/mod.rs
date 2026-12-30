@@ -194,6 +194,10 @@ pub fn absent(id: &str) -> bool {
     if matches!(id, "view-states" | "state-keep" | "state-delete" | "view-media") {
         return cfg!(target_arch = "wasm32");
     }
+    // (the other systems have no menu bar of their own)
+    if id == "ui-menu-system-toggle" {
+        return !cfg!(target_os = "macos");
+    }
     matches!(id, "demozoo-open" | "pouet-open" | "cpc-power-open" | "cpc-rulez-open")
         && !cfg!(all(feature = "databases", feature = "gui", not(target_arch = "wasm32")))
 }

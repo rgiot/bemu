@@ -10,7 +10,9 @@ mod display_rate;
 #[cfg(feature = "gpu-window")]
 mod icon;
 #[cfg(all(feature = "gpu-window", target_os = "macos"))]
-mod macos_quit;
+mod macos_app;
+#[cfg(all(feature = "gpu-window", feature = "gui", target_os = "macos"))]
+mod macos_menu;
 mod minifb_frontend;
 #[cfg(feature = "gpu-window")]
 mod winit_gpu;
@@ -102,6 +104,24 @@ pub trait Frontend {
     #[cfg(feature = "gui")]
     fn set_ui_output(&mut self, output: egui::FullOutput, picture: Option<egui::Rect>, surround: [u8; 3]) {
         let _ = (output, picture, surround);
+    }
+
+    /// Whether the system has a menu bar of its own (macOS), for the menus of the interface.
+    #[cfg(feature = "gui")]
+    fn has_system_menu(&self) -> bool {
+        false
+    }
+
+    /// The items chosen in the system's menus since the last call.
+    #[cfg(feature = "gui")]
+    fn take_menu_actions(&mut self) -> Vec<bemu::ui::MenuAction> {
+        Vec::new()
+    }
+
+    /// What the system's menu bar shows, asked when it is to be looked at again.
+    #[cfg(feature = "gui")]
+    fn set_system_menu(&mut self, menus: &mut dyn FnMut() -> Vec<bemu::ui::SystemItem>) {
+        let _ = menus;
     }
 
     /// Whether this frontend opens the interface's windows as windows of the system.

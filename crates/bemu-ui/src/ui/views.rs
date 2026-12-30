@@ -1747,11 +1747,15 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
             ui.end_row();
             for (id, label) in [
                 (name!("ui-menu-toggle"), "Menu bar"),
+                (name!("ui-menu-system-toggle"), "Menus in the Mac's menu bar"),
                 (name!("audio-mute-toggle"), "Mute"),
                 (name!("discs-save-automatically-toggle"), "Write discs back"),
                 (name!("overlay-toggle"), "CRTC / GA overlay"),
                 (name!("overlay-interrupts-toggle"), "Interrupts overlay"),
-            ] {
+            ]
+            .into_iter()
+            .filter(|(id, _)| !commands::absent(id))
+            {
                 ui.label("");
                 super::widgets::command_checkbox(ui, target, bus, id, label);
                 ui.end_row();

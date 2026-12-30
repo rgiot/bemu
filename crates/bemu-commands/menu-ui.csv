@@ -614,6 +614,7 @@ Tools,CPC-Rulez,,,cpc-rulez-open,,Open the CPC-Rulez DSK database,Search DSK ima
 Tools,,,,,,,,sep,,
 Tools,Command palette,,,palette-open,,Search and run any command by name,The point of the command column,act,Emu+P,
 Tools,Show menu bar,,,ui-menu-toggle,,Show or hide the menu bar (the command palette stays on its shortcut),Checkable; the window and the page can start without it (--no-menu / config menu:false),tog,Emu+M,host.menuBar*
+Tools,Menus in the Mac's menu bar,,,ui-menu-system-toggle,,"The menus at the top of the screen, as those of the other programs of a Mac, or in bemu's window",Checkable; macOS only,tog,,host.systemMenu*
 Tools,Theme,Dark,,ui-theme-dark,,Dark menus and windows,,rad,,20:host.theme*
 Tools,Theme,Light,,ui-theme-light,,"Light menus and windows, and as light around the CPC's picture",,rad,,20:host.theme
 Tools,Theme,As the system,,ui-theme-system,,"Dark or light as the system (or the browser) is",,rad,,20:host.theme

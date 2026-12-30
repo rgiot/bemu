@@ -228,7 +228,19 @@ fn install(program: &[u8]) -> Result<(), String> {
         self_replace::self_replace(&new).map_err(|e| format!("bemu's program could not be replaced: {e}"))
     });
     let _ = std::fs::remove_file(&new);
+    #[cfg(target_os = "macos")]
+    if let (Ok(()), Some(app)) = (&replaced, application_of(&own)) {
+        // (its signature covers its program: made again; without it the application still starts)
+        let _ = std::process::Command::new("/usr/bin/codesign").args(["--force", "--sign", "-"]).arg(app).output();
+    }
     replaced
+}
+
+/// The application of macOS (`bemu.app`) the program is in, if it is in one.
+#[cfg(any(test, target_os = "macos"))]
+fn application_of(program: &std::path::Path) -> Option<&std::path::Path> {
+    let contents = program.parent().filter(|folder| folder.ends_with("Contents/MacOS"))?.parent()?;
+    contents.parent().filter(|app| app.extension().is_some_and(|extension| extension == "app"))
 }
 
 /// The update asked from the menus: it runs in the background.
@@ -274,6 +286,14 @@ mod tests {
 
     const COMMIT_A: &str = "0123456789abcdef0123456789abcdef01234567";
     const COMMIT_B: &str = "89abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn the_application_of_a_program_is_the_folder_it_is_in() {
+        let app = |program| application_of(std::path::Path::new(program));
+        assert_eq!(app("/Applications/bemu.app/Contents/MacOS/bemu"), Some(std::path::Path::new("/Applications/bemu.app")));
+        assert_eq!(app("/usr/local/bin/bemu"), None);
+        assert_eq!(app("/tmp/Contents/MacOS/bemu"), None);
+    }
 
     fn candidate(tag: &str, commit: &str) -> Value {
         let mut release = release(tag, commit, false);

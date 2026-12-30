@@ -951,6 +951,8 @@ struct App {
     chord_asked: bool,
     /// The shortcuts pressed since the last call.
     presses: Vec<Press>,
+    #[cfg(all(feature = "gui", target_os = "macos"))]
+    menu: Option<super::macos_menu::SystemMenu>,
     /// The files dropped on the window, not yet taken.
     dropped: Vec<std::path::PathBuf>,
     /// The keys pressed since the last poll, held or not by then (a press and its release
@@ -1384,7 +1386,7 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.sync_views(event_loop);
         #[cfg(target_os = "macos")]
-        if super::macos_quit::asked() {
+        if super::macos_app::quit_asked() {
             self.closed = true;
         }
         #[cfg(target_os = "macos")]
@@ -1409,8 +1411,12 @@ impl ApplicationHandler for App {
         {
             // each window is its own: not a tab of the main one, whatever the system prefers
             winit::platform::macos::ActiveEventLoopExtMacOS::set_allows_automatic_window_tabbing(event_loop, false);
-            super::macos_quit::ask_first();
             super::icon::in_the_dock();
+            #[cfg(feature = "gui")]
+            match super::macos_menu::SystemMenu::new() {
+                Ok(menu) => self.menu = Some(menu),
+                Err(e) => eprintln!("no menu in the menu bar: {e}"),
+            }
         }
         let mut attributes = super::icon::with_icon(Window::default_attributes()).with_title("bemu");
         // where it was, as large as it was
@@ -1786,8 +1792,13 @@ impl WinitGpuFrontend {
         ui: Option<egui::Context>,
         #[cfg(feature = "gui")] main: Option<bemu::ui::workspace::Geometry>,
     ) -> Result<Self, String> {
-        let event_loop =
-            EventLoop::new().map_err(|e| format!("cannot start the event loop: {e}"))?;
+        let mut event_loop = EventLoop::builder();
+        #[cfg(all(feature = "gui", target_os = "macos"))]
+        // (bemu's own menu: macos_menu.rs)
+        winit::platform::macos::EventLoopBuilderExtMacOS::with_default_menu(&mut event_loop, false);
+        let event_loop = event_loop.build().map_err(|e| format!("cannot start the event loop: {e}"))?;
+        #[cfg(target_os = "macos")]
+        super::macos_app::answer();
         let width = INITIAL_WIDTH;
         let size = (width, width * picture.1 as f64 / picture.0 as f64);
         let mut frontend = Self {
@@ -1810,6 +1821,8 @@ impl WinitGpuFrontend {
                 shortcuts: Shortcuts::default(),
                 chord_asked: false,
                 presses: Vec::new(),
+                #[cfg(all(feature = "gui", target_os = "macos"))]
+                menu: None,
                 dropped: Vec::new(),
                 pressed: Vec::new(),
                 joysticks: Joysticks::default(),
@@ -1946,7 +1959,26 @@ impl Frontend for WinitGpuFrontend {
         true
     }
 
+    #[cfg(all(feature = "gui", target_os = "macos"))]
+    fn has_system_menu(&self) -> bool {
+        self.app.menu.is_some()
+    }
+
+    #[cfg(all(feature = "gui", target_os = "macos"))]
+    fn take_menu_actions(&mut self) -> Vec<bemu::ui::MenuAction> {
+        self.app.menu.as_mut().map_or(Vec::new(), |menu| menu.take_actions())
+    }
+
+    #[cfg(all(feature = "gui", target_os = "macos"))]
+    fn set_system_menu(&mut self, menus: &mut dyn FnMut() -> Vec<bemu::ui::SystemItem>) {
+        if let Some(menu) = &mut self.app.menu {
+            menu.show(menus);
+        }
+    }
+
     fn take_dropped(&mut self) -> Vec<std::path::PathBuf> {
+        #[cfg(target_os = "macos")]
+        self.app.dropped.extend(super::macos_app::take_opened());
         std::mem::take(&mut self.app.dropped)
     }
 

@@ -1105,6 +1105,12 @@ impl Window {
     fn interface(&mut self, core: &Core, bus: &mut CommandBus) -> bool {
         #[cfg(feature = "gui")]
         if let Some(gui) = &mut self.gui {
+            let system_menu = self.window.has_system_menu() && core.settings.system_menu;
+            gui.set_system_menu(system_menu);
+            for action in self.window.take_menu_actions() {
+                gui.run_menu(action, bus);
+            }
+            self.window.set_system_menu(&mut || if system_menu { gui.system_menus(core) } else { Vec::new() });
             if let Some(raw) = self.window.ui_input() {
                 let output = gui.run(raw, core, bus);
                 self.window

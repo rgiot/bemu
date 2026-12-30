@@ -143,6 +143,18 @@ jobs:
         run: |
           install -Dm644 assets/bemu.desktop dist/share/applications/bemu.desktop
           install -Dm644 assets/icon-256.png dist/share/icons/hicolor/256x256/apps/bemu.png
+      # the application for the Finder, started as it does, with arguments; the archive below stays
+      # the program alone (the terminal's, and what --update takes)
+      - name: Application
+        if: runner.os == 'macOS'
+        run: |
+          mkdir app
+          cp -R dist/*.md dist/doc dist/LICENSE-* dist/licenses.json dist/SOURCE.txt app/
+          python3 tools/macos_app.py target/dist/bemu app/bemu.app
+          app/bemu.app/Contents/MacOS/bemu --version
+          open -n -W app/bemu.app --args --screenshot "$PWD/started-app" --seconds 1
+          ls started-app/*.png
+          ditto -c -k app "bemu-${{ matrix.name }}.app.zip"
       - name: Archive Unix distribution
         if: runner.os != 'Windows'
         run: tar -czf "bemu-${{ matrix.name }}.tar.gz" -C dist .

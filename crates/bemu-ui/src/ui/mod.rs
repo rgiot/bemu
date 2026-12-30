@@ -87,6 +87,7 @@ pub(crate) mod widgets;
 pub mod window;
 pub mod workspace;
 
+pub use menu::{MenuAction, SystemItem};
 pub use paint::Painter;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -203,6 +204,8 @@ pub struct Gui {
     /// drawn inside the main one (the web page): see [`Gui::place`].
     native_views: bool,
     contexts: BTreeMap<WindowKey, egui::Context>,
+    /// The menus are in the system's own menu bar (macOS), not in the window.
+    system_menu: bool,
     /// The windows to bring to the front: the embedded ones at the next frame, the system's
     /// by the host ([`Self::take_focus_requests`]).
     focus: Vec<WindowKey>,
@@ -383,6 +386,7 @@ impl Gui {
             was_paused: false,
             native_views: false,
             contexts: BTreeMap::new(),
+            system_menu: false,
             focus: Vec::new(),
             geometries: BTreeMap::new(),
             fitted: BTreeMap::new(),
@@ -456,6 +460,44 @@ impl Gui {
     /// Open the windows as windows of the system (a host that can open several).
     pub fn set_native_views(&mut self, native: bool) {
         self.native_views = native;
+    }
+
+    /// The host shows the menus in the system's menu bar ([`Self::system_menus`]): the window has none.
+    pub fn set_system_menu(&mut self, system: bool) {
+        self.system_menu = system;
+    }
+
+    /// The menus as they are now, for the system's menu bar.
+    pub fn system_menus(&mut self, target: &dyn CommandTarget) -> Vec<SystemItem> {
+        let windows = self.menu_windows();
+        menu::system(&self.ctx, target, &windows)
+    }
+
+    /// An item of the system's menus was chosen.
+    pub fn run_menu(&mut self, action: MenuAction, bus: &mut CommandBus) {
+        match action {
+            MenuAction::Command(id, arg) => bus.push_with(id, arg.map(Arg::Text)),
+            MenuAction::Window(action) => self.window_action(action),
+        }
+    }
+
+    /// The windows the Window menu lists: all but the questions.
+    fn menu_windows(&mut self) -> Vec<(WindowKey, String)> {
+        let mut windows = self.open_windows();
+        windows.retain(|key| self.over_main(*key).is_none());
+        windows.into_iter().map(|key| (key, self.title(key))).collect()
+    }
+
+    fn window_action(&mut self, action: menu::WindowAction) {
+        match action {
+            menu::WindowAction::Focus(WindowKey::View(key)) => self.open(key),
+            menu::WindowAction::Focus(key) => self.focus.push(key),
+            menu::WindowAction::CloseAll => {
+                for (key, _) in self.menu_windows() {
+                    self.close_view(key);
+                }
+            }
+        }
     }
 
     /// The windows open, whatever they show. One that is not listed here is drawn nowhere.
@@ -1372,25 +1414,16 @@ impl Gui {
         self.follow_fullscreen(fullscreen);
         let visible =
             target.settings().is_none_or(|s| s.menu_visible) && self.bars_shown(ctx, target);
-        if visible {
-            let mut windows = self.open_windows();
-            windows.retain(|key| self.over_main(*key).is_none());
-            let windows: Vec<(WindowKey, String)> =
-                windows.into_iter().map(|key| (key, self.title(key))).collect();
+        let menus = visible && !self.system_menu;
+        if menus {
+            let windows = self.menu_windows();
             let panel = egui::Panel::top("menu")
                 .show(ui, |ui| menu::bar(ui, target, bus, &windows));
-            match panel.inner {
-                Some(menu::WindowAction::Focus(WindowKey::View(key))) => self.open(key),
-                Some(menu::WindowAction::Focus(key)) => self.focus.push(key),
-                Some(menu::WindowAction::CloseAll) => {
-                    for (key, _) in &windows {
-                        self.close_view(*key);
-                    }
-                }
-                None => {}
+            if let Some(action) = panel.inner {
+                self.window_action(action);
             }
         }
-        if !visible {
+        if !menus {
             menu_keys::hidden(ctx);
         }
         // the status bar, with the menus (shown and hidden together)
@@ -2129,6 +2162,64 @@ mod tests {
         sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
         found.sort();
         assert_eq!(found, [("mod.rs".to_owned(), 1), ("palette.rs".to_owned(), 1)]);
+    }
+
+    /// The menus of the system's bar are the window's, which has none then: an item chosen there
+    /// runs its command.
+    #[test]
+    fn the_menus_are_the_systems_when_asked() {
+        fn find<'a>(items: &'a [SystemItem], path: &[&str]) -> Option<&'a SystemItem> {
+            items.iter().find_map(|item| match item {
+                SystemItem::Menu { label, items, .. } if *label == path[0] && path.len() > 1 => find(items, &path[1..]),
+                SystemItem::Menu { label, .. } | SystemItem::Item { label, .. } if *label == path[0] && path.len() == 1 => Some(item),
+                _ => None,
+            })
+        }
+        let mut target = Target(Motherboard::default(), bemu_commands::commands::debugger(), HostSettings::default());
+        let mut bus = CommandBus::default();
+        let mut gui = Gui::new();
+        gui.set_native_views(true);
+        frame(&mut gui, &target, &mut bus, 0.0);
+        let with_bar = gui.picture_rect().unwrap();
+        gui.set_system_menu(true);
+        gui.handle(&HostRequest::Open(View::Z80));
+        frame(&mut gui, &target, &mut bus, 0.02);
+        assert!(gui.picture_rect().unwrap().top() < with_bar.top(), "no bar in the window");
+        let menus = gui.system_menus(&target);
+        let tops: Vec<&str> = menus.iter().map(|menu| match menu {
+            SystemItem::Menu { label, .. } => label.as_str(),
+            _ => panic!("{menu:?}"),
+        }).collect();
+        assert_eq!((tops[0], tops[tops.len() - 1]), ("File", "Help"));
+        // every command of the menus is there
+        fn count(items: &[SystemItem]) -> usize {
+            items.iter().map(|item| match item {
+                SystemItem::Menu { items, .. } => count(items),
+                SystemItem::Item { action: Some(MenuAction::Command(..)), .. } => 1,
+                _ => 0,
+            }).sum()
+        }
+        let commands = commands::all().iter().filter(|spec| {
+            !spec.path.is_empty() && !commands::absent(spec.id) && spec.kind != commands::Kind::Submenu
+        });
+        assert_eq!(count(&menus), commands.count());
+
+        let choose = |gui: &mut Gui, target: &mut Target, bus: &mut CommandBus, menus: &[SystemItem], path: &[&str]| {
+            let Some(SystemItem::Item { action: Some(action), enabled: true, .. }) = find(menus, path) else {
+                panic!("no {path:?}");
+            };
+            gui.run_menu(action.clone(), bus);
+            bus.run(target);
+        };
+        choose(&mut gui, &mut target, &mut bus, &menus, &["Tools", "Theme", "Light"]);
+        assert_eq!(target.2.theme, commands::Theme::Light);
+        let checked = gui.system_menus(&target);
+        assert!(matches!(find(&checked, &["Tools", "Theme", "Light"]), Some(SystemItem::Item { checked: true, .. })));
+        gui.take_focus_requests();
+        choose(&mut gui, &mut target, &mut bus, &menus, &["Window", "Z80"]);
+        assert_eq!(gui.take_focus_requests(), [ViewKey::of(View::Z80).into()]);
+        choose(&mut gui, &mut target, &mut bus, &menus, &["Window", "Close all windows"]);
+        assert!(gui.native_views().is_empty());
     }
 
     /// The light theme: the bars, the windows and what is around the picture, of one colour.
