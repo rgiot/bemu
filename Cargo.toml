@@ -71,22 +71,22 @@ bemu-roms = { path = "crates/bemu-roms", version = "=1.0.0-rc1" }
 bemu-snapshot = { path = "crates/bemu-snapshot", version = "=1.0.0-rc1" }
 bemu-ui = { path = "crates/bemu-ui", version = "=1.0.0-rc1", default-features = false }
 # cpclib, from crates.io: one version for all (tools/version.py --cpclib writes it)
-bemu-api = { package = "cpclib-bemu-api", version = "0.13.1" }
-cpclib = { version = "0.13.1", default-features = false }
-cpclib-amstrad-database = "0.13.1"
-cpclib-asm = { version = "0.13.1", default-features = false }
-cpclib-bndbuild = { version = "0.13.1", default-features = false }
-cpclib-chunks = "0.13.1"
-cpclib-common = { version = "0.13.1", default-features = false }
-cpclib-csl = "0.13.1"
-cpclib-dap = { version = "0.13.1", default-features = false }
-cpclib-amsdos = { version = "0.13.1", default-features = false }
-cpclib-disc = { version = "0.13.1", default-features = false }
-cpclib-parados = "0.13.1"
-cpclib-macros = "0.13.1"
-cpclib-ocr = "0.13.1"
-cpclib-runner = { version = "0.13.1", default-features = false }
-cpclib-tokens = { version = "0.13.1", default-features = false }
+bemu-api = { package = "cpclib-bemu-api", version = "0.13.2" }
+cpclib = { version = "0.13.2", default-features = false }
+cpclib-amstrad-database = "0.13.2"
+cpclib-asm = { version = "0.13.2", default-features = false }
+cpclib-bndbuild = { version = "0.13.2", default-features = false }
+cpclib-chunks = "0.13.2"
+cpclib-common = { version = "0.13.2", default-features = false }
+cpclib-csl = "0.13.2"
+cpclib-dap = { version = "0.13.2", default-features = false }
+cpclib-amsdos = { version = "0.13.2", default-features = false }
+cpclib-disc = { version = "0.13.2", default-features = false }
+cpclib-parados = "0.13.2"
+cpclib-macros = "0.13.2"
+cpclib-ocr = "0.13.2"
+cpclib-runner = { version = "0.13.2", default-features = false }
+cpclib-tokens = { version = "0.13.2", default-features = false }
 # the others
 aide = "0.15.1"
 axum = { version = "0.8", default-features = false }
