@@ -9,7 +9,7 @@ const WINDOW: &str = "Window";
 
 /// What the Window menu asks.
 pub(crate) enum WindowAction {
-    Focus(super::window::ViewId),
+    Focus(super::window::WindowKey),
     CloseAll,
 }
 
@@ -19,7 +19,7 @@ pub fn bar(
     ui: &mut egui::Ui,
     target: &dyn CommandTarget,
     bus: &mut CommandBus,
-    windows: &[(super::window::ViewId, String)],
+    windows: &[(super::window::WindowKey, String)],
 ) -> Option<WindowAction> {
     let mut action = None;
     menu_keys::begin(ui.ctx());
@@ -54,7 +54,7 @@ fn window_menu(
     ui: &mut egui::Ui,
     target: &dyn CommandTarget,
     bus: &mut CommandBus,
-    windows: &[(super::window::ViewId, String)],
+    windows: &[(super::window::WindowKey, String)],
 ) -> Option<WindowAction> {
     let mut action = None;
     if windows.is_empty() {

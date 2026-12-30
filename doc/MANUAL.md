@@ -11,6 +11,9 @@ package and demo; `bemu-android` contains the Android app, bemu-droid (its relea
 APKs). Extract the Unix tarballs to preserve executable permissions. Artifacts expire according
 to the repository's Actions retention policy.
 
+On Linux, bemu in the desktop's menu, with its icon (Wayland's taskbars have it from there only): put
+`bemu` in the `PATH`, and copy the archive's `share` folder in `~/.local`.
+
 The builds take cpclib (`cpcsdk/rust.cpclib`) from crates.io, at the version of the lock files.
 See [NOTICE.md](../NOTICE.md) for the bundled ROMs and library licences.
 The web demo must be served over HTTP, as described in [bemu-web/README.md](../bemu-web/README.md). The Android
@@ -317,7 +320,8 @@ background: the next start is the new one. The other files of the archive (the m
 licences) are not replaced, and there is no build to take for a system the releases have none
 for (Linux on ARM, an Intel Mac).
 
-Each window is one of the system's own (in the page: drawn over the picture). Its Dock button puts
+Each window is one of the system's own, the questions too (in the page, or over a fullscreen picture for a
+question: drawn over the picture). Its Dock button puts
 it in the main window instead, beside the CPC's picture: a tab, to drag onto the edge of another
 for a row or a column, or onto its tabs to join them; the lines between them are dragged to size
 them. Its tab closes it or gives it its own window again (Undock); Window > Dock all windows and
@@ -1860,6 +1864,8 @@ saves a snapshot, F4 toggles the maximum speed, Enter the fullscreen, P opens th
 O a file, Q quits. The menus and the buttons say each command's; Help > Keyboard shortcuts lists
 them all and changes them (kept with the preferences).
 
+- On macOS, Cmd+W closes a window other than the main one, and Cmd+Q quits as File > Exit does (a disc not saved is
+  asked about).
 - The keys are the CPC's while its picture has the keyboard. In a debugger's window, or a window
   docked beside the picture once it was clicked, they are not: the function keys and Enter do
   without right Alt there (F5, F10...). Beside docked windows, the picture has a frame while it has

@@ -72,7 +72,7 @@ fn dump_after(dir: &std::path::Path, name: &str, gui: &mut Gui, view: View, targ
     dump_window(dir, name, gui, Some(key), target, size, wait);
     // drawn again, in a context of its own again: its textures are then whole in its first frames
     gui.windows.get(key).forget_textures();
-    gui.view_contexts.remove(&key);
+    gui.contexts.remove(&key.into());
 }
 
 /// The pixels of a point (`BEMU_UI_SCALE`, 1): 2 for a picture people look at.
@@ -110,14 +110,14 @@ fn dump_window(
         };
         raw.viewports.values_mut().for_each(|viewport| viewport.native_pixels_per_point = Some(scale()));
         let mut output = match key {
-            Some(key) => gui.run_view(key.0, raw, target, &mut bus).expect("open").0,
+            Some(key) => gui.run_view(key.into(), raw, target, &mut bus).expect("open").0,
             None => gui.run(raw, target, &mut bus),
         };
         keep_textures(&mut textures, &mut output);
         last = Some(output);
     }
     let output = last.unwrap();
-    let ctx = key.map_or(&gui.ctx, |key| &gui.view_contexts[&key]).clone();
+    let ctx = key.map_or(&gui.ctx, |key| &gui.contexts[&key.into()]).clone();
     write(dir, name, &ctx, output, &textures, size, gui.surround());
 }
 
@@ -835,21 +835,6 @@ fn gallery_on() {
         let slow = matches!(view, View::Assembler | View::Build | View::Script | View::Basic | View::BasicEditor | View::Disc | View::Printer);
         let wait = std::time::Duration::from_secs(if slow { 4 } else { 0 });
         let info = view.info();
-        if !info.debugger {
-            // a window of the main one's, in an interface of its own: cut out of it
-            let mut own = Gui::new();
-            // (a pause seen opens the Disassembly window: not in this picture)
-            own.was_paused = true;
-            own.windows.get(ViewKey::of(view)).load(&gui.windows.get(ViewKey::of(view)).save());
-            own.handle(&HostRequest::Open(view));
-            dump_window(&dir, name, &mut own, None, target, [1300.0, 1400.0], wait);
-            let area = egui::Id::unique(ViewKey::of(view).title());
-            if let Some(area) = own.ctx.memory(|memory| memory.area_rect(area)) {
-                let crop = [area.min.x, area.min.y, area.max.x, area.max.y];
-                std::fs::write(dir.join(name).join("crop.json"), json!(crop).to_string()).unwrap();
-            }
-            return;
-        }
         gui.handle(&HostRequest::Open(view));
         let size = match info.resizable {
             Some(size) => size.into(),

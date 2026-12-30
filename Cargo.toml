@@ -10,7 +10,7 @@ repository.workspace = true
 keywords = ["amstrad", "cpc", "emulator", "z80", "debugger"]
 categories = ["emulators"]
 # what the published package holds: the program, not the tests, the examples nor their files
-include = ["/src", "/build.rs", "/README.md", "/NOTICE.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE", "/LICENSE-GPL-3.0", "/doc/MANUAL.md"]
+include = ["/src", "/assets", "/build.rs", "/README.md", "/NOTICE.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE", "/LICENSE-GPL-3.0", "/doc/MANUAL.md"]
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -251,6 +251,8 @@ wgpu = { workspace = true, features = ["wgsl", "metal"], optional = true }
 core-graphics = { workspace = true, optional = true }
 core-foundation = { workspace = true, optional = true }
 foreign-types = { workspace = true, optional = true }
+# Cmd+Q asked first, see src/frontend/macos_quit.rs
+objc2 = { version = "0.6", optional = true }
 
 # A web page (see bemu-web/): no terminal, sockets, threads or native windows; the CRT on WebGPU.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -385,7 +387,7 @@ audio = ["dep:cpal"]
 # The CRT display filter on the GPU (wgpu), besides the CPU one.
 crt-gpu = ["dep:wgpu", "bemu-display/crt-gpu", "bemu-commands/crt-gpu"]
 # A winit + wgpu window that shows the (CRT) picture without reading it back.
-gpu-window = ["crt-gpu", "dep:winit", "gui", "dep:egui-winit", "dep:gilrs", "dep:core-graphics", "dep:core-foundation", "dep:foreign-types"]
+gpu-window = ["crt-gpu", "dep:winit", "gui", "dep:egui-winit", "dep:gilrs", "dep:core-graphics", "dep:core-foundation", "dep:foreign-types", "dep:objc2"]
 # Open / save / folder questions asked by the system's file dialogs (rfd), not the egui browser.
 native-dialogs = ["bemu-ui?/native-dialogs"]
 # The menu bar, the command palette and the debugger's windows (egui), drawn by the GPU.

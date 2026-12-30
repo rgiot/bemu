@@ -72,6 +72,7 @@ header.site {
 .wrap { max-width: 1120px; margin: 0 auto; padding: 0 16px; }
 header.site .wrap { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding-top: 10px; }
 header.site .brand { font-weight: 700; font-size: 20px; text-decoration: none; color: var(--ink); }
+header.site .brand img { vertical-align: middle; margin-right: 8px; }
 header.site .brand small { font-weight: 400; color: var(--muted); font-size: 13px; margin-left: 6px; }
 nav.tabs { display: flex; gap: 2px; overflow-x: auto; flex: 1 1 auto; }
 nav.tabs a {

@@ -737,6 +737,7 @@ dependencies = [
  "itertools 0.10.0",
  "minifb",
  "num",
+ "objc2 0.6.5",
  "serde_json",
  "swc_malloc",
  "ureq 2.12.1",
