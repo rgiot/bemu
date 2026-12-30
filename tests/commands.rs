@@ -1078,7 +1078,7 @@ fn parados_takes_the_place_of_amsdos_and_gives_it_back() {
         let mut builder = bemu::motherboard::MotherboardBuilder::default();
         builder.set_model(model);
         host.motherboard = builder.build();
-        let mut banner = |host: &mut Host| {
+        let banner = |host: &mut Host| {
             host.motherboard.power_cycle();
             common::run_us(&mut host.motherboard, 3_000_000);
             common::screen_lines(&host.motherboard).iter().any(|line| line.contains("ParaDOS"))

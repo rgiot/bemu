@@ -108,3 +108,4 @@ mod z80_undocumented;
 mod z80test;
 mod zexall;
 mod zexdoc;
+mod parados_discs;
