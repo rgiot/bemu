@@ -109,8 +109,9 @@ const MONITOR_HPULSE_MAX: usize = 128;
 /// picture in its own way (see `discriminate`), measured on other photos.
 ///
 /// A picture with its pulses on a few lines of each frame only slides the same (S&KOH's part 1,
-/// 285 lines of 322 without any: its top bends here. A real GT65 keeps it straight, so it has no
-/// slide; nobody photographed it on a CTM).
+/// 285 lines of 322 without any: its top bends). Not every CTM does it: that part is straight on the
+/// one of [`CtmKrusty`]'s owner, who has seen it bent on another machine; and straight on a real GT65
+/// (see [`MonitorModel::SLIDES_WITHOUT_SYNC`]).
 ///
 /// (Each monitor has its own: the 6128 Plus's of the same photos slides by 25 ticks in 64 lines
 /// and does not slow down, the cost-down CPC's by 3.5.)
@@ -391,6 +392,9 @@ pub trait MonitorModel: Copy + Default + std::fmt::Debug + Send + 'static {
     const NAME: &'static str;
     /// What the other sync pulses of a line, or none at all, do to its picture.
     const LINE_SYNC: LineSync;
+    /// Its picture slides on the lines without any sync (see [`MONITOR_SILENT_RATE`]). That changes from
+    /// one CTM 644 to the next.
+    const SLIDES_WITHOUT_SYNC: bool = true;
 
     /// The picture it shows of a frame: its first tick after the line's start, how many ticks
     /// across, its first line and how many lines. A tube's is the CTM 644's (see
@@ -457,6 +461,8 @@ pub struct Gt65;
 impl MonitorModel for Gt65 {
     const NAME: &'static str = "GT65";
     const LINE_SYNC: LineSync = LineSync::Gt65;
+    /// (S&KOH again, filmed: issue 433.)
+    const SLIDES_WITHOUT_SYNC: bool = false;
 
     /// Never below its lit green.
     fn black_level(knob: u8) -> u8 {
@@ -464,7 +470,8 @@ impl MonitorModel for Gt65 {
     }
 }
 
-/// One CTM 644 in particular, its owner's ("Krusty"): the CTM 644's behaviour, and the place
+/// One CTM 644 in particular, its owner's ("Krusty"): the CTM 644's behaviour, but for the
+/// lines without a sync, which do not move its picture, and the place
 /// for what is measured on that monitor (validation/ctm_calibration). Photographs of it show
 /// 47.3 usec of a line (3.85 before the 40 of a standard screen, 3.55 after) and 284 lines (46
 /// above the 200 of a standard screen, 38 below), where the picture made here is 48 usec by 272
@@ -485,6 +492,8 @@ pub const KRUSTY_EXPONENT: f32 = 2.5;
 impl MonitorModel for CtmKrusty {
     const NAME: &'static str = "CTM 644 (Krusty)";
     const LINE_SYNC: LineSync = Ctm644::LINE_SYNC;
+    /// (S&KOH's first part, 285 lines of each frame without a sync, stands straight on it, says its owner.)
+    const SLIDES_WITHOUT_SYNC: bool = false;
 
     fn black_level(knob: u8) -> u8 {
         Ctm644::black_level(knob)
@@ -557,6 +566,7 @@ pub struct Trinitron;
 impl MonitorModel for Trinitron {
     const NAME: &'static str = "Trinitron";
     const LINE_SYNC: LineSync = LineSync::Trinitron;
+    const SLIDES_WITHOUT_SYNC: bool = false;
 
     fn black_level(knob: u8) -> u8 {
         knob
@@ -1559,10 +1569,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
                 if silent {
                     self.shift = self.bend.line(false, std::iter::empty());
                 }
-            } else if !M::FLAT_PANEL
-                && !matches!(M::LINE_SYNC, LineSync::Gt65 | LineSync::Trinitron)
-            {
-                // (a GT65 stands straight: S&KOH's part 1, 285 lines without a sync, issue 433)
+            } else if !M::FLAT_PANEL && M::SLIDES_WITHOUT_SYNC {
                 let late = self.silent.line_ended(silent);
                 if late != 0 {
                     let waited = late.saturating_sub(self.x);
@@ -2797,7 +2804,10 @@ mod test {
     fn the_raw_picture_bends_as_the_machines_monitor() {
         let (cpc, plus) = (bends::<Raw>(false), bends::<Raw>(true));
         assert_eq!(cpc, bends::<Ctm644>(false));
-        assert_eq!(cpc, bends::<CtmKrusty>(false));
+        // (that one but for the last kind of lines, those without a sync)
+        let (krusty, silent) = (bends::<CtmKrusty>(false), 8 * 90);
+        assert_eq!(cpc[..silent], krusty[..silent]);
+        assert_ne!(cpc[silent..], krusty[silent..]);
         assert_eq!(plus, bends::<Cm14Krusty>(true));
         assert_ne!(cpc, plus);
         // a monitor in particular is itself on any machine
@@ -3278,6 +3288,30 @@ mod test {
     }
 
     /// The pull of a GT65 goes by where the pulse is in the line: nothing in its middle, where a CTM's is whole.
+    /// S&KOH's first part: 285 lines of each frame without a sync. It bends on some CTMs, not on all.
+    #[test]
+    fn lines_without_a_sync_slide_on_some_monitors_only() {
+        fn slid<M: MonitorModel>() -> bool {
+            let mut mon = MonitorOf::<M>::default();
+            mon.log_beam();
+            for line in 0..3 * 312 {
+                for t in 0..RASTER_LINE_LENGTH {
+                    let hsync = line % 312 >= 285 && (736..800).contains(&t);
+                    let vsync = line % 312 < 4;
+                    mon.receive(RgbLevels::BLACK, Sync { vsync, hsync });
+                }
+            }
+            let log = mon.take_beam_log();
+            log.windows(2).any(|pair| {
+                (20..250).contains(&pair[0].line)
+                    && pair[1].line == pair[0].line + 1
+                    && pair[1].start - pair[0].start != RASTER_LINE_LENGTH as u64
+            })
+        }
+        assert!(slid::<Ctm644>() && slid::<Raw>());
+        assert!(!slid::<CtmKrusty>() && !slid::<Gt65>() && !slid::<Trinitron>());
+    }
+
     /// Madness on a CRTC 0: 12 and 44 usec ahead on 64 lines. The photo of a real GT65 (issue 433) has the black blocks
     /// 14 and 17 ticks to the right at their end, 9 after 20 lines (to 3 ticks: it is one photo, whose first lines may
     /// be missing).
