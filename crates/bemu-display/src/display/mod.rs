@@ -75,12 +75,27 @@ impl PictureSize {
     }
 }
 
-/// What `--display` selects.
+/// Whose raw picture is shown: the monitor the machine is plugged into, which says where the lines are
+/// (what its line oscillator makes of the sync pulses) and how light a black ink is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum DisplayMode {
-    /// The monitor's ideal picture, scanlines doubled.
+pub enum RawMonitor {
+    /// The one sold with the machine: a CTM 644, or the CM14 of a CPC+.
     #[default]
-    Raw,
+    OfMachine,
+    Ctm,
+    Cm14,
+    Gt65,
+    Mm12,
+    Trinitron,
+    Atari,
+}
+
+/// What `--display` selects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayMode {
+    /// The monitor's ideal picture without its tube, scanlines doubled. (A flat panel has no tube: its
+    /// own is [`Self::Lcd`].)
+    Raw(RawMonitor),
     /// A flat panel behind a digitiser ([`bemu_core::monitor::Lcd`]): more of the frame than a
     /// tube shows, flat, sampled by the panel's own clock, and black while the frames are not the
     /// standard's.
@@ -89,17 +104,29 @@ pub enum DisplayMode {
     Crt(CrtProfile),
 }
 
-impl DisplayMode {
-    pub const NAMES: &'static str = "raw|lcd|ctm|krusty|cm14|trinitron|gt65|mm12|atari";
+impl Default for DisplayMode {
+    fn default() -> Self {
+        Self::RAW
+    }
+}
 
+impl DisplayMode {
+    pub const NAMES: &'static str =
+        "raw|raw-ctm|raw-cm14|raw-gt65|raw-mm12|raw-trinitron|raw-atari|\
+                                     lcd|ctm|krusty|cm14|trinitron|gt65|mm12|atari";
+
+    /// The raw picture of the machine's own monitor.
+    pub const RAW: Self = Self::Raw(RawMonitor::OfMachine);
+
+    /// The raw picture, whichever monitor it is of.
     pub fn is_raw(self) -> bool {
-        self == Self::Raw
+        matches!(self, Self::Raw(_))
     }
 
     /// Size of the pictures of this mode.
     pub fn output_size(self) -> (usize, usize) {
         match self {
-            Self::Raw => (RAW_WIDTH, RAW_HEIGHT),
+            Self::Raw(_) => (RAW_WIDTH, RAW_HEIGHT),
             Self::Lcd => (LCD_WIDTH, LCD_HEIGHT),
             Self::Crt(profile) => profile.params().output_size(),
         }
@@ -107,14 +134,23 @@ impl DisplayMode {
 
     /// A monitor the picture is of, one model for each tube (see
     /// [`bemu_core::monitor::MonitorModel`]: a GT64/GT65 takes its sync and black on the LUM
-    /// output). The raw picture is what the beam of the machine's own monitor draws, a CTM 644's
-    /// or a CM14's, shown without its tube. The model is chosen here, once: the monitor made is
-    /// compiled for it.
+    /// output). The raw picture is what the beam of a monitor draws, shown without its tube: the
+    /// machine's own, a CTM 644 or a CM14, or the one asked for. The model is chosen here, once: the
+    /// monitor made is compiled for it.
     pub fn monitor(self) -> Box<dyn bemu_core::monitor::AnyMonitor> {
-        use bemu_core::monitor::{AtariColor, Cm14Krusty, Ctm644, CtmKrusty, Gt65, Lcd, Mm12, MonitorOf, Raw, Trinitron};
+        use bemu_core::monitor::{
+            AtariColor, Cm14, Cm14Krusty, Ctm644, CtmKrusty, Gt65, Lcd, Mm12, MonitorOf, Raw,
+            Trinitron,
+        };
         match self {
             Self::Lcd => Box::new(MonitorOf::<Lcd>::default()),
-            Self::Raw => Box::new(MonitorOf::<Raw>::default()),
+            Self::Raw(RawMonitor::OfMachine) => Box::new(MonitorOf::<Raw>::default()),
+            Self::Raw(RawMonitor::Ctm) => Box::new(MonitorOf::<Ctm644>::default()),
+            Self::Raw(RawMonitor::Cm14) => Box::new(MonitorOf::<Cm14>::default()),
+            Self::Raw(RawMonitor::Gt65) => Box::new(MonitorOf::<Gt65>::default()),
+            Self::Raw(RawMonitor::Mm12) => Box::new(MonitorOf::<Mm12>::default()),
+            Self::Raw(RawMonitor::Trinitron) => Box::new(MonitorOf::<Trinitron>::default()),
+            Self::Raw(RawMonitor::Atari) => Box::new(MonitorOf::<AtariColor>::default()),
             Self::Crt(CrtProfile::Ctm644) => Box::new(MonitorOf::<Ctm644>::default()),
             Self::Crt(CrtProfile::CtmKrusty) => Box::new(MonitorOf::<CtmKrusty>::default()),
             Self::Crt(CrtProfile::Cm14Krusty) => Box::new(MonitorOf::<Cm14Krusty>::default()),
@@ -127,10 +163,19 @@ impl DisplayMode {
 
     /// The name of [`Self::monitor`]'s model: two displays of the same name share a monitor.
     pub fn monitor_name(self) -> &'static str {
-        use bemu_core::monitor::{AtariColor, Cm14Krusty, Ctm644, CtmKrusty, Gt65, Lcd, Mm12, MonitorModel, Raw, Trinitron};
+        use bemu_core::monitor::{
+            AtariColor, Cm14, Cm14Krusty, Ctm644, CtmKrusty, Gt65, Lcd, Mm12, MonitorModel, Raw,
+            Trinitron,
+        };
         match self {
             Self::Lcd => Lcd::NAME,
-            Self::Raw => Raw::NAME,
+            Self::Raw(RawMonitor::OfMachine) => Raw::NAME,
+            Self::Raw(RawMonitor::Ctm) => Ctm644::NAME,
+            Self::Raw(RawMonitor::Cm14) => Cm14::NAME,
+            Self::Raw(RawMonitor::Gt65) => Gt65::NAME,
+            Self::Raw(RawMonitor::Mm12) => Mm12::NAME,
+            Self::Raw(RawMonitor::Trinitron) => Trinitron::NAME,
+            Self::Raw(RawMonitor::Atari) => AtariColor::NAME,
             Self::Crt(CrtProfile::Ctm644) => Ctm644::NAME,
             Self::Crt(CrtProfile::CtmKrusty) => CtmKrusty::NAME,
             Self::Crt(CrtProfile::Cm14Krusty) => Cm14Krusty::NAME,
@@ -144,7 +189,13 @@ impl DisplayMode {
     /// A short name for it, as the menu's (Video > Monitor > Rendering) and the status bar's.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Raw => "Raw",
+            Self::Raw(RawMonitor::OfMachine) => "Raw",
+            Self::Raw(RawMonitor::Ctm) => "Raw CTM",
+            Self::Raw(RawMonitor::Cm14) => "Raw CM14",
+            Self::Raw(RawMonitor::Gt65) => "Raw GT65",
+            Self::Raw(RawMonitor::Mm12) => "Raw MM12",
+            Self::Raw(RawMonitor::Trinitron) => "Raw Trinitron",
+            Self::Raw(RawMonitor::Atari) => "Raw Atari",
             Self::Lcd => "LCD",
             Self::Crt(CrtProfile::Ctm644) => "CTM",
             Self::Crt(CrtProfile::CtmKrusty) => "CTM Krusty",
@@ -156,10 +207,10 @@ impl DisplayMode {
         }
     }
 
-    /// The next mode, cycling through all of them (what F9 does).
+    /// The next mode, cycling through all of them (what F9 does), the raw pictures as one.
     pub fn next(self) -> Self {
         match self {
-            Self::Raw => Self::Lcd,
+            Self::Raw(_) => Self::Lcd,
             Self::Lcd => Self::Crt(CrtProfile::Ctm644),
             Self::Crt(CrtProfile::Ctm644) => Self::Crt(CrtProfile::CtmKrusty),
             Self::Crt(CrtProfile::CtmKrusty) => Self::Crt(CrtProfile::Cm14Krusty),
@@ -167,7 +218,7 @@ impl DisplayMode {
             Self::Crt(CrtProfile::Trinitron) => Self::Crt(CrtProfile::Gt65),
             Self::Crt(CrtProfile::Gt65) => Self::Crt(CrtProfile::Mm12),
             Self::Crt(CrtProfile::Mm12) => Self::Crt(CrtProfile::AtariColor),
-            Self::Crt(CrtProfile::AtariColor) => Self::Raw,
+            Self::Crt(CrtProfile::AtariColor) => Self::RAW,
         }
     }
 
@@ -220,7 +271,7 @@ impl DisplayMode {
     /// The glass of this mode, curved `curvature` times its profile's bulge: flat for raw.
     pub fn warp(self, curvature: f32) -> Warp {
         match self {
-            Self::Raw | Self::Lcd => Warp::FLAT,
+            Self::Raw(_) | Self::Lcd => Warp::FLAT,
             Self::Crt(profile) => Warp::of(profile, curvature),
         }
     }
@@ -231,7 +282,13 @@ impl FromStr for DisplayMode {
 
     fn from_str(s: &str) -> Result<Self, String> {
         match s {
-            "raw" => Ok(Self::Raw),
+            "raw" => Ok(Self::RAW),
+            "raw-ctm" => Ok(Self::Raw(RawMonitor::Ctm)),
+            "raw-cm14" => Ok(Self::Raw(RawMonitor::Cm14)),
+            "raw-gt65" | "raw-gt64" => Ok(Self::Raw(RawMonitor::Gt65)),
+            "raw-mm12" => Ok(Self::Raw(RawMonitor::Mm12)),
+            "raw-trinitron" => Ok(Self::Raw(RawMonitor::Trinitron)),
+            "raw-atari" => Ok(Self::Raw(RawMonitor::Atari)),
             "lcd" => Ok(Self::Lcd),
             other => other
                 .parse()
@@ -499,7 +556,15 @@ mod test {
 
     #[test]
     fn mode_parses() {
-        assert_eq!("raw".parse::<DisplayMode>(), Ok(DisplayMode::Raw));
+        assert_eq!("raw".parse::<DisplayMode>(), Ok(DisplayMode::RAW));
+        assert_eq!(
+            "raw-cm14".parse::<DisplayMode>(),
+            Ok(DisplayMode::Raw(RawMonitor::Cm14))
+        );
+        // every name of the help is one
+        for name in DisplayMode::NAMES.split('|') {
+            assert!(name.parse::<DisplayMode>().is_ok(), "{name}");
+        }
         assert_eq!("lcd".parse::<DisplayMode>(), Ok(DisplayMode::Lcd));
         assert_eq!(
             "ctm".parse::<DisplayMode>(),
@@ -528,8 +593,8 @@ mod test {
     #[test]
     fn each_tube_has_its_monitor_and_raw_is_the_machine_s() {
         let mut names = Vec::new();
-        let mut mode = DisplayMode::Raw.next();
-        while mode != DisplayMode::Raw {
+        let mut mode = DisplayMode::RAW.next();
+        while mode != DisplayMode::RAW {
             assert_eq!(mode.monitor().model_name(), mode.monitor_name());
             assert!(!names.contains(&mode.monitor_name()), "{mode:?}");
             names.push(mode.monitor_name());
@@ -538,13 +603,29 @@ mod test {
         // seven tubes and the flat panel
         assert_eq!(names.len(), 8);
         assert!(names.contains(&"LCD"));
-        assert_eq!(DisplayMode::Raw.monitor_name(), "raw");
-        assert_eq!(DisplayMode::Raw.monitor().model_name(), "raw");
+        assert_eq!(DisplayMode::RAW.monitor_name(), "raw");
+        assert_eq!(DisplayMode::RAW.monitor().model_name(), "raw");
+        // the raw picture of a kind of monitor: that monitor, without its tube
+        for (name, monitor) in [
+            ("raw-ctm", "CTM 644"),
+            ("raw-cm14", "CM14"),
+            ("raw-gt65", "GT65"),
+            ("raw-mm12", "MM12"),
+            ("raw-trinitron", "Trinitron"),
+            ("raw-atari", "Atari colour"),
+        ] {
+            let mode: DisplayMode = name.parse().unwrap();
+            assert!(mode.is_raw());
+            assert_eq!(mode.monitor_name(), monitor);
+            assert_eq!(mode.monitor().model_name(), monitor);
+            assert_eq!(mode.output_size(), (RAW_WIDTH, RAW_HEIGHT));
+            assert_eq!(mode.next(), DisplayMode::Lcd);
+        }
     }
 
     #[test]
     fn next_cycles_through_every_mode() {
-        let start = DisplayMode::Raw;
+        let start = DisplayMode::RAW;
         let mut mode = start.next();
         let mut seen = vec![start];
         while mode != start {

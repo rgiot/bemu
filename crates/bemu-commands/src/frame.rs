@@ -1390,7 +1390,7 @@ mod test {
         let mut machine = Motherboard::default();
         while run_frame(&mut machine, &mut monitor, None, None, FRAME_T_STATES * 2).is_none() {}
         let (crop_x, crop_y) = monitor.crop_origin();
-        let flat = |at| beam_of_pointer(at, DisplayMode::Raw, 0.0, &monitor);
+        let flat = |at| beam_of_pointer(at, DisplayMode::RAW, 0.0, &monitor);
         assert_eq!(flat((0.0, 0.0)), Some((crop_y, crop_x as usize / 16)));
         // a mode 1 pixel is 2 ticks, a NOP 16: the middle of the 768 pixels' 384th
         assert_eq!(flat((0.5, 0.5)), Some((crop_y + 136, (crop_x as usize + 384) / 16)));

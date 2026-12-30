@@ -544,7 +544,7 @@ impl Default for HostSettings {
             display_ctm: DisplayMode::Crt(CrtProfile::Ctm644),
             curvature: 1.0,
             afterglow: 1.0,
-            black_level: 8,
+            black_level: bemu_core::monitor::DEFAULT_BLACK_KNOB,
             brightness: 0,
             hhold: 0,
             vhold: 0,

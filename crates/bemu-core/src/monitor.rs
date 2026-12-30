@@ -212,6 +212,9 @@ const MONITOR_NEAR_AHEAD_PULL: [(i64, i64); 5] = [(0, 0), (16, 7), (32, 12), (48
 /// its 29 usec ones do not creep). AMSpiriT Lite does not creep.
 const MONITOR_CREEP_RATE: [(i64, i64); 5] = [(0, 0), (16, 74), (32, 77), (48, 95), (64, 120)];
 const MONITOR_CREEP_LINES: i32 = 64;
+/// Once the second sync is gone the creeping comes back in two stages, each this many sixteenths of its way
+/// left a line: slower than the pull (see [`Pulled`]). FITTED on the last lines of the same photos.
+const MONITOR_CREEP_BACK: i32 = 5;
 /// From this to that far after the line sync, the creeping fades out.
 const MONITOR_CREEP_FADE: [(i64, i64); 3] = [(0, 1000), (20 * 16, 1000), (28 * 16, 0)];
 /// A second sync that follows the line sync inside the same sync complex (closer than
@@ -231,84 +234,65 @@ const MONITOR_NEAR_CREEP_LIMIT: i32 = 71;
 /// Further ahead, from 13 to 28 characters before the line sync (two HSYNC positions a line, the
 /// screen splitting of Onescreen Colonies #1), a second sync pulls the picture right by
 /// [`MONITOR_AHEAD_PULL`] (1/16 ticks, interpolated on the pulse's width in ticks), tapered by
-/// [`MONITOR_AHEAD_TAPER`] (thousandths) from 28 to 33 characters ahead; the beam covers 3/8 of the
-/// way left each line, both ways, from the line after (AMSpiriT Lite 1.16,
-/// validation/fuzz/gen_pull3_probe.py: 3, 6, 10, 13 px for 1 to 4 usec pulses).
+/// [`MONITOR_AHEAD_TAPER`] (thousandths) from 28 to 33 characters ahead; the picture
+/// goes there and back as for the other pulls ([`Pulled`]). The strengths are AMSpiriT Lite's (3, 6, 10,
+/// 13 px for 1 to 4 usec pulses): the real CTM 644's photo of Shaker AT F has 13 to 16 for 4 usec,
+/// nobody measured the others, nor what lines that miss the pulse do in between
+/// (validation/hardware_tests/farsync asks for it).
 const MONITOR_AHEAD_PULL: [(i64, i64); 5] = [(0, 0), (16, 43), (32, 98), (48, 159), (64, 209)];
 /// (At 33 characters ahead the real CTM 644 still pulls 10, 6, 3 and 1 ticks for 4 to 1 usec pulses:
 /// Shaker D3 A7-D7, where AMSpiriT Lite's taper had ended, and 31 usec after the line sync, a
 /// late pulse pulls nothing.)
 const MONITOR_AHEAD_TAPER: [(i64, i64); 3] = [(12 * 16, 1000), (28 * 16, 1000), (33 * 16, 770)];
 
-/// How AMSpiriT Lite 1.16 moves the picture with a second sync far ahead of the line sync
-/// ([`MONITOR_AHEAD_PULL`]), line after line, measured with validation/fuzz/gen_pull3_probe.py
-/// (every row of 22 probe pictures: runs of pulses, gaps of 1 to 4 lines, two gaps, 3 positions,
-/// 1 and 4 usec pulses):
-/// * with the pulse, the picture covers 3/8 of the way to the pull each line (1/16 tick steps,
-///   floored), shown a line later; without, 3/8 of the way back;
-/// * a single line without the pulse changes nothing; a longer gap takes the picture back up the
-///   way it went down from its last line on, then 3/8 of the first step down above where it was,
-///   and the pull keeps that much more (Onescreen Colonies #1: 4, 5, 6 pixels after two gaps);
-/// * after 8 lines without the pulse, the picture is back where it would be without it.
-#[derive(Clone, Debug, Default)]
-struct AheadPull {
-    /// Where the picture is, in 1/16 ticks.
-    state: i32,
-    /// The pull of the previous line's pulse (`None`: there was none).
-    previous: Option<i32>,
-    /// What the gaps added to the pull.
-    boost: i32,
-    /// Lines without the pulse in a row.
-    missing: u32,
-    /// The state before the gap, its first step down, the states it went down through.
-    before: i32,
-    first_drop: i32,
-    path: Vec<i32>,
-    /// The states it goes back up through after a gap.
-    queue: std::collections::VecDeque<i32>,
+/// How the picture follows the pull of a second sync, and how it comes back once that sync is gone:
+/// the loop filter of the line oscillator, in two stages.
+///
+/// On the real CTM 644's photos the picture is half way to the pull after about 4 lines and there after
+/// 9 to 12 (Shaker AY A, DH B2, D3). It comes back in the same shape, holding on before it goes, a
+/// little faster: FITTED on the lines after the last pulse of 41 photos (Shaker D3, AT, AY), 2.1 pixels RMS
+/// where a single stage was 3.7 off. (AMSpiriT Lite has one stage, half way after 2 lines.)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Pulled {
+    /// The first stage and the second, which is where the picture is (1/16 ticks).
+    aiming: i32,
+    place: i32,
 }
 
-impl AheadPull {
-    const SNAP_LINES: u32 = 8;
+impl Pulled {
+    /// Of the way left, what each stage does in a line, in sixteenths: towards a pull, and back.
+    const GOING: i32 = 6;
+    const COMING_BACK: i32 = 7;
 
-    /// A line sync: `pull` is that of the pulse ahead of it (1/16 ticks, `None`: no pulse). The
-    /// state shown is the previous line's, which is decided knowing whether this one has the pulse.
-    /// Returns the shift (ticks) of the line drawn next.
-    fn line(&mut self, pull: Option<i32>) -> i32 {
-        let previous = std::mem::replace(&mut self.previous, pull);
-        let next_present = pull.is_some();
-        if let Some(state) = self.queue.pop_front() {
-            self.state = state;
-        } else if let Some(pull) = previous {
-            self.missing = 0;
-            self.state += ((pull + self.boost - self.state) * 3).div_euclid(8);
+    /// Where the picture is, in ticks.
+    fn shift(self) -> i32 {
+        (self.place + 8 * self.place.signum()) / 16
+    }
+
+    /// A line with a pull of `target` sixteenths of a tick (0: no second sync).
+    fn line(&mut self, target: i32) {
+        let pace = if target == 0 {
+            Self::COMING_BACK
         } else {
-            self.missing += 1;
-            if self.missing == 1 {
-                self.before = self.state;
-                self.path.clear();
-            }
-            if self.missing >= Self::SNAP_LINES {
-                self.state = 0;
-                self.boost = 0;
-            } else if next_present && self.missing >= 2 {
-                // the gap's last line: back up the way down, then above where it was
-                let bonus = (self.first_drop * 3).div_euclid(8);
-                self.boost += bonus;
-                self.queue = self.path.iter().rev().skip(1).copied().collect();
-                self.queue.push_back(self.before + bonus);
-                self.state = self.queue.pop_front().unwrap_or(self.state);
-            } else if !next_present {
-                let drop = -((self.boost - self.state) * 3).div_euclid(8);
-                if self.missing == 1 {
-                    self.first_drop = drop;
-                }
-                self.state -= drop;
-                self.path.push(self.state);
-            }
-            // (a single line without the pulse changes nothing)
+            Self::GOING
+        };
+        self.aiming += (target - self.aiming) * pace / 16;
+        self.place += (self.aiming - self.place) * pace / 16;
+    }
+
+    /// [`Self::line`] for a pulse glued behind the line sync, which pulls at once, in one stage (Shaker DH
+    /// B1 on CRTC 1, the photo: 7 pixels on its first line).
+    fn at_once(&mut self, target: i32) {
+        self.aiming = target;
+        self.place += (self.aiming - self.place) * Self::GOING / 16;
+    }
+
+    /// Something else has the picture at `ticks`.
+    fn at(ticks: i32) -> Self {
+        Self {
+            aiming: ticks * 16,
+            place: ticks * 16,
         }
-        (self.state + 8).div_euclid(16)
     }
 }
 
@@ -348,7 +332,19 @@ pub enum LineSync {
     OfMachine,
 }
 
+/// What a black ink is drawn at when nobody turned the knob (0-255, see [`Monitor::with_black_level`]):
+/// a dark grey that is told apart from the sync, which is at 0, in the raw picture and through every
+/// tube's shader (17 and 4 there for a CTM; at 8, ACE-DL's, 5 and 1: the same black to the eye). The dark
+/// parts of the photographs of real CTMs are lighter still, at 3.5 % of the light of a white; this
+/// is 0.9 %.
+pub const DEFAULT_BLACK_KNOB: u8 = 24;
+
 /// Which monitor the CPC is plugged into: how it takes the sync pulses and how dark its black is.
+///
+/// All it has of the machine is what its cable carries: the levels of R, G and B, and one sync, the
+/// composite one ([`MonitorOf::receive`] makes it of the two it is given, which nothing after it
+/// sees). A black ink and the Gate Array's blanking are one voltage, 0. A sync pulse is no light at
+/// all, on every tube and wherever it is in the line: the picture shows where it is.
 ///
 /// A type, not a value: [`MonitorOf`] is compiled once for each model, so what a model decides
 /// costs nothing at each pixel (its constants fold, the branches of the other model are not even
@@ -358,9 +354,6 @@ pub trait MonitorModel: Copy + Default + std::fmt::Debug + Send + 'static {
     const NAME: &'static str;
     /// What the other sync pulses of a line, or none at all, do to its picture.
     const LINE_SYNC: LineSync;
-    /// The sync comes on the video: any pulse is blacker than black and cuts the beam, where
-    /// with a separate sync only the pulses the line oscillator listens to do.
-    const SYNC_ON_VIDEO: bool;
 
     /// The picture it shows of a frame: its first tick after the line's start, how many ticks
     /// across, its first line and how many lines. A tube's is the CTM 644's (see
@@ -395,7 +388,6 @@ pub struct Ctm644;
 impl MonitorModel for Ctm644 {
     const NAME: &'static str = "CTM 644";
     const LINE_SYNC: LineSync = LineSync::Ctm644;
-    const SYNC_ON_VIDEO: bool = false;
 
     fn black_level(knob: u8) -> u8 {
         knob
@@ -411,16 +403,15 @@ pub struct Raw;
 impl MonitorModel for Raw {
     const NAME: &'static str = "raw";
     const LINE_SYNC: LineSync = LineSync::OfMachine;
-    const SYNC_ON_VIDEO: bool = Ctm644::SYNC_ON_VIDEO;
 
     fn black_level(knob: u8) -> u8 {
         Ctm644::black_level(knob)
     }
 }
 
-/// The GT64/GT65 green monitors: they take the LUM output, the sync mixed in, so every sync
-/// pulse is blacker than black and cuts the beam, where a black ink stays a lit green (only
-/// the HSYNC and VSYNC show black, on a real GT65's photo of Madness). Their line sync is
+/// The GT64/GT65 green monitors: they take the LUM output, the sync mixed in, blacker than black,
+/// where a black ink stays a lit green (only the HSYNC and VSYNC show black, on a real GT65's
+/// photo of Madness). Their line sync is
 /// discrete (a diode-pair phase comparator and an LC oscillator, no LA7800): the other pulses
 /// of a line do not pull the picture (Madness's two extra HSYNCs a line, which shift the
 /// CTM's picture, leave the GT65's straight).
@@ -430,7 +421,6 @@ pub struct Gt65;
 impl MonitorModel for Gt65 {
     const NAME: &'static str = "GT65";
     const LINE_SYNC: LineSync = LineSync::Alone;
-    const SYNC_ON_VIDEO: bool = true;
 
     /// Never below its lit green.
     fn black_level(knob: u8) -> u8 {
@@ -459,7 +449,6 @@ pub const KRUSTY_EXPONENT: f32 = 2.5;
 impl MonitorModel for CtmKrusty {
     const NAME: &'static str = "CTM 644 (Krusty)";
     const LINE_SYNC: LineSync = Ctm644::LINE_SYNC;
-    const SYNC_ON_VIDEO: bool = Ctm644::SYNC_ON_VIDEO;
 
     fn black_level(knob: u8) -> u8 {
         Ctm644::black_level(knob)
@@ -468,6 +457,21 @@ impl MonitorModel for CtmKrusty {
     /// The picture holds the light's square root.
     fn response(level: f32) -> f32 {
         100.0 * (level.max(0.0) / 100.0).powf(KRUSTY_EXPONENT / 2.0)
+    }
+}
+
+/// The Amstrad CM14, the colour monitor of the Plus range, with the Gate Array's colours as they are:
+/// what the raw picture of a CPC+ is, chosen whatever the machine. How it takes the sync pulses is
+/// measured on [`Cm14Krusty`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cm14;
+
+impl MonitorModel for Cm14 {
+    const NAME: &'static str = "CM14";
+    const LINE_SYNC: LineSync = LineSync::Cm14;
+
+    fn black_level(knob: u8) -> u8 {
+        knob
     }
 }
 
@@ -483,7 +487,6 @@ pub struct Cm14Krusty;
 impl MonitorModel for Cm14Krusty {
     const NAME: &'static str = "CM14 (Krusty)";
     const LINE_SYNC: LineSync = LineSync::Cm14;
-    const SYNC_ON_VIDEO: bool = CtmKrusty::SYNC_ON_VIDEO;
 
     fn black_level(knob: u8) -> u8 {
         CtmKrusty::black_level(knob)
@@ -504,7 +507,6 @@ pub struct Mm12;
 impl MonitorModel for Mm12 {
     const NAME: &'static str = "MM12";
     const LINE_SYNC: LineSync = Ctm644::LINE_SYNC;
-    const SYNC_ON_VIDEO: bool = Ctm644::SYNC_ON_VIDEO;
 
     fn black_level(knob: u8) -> u8 {
         knob
@@ -519,7 +521,6 @@ pub struct Trinitron;
 impl MonitorModel for Trinitron {
     const NAME: &'static str = "Trinitron";
     const LINE_SYNC: LineSync = Ctm644::LINE_SYNC;
-    const SYNC_ON_VIDEO: bool = Ctm644::SYNC_ON_VIDEO;
 
     fn black_level(knob: u8) -> u8 {
         knob
@@ -534,7 +535,6 @@ pub struct AtariColor;
 impl MonitorModel for AtariColor {
     const NAME: &'static str = "Atari colour";
     const LINE_SYNC: LineSync = Ctm644::LINE_SYNC;
-    const SYNC_ON_VIDEO: bool = Ctm644::SYNC_ON_VIDEO;
 
     fn black_level(knob: u8) -> u8 {
         knob
@@ -549,8 +549,8 @@ impl MonitorModel for AtariColor {
 ///   Gate Array does not blank is in it (50 usec, 287 lines), with a strip of the blanking on the
 ///   left, on the right and above. Nothing is bent and nothing is hidden.
 /// - It has no line oscillator the other sync pulses of a line could pull: an HSYNC in the
-///   middle of the screen is the black of its blanking, with a thin dim line 2 usec into it
-///   ([`LCD_SYNC_EDGE`]), and the lines around it stay where they are (the capture of Horny
+///   middle of the screen is the black the Gate Array sends, with a thin dim line where its
+///   pulse starts ([`LCD_SYNC_EDGE`]), and the lines around it stay where they are (the capture of Horny
 ///   Bytes Lovers at Revision 2026).
 /// - It measures each frame and shows a black screen while they are not the standard's: see
 ///   [`LCD_FRAME_TOLERANCE_TICKS`] and [`LCD_RELOCK_FRAMES`].
@@ -563,7 +563,6 @@ pub struct Lcd;
 impl MonitorModel for Lcd {
     const NAME: &'static str = "LCD";
     const LINE_SYNC: LineSync = LineSync::Alone;
-    const SYNC_ON_VIDEO: bool = false;
     // the unblanked picture is 12 ticks left of the CTM's and 6 lines above (800 ticks from tick
     // 135 of the line, 287 lines from line 25 of the frame, on the firmware's screen): the
     // standard's window begins 1.5 usec before it, and here one line above
@@ -573,8 +572,9 @@ impl MonitorModel for Lcd {
     const HEIGHT: usize = 288;
     const FLAT_PANEL: bool = true;
 
+    /// Darker than a tube's.
     fn black_level(knob: u8) -> u8 {
-        knob
+        knob / 3
     }
 }
 
@@ -596,17 +596,17 @@ pub const LCD_RELOCK_FRAMES: u32 = 120;
 /// black (the same capture: the picture is cut two or three frames after the odd one).
 pub const LCD_MUTE_DELAY_FRAMES: u32 = 2;
 
-/// What a flat panel's digitiser shows of an HSYNC in the screen: a thin dim line 2 usec after
-/// the Gate Array began to blank the video for it, where the Gate Array's own pulse to the
-/// monitor starts, or would (an HSYNC of 2 usec is blanked and gives the monitor no pulse; the
-/// line is there all the same, just after its black). Measured on the capture of Horny Bytes
-/// Lovers at Revision 2026, whose HSYNCs in the screen are 2 usec: each is such a line, 32 ticks
-/// after its blanking begins, about two samples wide and of this colour, in a staircase down the
-/// still picture as the demo moves the pulse a microsecond at a time, and one at each end of the
-/// box around the "B". A blanking shorter than 2 usec has none. The line's own HSYNC has its
-/// own, left of the picture.
+/// What a flat panel's digitiser shows of a sync pulse in the screen: a thin dim line, a little
+/// after the pulse starts. Measured on the capture of Horny Bytes Lovers at Revision 2026, whose
+/// HSYNCs in the screen are 2 usec: each is such a line, 32 ticks after its black begins, about
+/// two samples wide and of this colour, in a staircase down the still picture as the demo moves
+/// the pulse a microsecond at a time, and one at each end of the box around the "B". The Gate
+/// Array sends a spike for them (see its `monitor_sync`), 26 ticks after the black begins with a
+/// CRTC 0: the ticks left are what the digitiser takes to find a sync more than to show a
+/// colour. An HSYNC shorter than 2 usec gives no pulse, and no line. The line's own HSYNC has
+/// its own, left of the picture.
 const LCD_SYNC_EDGE: Rgb<u8> = Rgb([38, 44, 28]);
-const LCD_SYNC_EDGE_AT: u32 = 32;
+const LCD_SYNC_EDGE_AT: u32 = 6;
 const LCD_SYNC_EDGE_TICKS: u32 = 2;
 
 /// What a monitor keeps of a frame besides its visible picture: a type too (see
@@ -755,20 +755,16 @@ pub struct MonitorOf<M: MonitorModel, F: FullFrame = Cropped> {
     /// How far the picture has crept with a late second sync, 1/256 tick (see
     /// [`MONITOR_CREEP_RATE`]).
     creep: i32,
+    /// The first stage of its return (see [`MONITOR_CREEP_BACK`]).
+    creep_aiming: i32,
     /// The creeping is that of a second sync inside the line sync's complex: the next frame starts
     /// it again (see [`MONITOR_NEAR_CREEP_GAIN`]).
     creep_restarts: bool,
     /// When the last sync of more than [`MONITOR_MIN_HSYNC_TICKS`] ended.
     long_sync_at: u64,
-    /// What the discriminator decided at the last sync: the beam follows it
-    /// from the next line (the pulses it looks at come after the flyback).
-    next_shift: i32,
-    /// The offset left (1/16 ticks) once the second sync is gone, see `discriminate`.
-    releasing: i32,
-    /// The first stage of the pull towards a second sync (1/16 ticks), see `discriminate`.
-    aiming: i32,
-    /// The pull of a second sync far ahead of the line sync (see [`AheadPull`]).
-    ahead: AheadPull,
+    /// Where a second sync has pulled the picture at the last line sync: the beam follows it
+    /// from the next line (the pulses the discriminator looks at come after the flyback).
+    pulled: Pulled,
     /// Where the picture of a CM14 is, which has a way of its own.
     bend: cm14::Bend,
     /// The machine is a CPC+ (see [`Self::plugged_into`]).
@@ -781,12 +777,13 @@ pub struct MonitorOf<M: MonitorModel, F: FullFrame = Cropped> {
     line_length: usize,
     frame_lines: usize,
     vsync_window_lines: usize,
-    vsync_color: Rgb<u8>,
+    /// What a sync pulse is drawn with (0 but for [`Self::debug`]): one longer than a line's, and another.
+    long_sync_color: Rgb<u8>,
+    sync_color: Rgb<u8>,
     /// When the frame oscillator last restarted (`now` ticks).
     frame_t0: u64,
     /// How long the last two frames lasted (ticks), the last one second; 0: not known.
     frame_lengths: [u64; 2],
-    hsync_color: Rgb<u8>,
     /// Level (0-255) the beam draws a black ink at: see [`Monitor::with_black_level`].
     black_level: u8,
     /// The monitor plugged in.
@@ -804,8 +801,8 @@ pub struct MonitorOf<M: MonitorModel, F: FullFrame = Cropped> {
     /// black, and the frames it stays black. It starts black, as when its input is chosen.
     mute_in: u32,
     muted: u32,
-    /// A flat panel's: the ticks the video has been blanked in a row (see `LCD_SYNC_EDGE`).
-    blanked_ticks: u32,
+    /// A flat panel's: the ticks since the last sync pulse started (see `LCD_SYNC_EDGE`).
+    since_pulse: u32,
 }
 
 /// One line of the beam log ([`Monitor::log_beam`]).
@@ -900,7 +897,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         }
     }
 
-    fn with_colors(vsync_color: Rgb<u8>, hsync_color: Rgb<u8>) -> Self {
+    fn with_colors(long_sync_color: Rgb<u8>, sync_color: Rgb<u8>) -> Self {
         MonitorOf {
             texture: RgbImage::new(M::ACTIVE_PIXELS as u32, M::HEIGHT as u32),
             frame: None,
@@ -930,12 +927,10 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             train_lines: 0,
             train_pull: 0,
             creep: 0,
+            creep_aiming: 0,
             creep_restarts: false,
             long_sync_at: 0,
-            next_shift: 0,
-            releasing: 0,
-            aiming: 0,
-            ahead: AheadPull::default(),
+            pulled: Pulled::default(),
             bend: cm14::Bend::default(),
             plus: false,
             hhold: 0,
@@ -943,10 +938,10 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             line_length: RASTER_LINE_LENGTH,
             frame_lines: MONITOR_FREE_RUN_LINES,
             vsync_window_lines: MONITOR_VSYNC_WINDOW_START_LINES,
-            vsync_color,
+            long_sync_color,
+            sync_color,
             frame_t0: 0,
             frame_lengths: [0; 2],
-            hsync_color,
             black_level: 0,
             model: std::marker::PhantomData,
             brightness: None,
@@ -955,7 +950,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             beam_log: None,
             mute_in: 0,
             muted: if M::FLAT_PANEL { LCD_RELOCK_FRAMES } else { 0 },
-            blanked_ticks: 0,
+            since_pulse: u32::MAX,
         }
     }
 
@@ -1055,7 +1050,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         }
     }
 
-    /// Generate a debug monitor that colours vbl and vsync
+    /// Generate a debug monitor that colours the sync: the line's pulses, and a longer one (a frame's)
     pub fn debug() -> Self {
         Self::with_colors(VSYNC_DEBUG_COLOR, HSYNC_DEBUG_COLOR)
     }
@@ -1216,11 +1211,11 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         self.receive_impl::<true>(rgb, sync);
     }
 
-    /// Whether the next tick, with `sync`, is in the common interval between two pulses, inside
+    /// Whether the next tick, with the composite `sync`, is in the common interval between two pulses, inside
     /// its line: it changes no sync or oscillator state.
     #[inline(always)]
-    fn is_between_pulses(&self, sync: Sync) -> bool {
-        sync.hsync == sync.vsync
+    fn is_between_pulses(&self, sync: bool) -> bool {
+        !sync
             && self.hsync_run == 0
             && self.vsync_level == 0
             && self.x < self.line_length
@@ -1238,23 +1233,30 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
     /// may be off the picture (the pixel on its left too).
     #[inline(always)]
     fn beam_pixel(&self) -> (usize, isize) {
-        (
-            self.line.wrapping_sub(M::FIRST_LINE),
-            self.x as isize - M::FIRST_PIXEL as isize + self.shift as isize,
-        )
+        let (mut line, mut at) = (self.line, self.x as isize + self.shift as isize);
+        // (a CM14's picture may be locked on another pulse, half a line away: what goes past the end
+        // of a line is at the start of the next one. That is during the flyback, never seen)
+        if matches!(M::LINE_SYNC, LineSync::Cm14 | LineSync::OfMachine) {
+            let length = RASTER_LINE_LENGTH as isize;
+            if at >= length {
+                (line, at) = (line + 1, at - length);
+            } else if at < 0 {
+                (line, at) = (line.wrapping_sub(1), at + length);
+            }
+        }
+        (line.wrapping_sub(M::FIRST_LINE), at - M::FIRST_PIXEL as isize)
     }
 
-    /// The colour a tick paints: the picture's, or the one a sync is shown with (`edge`: a
-    /// flat panel's, see `LCD_SYNC_EDGE`).
+    /// The colour a tick paints: the picture's, or none where the composite `sync` is active (`edge`:
+    /// a flat panel's, see `LCD_SYNC_EDGE`).
     #[inline(always)]
-    fn colour_painted(&mut self, rgb: RgbLevels, vsync: bool, edge: bool, hsync: bool) -> Rgb<u8> {
-        if vsync {
-            self.vsync_color
-        } else if edge {
+    fn colour_painted(&mut self, rgb: RgbLevels, edge: bool, sync: bool) -> Rgb<u8> {
+        if edge {
             LCD_SYNC_EDGE
-        } else if hsync && (M::SYNC_ON_VIDEO || self.hsync_listened) {
-            // (a GT65's sync comes on its video: any pulse cuts the beam)
-            self.hsync_color
+        } else if sync && self.hsync_run > MONITOR_HPULSE_MAX {
+            self.long_sync_color
+        } else if sync && (!M::FLAT_PANEL || self.hsync_listened) {
+            self.sync_color
         } else {
             self.pixel(rgb)
         }
@@ -1315,13 +1317,16 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         let (skipped, shown) = ((from - first) as usize, (to - from) as usize);
         let mut colours = [[0u8; 3]; 16];
         if row.len() == 1 {
-            colours = [self.colour_painted(row[0], sync.vsync, false, pulse).0; 16];
+            colours = [self.colour_painted(row[0], false, pulse).0; 16];
         } else {
             // (a pixel lasts several ticks in most modes)
-            let mut last = (row[skipped], self.colour_painted(row[skipped], sync.vsync, false, pulse).0);
+            let mut last = (
+                row[skipped],
+                self.colour_painted(row[skipped], false, pulse).0,
+            );
             for (colour, &levels) in colours[..shown].iter_mut().zip(&row[skipped..]) {
-                if !levels.same_bits(last.0) {
-                    last = (levels, self.colour_painted(levels, sync.vsync, false, pulse).0);
+                if levels != last.0 {
+                    last = (levels, self.colour_painted(levels, false, pulse).0);
                 }
                 *colour = last.1;
             }
@@ -1383,11 +1388,12 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         // sync is active when exactly one of them is. The monitor separates it itself: the line
         // oscillator follows the ends of its pulses, the frame oscillator a pulse long enough. When a
         // C-VSYNC begins right where a C-HSYNC ends (R3l <= 6), the two make one pulse.
+        // (nothing below sees more than this one signal and the levels)
         let sync = hsync != vsync;
         // The common interval between pulses changes no sync or oscillator state.
-        if FAST && self.is_between_pulses(Sync { vsync, hsync }) {
+        if FAST && self.is_between_pulses(sync) {
             self.pass_between_pulses();
-            self.paint(rgb, vsync, false);
+            self.paint(rgb, false);
             return;
         }
         let hsync_pulse = self.hsync_run;
@@ -1410,7 +1416,6 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
                 self.vsync_seen = false;
             }
         }
-        let hsync = sync;
 
         // vertical synchronisation: the beam flies back to the top
         let mut frame_start = false;
@@ -1427,7 +1432,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         let x_before = self.x;
         let was_locked = self.locked;
         let was_locked_now = was_locked;
-        if hsync_pulse > MONITOR_MIN_HSYNC_TICKS && !hsync {
+        if hsync_pulse > MONITOR_MIN_HSYNC_TICKS && !sync {
             self.long_sync_at = self.now;
         }
         let min_pulse = if self.now - self.long_sync_at
@@ -1438,12 +1443,12 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             MONITOR_MIN_HSYNC_TICKS
         };
         let pulse_end = hsync_pulse > min_pulse
-            && !hsync
+            && !sync
             && (!self.locked || self.x >= self.line_length - MONITOR_HSYNC_WINDOW_MARGIN);
         let free_run = self.x >= self.line_length;
         // a sync that comes after the oscillator went round only corrects its phase
         let late_pulse = hsync_pulse > min_pulse
-            && !hsync
+            && !sync
             && !pulse_end
             && was_locked_now
             && self.ran_free
@@ -1451,12 +1456,13 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         let line_end = pulse_end || free_run;
         // the sync pulses, dated, for the second-sync discriminator
         if hsync_pulse > 0
-            && !hsync
-            && !vsync
+            && !sync
             && (MONITOR_HPULSE_MIN..=MONITOR_HPULSE_MAX).contains(&hsync_pulse)
         {
             let start = self.now - hsync_pulse as u64;
-            if pulse_end {
+            // (a sync that comes just after the oscillator went round is the line's own all the same,
+            // and a CM14 counts them all: Shaker D7, R2 moved from line to line)
+            if pulse_end || (late_pulse && self.bends_as_cm14()) {
                 self.discriminate(start);
                 self.last_sync_start = Some(start);
                 self.pulses.clear();
@@ -1506,7 +1512,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             let silent = !std::mem::take(&mut self.pulse_in_line);
             if self.bends_as_cm14() {
                 if silent {
-                    self.shift = self.bend.line(cm14::Syncs::None);
+                    self.shift = self.bend.line(false, std::iter::empty());
                 }
             } else if !M::FLAT_PANEL {
                 let late = self.silent.line_ended(silent);
@@ -1547,11 +1553,11 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             self.hold -= 1;
             return;
         }
-        self.paint(rgb, vsync, hsync);
+        self.paint(rgb, sync);
     }
 
     #[inline(always)]
-    fn paint(&mut self, rgb: RgbLevels, vsync: bool, hsync: bool) {
+    fn paint(&mut self, rgb: RgbLevels, sync: bool) {
         // (a step to the right during the line jumps over pixels of the texture: they are painted too)
         let mut skipped = 0;
         if self.train_lines > 0 && self.x.is_multiple_of(16) {
@@ -1559,16 +1565,11 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             skipped = (shift - self.shift).max(0) as usize;
             self.shift = shift;
         }
-        // a flat panel: the ticks since the Gate Array began to blank the video, which go on
-        // through the line it shows 2 usec later (see `LCD_SYNC_EDGE`)
+        // a flat panel: the line it shows a little after a pulse starts (see `LCD_SYNC_EDGE`)
         let edge = M::FLAT_PANEL && {
-            let line = LCD_SYNC_EDGE_AT..LCD_SYNC_EDGE_AT + LCD_SYNC_EDGE_TICKS;
-            if rgb.is_blanked() || line.contains(&self.blanked_ticks) {
-                self.blanked_ticks = self.blanked_ticks.saturating_add(1);
-            } else {
-                self.blanked_ticks = 0;
-            }
-            (LCD_SYNC_EDGE_AT + 1..=LCD_SYNC_EDGE_AT + LCD_SYNC_EDGE_TICKS).contains(&self.blanked_ticks)
+            let starts = sync && self.hsync_run == 1;
+            self.since_pulse = if starts { 0 } else { self.since_pulse.saturating_add(1) };
+            (LCD_SYNC_EDGE_AT..LCD_SYNC_EDGE_AT + LCD_SYNC_EDGE_TICKS).contains(&self.since_pulse)
         };
         let (y, px) = self.beam_pixel();
         let px = px as usize;
@@ -1577,7 +1578,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             && self.x < FULL_FRAME_WIDTH as usize
             && self.line < FULL_FRAME_HEIGHT as usize;
         if visible || in_full {
-            let pixel = self.colour_painted(rgb, vsync, edge, hsync);
+            let pixel = self.colour_painted(rgb, edge, sync);
             if visible {
                 // `visible`: inside the texture
                 let at = (y * M::ACTIVE_PIXELS + px) * 3;
@@ -1701,7 +1702,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
                 before: (start - other) as i64,
                 width,
             });
-            self.shift = self.bend.line(cm14::Syncs::of(others));
+            self.shift = self.bend.line(true, others);
             return;
         }
         let mut target = 0i32;
@@ -1768,7 +1769,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
                 let width = i64::from((*width).clamp(0, 64));
                 target = interpolate(&MONITOR_NEAR_AHEAD_PULL, width) as i32;
             }
-            // further ahead (two HSYNC positions a line): a pull of its own, see `MONITOR_AHEAD_PULL` and `AheadPull`
+            // further ahead (two HSYNC positions a line): see `MONITOR_AHEAD_PULL`
             if target == 0 && before > MONITOR_PULL_END_EARLY {
                 let full = interpolate(&MONITOR_AHEAD_PULL, i64::from((*width).clamp(0, 64)));
                 let pull = full * interpolate(&MONITOR_AHEAD_TAPER, before) / 1000;
@@ -1778,49 +1779,34 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         let train = self.pulses.len() >= MONITOR_TRAIN_PULSES && target != 0;
         // the creeping shows from the next line on, as the pull does
         let crept = (self.creep + 128).div_euclid(256);
-        self.creep = match creeping {
-            Some((rate, limit, _)) if !train => (self.creep + rate).max(limit),
-            _ => self.creep * 3 / 4,
-        };
+        match creeping {
+            Some((rate, limit, _)) if !train => {
+                self.creep = (self.creep + rate).max(limit);
+                self.creep_aiming = self.creep;
+            }
+            _ => {
+                self.creep_aiming -= self.creep_aiming * MONITOR_CREEP_BACK / 16;
+                self.creep += (self.creep_aiming - self.creep) * MONITOR_CREEP_BACK / 16;
+            }
+        }
         self.creep_restarts = matches!(creeping, Some((_, _, true)) if !train);
-        self.shift = self.next_shift + self.ahead.line(ahead_target) + crept;
+        self.shift = self.pulled.shift() + crept;
         self.train_lines = if train { self.train_lines + 1 } else { 0 };
         if train {
             // (12 for the 4 usec pulses of Shaker D4, the only train measured)
             let width = last.map_or(0, |(_, width)| width.clamp(0, 64));
             self.train_pull = (width * 12 + 32) / 64 * target.signum();
             self.shift = self.train_shift(0);
-            self.next_shift = MONITOR_TRAIN_RESPONSE
+            let place = MONITOR_TRAIN_RESPONSE
                 [(self.train_lines - 1).min(MONITOR_TRAIN_RESPONSE.len() - 1)]
                 * self.train_pull
                 / 12;
-            self.releasing = 0;
-            self.aiming = 0;
-        } else if target == 0 {
-            // no second sync: the picture eases back, keeping 5/8 of the offset left each line
-            // (Shaker AT/AY, AMSpiriT Lite and the real CPC's photo: 10 pixels, then 6, 3, 2, 1)
-            if self.releasing == 0 {
-                self.releasing = self.next_shift * 16;
-            }
-            self.releasing = self.releasing * 5 / 8;
-            self.aiming = 0;
-            self.next_shift = self.releasing / 16;
+            self.pulled = Pulled::at(place);
+        } else if glued {
+            self.pulled.at_once(target * 16);
         } else {
-            // two stages, each 3/8 of its way left each line: the real CTM 644 is half way after
-            // about 4 lines and there after 9 to 12 (Shaker AY A and DH B2 on CRTC 0, the
-            // photos; AMSpiriT Lite, with one stage, is half way after 2: 8, 14, 18, 20, 22 for 23).
-            // A pulse glued behind the line sync pulls at once, in one stage (DH B1 on CRTC 1,
-            // the photo: 7 pixels on its first line)
-            if self.releasing == 0 {
-                self.releasing = self.next_shift * 16;
-            }
-            if self.aiming == 0 || glued {
-                self.aiming = self.releasing;
-            }
-            let aim = if glued { target * 16 } else { self.aiming };
-            self.aiming += (target * 16 - self.aiming) * 3 / 8;
-            self.releasing += (aim - self.releasing) * 3 / 8;
-            self.next_shift = (self.releasing + 8 * self.releasing.signum()) / 16;
+            // (far ahead of the line sync the pull is finer than a tick)
+            self.pulled.line(ahead_target.unwrap_or(target * 16));
         }
     }
 
@@ -1887,6 +1873,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         // (Shaker D1 on the real CTM 644: the lean is the same on every frame)
         if std::mem::take(&mut self.creep_restarts) {
             self.creep = 0;
+            self.creep_aiming = 0;
         }
     }
 
@@ -2253,7 +2240,7 @@ mod test {
                     pulses,
                     last_sync_start,
                     shift,
-                    next_shift,
+                    pulled,
                     frame_t0,
                     last_levels,
                     pulse_in_line,
@@ -2567,32 +2554,23 @@ mod test {
         assert!(!mon.is_frame_complete());
     }
 
-    /// The far pull line by line, as AMSpiriT Lite 1.16 shows gen_pull3_probe.py's pulses 29
-    /// characters ahead, 2 us wide (pull 73/16 ticks): a ramp to 4, a single line without the
-    /// pulse changes nothing, a gap of two takes it down a step then one pixel above (5), a gap
-    /// of four down three steps, back up two, then 5; 8 lines without the pulse end it.
+    /// Once the second sync is gone the picture holds on, then comes back: what is left of its way on the
+    /// real CTM 644 (hundredths, the middle one of the 17 photos of Shaker D3 with that sync ahead, from the
+    /// first line that moves).
     #[test]
-    fn the_far_pull_follows_amspirit_through_gaps() {
-        let shown = |pattern: &[bool]| {
-            let mut pull = AheadPull::default();
-            pattern
-                .iter()
-                .map(|&present| pull.line(present.then_some(73)))
-                .collect::<Vec<_>>()
-        };
-        let run = |before: usize, gap: usize, after: usize| {
-            let mut pattern = vec![true; before];
-            pattern.extend(vec![false; gap]);
-            pattern.extend(vec![true; after]);
-            shown(&pattern)
-        };
-        assert_eq!(shown(&[true; 8]), [0, 2, 3, 3, 4, 4, 4, 4]);
-        assert_eq!(run(20, 1, 6)[20..], [4; 7]);
-        assert_eq!(run(20, 2, 6)[20..], [4, 3, 5, 5, 5, 5, 5, 5]);
-        assert_eq!(run(20, 4, 6)[20..], [4, 3, 2, 1, 2, 3, 5, 5, 5, 5]);
-        let mut pattern = vec![true; 20];
-        pattern.extend(vec![false; 12]);
-        assert_eq!(shown(&pattern)[20..], [4, 3, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0]);
+    fn the_picture_comes_back_from_a_pull_as_on_the_real_ctm() {
+        const PHOTOS: [i32; 9] = [86, 73, 48, 33, 16, 10, 5, 1, 0];
+        let mut pulled = Pulled::at(1000);
+        for (line, photo) in PHOTOS.into_iter().enumerate() {
+            pulled.line(0);
+            let left = pulled.shift() / 10;
+            assert!(
+                (left - photo).abs() <= 14,
+                "line {line}: {left} for {photo}"
+            );
+        }
+        (0..20).for_each(|_| pulled.line(0));
+        assert_eq!(pulled.shift(), 0);
     }
 
     /// A second sync 7 characters after the line sync (Shaker D3 A1): a step of 23, then the
@@ -2617,7 +2595,7 @@ mod test {
         }
         assert!((-29..=-25).contains(&shifts[20]), "{shifts:?}");
         assert!((-55..=-52).contains(&shifts[88]), "{shifts:?}");
-        assert_eq!(shifts[108], 0, "{shifts:?}");
+        assert!((-1..=0).contains(&shifts[108]), "{shifts:?}");
     }
 
     /// Two syncs of 2 usec 5 usec apart on every line (Shaker D1): the monitor takes the first for
@@ -2669,7 +2647,7 @@ mod test {
 
     /// A second sync 29 characters after the line sync (Shaker AY): the beam
     /// follows it a few ticks a line to the left and the picture goes back
-    /// at once when it goes away.
+    /// the same way when it goes away.
     #[test]
     fn a_second_sync_pulls_the_picture() {
         let mut mon = Monitor::default();
@@ -2691,7 +2669,7 @@ mod test {
                 assert_eq!(mon.shift, -14, "the plateau of the pull");
             }
         }
-        // without the second sync the picture eases back, as in Shaker AT
+        // without the second sync the picture comes back (the photo of Shaker AT A: 11, 10, 9, 6, 3, 2, 0)
         let mut shifts = Vec::new();
         for _ in 0..7 {
             for t in 0..RASTER_LINE_LENGTH {
@@ -2706,7 +2684,7 @@ mod test {
             }
             shifts.push(mon.shift);
         }
-        assert_eq!(shifts, [-14, -8, -5, -3, -2, -1, 0]);
+        assert_eq!(shifts, [-14, -11, -8, -6, -4, -3, -2]);
     }
 
     /// Where each line is on a monitor of model `M` plugged into a CPC+ or a CPC, on lines of every kind:
@@ -2825,10 +2803,9 @@ mod test {
         monitor.shift = monitor.train_shift(0);
         monitor.line = MONITOR_FIRST_LINE;
         monitor.texture.fill(0);
-        let black = RgbLevels::from((0.0, 0.0, 0.0));
-        monitor.vsync_color = Rgb([255, 255, 255]);
+        let white = RgbLevels::from((100.0, 100.0, 100.0));
         for _ in 0..RASTER_LINE_LENGTH {
-            monitor.paint(black, true, false);
+            monitor.paint(white, false);
         }
         let texture: &[u8] = &monitor.texture;
         let row = &texture[..MONITOR_ACTIVE_PIXELS * 3];
@@ -3062,30 +3039,94 @@ mod test {
         assert_eq!(mon.shift, 0, "and the picture is back after the pulses");
     }
 
-    /// A pulse the locked line oscillator does not listen to does not blank the beam
-    /// (AMSpiriT, validation/fuzz/gen_pull2_probe.py: a narrow extra pulse before a wide sync).
+    /// Where a sync pulse is, no light is drawn, on every tube: told apart from a black ink, also for a
+    /// pulse in the middle of the line, which the locked line oscillator does not listen to.
     #[test]
-    fn an_ignored_pulse_does_not_blank_the_beam() {
-        let mut mon = Monitor::default();
-        for l in 0..120 {
-            for t in 0..RASTER_LINE_LENGTH {
-                let main = (736..800).contains(&t);
-                let other = l >= 30 && (400..464).contains(&t);
-                let hsync = main || other;
-                mon.receive(
-                    (100., 0., 0.).into(),
-                    Sync {
-                        vsync: false,
-                        hsync,
-                    },
-                );
+    fn every_sync_is_blacker_than_a_black_ink() {
+        fn check<M: MonitorModel>() {
+            let mut monitor = MonitorOf::<M>::default();
+            monitor.set_black_knob(DEFAULT_BLACK_KNOB);
+            for l in 0..120 {
+                for t in 0..RASTER_LINE_LENGTH {
+                    let main = (736..800).contains(&t);
+                    let other = l >= 30 && (400..464).contains(&t);
+                    let hsync = main || other;
+                    monitor.receive(
+                        RgbLevels::BLACK,
+                        Sync {
+                            vsync: false,
+                            hsync,
+                        },
+                    );
+                }
             }
+            let row: Vec<_> = (0..M::ACTIVE_PIXELS as u32)
+                .map(|x| monitor.texture.get_pixel(x, 60).0)
+                .collect();
+            let blacks = row.iter().filter(|p| **p == [0, 0, 0]).count();
+            assert_eq!(blacks, 64, "{}", M::NAME);
+            let ink = [M::black_level(DEFAULT_BLACK_KNOB); 3];
+            assert!(ink[0] >= DEFAULT_BLACK_KNOB, "{}", M::NAME);
+            assert_eq!(
+                row.iter().filter(|p| **p == ink).count(),
+                row.len() - 64,
+                "{}",
+                M::NAME
+            );
         }
-        // the oscillator is locked: the pulse is not listened to, nothing goes black in the lines drawn
-        let blacks = (0..MONITOR_ACTIVE_PIXELS as u32)
-            .filter(|&x| mon.texture.get_pixel(x, 40).0 == [0, 0, 0])
-            .count();
-        assert_eq!(blacks, 0);
+        check::<Ctm644>();
+        check::<Raw>();
+        check::<Cm14>();
+        check::<Gt65>();
+        check::<Mm12>();
+        check::<CtmKrusty>();
+        check::<Cm14Krusty>();
+        check::<Trinitron>();
+        check::<AtariColor>();
+    }
+
+    /// The picture is made of the levels and of one sync, the composite one: the same picture whether
+    /// that sync comes from one counter of the machine or from the other.
+    #[test]
+    fn the_picture_is_made_of_the_levels_and_the_composite_sync() {
+        fn check<M: MonitorModel>() {
+            let [mut one, mut other] = [(); 2].map(|()| MonitorOf::<M>::default());
+            for monitor in [&mut one, &mut other] {
+                monitor.set_black_knob(DEFAULT_BLACK_KNOB);
+            }
+            for l in 0..3 * 312 {
+                for t in 0..RASTER_LINE_LENGTH {
+                    let hsync = (736..800).contains(&t)
+                        || (200..230).contains(&(l % 312)) && (300..332).contains(&t);
+                    let vsync = l % 312 < 4;
+                    // (black ink during the frame's sync, not the Gate Array's blanking)
+                    let ink = if vsync || hsync {
+                        0.0
+                    } else {
+                        (t / 16 % 3) as f32 * 50.0
+                    };
+                    let levels = RgbLevels::from((ink, 0.0, ink));
+                    one.receive(levels, Sync { vsync, hsync });
+                    let sync = hsync != vsync;
+                    other.receive(
+                        levels,
+                        Sync {
+                            vsync: !sync,
+                            hsync: true,
+                        },
+                    );
+                }
+            }
+            assert!(
+                one.texture == other.texture && one.frame == other.frame,
+                "{}",
+                M::NAME
+            );
+        }
+        check::<Ctm644>();
+        check::<Raw>();
+        check::<Cm14>();
+        check::<Gt65>();
     }
 
     /// Madness's extra HSYNCs (two a line) on a GT65: the picture does not move, and each pulse
@@ -3281,17 +3322,18 @@ mod lcd_test {
     }
 
     #[test]
-    fn a_blanking_in_the_screen_is_a_thin_line_two_microseconds_in() {
-        /// The row 100 of a grey frame whose lines are blanked from tick 400 for `blanked` ticks.
-        fn row<M: MonitorModel>(mut monitor: MonitorOf<M>, blanked: usize) -> Vec<[u8; 3]> {
+    fn a_sync_pulse_in_the_screen_is_a_thin_line_on_a_flat_panel() {
+        /// The row 100 of a grey frame whose lines are black from tick 400 for `black` ticks, with a
+        /// sync pulse of `pulse` ticks from tick 426, as the Gate Array sends them.
+        fn row<M: MonitorModel>(mut monitor: MonitorOf<M>, black: usize, pulse: usize) -> Vec<[u8; 3]> {
             let grey = RgbLevels::from((50.0, 50.0, 50.0));
             let mut last = None;
             for t in 0..2 * 312 * RASTER_LINE_LENGTH + 8 * RASTER_LINE_LENGTH {
                 let (line, x) = (t / RASTER_LINE_LENGTH % 312, t % RASTER_LINE_LENGTH);
-                // the line's own HSYNC is blanked too, as the Gate Array does
-                let blank = (400..400 + blanked).contains(&x) || (704..928).contains(&x);
-                let rgb = if blank { RgbLevels::BLANKED } else { grey };
-                monitor.receive(rgb, Sync { vsync: line < 4, hsync: (736..800).contains(&x) });
+                let blank = (400..400 + black).contains(&x) || (704..928).contains(&x);
+                let rgb = if blank { RgbLevels::BLACK } else { grey };
+                let hsync = (426..426 + pulse).contains(&x) || (736..800).contains(&x);
+                monitor.receive(rgb, Sync { vsync: line < 4, hsync });
                 last = monitor.take_frame().or(last);
             }
             let frame = last.expect("a frame");
@@ -3300,41 +3342,31 @@ mod lcd_test {
         let lit = |row: &[[u8; 3]]| -> Vec<usize> { (0..row.len()).filter(|x| row[*x] == LCD_SYNC_EDGE.0).collect() };
         // the black pixels of `row` from `from` on, as long as they follow each other
         let black = |row: &[[u8; 3]], from: usize| (from..row.len()).take_while(|x| row[*x] == [0, 0, 0]).count();
-        // 2 usec: its black, then the line on the two ticks after it
-        let panel = row(settled(), 32);
+        // an HSYNC of 2 usec, a spike: its black, then the line on the two ticks after it
+        let panel = row(settled(), 32, 1);
         let edge = lit(&panel);
         assert_eq!(edge.len(), 2, "{edge:?}");
         assert_eq!(edge[1], edge[0] + 1);
         assert_eq!(black(&panel, edge[0] - 32), 32);
         assert_ne!(panel[edge[0] - 33], [0, 0, 0]);
         assert_ne!(panel[edge[1] + 1], [0, 0, 0]);
-        // longer: the line at the same place, inside the black
-        let longer = row(settled(), 96);
+        // 6 usec: the line at the same place, inside the black
+        let longer = row(settled(), 96, 64);
         assert_eq!(lit(&longer), edge);
         assert_eq!(black(&longer, edge[0] - 32), 32);
         assert_eq!(black(&longer, edge[1] + 1), 62);
-        // 1 usec: no line
-        assert!(lit(&row(settled(), 16)).is_empty());
-        // a black ink is no blanking
-        let mut monitor = settled();
-        let mut last = None;
-        for t in 0..2 * 312 * RASTER_LINE_LENGTH {
-            let (line, x) = (t / RASTER_LINE_LENGTH % 312, t % RASTER_LINE_LENGTH);
-            let rgb = if (400..432).contains(&x) { RgbLevels::BLACK } else { RgbLevels::from((50.0, 50.0, 50.0)) };
-            monitor.receive(rgb, Sync { vsync: line < 4, hsync: (736..800).contains(&x) });
-            last = monitor.take_frame().or(last);
-        }
-        assert!(last.unwrap().pixels().all(|pixel| pixel.0 != LCD_SYNC_EDGE.0));
-        // a tube shows the black alone
-        let mut tube = Monitor::default();
-        standard(&mut tube, 2);
-        let tube = row(tube, 32);
-        assert!(lit(&tube).is_empty());
-        assert!(tube.windows(34).any(|run| run[0] != [0, 0, 0] && run[33] != [0, 0, 0] && run[1..33].iter().all(|pixel| *pixel == [0, 0, 0])));
-        // the two blacks are one for everything else
-        assert_eq!(RgbLevels::BLANKED, RgbLevels::BLACK);
-        assert!(RgbLevels::BLANKED.is_blanked() && !RgbLevels::BLACK.is_blanked());
-        assert_eq!(pixel_of::<Ctm644>(RgbLevels::BLANKED, 40), pixel_of::<Ctm644>(RgbLevels::BLACK, 40));
+        // black without a pulse, an ink or an HSYNC of 1 usec: no line
+        assert!(lit(&row(settled(), 32, 0)).is_empty());
+        // a tube has no such line, and nothing on it moves for a spike
+        let tube = |pulse| {
+            let mut tube = Monitor::default();
+            standard(&mut tube, 2);
+            row(tube, 32, pulse)
+        };
+        let (spike, none) = (tube(1), tube(0));
+        assert!(lit(&spike).is_empty());
+        assert!(none.windows(34).any(|run| run[0] != [0, 0, 0] && run[33] != [0, 0, 0] && run[1..33].iter().all(|pixel| *pixel == [0, 0, 0])));
+        assert_eq!(spike, none);
     }
 
     #[test]

@@ -417,7 +417,7 @@ mod tests {
         let mut with_options = target();
         let given = ["mute", "rendering"];
         with_options.1.muted = true;
-        with_options.1.display = bemu_display::display::DisplayMode::Raw;
+        with_options.1.display = bemu_display::display::DisplayMode::RAW;
         restore_preferences(&mut with_options, &dir, &given);
         assert!(with_options.1.muted && !with_options.1.stereo);
         let mut keeper = Keeper::new(&mut with_options, &dir, false, &given);

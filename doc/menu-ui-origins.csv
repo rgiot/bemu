@@ -342,6 +342,12 @@ screenshot-series-start,--screenshot DIR --every --from,added,
 video-start,--record,filled,
 video-record-live-toggle,--record-live,added,
 video-rendering-raw,--display; web setDisplay,filled,"WinAPE (colour / green), ACE"
+video-rendering-raw-ctm,--display; web setDisplay,added,
+video-rendering-raw-cm14,--display; web setDisplay,added,
+video-rendering-raw-gt65,--display; web setDisplay,added,
+video-rendering-raw-mm12,--display; web setDisplay,added,
+video-rendering-raw-trinitron,--display; web setDisplay,added,
+video-rendering-raw-atari,--display; web setDisplay,added,
 video-rendering-lcd,--display,added,
 video-rendering-ctm,--display; web setDisplay,filled,"WinAPE (colour / green), ACE"
 video-rendering-krusty,--display,added,

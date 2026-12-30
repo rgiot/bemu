@@ -17,7 +17,7 @@ fn main() {
 
     let mut runner = CslRunner::new(output);
     let (mut display, mut curvature, mut black_level) =
-        (bemu::display::DisplayMode::Raw, 0.0f32, 0u8);
+        (bemu::display::DisplayMode::RAW, 0.0f32, 0u8);
     while let Some(option) = args.next() {
         let unit = match option.as_str() {
             "--display" | "--curvature" | "--black-level" => {

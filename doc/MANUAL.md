@@ -914,6 +914,18 @@ video is recorded nothing changes until its end. The raw picture has no tube, bu
 monitor puts them: a program that sends two line syncs, or none, bends it as a CTM's on a CPC and as a CM14's on a
 CPC+.
 
+The raw picture of another monitor is a choice of its own (Video > Monitor > Rendering > Raw CTM, Raw CM14..., or
+`--display raw-ctm`, `raw-cm14`, `raw-gt65`, `raw-mm12`, `raw-trinitron`, `raw-atari`), kept whatever the machine is.
+How the CTM and the CM14 take the sync is measured on photographs of real ones, and a GT65's lines are not moved by
+a second sync. Nobody measured the MM12, the Trinitron and the Atari: they bend as the CTM. The LCD has no tube, so
+no raw picture of its own.
+
+A monitor has nothing of the machine but the red, the green, the blue and the sync. On every tube, raw or not, a sync
+pulse is drawn at true black (0) wherever it is in the line, and a black ink is a dark grey (`--black-level`, 24 of 255), so
+the place of the sync can be seen. The Gate Array turns the colours off for the whole HSYNC (6 µs as a rule), but
+its pulse only starts 2 µs into it and lasts 4 µs at most. Before and after the pulse, the four wires carry what
+they carry for a black ink, so that part is drawn as one.
+
 `--display lcd` (Video > Monitor > Rendering > LCD, or right Alt+F2) shows the picture as a flat panel
 does behind what digitises a 15 kHz signal for it (a television's SCART input, a converter to
 HDMI, a capture rig), not as a tube:
@@ -929,10 +941,11 @@ HDMI, a capture rig), not as a tube:
   changing its screen) is followed by 2.4 s of black, then the picture is back at once; frames
   that stay at another length (55 Hz, no VSYNC at all) keep it black. An interlaced picture's two
   fields are the standard. It is black for its first 2.4 s too.
-- An HSYNC in the middle of the screen is the black of its blanking, with a thin dim line 2 µs
-  into it (where the Gate Array's pulse to the monitor starts, or would: an HSYNC of 2 µs gives
-  the monitor no pulse, and still has its line); the lines around it stay in place (a CTM is
-  pulled by a pulse there). Measured on the capture of *Horny Bytes Lovers* at Revision 2026.
+- A sync pulse in the middle of the screen leaves a thin dim line, a little after it starts, in the
+  black the Gate Array sends there; the lines around it stay in place (a CTM is pulled by such a
+  pulse). An HSYNC of 2 µs has its line too: the Gate Array sends the monitor a spike for it, too
+  short to pull a tube. Measured on the capture of *Horny Bytes Lovers* at Revision 2026; the spike
+  is deduced from it, nobody measured the wire.
 
 The black is fitted on the capture of *Can Robots Take Control?* at Revision 2026: what the demo
 does on a CRTC 1 gives the capture's black screens, to a few frames. Four single frames of 311

@@ -29,7 +29,7 @@ fn main() {
                 Box::new(KernelCrt::new(params, Warp::FLAT, backend).expect("no CRT rendering here"))
             }
             (DisplayMode::Crt(_), None) => mode.filter(),
-            (DisplayMode::Raw, _) => Box::new(RawFilter),
+            (DisplayMode::Raw(_), _) => Box::new(RawFilter),
             (DisplayMode::Lcd, _) => mode.filter(),
         };
     // curve=F: the glass bends the beam under the mask

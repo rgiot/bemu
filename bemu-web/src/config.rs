@@ -53,11 +53,11 @@ pub struct Config {
     /// The name of the boot banner: "amstrad", "schneider", "awa", "orion", "saisho", "solavox",
     /// "triumph" or "isp".
     pub brand: Option<String>,
-    /// "raw", or a CRT: "ctm", "cm14" (the CPC+'s), "trinitron", "gt65" (or "gt64", green), "mm12" (grey), "atari".
+    /// "raw" (or of one monitor: "raw-ctm", "raw-cm14"...), or a CRT: "ctm", "cm14" (the CPC+'s), "trinitron", "gt65" (or "gt64", green), "mm12" (grey), "atari".
     pub display: Option<String>,
     /// How curved a CRT's glass is, times its profile's bulge: 0 (flat) to 4, 1 by default.
     pub curvature: Option<f32>,
-    /// The level a black ink is drawn at, 0-255 (8 by default: a tube's dark grey).
+    /// The level a black ink is drawn at, 0-255 (24 by default: a tube's dark grey).
     pub black_level: Option<u8>,
     /// The picture brighter or darker, -100 to 100 (0 by default: as it is).
     pub brightness: Option<i8>,
@@ -218,7 +218,8 @@ impl Config {
     }
 
     pub fn black_level(&self) -> u8 {
-        self.black_level.unwrap_or(8)
+        self.black_level
+            .unwrap_or(bemu::monitor::DEFAULT_BLACK_KNOB)
     }
 
     /// A monitor with the black level and the hold knobs the config says.

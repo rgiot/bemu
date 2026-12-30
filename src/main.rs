@@ -1862,7 +1862,7 @@ mod tests {
             cli::Every::Seconds(0.5),
             1.0,
             &mut None,
-            bemu::display::DisplayMode::Raw,
+            bemu::display::DisplayMode::RAW,
             &mut bemu::display::RawFilter,
             0,
             (0, 0),

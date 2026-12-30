@@ -23,8 +23,8 @@ const DEFAULT_FRONTEND: FrontendKind = FrontendKind::Winit;
 #[cfg(not(feature = "gpu-window"))]
 const DEFAULT_FRONTEND: FrontendKind = FrontendKind::Minifb;
 
-/// ACE-DL's own: ink black is a dark grey, not the 0 of the blanking.
-pub const DEFAULT_BLACK_LEVEL: u8 = 8;
+/// Ink black is a dark grey, not the 0 of the sync.
+pub const DEFAULT_BLACK_LEVEL: u8 = bemu::monitor::DEFAULT_BLACK_KNOB;
 
 const MACHINE: &str = "Machine";
 const MEDIA: &str = "Discs, tapes, snapshots";
@@ -386,8 +386,8 @@ pub struct Args {
     #[arg(long, value_parser = parse_afterglow, help_heading = DISPLAY)]
     afterglow: Option<f32>,
 
-    /// What a black ink is drawn at: on a real tube a dark grey, blanking and sync being blacker
-    /// (0). Not with the debug server, whose pictures stay exact.
+    /// What a black ink is drawn at: on a real tube a dark grey, the sync being blacker (0). Not
+    /// with the debug server, whose pictures stay exact.
     #[arg(long, alias = "brightness", value_name = "0-255", default_value_t = DEFAULT_BLACK_LEVEL, help_heading = DISPLAY)]
     pub black_level: u8,
 
@@ -803,11 +803,12 @@ impl Args {
     /// How the picture is rendered: `--display`, else a ctm in the window and the raw picture
     /// where there is none (a screenshot, a console run).
     pub fn display(&self) -> DisplayMode {
-        self.display.unwrap_or(if self.window() && self.screenshot_dir.is_none() {
-            DisplayMode::Crt(bemu::display::CrtProfile::Ctm644)
-        } else {
-            DisplayMode::Raw
-        })
+        self.display
+            .unwrap_or(if self.window() && self.screenshot_dir.is_none() {
+                DisplayMode::Crt(bemu::display::CrtProfile::Ctm644)
+            } else {
+                DisplayMode::RAW
+            })
     }
 
     /// The glass's curvature: `--curvature`, else 1 for a CRT in the window, flat otherwise.
