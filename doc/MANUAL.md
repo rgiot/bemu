@@ -922,8 +922,10 @@ The raw picture of another monitor is a choice of its own (Video > Monitor > Ren
 `--display raw-ctm`, `raw-cm14`, `raw-gt65`, `raw-mm12`, `raw-trinitron`, `raw-atari`), kept whatever the machine is.
 How the CTM, the CM14 and the GT65 take the sync is measured on captures of real ones. The GT65 has another circuit: a
 second sync pulls its lines by where it is in the line, so a screen may bend on it and not on a CTM, or the other way
-round, and lines without a sync leave its picture straight. Nobody measured the MM12, the Trinitron and the Atari: they bend as the CTM. The LCD has no tube, so
-no raw picture of its own.
+round, and lines without a sync leave its picture straight. Nobody measured a Trinitron: its rules are worked out from
+the diagram of a European television of the CPC's years (Sony KV-2096UB). One more sync moves its picture some 32
+pixels to a side, two of them on each side undo each other, and lines without a sync leave it straight. Nobody
+measured the MM12 and the Atari either: they bend as the CTM. The LCD has no tube, so no raw picture of its own.
 
 A monitor has nothing of the machine but the red, the green, the blue and the sync. On every tube, raw or not, a sync
 pulse is drawn at true black (0) wherever it is in the line, and a black ink is a dark grey (`--black-level`, 24 of 255), so

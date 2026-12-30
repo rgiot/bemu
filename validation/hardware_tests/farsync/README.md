@@ -65,5 +65,9 @@ pixel off (RMS) on the CTM, 0.5 to 0.8 on the GT65. Picture 2 of the GT65 was fi
 fit, and checks it: 9 pixels on both, bemu's rising some 2 pixels late in the first ten lines. Still to be captured:
 pulses of another width alone, and pulses elsewhere in the line.
 
+**A Trinitron**, if somebody has one: bemu's is worked out from a diagram (`monitor/trinitron.rs`), and these pictures
+would check it. It expects pictures 2 and 4 to go the same way, some 30 to 40 pixels to the right, and picture 5
+to stay straight.
+
 `farsync.asm` is assembled with cpclib's basm (`bndbuild --direct basm -- farsync.asm`), which writes `farsync.dsk`;
 `farsync.csl` runs it in bemu and takes the six pictures: `bemu.png`, left to right then down.

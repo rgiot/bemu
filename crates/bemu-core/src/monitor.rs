@@ -14,6 +14,7 @@
 //!    number of pixels per line and lines per frame.
 mod cm14;
 mod gt65;
+mod trinitron;
 
 use bemu_base::shortcut::Shortcuts;
 use bemu_chips::ga::{RgbLevels, Sync};
@@ -361,6 +362,8 @@ pub enum LineSync {
     Gt65,
     /// As a CM14's (see [`cm14`]).
     Cm14,
+    /// As a Trinitron television's (see [`trinitron`]).
+    Trinitron,
     /// As that of the monitor sold with the machine it is plugged into: a CM14's on a CPC+, a
     /// CTM 644's on a CPC (see [`MonitorOf::plugged_into`]).
     OfMachine,
@@ -546,22 +549,22 @@ impl MonitorModel for Mm12 {
     }
 }
 
-/// A Sony Trinitron on the CPC's RGB output. Its line oscillator is not the CTM's LA7800 and
-/// was not measured: it is given the CTM 644's behaviour until it is (see [`Mm12`]).
+/// A Sony Trinitron television on the CPC's RGB output. Nobody measured one: how it takes the sync is
+/// worked out from the diagram of a set of the CPC's years (see [`trinitron`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Trinitron;
 
 impl MonitorModel for Trinitron {
     const NAME: &'static str = "Trinitron";
-    const LINE_SYNC: LineSync = Ctm644::LINE_SYNC;
+    const LINE_SYNC: LineSync = LineSync::Trinitron;
 
     fn black_level(knob: u8) -> u8 {
         knob
     }
 }
 
-/// An Atari colour monitor on the CPC's RGB output: as the [`Trinitron`], the CTM 644's
-/// behaviour until its own is measured.
+/// An Atari colour monitor on the CPC's RGB output: the CTM 644's behaviour until its own is
+/// measured (see [`Mm12`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AtariColor;
 
@@ -800,6 +803,8 @@ pub struct MonitorOf<M: MonitorModel, F: FullFrame = Cropped> {
     pulled: Pulled,
     /// The same on a GT65.
     gt65: gt65::Bend,
+    /// The same on a Trinitron.
+    trinitron: trinitron::Bend,
     /// Where the picture of a CM14 is, which has a way of its own.
     bend: cm14::Bend,
     /// The machine is a CPC+ (see [`Self::plugged_into`]).
@@ -928,7 +933,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         match M::LINE_SYNC {
             LineSync::Cm14 => true,
             LineSync::OfMachine => self.plus,
-            LineSync::Alone | LineSync::Ctm644 | LineSync::Gt65 => false,
+            LineSync::Alone | LineSync::Ctm644 | LineSync::Gt65 | LineSync::Trinitron => false,
         }
     }
 
@@ -967,6 +972,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             long_sync_at: 0,
             pulled: Pulled::default(),
             gt65: gt65::Bend::default(),
+            trinitron: trinitron::Bend::default(),
             bend: cm14::Bend::default(),
             plus: false,
             hhold: 0,
@@ -1270,9 +1276,12 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
     #[inline(always)]
     fn beam_pixel(&self) -> (usize, isize) {
         let (mut line, mut at) = (self.line, self.x as isize + self.shift as isize);
-        // (a CM14's picture may be locked on another pulse, half a line away: what goes past the end
+        // (a CM14's picture, or a Trinitron's, may be locked on another pulse, half a line away: what goes past the end
         // of a line is at the start of the next one. That is during the flyback, never seen)
-        if matches!(M::LINE_SYNC, LineSync::Cm14 | LineSync::OfMachine) {
+        if matches!(
+            M::LINE_SYNC,
+            LineSync::Cm14 | LineSync::OfMachine | LineSync::Trinitron
+        ) {
             let length = RASTER_LINE_LENGTH as isize;
             if at >= length {
                 (line, at) = (line + 1, at - length);
@@ -1550,7 +1559,9 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
                 if silent {
                     self.shift = self.bend.line(false, std::iter::empty());
                 }
-            } else if !M::FLAT_PANEL && M::LINE_SYNC != LineSync::Gt65 {
+            } else if !M::FLAT_PANEL
+                && !matches!(M::LINE_SYNC, LineSync::Gt65 | LineSync::Trinitron)
+            {
                 // (a GT65 stands straight: S&KOH's part 1, 285 lines without a sync, issue 433)
                 let late = self.silent.line_ended(silent);
                 if late != 0 {
@@ -1749,6 +1760,16 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
                 width,
             });
             self.shift = self.gt65.line((start - previous) as i64, others);
+            return;
+        }
+        if M::LINE_SYNC == LineSync::Trinitron {
+            let previous = self.last_sync_start.unwrap_or(start);
+            let others = self.pulses.iter().map(|&(other, width)| trinitron::Other {
+                after: other.saturating_sub(previous) as i64,
+                before: (start - other) as i64,
+                width,
+            });
+            self.shift = self.trinitron.line(others);
             return;
         }
         let mut target = 0i32;
