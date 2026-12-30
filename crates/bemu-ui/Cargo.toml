@@ -100,3 +100,5 @@ assembler = ["bemu-commands/assembler"]
 [dev-dependencies]
 # the certificates of the system for the online gallery (as the program: the root crate's features)
 ureq = { workspace = true, features = ["tls", "native-certs"] }
+# checks what is drawn without a GPU
+wgpu = { workspace = true, features = ["noop"] }
