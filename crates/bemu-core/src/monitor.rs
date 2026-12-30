@@ -13,6 +13,8 @@
 //!  - the beam is blanked while it flies back, and the tube shows a limited
 //!    number of pixels per line and lines per frame.
 mod cm14;
+mod gt65;
+mod trinitron;
 
 use bemu_base::shortcut::Shortcuts;
 use bemu_chips::ga::{RgbLevels, Sync};
@@ -107,7 +109,9 @@ const MONITOR_HPULSE_MAX: usize = 128;
 /// picture in its own way (see `discriminate`), measured on other photos.
 ///
 /// A picture with its pulses on a few lines of each frame only slides the same (S&KOH's part 1,
-/// 285 lines of 322 without any: its top bends, as it does on a real monitor).
+/// 285 lines of 322 without any: its top bends). Not every CTM does it: that part is straight on the
+/// one of [`CtmKrusty`]'s owner, who has seen it bent on another machine; and straight on a real GT65
+/// (see [`MonitorModel::SLIDES_WITHOUT_SYNC`]).
 ///
 /// (Each monitor has its own: the 6128 Plus's of the same photos slides by 25 ticks in 64 lines
 /// and does not slow down, the cost-down CPC's by 3.5.)
@@ -214,7 +218,7 @@ const MONITOR_CREEP_RATE: [(i64, i64); 5] = [(0, 0), (16, 74), (32, 77), (48, 95
 const MONITOR_CREEP_LINES: i32 = 64;
 /// Once the second sync is gone the creeping comes back in two stages, each this many sixteenths of its way
 /// left a line: slower than the pull (see [`Pulled`]). FITTED on the last lines of the same photos.
-const MONITOR_CREEP_BACK: i32 = 5;
+const MONITOR_CREEP_BACK: i32 = 4;
 /// From this to that far after the line sync, the creeping fades out.
 const MONITOR_CREEP_FADE: [(i64, i64); 3] = [(0, 1000), (20 * 16, 1000), (28 * 16, 0)];
 /// A second sync that follows the line sync inside the same sync complex (closer than
@@ -231,67 +235,97 @@ const MONITOR_CREEP_FADE: [(i64, i64); 3] = [(0, 1000), (20 * 16, 1000), (28 * 1
 /// a CRTC 3 and 4 lean a quarter as far, on two other monitors; a CM14 does not lean (see [`cm14`]).
 const MONITOR_NEAR_CREEP_GAIN: i64 = 1270;
 const MONITOR_NEAR_CREEP_LIMIT: i32 = 71;
-/// Further ahead, from 13 to 28 characters before the line sync (two HSYNC positions a line, the
-/// screen splitting of Onescreen Colonies #1), a second sync pulls the picture right by
-/// [`MONITOR_AHEAD_PULL`] (1/16 ticks, interpolated on the pulse's width in ticks), tapered by
-/// [`MONITOR_AHEAD_TAPER`] (thousandths) from 28 to 33 characters ahead; the picture
-/// goes there and back as for the other pulls ([`Pulled`]). The strengths are AMSpiriT Lite's (3, 6, 10,
-/// 13 px for 1 to 4 usec pulses): the real CTM 644's photo of Shaker AT F has 13 to 16 for 4 usec,
-/// nobody measured the others, nor what lines that miss the pulse do in between
-/// (validation/hardware_tests/farsync asks for it).
-const MONITOR_AHEAD_PULL: [(i64, i64); 5] = [(0, 0), (16, 43), (32, 98), (48, 159), (64, 209)];
-/// (At 33 characters ahead the real CTM 644 still pulls 10, 6, 3 and 1 ticks for 4 to 1 usec pulses:
-/// Shaker D3 A7-D7, where AMSpiriT Lite's taper had ended, and 31 usec after the line sync, a
-/// late pulse pulls nothing.)
-const MONITOR_AHEAD_TAPER: [(i64, i64); 3] = [(12 * 16, 1000), (28 * 16, 1000), (33 * 16, 770)];
+/// Further ahead, from 13 to 33 characters before the line sync (two HSYNC positions a line, the
+/// screen splitting of Onescreen Colonies #1), a second sync pulls the picture right nearly as much:
+/// [`MONITOR_NEAR_AHEAD_PULL`] times this (thousandths), by how far ahead it is. Measured on the captures of
+/// FARSYNC on a real CTM 644 (`validation/hardware_tests/farsync`; 0.2 pixel from one frame to the
+/// next), for 4 usec pulses: 20.8 pixels at 16 usec, 22.5 at 24. AMSpiriT Lite moves it by 13.
+/// The narrower ones are taken to follow the same law, unmeasured.
+const MONITOR_FAR_AHEAD: [(i64, i64); 4] = [
+    (12 * 16, 1000),
+    (16 * 16, 904),
+    (24 * 16, 978),
+    (28 * 16, 978),
+];
+const MONITOR_FAR_AHEAD_END: i64 = 28 * 16;
+/// Its last pull (1/16 ticks, by its width), 33 characters ahead, reached in a straight line from 28: 10, 6, 3
+/// and 1 ticks for 4 to 1 usec pulses on the real CTM 644 (Shaker D3 A7-D7), where AMSpiriT Lite's
+/// had ended. 31 usec after the line sync, a late pulse pulls nothing.
+const MONITOR_LAST_AHEAD: i64 = 33 * 16;
+const MONITOR_LAST_AHEAD_PULL: [(i64, i64); 5] = [(0, 0), (16, 16), (32, 48), (48, 96), (64, 160)];
+
+/// The pull (1/16 ticks) of a second sync `width` ticks long, `before` ticks ahead of the line sync.
+fn far_ahead_pull(before: i64, width: i64) -> i64 {
+    let full = |before| {
+        interpolate(&MONITOR_NEAR_AHEAD_PULL, width) * 16 * interpolate(&MONITOR_FAR_AHEAD, before)
+            / 1000
+    };
+    if before <= MONITOR_FAR_AHEAD_END {
+        return full(before);
+    }
+    let (first, last) = (
+        full(MONITOR_FAR_AHEAD_END),
+        interpolate(&MONITOR_LAST_AHEAD_PULL, width),
+    );
+    if before > MONITOR_LAST_AHEAD {
+        return 0;
+    }
+    first
+        + (last - first) * (before - MONITOR_FAR_AHEAD_END)
+            / (MONITOR_LAST_AHEAD - MONITOR_FAR_AHEAD_END)
+}
 
 /// How the picture follows the pull of a second sync, and how it comes back once that sync is gone:
-/// the loop filter of the line oscillator, in two stages.
+/// the loop of the line oscillator.
 ///
-/// On the real CTM 644's photos the picture is half way to the pull after about 4 lines and there after
-/// 9 to 12 (Shaker AY A, DH B2, D3). It comes back in the same shape, holding on before it goes, a
-/// little faster: FITTED on the lines after the last pulse of 41 photos (Shaker D3, AT, AY), 2.1 pixels RMS
-/// where a single stage was 3.7 off. (AMSpiriT Lite has one stage, half way after 2 lines.)
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// MEASURED on the captures of FARSYNC on a real CTM 644 (`validation/hardware_tests/farsync`): half way
+/// after three lines and there after eight, as fast to go as to come back; when a single line misses the pulse,
+/// the picture still goes 6 pixels back, three lines later. Two stages of the filter, then the
+/// oscillator, whose speed they change: the three numbers are fitted on 128 lines of four pictures, 0.7
+/// pixel RMS. The lines after the last pulse of 45 photos of Shaker (D3, AT, AY) are drawn as well with it
+/// as with what was fitted on them. (AMSpiriT Lite has one stage, half way after 2 lines.)
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Pulled {
-    /// The first stage and the second, which is where the picture is (1/16 ticks).
-    aiming: i32,
-    place: i32,
+    /// How far the picture is from its aim, as it comes out of each stage of the filter (ticks).
+    filtered: [f32; 2],
+    /// The ticks a line it is going at, and where it is.
+    speed: f32,
+    place: f32,
 }
 
 impl Pulled {
-    /// Of the way left, what each stage does in a line, in sixteenths: towards a pull, and back.
-    const GOING: i32 = 6;
-    const COMING_BACK: i32 = 7;
+    /// What a stage of the filter does of its way in a line.
+    const FILTER: f32 = 0.769;
+    /// The speed a line gains, by tick left to go, and the part of its speed it loses.
+    const GAIN: f32 = 0.234;
+    const LOSS: f32 = 0.769;
 
     /// Where the picture is, in ticks.
     fn shift(self) -> i32 {
-        (self.place + 8 * self.place.signum()) / 16
+        self.place.round() as i32
     }
 
     /// A line with a pull of `target` sixteenths of a tick (0: no second sync).
     fn line(&mut self, target: i32) {
-        let pace = if target == 0 {
-            Self::COMING_BACK
-        } else {
-            Self::GOING
-        };
-        self.aiming += (target - self.aiming) * pace / 16;
-        self.place += (self.aiming - self.place) * pace / 16;
+        let left = target as f32 / 16.0 - self.place;
+        let [first, second] = &mut self.filtered;
+        *first += (left - *first) * Self::FILTER;
+        *second += (*first - *second) * Self::FILTER;
+        self.speed += *second * Self::GAIN - self.speed * Self::LOSS;
+        self.place += self.speed;
     }
 
     /// [`Self::line`] for a pulse glued behind the line sync, which pulls at once, in one stage (Shaker DH
     /// B1 on CRTC 1, the photo: 7 pixels on its first line).
     fn at_once(&mut self, target: i32) {
-        self.aiming = target;
-        self.place += (self.aiming - self.place) * Self::GOING / 16;
+        *self = Self::at(self.place + (target as f32 / 16.0 - self.place) * 0.375);
     }
 
     /// Something else has the picture at `ticks`.
-    fn at(ticks: i32) -> Self {
+    fn at(place: f32) -> Self {
         Self {
-            aiming: ticks * 16,
-            place: ticks * 16,
+            place,
+            ..Self::default()
         }
     }
 }
@@ -325,8 +359,12 @@ pub enum LineSync {
     Alone,
     /// As a CTM 644's (see `discriminate`).
     Ctm644,
+    /// As a GT65's (see [`gt65`]).
+    Gt65,
     /// As a CM14's (see [`cm14`]).
     Cm14,
+    /// As a Trinitron television's (see [`trinitron`]).
+    Trinitron,
     /// As that of the monitor sold with the machine it is plugged into: a CM14's on a CPC+, a
     /// CTM 644's on a CPC (see [`MonitorOf::plugged_into`]).
     OfMachine,
@@ -354,6 +392,9 @@ pub trait MonitorModel: Copy + Default + std::fmt::Debug + Send + 'static {
     const NAME: &'static str;
     /// What the other sync pulses of a line, or none at all, do to its picture.
     const LINE_SYNC: LineSync;
+    /// Its picture slides on the lines without any sync (see [`MONITOR_SILENT_RATE`]). That changes from
+    /// one CTM 644 to the next.
+    const SLIDES_WITHOUT_SYNC: bool = true;
 
     /// The picture it shows of a frame: its first tick after the line's start, how many ticks
     /// across, its first line and how many lines. A tube's is the CTM 644's (see
@@ -411,16 +452,17 @@ impl MonitorModel for Raw {
 
 /// The GT64/GT65 green monitors: they take the LUM output, the sync mixed in, blacker than black,
 /// where a black ink stays a lit green (only the HSYNC and VSYNC show black, on a real GT65's
-/// photo of Madness). Their line sync is
-/// discrete (a diode-pair phase comparator and an LC oscillator, no LA7800): the other pulses
-/// of a line do not pull the picture (Madness's two extra HSYNCs a line, which shift the
-/// CTM's picture, leave the GT65's straight).
+/// photo of Madness, and FARSYNC's captures: the sync is much darker than the blanking beside it). Their line sync
+/// is discrete (a diode-pair phase comparator and an LC oscillator, no LA7800): the other pulses of a line pull the
+/// picture by where they are in it, and not at all from its middle (see [`gt65`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Gt65;
 
 impl MonitorModel for Gt65 {
     const NAME: &'static str = "GT65";
-    const LINE_SYNC: LineSync = LineSync::Alone;
+    const LINE_SYNC: LineSync = LineSync::Gt65;
+    /// (S&KOH again, filmed: issue 433.)
+    const SLIDES_WITHOUT_SYNC: bool = false;
 
     /// Never below its lit green.
     fn black_level(knob: u8) -> u8 {
@@ -428,7 +470,8 @@ impl MonitorModel for Gt65 {
     }
 }
 
-/// One CTM 644 in particular, its owner's ("Krusty"): the CTM 644's behaviour, and the place
+/// One CTM 644 in particular, its owner's ("Krusty"): the CTM 644's behaviour, but for the
+/// lines without a sync, which do not move its picture, and the place
 /// for what is measured on that monitor (validation/ctm_calibration). Photographs of it show
 /// 47.3 usec of a line (3.85 before the 40 of a standard screen, 3.55 after) and 284 lines (46
 /// above the 200 of a standard screen, 38 below), where the picture made here is 48 usec by 272
@@ -449,6 +492,8 @@ pub const KRUSTY_EXPONENT: f32 = 2.5;
 impl MonitorModel for CtmKrusty {
     const NAME: &'static str = "CTM 644 (Krusty)";
     const LINE_SYNC: LineSync = Ctm644::LINE_SYNC;
+    /// (S&KOH's first part, 285 lines of each frame without a sync, stands straight on it, says its owner.)
+    const SLIDES_WITHOUT_SYNC: bool = false;
 
     fn black_level(knob: u8) -> u8 {
         Ctm644::black_level(knob)
@@ -513,22 +558,23 @@ impl MonitorModel for Mm12 {
     }
 }
 
-/// A Sony Trinitron on the CPC's RGB output. Its line oscillator is not the CTM's LA7800 and
-/// was not measured: it is given the CTM 644's behaviour until it is (see [`Mm12`]).
+/// A Sony Trinitron television on the CPC's RGB output. Nobody measured one: how it takes the sync is
+/// worked out from the diagram of a set of the CPC's years (see [`trinitron`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Trinitron;
 
 impl MonitorModel for Trinitron {
     const NAME: &'static str = "Trinitron";
-    const LINE_SYNC: LineSync = Ctm644::LINE_SYNC;
+    const LINE_SYNC: LineSync = LineSync::Trinitron;
+    const SLIDES_WITHOUT_SYNC: bool = false;
 
     fn black_level(knob: u8) -> u8 {
         knob
     }
 }
 
-/// An Atari colour monitor on the CPC's RGB output: as the [`Trinitron`], the CTM 644's
-/// behaviour until its own is measured.
+/// An Atari colour monitor on the CPC's RGB output: the CTM 644's behaviour until its own is
+/// measured (see [`Mm12`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AtariColor;
 
@@ -765,6 +811,10 @@ pub struct MonitorOf<M: MonitorModel, F: FullFrame = Cropped> {
     /// Where a second sync has pulled the picture at the last line sync: the beam follows it
     /// from the next line (the pulses the discriminator looks at come after the flyback).
     pulled: Pulled,
+    /// The same on a GT65.
+    gt65: gt65::Bend,
+    /// The same on a Trinitron.
+    trinitron: trinitron::Bend,
     /// Where the picture of a CM14 is, which has a way of its own.
     bend: cm14::Bend,
     /// The machine is a CPC+ (see [`Self::plugged_into`]).
@@ -893,7 +943,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         match M::LINE_SYNC {
             LineSync::Cm14 => true,
             LineSync::OfMachine => self.plus,
-            LineSync::Alone | LineSync::Ctm644 => false,
+            LineSync::Alone | LineSync::Ctm644 | LineSync::Gt65 | LineSync::Trinitron => false,
         }
     }
 
@@ -931,6 +981,8 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             creep_restarts: false,
             long_sync_at: 0,
             pulled: Pulled::default(),
+            gt65: gt65::Bend::default(),
+            trinitron: trinitron::Bend::default(),
             bend: cm14::Bend::default(),
             plus: false,
             hhold: 0,
@@ -1234,9 +1286,12 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
     #[inline(always)]
     fn beam_pixel(&self) -> (usize, isize) {
         let (mut line, mut at) = (self.line, self.x as isize + self.shift as isize);
-        // (a CM14's picture may be locked on another pulse, half a line away: what goes past the end
+        // (a CM14's picture, or a Trinitron's, may be locked on another pulse, half a line away: what goes past the end
         // of a line is at the start of the next one. That is during the flyback, never seen)
-        if matches!(M::LINE_SYNC, LineSync::Cm14 | LineSync::OfMachine) {
+        if matches!(
+            M::LINE_SYNC,
+            LineSync::Cm14 | LineSync::OfMachine | LineSync::Trinitron
+        ) {
             let length = RASTER_LINE_LENGTH as isize;
             if at >= length {
                 (line, at) = (line + 1, at - length);
@@ -1467,7 +1522,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
                 self.last_sync_start = Some(start);
                 self.pulses.clear();
             } else if M::LINE_SYNC != LineSync::Alone && self.pulses.len() < 8 {
-                // (a GT65 keeps none: its line sync is not pulled by them)
+                // (a flat panel keeps none: its picture is not pulled by them)
                 self.pulses.push((start, hsync_pulse as i32));
             }
         }
@@ -1514,7 +1569,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
                 if silent {
                     self.shift = self.bend.line(false, std::iter::empty());
                 }
-            } else if !M::FLAT_PANEL {
+            } else if !M::FLAT_PANEL && M::SLIDES_WITHOUT_SYNC {
                 let late = self.silent.line_ended(silent);
                 if late != 0 {
                     let waited = late.saturating_sub(self.x);
@@ -1705,6 +1760,25 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             self.shift = self.bend.line(true, others);
             return;
         }
+        if M::LINE_SYNC == LineSync::Gt65 {
+            let previous = self.last_sync_start.unwrap_or(start);
+            let others = self.pulses.iter().map(|&(other, width)| gt65::Other {
+                after: other.saturating_sub(previous) as i64,
+                width,
+            });
+            self.shift = self.gt65.line((start - previous) as i64, others);
+            return;
+        }
+        if M::LINE_SYNC == LineSync::Trinitron {
+            let previous = self.last_sync_start.unwrap_or(start);
+            let others = self.pulses.iter().map(|&(other, width)| trinitron::Other {
+                after: other.saturating_sub(previous) as i64,
+                before: (start - other) as i64,
+                width,
+            });
+            self.shift = self.trinitron.line(others);
+            return;
+        }
         let mut target = 0i32;
         let mut ahead_target = None;
         // (the creeping's rate and limit, 1/256 tick, and whether a frame starts it again)
@@ -1762,18 +1836,26 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             }
             // a second sync BEFORE the line sync pulls the picture right: by `MONITOR_NEAR_AHEAD_PULL`
             // when it starts 6 to 12 usec ahead. From 12 to 33 characters ahead
-            // the pull is `MONITOR_AHEAD_PULL` (gen_pull_probe.py saw none there: its pulses also ran
+            // the pull is `far_ahead_pull` (gen_pull_probe.py saw none there: its pulses also ran
             // during the frame flyback, after which AMSpiriT does not move the picture)
             let before = start as i64 - *other as i64;
             if target == 0 && before > MONITOR_PULL_DEADZONE && before <= MONITOR_PULL_END_EARLY {
                 let width = i64::from((*width).clamp(0, 64));
                 target = interpolate(&MONITOR_NEAR_AHEAD_PULL, width) as i32;
             }
-            // further ahead (two HSYNC positions a line): see `MONITOR_AHEAD_PULL`
-            if target == 0 && before > MONITOR_PULL_END_EARLY {
-                let full = interpolate(&MONITOR_AHEAD_PULL, i64::from((*width).clamp(0, 64)));
-                let pull = full * interpolate(&MONITOR_AHEAD_TAPER, before) / 1000;
-                ahead_target = (pull > 0).then_some(pull as i32);
+            // further ahead (two HSYNC positions a line): see `MONITOR_FAR_AHEAD`
+            if target == 0 && before > MONITOR_PULL_END_EARLY && before <= MONITOR_LAST_AHEAD {
+                let pull = far_ahead_pull(before, i64::from((*width).clamp(0, 64)));
+                // one more before it, late for the previous line sync, pulls the other way, and less as
+                // the picture leaves it (FARSYNC's picture 5 and Shaker AT F: 14 to 16 pixels)
+                let undone: i64 = first.checked_sub(1).map_or(0, |other| {
+                    let (other, width) = self.pulses[other];
+                    let after = (other - previous) as i64 + i64::from(self.pulled.shift());
+                    let late = i64::from((width - MONITOR_PULL_DEAD_WIDTH).max(0)) * 5 * 16 / 12;
+                    late * interpolate(&MONITOR_PULL_LATE, after) / 1000
+                });
+                let pull = pull - undone;
+                ahead_target = Some(pull as i32);
             }
         }
         let train = self.pulses.len() >= MONITOR_TRAIN_PULSES && target != 0;
@@ -1801,7 +1883,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
                 [(self.train_lines - 1).min(MONITOR_TRAIN_RESPONSE.len() - 1)]
                 * self.train_pull
                 / 12;
-            self.pulled = Pulled::at(place);
+            self.pulled = Pulled::at(place as f32);
         } else if glued {
             self.pulled.at_once(target * 16);
         } else {
@@ -2560,7 +2642,7 @@ mod test {
     #[test]
     fn the_picture_comes_back_from_a_pull_as_on_the_real_ctm() {
         const PHOTOS: [i32; 9] = [86, 73, 48, 33, 16, 10, 5, 1, 0];
-        let mut pulled = Pulled::at(1000);
+        let mut pulled = Pulled::at(1000.0);
         for (line, photo) in PHOTOS.into_iter().enumerate() {
             pulled.line(0);
             let left = pulled.shift() / 10;
@@ -2684,7 +2766,7 @@ mod test {
             }
             shifts.push(mon.shift);
         }
-        assert_eq!(shifts, [-14, -11, -8, -6, -4, -3, -2]);
+        assert_eq!(shifts, [-14, -12, -9, -6, -4, -2, -1]);
     }
 
     /// Where each line is on a monitor of model `M` plugged into a CPC+ or a CPC, on lines of every kind:
@@ -2722,7 +2804,10 @@ mod test {
     fn the_raw_picture_bends_as_the_machines_monitor() {
         let (cpc, plus) = (bends::<Raw>(false), bends::<Raw>(true));
         assert_eq!(cpc, bends::<Ctm644>(false));
-        assert_eq!(cpc, bends::<CtmKrusty>(false));
+        // (that one but for the last kind of lines, those without a sync)
+        let (krusty, silent) = (bends::<CtmKrusty>(false), 8 * 90);
+        assert_eq!(cpc[..silent], krusty[..silent]);
+        assert_ne!(cpc[silent..], krusty[silent..]);
         assert_eq!(plus, bends::<Cm14Krusty>(true));
         assert_ne!(cpc, plus);
         // a monitor in particular is itself on any machine
@@ -3129,10 +3214,164 @@ mod test {
         check::<Gt65>();
     }
 
-    /// Madness's extra HSYNCs (two a line) on a GT65: the picture does not move, and each pulse
-    /// shows black (4 usec here) in a picture whose black ink is a lit green.
+    /// Where a monitor has the picture on 200 lines that have, besides their own pulse, others so many usec
+    /// ahead of it, on the lines `with` says.
+    fn far<M: MonitorModel>(others: &[usize], with: impl Fn(usize) -> bool) -> Vec<i32> {
+        let mut mon = MonitorOf::<M>::default();
+        (0..240)
+            .map(|line| {
+                for t in 0..RASTER_LINE_LENGTH {
+                    let other = line >= 40
+                        && with(line - 40)
+                        && others.iter().any(|before| {
+                            let start = 800 - before * 16;
+                            (start..start + 64).contains(&t)
+                        });
+                    let hsync = other || (800..864).contains(&t);
+                    mon.receive(
+                        RgbLevels::BLACK,
+                        Sync {
+                            vsync: false,
+                            hsync,
+                        },
+                    );
+                }
+                mon.shift
+            })
+            .skip(40)
+            .collect()
+    }
+
+    /// FARSYNC's pictures on the real monitors (`validation/hardware_tests/farsync/real.csv`): on so many
+    /// lines after the first pulse, to 2 ticks and a half (its lines are known to half of one).
+    fn as_photographed(name: &str, bemu: &[i32], real: &[(usize, f32)]) {
+        for &(line, real) in real {
+            let near =
+                [bemu[line - 1], bemu[line], bemu[line + 1]].map(|bemu| (bemu as f32 - real).abs());
+            assert!(
+                near.into_iter().fold(99.0, f32::min) <= 2.5,
+                "{name}, line {line}: {} for {real}",
+                bemu[line]
+            );
+        }
+    }
+
     #[test]
-    fn a_gt65_is_not_pulled_and_shows_every_sync_black() {
+    fn a_sync_far_ahead_pulls_as_on_the_real_ctm() {
+        let (block, two) = (
+            |line| line < 88,
+            [
+                (2, 3.9),
+                (4, 15.6),
+                (8, 21.9),
+                (30, 22.0),
+                (80, 22.4),
+                (90, 14.6),
+                (92, 3.9),
+                (100, -0.7),
+            ],
+        );
+        as_photographed("24 usec", &far::<Ctm644>(&[24], block), &two);
+        as_photographed(
+            "16 usec",
+            &far::<Ctm644>(&[16], block),
+            &[(3, 9.0), (8, 20.8), (30, 20.6), (80, 21.1), (91, 7.7)],
+        );
+        as_photographed(
+            "Shaker AT F",
+            &far::<Ctm644>(&[35, 24], block),
+            &[(5, 7.2), (10, 12.0), (30, 14.6), (80, 15.5), (91, 5.1)],
+        );
+        // one line in the middle without its pulse
+        let gap = far::<Ctm644>(&[24], |line| line != 24 && line < 48);
+        as_photographed("a gap", &gap, &[(23, 22.1), (27, 16.0), (32, 20.7)]);
+    }
+
+    /// The pull of a GT65 goes by where the pulse is in the line: nothing in its middle, where a CTM's is whole.
+    /// S&KOH's first part: 285 lines of each frame without a sync. It bends on some CTMs, not on all.
+    #[test]
+    fn lines_without_a_sync_slide_on_some_monitors_only() {
+        fn slid<M: MonitorModel>() -> bool {
+            let mut mon = MonitorOf::<M>::default();
+            mon.log_beam();
+            for line in 0..3 * 312 {
+                for t in 0..RASTER_LINE_LENGTH {
+                    let hsync = line % 312 >= 285 && (736..800).contains(&t);
+                    let vsync = line % 312 < 4;
+                    mon.receive(RgbLevels::BLACK, Sync { vsync, hsync });
+                }
+            }
+            let log = mon.take_beam_log();
+            log.windows(2).any(|pair| {
+                (20..250).contains(&pair[0].line)
+                    && pair[1].line == pair[0].line + 1
+                    && pair[1].start - pair[0].start != RASTER_LINE_LENGTH as u64
+            })
+        }
+        assert!(slid::<Ctm644>() && slid::<Raw>());
+        assert!(!slid::<CtmKrusty>() && !slid::<Gt65>() && !slid::<Trinitron>());
+    }
+
+    /// Madness on a CRTC 0: 12 and 44 usec ahead on 64 lines. The photo of a real GT65 (issue 433) has the black blocks
+    /// 14 and 17 ticks to the right at their end, 9 after 20 lines (to 3 ticks: it is one photo, whose first lines may
+    /// be missing).
+    #[test]
+    fn madness_bends_a_gt65_a_little() {
+        let bemu = far::<Gt65>(&[12, 44], |line| line < 64);
+        assert!(
+            (17..=23).contains(&bemu[63]) && (8..=14).contains(&bemu[20]),
+            "{bemu:?}"
+        );
+    }
+
+    #[test]
+    fn a_sync_far_ahead_pulls_as_on_the_real_gt65() {
+        let block = |line| line < 88;
+        // (picture 2: filmed after the law was fitted on the others)
+        as_photographed(
+            "24 usec, 88 lines",
+            &far::<Gt65>(&[24], block),
+            &[
+                (6, 7.1),
+                (10, 8.1),
+                (20, 9.1),
+                (60, 9.1),
+                (87, 9.0),
+                (90, 6.0),
+                (96, 1.1),
+            ],
+        );
+        as_photographed(
+            "24 usec",
+            &far::<Gt65>(&[24], |line| line < 24),
+            &[(3, 4.7), (10, 7.9), (20, 9.1), (27, 4.7), (31, 1.1)],
+        );
+        as_photographed(
+            "16 usec",
+            &far::<Gt65>(&[16], block),
+            &[
+                (5, 9.0),
+                (10, 13.6),
+                (24, 20.2),
+                (60, 29.5),
+                (87, 33.3),
+                (92, 20.0),
+                (100, 2.7),
+            ],
+        );
+        as_photographed(
+            "Shaker AT F",
+            &far::<Gt65>(&[35, 24], block),
+            &[(4, 3.0), (30, 1.0), (80, 1.1), (91, -2.5), (100, -0.5)],
+        );
+        assert!(far::<Gt65>(&[33], block)[10..88]
+            .iter()
+            .all(|shift| shift.abs() <= 1));
+    }
+
+    /// Each extra pulse shows black (4 usec here) in a picture whose black ink is a lit green (Madness).
+    #[test]
+    fn a_gt65_shows_every_sync_black() {
         let mut mon = GreenMonitor::default().with_black_level(Gt65::black_level(8));
         for l in 0..120 {
             for t in 0..RASTER_LINE_LENGTH {
@@ -3146,7 +3385,6 @@ mod test {
                     },
                 );
             }
-            assert_eq!(mon.shift, 0, "line {l}");
         }
         let row: Vec<_> = (0..MONITOR_ACTIVE_PIXELS as u32)
             .map(|x| mon.texture.get_pixel(x, 40).0)
