@@ -395,6 +395,12 @@ pub trait MonitorModel: Copy + Default + std::fmt::Debug + Send + 'static {
     /// Its picture slides on the lines without any sync (see [`MONITOR_SILENT_RATE`]). That changes from
     /// one CTM 644 to the next.
     const SLIDES_WITHOUT_SYNC: bool = true;
+    /// Syncs alternately early and late (R2 moved from line to line) nearly cancel in the line
+    /// oscillator; what is left sets alternate lines this many mode 2 pixels apart. 2 on a real CTM 644
+    /// for 1 usec either way (validation/hardware_tests/wobble), as in ACE-DL: Onescreen Colonies #2
+    /// smooths its diagonal bars with it. The CTM of Shaker D7's photos moves less, 0.8. Of the other
+    /// tubes only the GT65 was measured.
+    const WOBBLE: i64 = 2;
 
     /// The picture it shows of a frame: its first tick after the line's start, how many ticks
     /// across, its first line and how many lines. A tube's is the CTM 644's (see
@@ -463,6 +469,8 @@ impl MonitorModel for Gt65 {
     const LINE_SYNC: LineSync = LineSync::Gt65;
     /// (S&KOH again, filmed: issue 433.)
     const SLIDES_WITHOUT_SYNC: bool = false;
+    /// (Half a pixel on the photo of validation/hardware_tests/wobble: straight to the eye.)
+    const WOBBLE: i64 = 0;
 
     /// Never below its lit green.
     fn black_level(knob: u8) -> u8 {
@@ -781,6 +789,8 @@ pub struct MonitorOf<M: MonitorModel, F: FullFrame = Cropped> {
     pll_error_before: i64,
     /// ticks the pulse's end is ahead of the middle-referenced position (see `follow_sync`)
     sync_adj: i64,
+    /// The width of the line sync just come goes through the discriminator's loop (see `loop_follows_width`).
+    width_in_loop: bool,
     /// Ticks the beam still waits before the next line starts (a sync that came early)
     hold: usize,
     /// A sync pulse ended, or is running, in the line being drawn.
@@ -947,6 +957,26 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         }
     }
 
+    /// A line sync that gets narrower or wider moves its middle, which the line oscillator goes by. On
+    /// the monitors whose loop was measured, that move goes through the same loop as the pull of the other
+    /// pulses: Onescreen Colonies #1 leaves its extra pulse out for two lines and narrows their sync
+    /// by 1 usec, the one makes up for the other, and the picture stays nearly straight on a real CTM 644
+    /// (validation/hardware_tests/onescreen1).
+    ///
+    /// Only while such a pulse pulls (`pulling`), and for a sync the monitor takes at once: with nothing but
+    /// the line's own syncs the picture follows their width more slowly (HSYNCPOS on a real CTM 644), and the
+    /// 1 usec ones of Shaker D3 are placed otherwise (its photos).
+    fn loop_follows_width(&self, width: i64, pulling: bool) -> bool {
+        if !pulling || width < MONITOR_MIN_HSYNC_TICKS as i64 {
+            return false;
+        }
+        match M::LINE_SYNC {
+            LineSync::Ctm644 | LineSync::Gt65 => true,
+            LineSync::OfMachine => !self.plus,
+            LineSync::Alone | LineSync::Cm14 | LineSync::Trinitron => false,
+        }
+    }
+
     fn with_colors(long_sync_color: Rgb<u8>, sync_color: Rgb<u8>) -> Self {
         MonitorOf {
             texture: RgbImage::new(M::ACTIVE_PIXELS as u32, M::HEIGHT as u32),
@@ -967,6 +997,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             pll_error: 0,
             pll_error_before: 0,
             sync_adj: 0,
+            width_in_loop: false,
             hold: 0,
             pulse_in_line: false,
             silent: SilentDrift::default(),
@@ -1518,7 +1549,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             // (a sync that comes just after the oscillator went round is the line's own all the same,
             // and a CM14 counts them all: Shaker D7, R2 moved from line to line)
             if pulse_end || (late_pulse && self.bends_as_cm14()) {
-                self.discriminate(start);
+                self.discriminate(start, hsync_pulse as i64);
                 self.last_sync_start = Some(start);
                 self.pulses.clear();
             } else if M::LINE_SYNC != LineSync::Alone && self.pulses.len() < 8 {
@@ -1557,7 +1588,13 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
                 // picture moves half a microsecond when R3l drops by one; Shaker D3 on AMSpiriT), down to
                 // the shortest pulse it takes (R3=3 on CRTC 1: a 1 usec C-HSYNC, 24 ticks right, as
                 // AMSpiriT; validation/fuzz/gen_pull4_probe.py)
-                self.sync_adj = (hsync_pulse as i64 - 64).clamp(-64, 32) / 2;
+                let wider = (hsync_pulse as i64 - 64).clamp(-64, 32);
+                // (when the discriminator's loop follows that middle, only the start counts here)
+                self.sync_adj = if std::mem::take(&mut self.width_in_loop) {
+                    wider
+                } else {
+                    wider / 2
+                };
                 self.follow_sync(x_before, was_locked);
                 follow = (self.pll_error, self.x != 0 || self.hold != 0);
             } else {
@@ -1723,7 +1760,8 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         // demos that wave the picture line by line, e.g. What a Cool Weekend) half of the excess is
         // followed too, else the line lock lags beyond the capture window and the picture jumps.
         // The oscillator's filter is slow: syncs that fall alternately early and late (R2 moved from
-        // line to line, Shaker D7) cancel there, and the beam goes by their mean.
+        // line to line, Shaker D7) nearly cancel there, and the beam goes by their mean. What is left
+        // of them sets one line in two a little to the side: see `MonitorModel::WOBBLE`.
         // (two changes of side: a single one is a step there and back, followed as any step)
         let alternates = previous.signum() == -error.signum()
             && before.signum() == error.signum()
@@ -1735,10 +1773,17 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         };
         let big = (followed.abs() - MONITOR_PLL_KNEE).max(0);
         let small = followed.abs().min(MONITOR_PLL_KNEE);
-        let scaled = (small * 2 + big * 5) * followed.signum() + self.pll_rem; // in 1/10 of a tick
+        let ripple = if alternates && !M::FLAT_PANEL {
+            // (the filter answers a line late: the line of an early sync still has the late one's pull)
+            -M::WOBBLE * error.signum()
+        } else {
+            0
+        };
+        // in 1/10 of a tick
+        let scaled = (small * 2 + big * 5) * followed.signum() + self.pll_rem;
         self.pll_rem = scaled % 10;
         let pull = (scaled / 10).clamp(-MONITOR_PLL_MAX_PULL, MONITOR_PLL_MAX_PULL);
-        let start = error - pull + adj; // ticks since the new line start, at this sync
+        let start = error - pull - ripple + adj; // ticks since the new line start, at this sync
         if start >= 0 {
             self.x = start as usize;
         } else {
@@ -1749,7 +1794,9 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
     /// A line sync starting at `start` has been accepted: look at the other
     /// pulse that came since the previous one (the discriminator answers to
     /// exactly one) and let the beam follow it.
-    fn discriminate(&mut self, start: u64) {
+    fn discriminate(&mut self, start: u64, width: i64) {
+        // how far right of its place the middle of the line's own sync puts the picture
+        let middle = -(width - 64).clamp(-64, 32) as i32 / 2;
         if self.bends_as_cm14() {
             let previous = self.last_sync_start.unwrap_or(start);
             let others = self.pulses.iter().map(|&(other, width)| cm14::Other {
@@ -1766,7 +1813,10 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
                 after: other.saturating_sub(previous) as i64,
                 width,
             });
-            self.shift = self.gt65.line((start - previous) as i64, others);
+            let pulling = !self.pulses.is_empty() || self.gt65.is_away();
+            self.width_in_loop = self.loop_follows_width(width, pulling);
+            let middle = if self.width_in_loop { middle } else { 0 };
+            self.shift = self.gt65.line((start - previous) as i64, middle, others);
             return;
         }
         if M::LINE_SYNC == LineSync::Trinitron {
@@ -1887,8 +1937,12 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         } else if glued {
             self.pulled.at_once(target * 16);
         } else {
+            let pulling = ahead_target.is_some() || self.pulled.place.abs() >= 1.0;
+            self.width_in_loop = self.loop_follows_width(width, pulling);
+            let middle = if self.width_in_loop { middle } else { 0 };
             // (far ahead of the line sync the pull is finer than a tick)
-            self.pulled.line(ahead_target.unwrap_or(target * 16));
+            self.pulled
+                .line(ahead_target.unwrap_or(target * 16) + middle * 16);
         }
     }
 
@@ -2907,6 +2961,42 @@ mod test {
         assert_eq!(shifts[209], 24, "{shifts:?}");
     }
 
+    /// Onescreen Colonies #1's logo: a pulse of 2 usec, 29 usec ahead of the line sync, is left out for two
+    /// lines whose own sync is 1 usec narrower. Its edges barely move there on a real CTM 644, to the left,
+    /// and by a pixel or two to the right on a real GT65
+    /// (validation/hardware_tests/onescreen1).
+    #[test]
+    fn a_narrower_sync_makes_up_for_a_pulse_left_out() {
+        fn moves<M: MonitorModel>() -> Vec<i64> {
+            let mut mon = MonitorOf::<M>::default();
+            let mut out = Vec::new();
+            for l in 0..140 {
+                let gap = (100..102).contains(&l);
+                for t in 0..RASTER_LINE_LENGTH {
+                    let own = (736..if gap { 784 } else { 800 }).contains(&t);
+                    // (first a line sync alone, to lock on)
+                    let hsync = own || (l > 20 && !gap && (272..304).contains(&t));
+                    mon.receive(
+                        (100., 0., 0.).into(),
+                        Sync {
+                            vsync: false,
+                            hsync,
+                        },
+                    );
+                }
+                out.push(mon.x as i64 + i64::from(mon.shift));
+            }
+            let place = out[98];
+            out[98..].iter().map(|x| x - place).collect()
+        }
+        let ctm = moves::<Ctm644>();
+        assert!(ctm.iter().all(|x| (-1..=0).contains(x)), "{ctm:?}");
+        let gt65 = moves::<Gt65>();
+        assert!(gt65.iter().all(|x| (0..=2).contains(x)), "{gt65:?}");
+        assert!(gt65.iter().any(|&x| x > 0), "{gt65:?}");
+        assert_eq!(gt65[40], 0, "{gt65:?}");
+    }
+
     /// The line oscillator is referenced to the middle of the sync: 8 ticks a microsecond of R3,
     /// down to a 2 usec C-HSYNC; a 1 usec one is not taken for a sync (see MONITOR_MIN_HSYNC_TICKS).
     #[test]
@@ -2964,6 +3054,61 @@ mod test {
             shifted.iter().all(|&x| (x - outside).abs() <= 6),
             "{outside}: {shifted:?}"
         );
+    }
+
+    /// The same syncs leave one line in two aside, by the monitor's own amount: the picture is to the left on the line that
+    /// follows the early sync, to the right on the one that follows the late sync (the photos of
+    /// validation/hardware_tests/wobble on a real CTM 644 and a real GT65).
+    #[test]
+    fn syncs_alternately_early_and_late_set_one_line_in_two_aside() {
+        wobbles::<Ctm644>(2);
+        wobbles::<CtmKrusty>(2);
+        wobbles::<Gt65>(0);
+    }
+
+    fn wobbles<M: MonitorModel>(step: i32) {
+        let mut mon = MonitorOf::<M>::default();
+        for _ in 0..3 {
+            for l in 0..312 {
+                let vsync = l < 16;
+                let start = match l {
+                    100..=250 if l % 2 == 0 => 736 - 16,
+                    100..=250 => 736 + 16,
+                    _ => 736,
+                };
+                for t in 0..RASTER_LINE_LENGTH {
+                    let hsync = (start..start + 64).contains(&t);
+                    let rgb = if hsync || vsync {
+                        (0., 0., 0.)
+                    } else if (300..316).contains(&t) {
+                        // white after an early sync (the previous line's), red after a late one
+                        let white = if l % 2 == 1 { 100. } else { 0. };
+                        (100., white, white)
+                    } else {
+                        (0., 0., 100.)
+                    };
+                    mon.receive(rgb.into(), Sync { vsync, hsync });
+                }
+            }
+        }
+        let rows: Vec<u32> = (130..190).collect();
+        let bars = rows
+            .iter()
+            .map(|&y| {
+                (0..M::ACTIVE_PIXELS as u32)
+                    .find(|&x| mon.image().get_pixel(x, y).0[0] > 100)
+                    .map_or(-1, |x| x as i32)
+            })
+            .collect::<Vec<_>>();
+        let after_early: Vec<bool> = rows
+            .iter()
+            .zip(&bars)
+            .map(|(&y, &x)| mon.image().get_pixel(x as u32 + 4, y).0[1] > 100)
+            .collect();
+        for (x, early) in bars.windows(2).zip(after_early.windows(2)) {
+            assert_ne!(early[0], early[1], "{after_early:?}");
+            assert_eq!(x[1] - x[0], if early[1] { -step } else { step }, "{bars:?}");
+        }
     }
 
     /// A CRTC-like frame of 312 lines with a white bar at ticks 300..316 of every line and a white

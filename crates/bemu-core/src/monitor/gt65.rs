@@ -70,9 +70,20 @@ pub(super) struct Bend {
 }
 
 impl Bend {
+    /// The other pulses still have the picture away from its place.
+    pub(super) fn is_away(&self) -> bool {
+        self.place.abs() >= 1.0
+    }
+
     /// A line of `length` ticks from its last sync to its own, with `others` between the two: how
-    /// far (ticks) from its place it is drawn.
-    pub(super) fn line(&mut self, length: i64, others: impl Iterator<Item = Other>) -> i32 {
+    /// far (ticks) from its place it is drawn. `middle`: where the middle of its own sync would have it
+    /// (a narrower sync, to the right).
+    pub(super) fn line(
+        &mut self,
+        length: i64,
+        middle: i32,
+        others: impl Iterator<Item = Other>,
+    ) -> i32 {
         let shown = self.place.round() as i32;
         let (mut last, mut count, mut pull) = (0, 0.0, 0.0);
         for other in others {
@@ -86,8 +97,9 @@ impl Bend {
             count += strength(LINE, other.width);
             last = other.after;
         }
-        let held = strength(length - last, 64) * FLYBACK * self.place
-            / (1.0 + (self.place / FLYBACK_TICKS).powi(2)).sqrt();
+        let away = self.place - middle as f32;
+        let held = strength(length - last, 64) * FLYBACK * away
+            / (1.0 + (away / FLYBACK_TICKS).powi(2)).sqrt();
         let now = pull - held + KICK * (count - self.others);
         self.others = count;
         self.pulled += FOLLOWED * (now - self.pulled);
