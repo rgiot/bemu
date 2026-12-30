@@ -4,7 +4,7 @@
     python3 measure.py FOLDER        writes real.csv and real.jpg
 
 FOLDER has a folder of frames for each picture (`ffmpeg -i video ctm2/%03d.png`): `ctm1` to `ctm5` and
-`gt3` to `gt5`. MULTISYNC's `measure.py` does the work: a frame is laid on the flat card by the edges of the card
+`gt2` to `gt5`. MULTISYNC's `measure.py` does the work: a frame is laid on the flat card by the edges of the card
 on the rows whose syncs are the ordinary ones, and a line's shift is where its left edge is, the median of
 the frames, less picture 1's on the CTM. The corners on the first frames, by eye, are in CORNERS.
 The screen is not quite flat down either: the lines are put back in their place by the ends of the black
@@ -30,12 +30,13 @@ CORNERS = {
     "ctm3": [(213, 184), (627, 193), (605, 446), (216, 445)],
     "ctm4": [(206, 127), (630, 138), (598, 393), (212, 391)],
     "ctm5": [(164, 189), (587, 193), (567, 445), (171, 461)],
+    "gt2": [(108, 87), (684, 93), (670, 480), (116, 487)],
     "gt3": [(127, 97), (678, 106), (655, 472), (137, 475)],
     "gt4": [(127, 78), (682, 92), (655, 463), (132, 463)],
     "gt5": [(140, 96), (706, 103), (690, 487), (146, 487)],
 }
 # the card is in its place above the first of these (400 to its height), and from the second on
-MOVED = {"ctm1": (400, 400), "ctm3": (74, 372), "gt3": (74, 376), "gt4": (74, 330)}
+MOVED = {"ctm1": (400, 400), "ctm3": (74, 372), "gt2": (74, 330), "gt3": (74, 376), "gt4": (74, 330)}
 # lines of the card, and where they are seen
 LINES = [0, 40, 64.5, 89, 114, 140, 168, 200]
 CTM = [0, 42.65, 67.85, 92.5, 117.05, 142.3, 169, 200]
@@ -92,7 +93,7 @@ def main():
         for line in range(20, 190):
             out.write(",".join([str(line), *(f"{c[line]:.1f}".replace("-0.0", "0.0") for c in columns.values())]) + "\n")
     gap = np.zeros((250, 8, 3), np.uint8)
-    rows = [("ctm2", "ctm3"), ("ctm4", "ctm5"), ("gt3", "gt4"), ("gt5", "ctm1")]
+    rows = [("ctm2", "ctm3"), ("ctm4", "ctm5"), ("gt2", "gt3"), ("gt4", "gt5")]
     cv2.imwrite(os.path.join(HERE, "real.jpg"), np.vstack([np.hstack([card[a], gap, card[b]]) for a, b in rows]), [cv2.IMWRITE_JPEG_QUALITY, 85])
 
 

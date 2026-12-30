@@ -24,14 +24,14 @@ and 4 (`examples/probe_hsync.rs`): in picture 3, 24 lines with the second pulse,
 ## The real monitors
 
 Captured on a 6128 with a CRTC 0 ([issue 433](https://github.com/rgiot/bemu/issues/433)): short videos of a CTM
-(pictures 1 to 6, and the black of picture 6 close up) and of a GT65 (3, 4 and 5). `measure.py` lays every
+(pictures 1 to 6, and the black of picture 6 close up) and of a GT65 (1 to 6). `measure.py` lays every
 frame on the flat card and finds where each line is: `real.csv`, in pixels of mode 2 (1/16 usec), `+` to the
 right, to 0.1 or 0.5 pixel from one frame to the next. `real.jpg` has the pictures so laid: the CTM's 2, 3, 4
-and 5, the GT65's 3, 4 and 5, and the CTM's 1.
+and 5, then the GT65's.
 
 | Picture | CTM | GT65 |
 |---|---|---|
-| 2 | 22 pixels to the right: half way after 3 lines, there after 8. Back as fast, and 1.5 past its place | |
+| 2 | 22 pixels to the right: half way after 3 lines, there after 8. Back as fast, and 1.5 past its place | 9 to the right: half way after 3 lines, there after 15, and it stays there |
 | 3 | the same. One line without the pulse: 6 pixels back, 3 lines later; two: 13; four: 19; eight: in its place, or nearly | 9 to the right. The lines without the pulse bring it back by 1.5, 2.5, 5 and 8 |
 | 4 | 21 to the right | 33 to the right, slowly: 9 after 5 lines, 20 after 25, 30 after 60, still going after 88 |
 | 5 | 14 to 16 to the right | 3 to the right at first, then 1; 2.7 to the left when the pulses stop |
@@ -53,15 +53,17 @@ from the photo's. The first part of S&KOH, 285 lines
 of the frame without any sync, stands straight, so bemu's GT65 does not slide without a sync as its CTM does (measured
 on photos of Shaker D8).
 
-**The blacks.** On the GT65 the sync is a band much darker than the blanking on its two sides; the blanking, and so a
-black ink, gives about a fifth of the light of the white. On the CTM, picture 6 was filmed with the text
+**The blacks.** On the GT65 the sync alone is black. Picture 6, filmed with the brightness up, has the green at 62 of 255
+in the sync's band, at 153 and 139 in the blanking on its two sides, and at 128 to 151 in the black ink
+around: the blanking is a black ink, and only the pulse is darker. On the CTM, picture 6 was filmed with the text
 glaring on the black: no band can be seen, from the blanking to the sync or from there to the ink, only a very
 faint light line about where the pulse ends. bemu draws the sync at 0 there all the same, to tell it from a black
 ink.
 
 bemu's CTM and GT65 (`crates/bemu-core/src/monitor.rs` and `monitor/gt65.rs`) are fitted on `real.csv`: 0.6 to 0.9
-pixel off (RMS) on the CTM, 0.5 to 0.8 on the GT65. Still to be captured: the GT65's pictures 1, 2 and 6, pulses of
-another width alone, and pulses elsewhere in the line.
+pixel off (RMS) on the CTM, 0.5 to 0.8 on the GT65. Picture 2 of the GT65 was filmed after the
+fit, and checks it: 9 pixels on both, bemu's rising some 2 pixels late in the first ten lines. Still to be captured:
+pulses of another width alone, and pulses elsewhere in the line.
 
 `farsync.asm` is assembled with cpclib's basm (`bndbuild --direct basm -- farsync.asm`), which writes `farsync.dsk`;
 `farsync.csl` runs it in bemu and takes the six pictures: `bemu.png`, left to right then down.

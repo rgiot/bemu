@@ -3272,6 +3272,20 @@ mod test {
     #[test]
     fn a_sync_far_ahead_pulls_as_on_the_real_gt65() {
         let block = |line| line < 88;
+        // (picture 2: filmed after the law was fitted on the others)
+        as_photographed(
+            "24 usec, 88 lines",
+            &far::<Gt65>(&[24], block),
+            &[
+                (6, 7.1),
+                (10, 8.1),
+                (20, 9.1),
+                (60, 9.1),
+                (87, 9.0),
+                (90, 6.0),
+                (96, 1.1),
+            ],
+        );
         as_photographed(
             "24 usec",
             &far::<Gt65>(&[24], |line| line < 24),
