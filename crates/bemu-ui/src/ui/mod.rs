@@ -1366,33 +1366,47 @@ impl Gui {
         if self.toasts.is_empty() && self.progress.is_none() {
             return;
         }
-        egui::Area::new(egui::Id::unique("toasts"))
-            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -12.0])
-            .interactable(false)
-            .show(ctx, |ui| {
-                if let Some((text, fraction)) = &self.progress {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.label(text.as_str());
-                        ui.add(
-                            egui::ProgressBar::new(*fraction)
-                                .desired_width(320.0)
-                                .show_percentage(),
-                        );
-                    });
-                }
-                for toast in &self.toasts {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        let text = egui::RichText::new(&toast.text);
-                        ui.label(if toast.error {
-                            text.color(ui.visuals().error_fg_color)
-                        } else {
-                            text
-                        });
-                    });
-                }
-            });
+        show_toasts(ctx, &self.toasts, &self.progress);
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
+}
+
+/// The messages at the bottom of the picture, under a long task's progress: where they are.
+fn show_toasts(ctx: &egui::Context, toasts: &VecDeque<Toast>, progress: &Option<(String, f32)>) -> egui::Rect {
+    let id = egui::Id::unique("toasts");
+    let before = egui::AreaState::load(ctx, id).and_then(|area| area.size);
+    let shown = egui::Area::new(id)
+        .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -12.0])
+        .interactable(false)
+        .show(ctx, |ui| {
+            widgets::whole_width(ui);
+            if let Some((text, fraction)) = progress {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.label(text.as_str());
+                    ui.add(
+                        egui::ProgressBar::new(*fraction)
+                            .desired_width(320.0)
+                            .show_percentage(),
+                    );
+                });
+            }
+            for toast in toasts {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    let text = egui::RichText::new(&toast.text);
+                    ui.label(if toast.error {
+                        text.color(ui.visuals().error_fg_color)
+                    } else {
+                        text
+                    });
+                });
+            }
+        });
+    // (centred by the size it had before: drawn again where it goes)
+    let rect = shown.response.rect;
+    if before != Some(rect.size()) {
+        ctx.request_discard("the messages changed");
+    }
+    rect
 }
 
 /// In fullscreen, the bars hide this many seconds after the pointer was last used.
@@ -1453,6 +1467,31 @@ mod tests {
     use bemu_commands::commands::{CommandBus, CommandTarget, HostSettings};
     use bemu_debug_server::debug_server::DebugServer;
     use bemu_core::motherboard::Motherboard;
+
+    /// A message takes the lines it needs, whatever the width of the one before it.
+    #[test]
+    fn a_message_after_a_short_one_is_on_a_line() {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+            ..Default::default()
+        };
+        let mut shown = |text: &str| {
+            let toasts = VecDeque::from([Toast { text: text.to_owned(), error: false, until: 10.0 }]);
+            let mut rect = egui::Rect::NOTHING;
+            ctx.run_ui(input.clone(), |root| rect = show_toasts(root.ctx(), &toasts, &None)).textures_delta.clear();
+            rect
+        };
+        shown("ok");
+        let short = shown("ok");
+        let long = shown("the disc of the drive A is written back to its file: a_game_with_a_name.dsk");
+        assert_eq!(long.height(), short.height());
+        assert!(long.width() > 4.0 * short.width());
+        assert!((long.center().x - 400.0).abs() < 1.0, "in the middle at once: {long:?}");
+        let again = shown("ok");
+        assert_eq!(again.size(), short.size());
+        assert!(shown(&"a very long message ".repeat(20)).height() > short.height(), "wider than the picture");
+    }
 
     /// egui (since 0.37) has no fonts unless `default_fonts` is on: every character of the interface was a
     /// square.

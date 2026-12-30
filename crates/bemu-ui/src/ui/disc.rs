@@ -620,6 +620,7 @@ impl DiscWindow {
                 .fixed_pos(pos + egui::vec2(12.0, 12.0))
                 .interactable(false)
                 .show(ui.ctx(), |ui| {
+                    super::widgets::whole_width(ui);
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.label(format!("{names}\nLet go on the CPC's screen to load it in memory"));
                     });
