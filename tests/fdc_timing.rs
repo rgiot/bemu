@@ -498,3 +498,162 @@ fn an_id_with_a_bad_crc_passes_unseen() {
     }
     assert_eq!(read_sector(&mut fdc, 0, [0, 0, 0xc2, 2], 0xc2).1[..3], [0x40, 0x20, 0]);
 }
+
+// ---- The disc leaves, or the motor stops, during a command ----
+
+/// Sectors &C1-&C9 of 512 bytes of `byte`.
+fn disc_of(byte: u8) -> DiscImage {
+    let mut image = disc();
+    let mut track = data_track(0, 0);
+    track.sectors.iter_mut().for_each(|sector| sector.data = vec![byte; 512]);
+    image.set_track(0, 0, track).unwrap();
+    image
+}
+
+/// The first byte of each sector of track 0.
+fn written(disc: &DiscImage) -> Vec<u8> {
+    disc.track(0, 0).unwrap().sectors.iter().map(|sector| sector.data[0]).collect()
+}
+
+/// `command` on a disc of &11, `happens` once `bytes` bytes went through (&77 those written); the
+/// bytes read, and the result, None if the command does not end.
+fn interrupted(kind: DriveKind, command: &[u8], bytes: usize, happens: impl Fn(&mut Fdc)) -> (Fdc, Vec<u8>, Option<Vec<u8>>) {
+    let mut fdc = ready();
+    fdc.set_drive_kind(FdcDrive::A, kind);
+    fdc.insert_image(FdcDrive::A, Some(disc_of(0x11)));
+    fdc.advance(1_000_000);
+    while sense(&mut fdc)[0] != 0x80 {}
+    send(&mut fdc, command);
+    let (mut data, mut result, mut count) = (vec![], vec![], 0);
+    let mut happens = Some(happens);
+    if bytes == 0 {
+        until(&mut fdc, "the execution", |st| st & EXM != 0);
+    }
+    for _ in 0..2_000_000 {
+        if count >= bytes {
+            if let Some(happens) = happens.take() {
+                happens(&mut fdc);
+            }
+        }
+        match fdc.read_status() & 0xf0 {
+            0xf0 => data.push(fdc.read_data()),
+            0xb0 => fdc.write_data(0x77),
+            0xd0 => {
+                result.push(fdc.read_data());
+                if result.len() == 7 {
+                    return (fdc, data, Some(result));
+                }
+            }
+            _ => {
+                fdc.advance(1);
+                continue;
+            }
+        }
+        count += 1;
+    }
+    (fdc, data, None)
+}
+
+const READ: [u8; 9] = [0x46, 0, 0, 0, 0xc1, 2, 0xc9, 0x2a, 0xff];
+const WRITE: [u8; 9] = [0x45, 0, 0, 0, 0xc1, 2, 0xc3, 0x2a, 0xff];
+const FORMAT: [u8; 6] = [0x4d, 0, 2, 9, 0x4e, 0xe5];
+const THREE: DriveKind = DriveKind::ThreeInch;
+const THREE_AND_HALF: DriveKind = DriveKind::ThreeAndHalfInch;
+
+fn eject(fdc: &mut Fdc) {
+    fdc.insert_image(FdcDrive::A, None);
+}
+
+fn swap(fdc: &mut Fdc) {
+    fdc.insert_image(FdcDrive::A, Some(disc_of(0x22)));
+}
+
+/// The chip does not look at READY while the bytes of a sector pass: its CRC is bad.
+#[test]
+fn a_disc_that_leaves_during_a_sector_read_gives_a_bad_crc() {
+    for happens in [eject, swap] {
+        let (_, data, result) = interrupted(THREE, &READ, 700, happens);
+        assert_eq!(data.len(), 1024);
+        assert!(data[..700].iter().all(|&byte| byte == 0x11));
+        assert!(!data.contains(&0x22), "nothing of the other disc");
+        assert_eq!(result.unwrap(), [0x40, 0x20, 0x20, 0, 0, 0xc2, 2]);
+    }
+}
+
+/// It looks at it as it searches for an ID (1A2).
+#[test]
+fn a_disc_that_leaves_during_a_search_is_not_ready() {
+    for command in [&READ[..], &[0x4a, 0]] {
+        let (_, data, result) = interrupted(THREE, command, 0, eject);
+        assert!(data.is_empty());
+        assert_eq!(result.unwrap()[..3], [0x48, 0, 0]);
+    }
+}
+
+#[test]
+fn a_disc_put_in_during_a_write_is_left_as_it_is() {
+    let (fdc, _, result) = interrupted(THREE, &WRITE, 700, swap);
+    assert_eq!(result.unwrap()[..6], [0x48, 0, 0, 0, 0, 0xc3]);
+    assert_eq!(written(fdc.image(FdcDrive::A).unwrap()), [0x22; 9]);
+    assert!(!fdc.is_modified(FdcDrive::A));
+
+    let (fdc, _, result) = interrupted(THREE, &FORMAT, 10, swap);
+    assert_eq!(result.unwrap()[..3], [0, 0, 0], "the index hole of the new disc ends it");
+    assert_eq!(written(fdc.image(FdcDrive::A).unwrap()), [0x22; 9]);
+}
+
+/// No index hole, and nothing else is looked at.
+#[test]
+fn a_format_does_not_end_without_its_disc() {
+    for bytes in [0, 10, 36] {
+        let (mut fdc, _, result) = interrupted(THREE, &FORMAT, bytes, eject);
+        assert_eq!(result, None);
+        assert_eq!(fdc.read_status() & 0x70, 0x30);
+        swap(&mut fdc);
+        let (_, result) = finish(&mut fdc);
+        assert_eq!(result[0], 0, "until a disc turns there");
+    }
+}
+
+/// The sector under way is whole, the next one is not looked for.
+#[test]
+fn a_motor_that_stops_ends_the_command_after_the_sector() {
+    let (_, data, result) = interrupted(THREE, &READ, 700, |fdc| fdc.set_motor(false));
+    assert_eq!(data, [0x11; 1024]);
+    assert_eq!(result.unwrap()[..6], [0x48, 0, 0, 0, 0, 0xc3]);
+}
+
+/// READY forced: the search waits for a disc, then goes on with it.
+#[test]
+fn a_35_inch_drive_searches_until_a_disc_is_there() {
+    let (_, _, result) = interrupted(THREE_AND_HALF, &WRITE, 700, eject);
+    assert_eq!(result, None);
+    let (fdc, _, result) = interrupted(THREE_AND_HALF, &WRITE, 700, swap);
+    assert_eq!(result.unwrap()[..3], [0x40, 0x80, 0]);
+    assert_eq!(
+        written(fdc.image(FdcDrive::A).unwrap()).iter().filter(|&&byte| byte == 0x77).count(),
+        1,
+        "&C3 alone, &C2 was lost between the two"
+    );
+}
+
+/// Without drive timing the discs are safe too.
+#[test]
+fn a_swap_during_an_instant_write_leaves_the_new_disc_alone() {
+    let mut fdc = Fdc::default();
+    fdc.insert_image(FdcDrive::A, Some(disc_of(0x11)));
+    fdc.set_motor(true);
+    for byte in WRITE {
+        fdc.write_data(byte);
+    }
+    (0..700).for_each(|_| fdc.write_data(0x77));
+    swap(&mut fdc);
+    let mut left = 0;
+    while fdc.read_status() & EXM != 0 {
+        fdc.write_data(0x77);
+        left += 1;
+    }
+    assert_eq!(left, 1024 - 700);
+    assert_eq!(fdc.read_data(), 0x48);
+    assert_eq!(written(fdc.image(FdcDrive::A).unwrap()), [0x22; 9]);
+}

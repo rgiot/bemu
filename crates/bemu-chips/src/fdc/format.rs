@@ -7,6 +7,7 @@ impl Fdc {
     pub(super) fn start_format(&mut self, from: u64) {
         if self.timing {
             self.xfer.data_start = occurrence(from, 0, self.track_turn());
+            self.xfer.looks_until = self.xfer.data_start;
         }
         let count = match usize::from(self.command[FMT_SC]) {
             0 => 256,
@@ -78,7 +79,8 @@ impl Fdc {
         let own_track = self.device_track(drive_index, head).is_some();
         let drive = &mut self.drives[drive_index];
         let track_number = drive.track;
-        let formatted = !own_track && drive.disc.as_mut().is_some_and(|disc| {
+        let torn = std::mem::take(&mut self.xfer.torn);
+        let formatted = !own_track && !torn && drive.disc.as_mut().is_some_and(|disc| {
             disc.set_track(
                 side,
                 track_number,
@@ -107,13 +109,34 @@ impl Fdc {
         // drive A).
         self.regs[1] = 1u8.checked_shl(u32::from(n)).unwrap_or(0);
         self.r = count as u8;
-        if !formatted {
+        if !formatted && !torn {
             // off the end of the disc
             self.st1 |= st1::NW;
         }
         if self.xfer.overrun {
             self.st1 |= st1::OR;
         }
-        self.finish(if self.timing { self.xfer.data_start + end + BYTE_US } else { now });
+        if !self.timing {
+            self.finish(now);
+            return;
+        }
+        self.xfer.formatted = true;
+        self.xfer.before = (self.regs, self.r, self.st1, self.st2);
+        match self.readable_from(drive_index) {
+            // no index hole passes: the chip writes its gap bytes for ever
+            None => self.stalled = true,
+            Some(at) if torn => self.format_ends(at.max(now)),
+            Some(_) => self.index_ends_format(self.xfer.data_start + end),
+        }
+    }
+
+    /// All was written: the index hole that ends the command is still to come, after `from`.
+    pub(super) fn format_ends(&mut self, from: u64) {
+        self.index_ends_format(occurrence(from, 0, self.track_turn()));
+    }
+
+    fn index_ends_format(&mut self, index_at: u64) {
+        self.xfer.looks_until = index_at;
+        self.finish(index_at + BYTE_US);
     }
 }

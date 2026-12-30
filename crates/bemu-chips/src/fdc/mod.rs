@@ -661,7 +661,11 @@ impl Fdc {
         } else if !on && self.motor {
             self.motor_off_at = Some(self.now_us);
         }
+        let stops = self.motor && !on;
         self.motor = on;
+        if stops {
+            (0..NB_DRIVES).for_each(|drive| self.drive_lost(drive, false));
+        }
         self.drive_answers();
     }
 
@@ -1093,7 +1097,8 @@ impl Fdc {
         let turns = self.motor && self.has_medium(drive);
         turns.then(|| match self.drives[drive].kind {
             DriveKind::ThreeInch => self.read_ready_at.max(self.drives[drive].seen_from),
-            _ => self.motor_on_at,
+            DriveKind::ThreeAndHalfInch => self.motor_on_at.max(self.drives[drive].seen_from),
+            DriveKind::Gotek => self.motor_on_at,
         })
     }
 
