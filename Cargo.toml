@@ -99,7 +99,8 @@ core-graphics = "0.25"
 cpal = "0.18.2"
 ctrlc = "3.5.2"
 cubecl = { version = "=0.11.4", default-features = false }
-cubecl-runtime = "=0.11.4"
+# (without its default `persistence`, which links a whole database, turso, that bemu has no use for)
+cubecl-runtime = { version = "=0.11.4", default-features = false, features = ["std", "channel-mutex", "channel-mpsc", "channel-cell"] }
 delegate = "0.13"
 delharc = "0.6"
 egui = "0.38.1"
