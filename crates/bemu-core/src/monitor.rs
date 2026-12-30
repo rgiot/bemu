@@ -212,6 +212,9 @@ const MONITOR_NEAR_AHEAD_PULL: [(i64, i64); 5] = [(0, 0), (16, 7), (32, 12), (48
 /// its 29 usec ones do not creep). AMSpiriT Lite does not creep.
 const MONITOR_CREEP_RATE: [(i64, i64); 5] = [(0, 0), (16, 74), (32, 77), (48, 95), (64, 120)];
 const MONITOR_CREEP_LINES: i32 = 64;
+/// Once the second sync is gone the creeping comes back in two stages, each this many sixteenths of its way
+/// left a line: slower than the pull (see [`Pulled`]). FITTED on the last lines of the same photos.
+const MONITOR_CREEP_BACK: i32 = 5;
 /// From this to that far after the line sync, the creeping fades out.
 const MONITOR_CREEP_FADE: [(i64, i64); 3] = [(0, 1000), (20 * 16, 1000), (28 * 16, 0)];
 /// A second sync that follows the line sync inside the same sync complex (closer than
@@ -239,6 +242,57 @@ const MONITOR_AHEAD_PULL: [(i64, i64); 5] = [(0, 0), (16, 43), (32, 98), (48, 15
 /// Shaker D3 A7-D7, where AMSpiriT Lite's taper had ended, and 31 usec after the line sync, a
 /// late pulse pulls nothing.)
 const MONITOR_AHEAD_TAPER: [(i64, i64); 3] = [(12 * 16, 1000), (28 * 16, 1000), (33 * 16, 770)];
+
+/// How the picture follows the pull of a second sync, and how it comes back once that sync is gone:
+/// the loop filter of the line oscillator, in two stages.
+///
+/// On the real CTM 644's photos the picture is half way to the pull after about 4 lines and there after
+/// 9 to 12 (Shaker AY A, DH B2, D3). It comes back in the same shape, holding on before it goes, a
+/// little faster: FITTED on the lines after the last pulse of 41 photos (Shaker D3, AT, AY), 2.1 pixels RMS
+/// where a single stage was 3.7 off. (AMSpiriT Lite has one stage, half way after 2 lines.)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Pulled {
+    /// The first stage and the second, which is where the picture is (1/16 ticks).
+    aiming: i32,
+    place: i32,
+}
+
+impl Pulled {
+    /// Of the way left, what each stage does in a line, in sixteenths: towards a pull, and back.
+    const GOING: i32 = 6;
+    const COMING_BACK: i32 = 7;
+
+    /// Where the picture is, in ticks.
+    fn shift(self) -> i32 {
+        (self.place + 8 * self.place.signum()) / 16
+    }
+
+    /// A line with a pull of `target` ticks (0: no second sync).
+    fn line(&mut self, target: i32) {
+        let pace = if target == 0 {
+            Self::COMING_BACK
+        } else {
+            Self::GOING
+        };
+        self.aiming += (target * 16 - self.aiming) * pace / 16;
+        self.place += (self.aiming - self.place) * pace / 16;
+    }
+
+    /// The same for a pulse glued behind the line sync, which pulls at once, in one stage (Shaker DH
+    /// B1 on CRTC 1, the photo: 7 pixels on its first line).
+    fn at_once(&mut self, target: i32) {
+        self.aiming = target * 16;
+        self.place += (self.aiming - self.place) * Self::GOING / 16;
+    }
+
+    /// Something else has the picture at `ticks`.
+    fn at(ticks: i32) -> Self {
+        Self {
+            aiming: ticks * 16,
+            place: ticks * 16,
+        }
+    }
+}
 
 /// How AMSpiriT Lite 1.16 moves the picture with a second sync far ahead of the line sync
 /// ([`MONITOR_AHEAD_PULL`]), line after line, measured with validation/fuzz/gen_pull3_probe.py
@@ -755,18 +809,16 @@ pub struct MonitorOf<M: MonitorModel, F: FullFrame = Cropped> {
     /// How far the picture has crept with a late second sync, 1/256 tick (see
     /// [`MONITOR_CREEP_RATE`]).
     creep: i32,
+    /// The first stage of its return (see [`MONITOR_CREEP_BACK`]).
+    creep_aiming: i32,
     /// The creeping is that of a second sync inside the line sync's complex: the next frame starts
     /// it again (see [`MONITOR_NEAR_CREEP_GAIN`]).
     creep_restarts: bool,
     /// When the last sync of more than [`MONITOR_MIN_HSYNC_TICKS`] ended.
     long_sync_at: u64,
-    /// What the discriminator decided at the last sync: the beam follows it
-    /// from the next line (the pulses it looks at come after the flyback).
-    next_shift: i32,
-    /// The offset left (1/16 ticks) once the second sync is gone, see `discriminate`.
-    releasing: i32,
-    /// The first stage of the pull towards a second sync (1/16 ticks), see `discriminate`.
-    aiming: i32,
+    /// Where a second sync has pulled the picture at the last line sync: the beam follows it
+    /// from the next line (the pulses the discriminator looks at come after the flyback).
+    pulled: Pulled,
     /// The pull of a second sync far ahead of the line sync (see [`AheadPull`]).
     ahead: AheadPull,
     /// Where the picture of a CM14 is, which has a way of its own.
@@ -930,11 +982,10 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             train_lines: 0,
             train_pull: 0,
             creep: 0,
+            creep_aiming: 0,
             creep_restarts: false,
             long_sync_at: 0,
-            next_shift: 0,
-            releasing: 0,
-            aiming: 0,
+            pulled: Pulled::default(),
             ahead: AheadPull::default(),
             bend: cm14::Bend::default(),
             plus: false,
@@ -1788,49 +1839,33 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         let train = self.pulses.len() >= MONITOR_TRAIN_PULSES && target != 0;
         // the creeping shows from the next line on, as the pull does
         let crept = (self.creep + 128).div_euclid(256);
-        self.creep = match creeping {
-            Some((rate, limit, _)) if !train => (self.creep + rate).max(limit),
-            _ => self.creep * 3 / 4,
-        };
+        match creeping {
+            Some((rate, limit, _)) if !train => {
+                self.creep = (self.creep + rate).max(limit);
+                self.creep_aiming = self.creep;
+            }
+            _ => {
+                self.creep_aiming -= self.creep_aiming * MONITOR_CREEP_BACK / 16;
+                self.creep += (self.creep_aiming - self.creep) * MONITOR_CREEP_BACK / 16;
+            }
+        }
         self.creep_restarts = matches!(creeping, Some((_, _, true)) if !train);
-        self.shift = self.next_shift + self.ahead.line(ahead_target) + crept;
+        self.shift = self.pulled.shift() + self.ahead.line(ahead_target) + crept;
         self.train_lines = if train { self.train_lines + 1 } else { 0 };
         if train {
             // (12 for the 4 usec pulses of Shaker D4, the only train measured)
             let width = last.map_or(0, |(_, width)| width.clamp(0, 64));
             self.train_pull = (width * 12 + 32) / 64 * target.signum();
             self.shift = self.train_shift(0);
-            self.next_shift = MONITOR_TRAIN_RESPONSE
+            let place = MONITOR_TRAIN_RESPONSE
                 [(self.train_lines - 1).min(MONITOR_TRAIN_RESPONSE.len() - 1)]
                 * self.train_pull
                 / 12;
-            self.releasing = 0;
-            self.aiming = 0;
-        } else if target == 0 {
-            // no second sync: the picture eases back, keeping 5/8 of the offset left each line
-            // (Shaker AT/AY, AMSpiriT Lite and the real CPC's photo: 10 pixels, then 6, 3, 2, 1)
-            if self.releasing == 0 {
-                self.releasing = self.next_shift * 16;
-            }
-            self.releasing = self.releasing * 5 / 8;
-            self.aiming = 0;
-            self.next_shift = self.releasing / 16;
+            self.pulled = Pulled::at(place);
+        } else if glued {
+            self.pulled.at_once(target);
         } else {
-            // two stages, each 3/8 of its way left each line: the real CTM 644 is half way after
-            // about 4 lines and there after 9 to 12 (Shaker AY A and DH B2 on CRTC 0, the
-            // photos; AMSpiriT Lite, with one stage, is half way after 2: 8, 14, 18, 20, 22 for 23).
-            // A pulse glued behind the line sync pulls at once, in one stage (DH B1 on CRTC 1,
-            // the photo: 7 pixels on its first line)
-            if self.releasing == 0 {
-                self.releasing = self.next_shift * 16;
-            }
-            if self.aiming == 0 || glued {
-                self.aiming = self.releasing;
-            }
-            let aim = if glued { target * 16 } else { self.aiming };
-            self.aiming += (target * 16 - self.aiming) * 3 / 8;
-            self.releasing += (aim - self.releasing) * 3 / 8;
-            self.next_shift = (self.releasing + 8 * self.releasing.signum()) / 16;
+            self.pulled.line(target);
         }
     }
 
@@ -1897,6 +1932,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         // (Shaker D1 on the real CTM 644: the lean is the same on every frame)
         if std::mem::take(&mut self.creep_restarts) {
             self.creep = 0;
+            self.creep_aiming = 0;
         }
     }
 
@@ -2263,7 +2299,7 @@ mod test {
                     pulses,
                     last_sync_start,
                     shift,
-                    next_shift,
+                    pulled,
                     frame_t0,
                     last_levels,
                     pulse_in_line,
@@ -2605,6 +2641,25 @@ mod test {
         assert_eq!(shown(&pattern)[20..], [4, 3, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0]);
     }
 
+    /// Once the second sync is gone the picture holds on, then comes back: what is left of its way on the
+    /// real CTM 644 (hundredths, the middle one of the 17 photos of Shaker D3 with that sync ahead, from the
+    /// first line that moves).
+    #[test]
+    fn the_picture_comes_back_from_a_pull_as_on_the_real_ctm() {
+        const PHOTOS: [i32; 9] = [86, 73, 48, 33, 16, 10, 5, 1, 0];
+        let mut pulled = Pulled::at(1000);
+        for (line, photo) in PHOTOS.into_iter().enumerate() {
+            pulled.line(0);
+            let left = pulled.shift() / 10;
+            assert!(
+                (left - photo).abs() <= 14,
+                "line {line}: {left} for {photo}"
+            );
+        }
+        (0..20).for_each(|_| pulled.line(0));
+        assert_eq!(pulled.shift(), 0);
+    }
+
     /// A second sync 7 characters after the line sync (Shaker D3 A1): a step of 23, then the
     /// picture creeps on (30 more in 64 lines, where it stops) and comes back when the sync goes.
     #[test]
@@ -2627,7 +2682,7 @@ mod test {
         }
         assert!((-29..=-25).contains(&shifts[20]), "{shifts:?}");
         assert!((-55..=-52).contains(&shifts[88]), "{shifts:?}");
-        assert_eq!(shifts[108], 0, "{shifts:?}");
+        assert!((-1..=0).contains(&shifts[108]), "{shifts:?}");
     }
 
     /// Two syncs of 2 usec 5 usec apart on every line (Shaker D1): the monitor takes the first for
@@ -2679,7 +2734,7 @@ mod test {
 
     /// A second sync 29 characters after the line sync (Shaker AY): the beam
     /// follows it a few ticks a line to the left and the picture goes back
-    /// at once when it goes away.
+    /// the same way when it goes away.
     #[test]
     fn a_second_sync_pulls_the_picture() {
         let mut mon = Monitor::default();
@@ -2701,7 +2756,7 @@ mod test {
                 assert_eq!(mon.shift, -14, "the plateau of the pull");
             }
         }
-        // without the second sync the picture eases back, as in Shaker AT
+        // without the second sync the picture comes back (the photo of Shaker AT A: 11, 10, 9, 6, 3, 2, 0)
         let mut shifts = Vec::new();
         for _ in 0..7 {
             for t in 0..RASTER_LINE_LENGTH {
@@ -2716,7 +2771,7 @@ mod test {
             }
             shifts.push(mon.shift);
         }
-        assert_eq!(shifts, [-14, -8, -5, -3, -2, -1, 0]);
+        assert_eq!(shifts, [-14, -11, -8, -6, -4, -3, -2]);
     }
 
     /// Where each line is on a monitor of model `M` plugged into a CPC+ or a CPC, on lines of every kind:
