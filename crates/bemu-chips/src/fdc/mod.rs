@@ -34,12 +34,14 @@ use cpclib_disc::AnyDisc;
 
 mod drive;
 mod format;
+mod led;
 mod seek;
 mod sequence;
 mod timing;
 mod transfer;
 
 pub use drive::{DriveKind, FdcDrive};
+pub use led::LedMeter;
 use drive::Drive;
 pub use seek::HeadMove;
 use seek::HeadUnit;

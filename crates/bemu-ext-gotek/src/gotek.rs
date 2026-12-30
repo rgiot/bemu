@@ -795,9 +795,9 @@ mod tests {
         act(&mut fdc, |g| g.step(true));
         act(&mut fdc, |g| g.step(false));
         act(&mut fdc, |g| g.select(0));
-        // READ ID: nothing on the track
+        // READ ID: nothing on the track, no address mark
         command(&mut fdc, &[0x4a, 0]);
-        assert_eq!(result(&mut fdc)[..2], [0x40, 0x05]);
+        assert_eq!(result(&mut fdc)[..2], [0x40, 0x01]);
         assert!(Gotek::open(&key.0.join("none"), FdcDrive::A).is_err());
     }
 

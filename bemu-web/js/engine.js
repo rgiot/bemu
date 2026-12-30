@@ -91,6 +91,8 @@ export class Engine {
             ctm: [this.#core.ctm_width?.() ?? 0, this.#core.ctm_height?.() ?? 0],
             ctmMinimum: [this.#core.ctm_min_width?.() ?? 0, this.#core.ctm_min_height?.() ?? 0],
             tape: tape ? { position: tape[0], duration: tape[1], playing: tape[2] !== 0 } : null,
+            // (in steps: a LED that hardly moves is no news for the page)
+            driveLeds: Array.from(this.#core.drive_leds?.() ?? [0, 0], (lit) => Math.round(lit * 20) / 20),
             driveActive: this.#core.drive_active?.() ?? false,
             driveTransfers: this.#core.drive_transfers?.() ?? 0,
             precision: this.#core.precision_shown?.() ?? 'ga',

@@ -77,7 +77,7 @@ slower.
   | `precision` | how finely the machine is stepped: `'ga'` (16 MHz: every tick of the Gate Array, the reference), `'nop'` (4 MHz: on the Z80's clock, by short cuts; the same program about three times faster, with a picture that may differ where something moves inside a character of the CRTC) or `'auto'` (as `'ga'`; as `'nop'` above real time and while the page does not keep up). Not part of the machine's state: `setPrecision()` changes it while the machine runs. A mouse or a light gun on the joystick port keeps the machine at 16 MHz | `'auto'` |
   | `ramKb` | `64`, `128`, … `576` (standard extra banks), or `4160` (a 4 MB expansion) | the model's |
   | `discInterface` | `true` / `false` | the model's |
-  | `driveA`, `driveB` | `'3'` (a CPC's own drive: one head, a double-sided disc turned by hand), `'3.5'` (double sided, the FDC chooses the side: every disc image reads) or `'gotek'` | `'3.5'` |
+  | `driveA`, `driveB` | `'3'` (a CPC's own drive: one head, a double-sided disc turned by hand), `'3.5'` (double sided, the FDC chooses the side: every disc image reads) or `'gotek'`. A 3.5" drive forces READY, as on a CPC: a command on it with its motor off never ends | `'3'`, that a double-sided disc makes `'3.5'` |
   | `speech` | a speech synthesiser: `'ssa1'` (Amstrad's), `'dktronics'` or `'technimusique'` | none |
   | `dmp2000` | `true` plugs an Amstrad DMP2000 printer on the printer port (read what it printed with `printout()`); `dmp2000Charset`: `'usa'` (default), `'france'`, `'germany'`, `'uk'`, `'denmark'`, `'sweden'`, `'italy'`, `'spain'` or `'japan'` | `false` |
   | `playcity` | `true` plugs a PlayCity: two more AYs (right, left) and a CTC (raster NMI, timer interrupts) | `false` |
@@ -163,6 +163,7 @@ have the focus, to the CPC otherwise.
 | `typeText(text)` | type `text` on the CPC's keyboard (`\n` is RETURN), a paste; not while a script plays |
 | `screenshot()` | the last frame as a PNG file (`Uint8Array`, the raw 768×272 picture), or `undefined` |
 | `getDisc(drive)` | the DSK image in drive `'A'` or `'B'`, with what the CPC wrote on it (`Uint8Array`), or `undefined` |
+| `driveLeds` | the LEDs of the drives A and B, `[a, b]` from 0 (dark) to 1, as on the machine: lit while the disc controller selects the drive, the motor on or off (Big Cheese 2 makes a level meter of A's). A's glimmers at rest, B's is dark without a disc |
 | `driveActive` | `true` while the drive motor runs, i.e. the drive is being accessed |
 | `fullscreen()` | toggle fullscreen (also `F11` on the emulator) |
 | `enableAudio()` | start the sound from a click or key handler of the page, instead of waiting for the first click in the emulator |
