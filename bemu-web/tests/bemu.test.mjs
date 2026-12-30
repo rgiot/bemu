@@ -439,6 +439,54 @@ try {
             globalThis.cancelAnimationFrame = cancel;
         }
     });
+    await test('the sound resumes when a finger lifts and when the page is shown again', async () => {
+        const saved = [globalThis.AudioWorkletNode, globalThis.GainNode, globalThis.MessageChannel,
+            globalThis.cancelAnimationFrame, globalThis.document];
+        const listeners = { canvas: {}, document: {} };
+        const keep = (into) => (type, fn) => { (into[type] ??= []).push(fn); };
+        const fire = (into, type) => into[type]?.forEach((fn) => fn({ offsetX: 0, offsetY: 0 }));
+        globalThis.cancelAnimationFrame = () => {};
+        globalThis.AudioWorkletNode = class { port = { postMessage() {} }; connect(gain) { return gain; } };
+        globalThis.GainNode = class { connect() {} };
+        globalThis.MessageChannel = class { port1 = {}; port2 = { close() {} }; };
+        globalThis.document = { hidden: false, addEventListener: keep(listeners.document), removeEventListener() {} };
+        let resumed = 0;
+        const context = {
+            state: 'running', sampleRate: 48000, destination: {},
+            audioWorklet: { async addModule() {} },
+            addEventListener() {}, removeEventListener() {},
+            async suspend() { this.state = 'suspended'; },
+            async resume() { resumed++; this.state = 'running'; },
+            async close() { this.state = 'closed'; }
+        };
+        const canvas = { width: 768, height: 544, focus() {}, addEventListener: keep(listeners.canvas), removeEventListener() {} };
+        const transport = { state: { backend: 'canvas2d', ctm: [0, 0] }, call: () => Promise.resolve(), dispose() {} };
+        const emu = new Bemu(canvas, transport, { audioContext: context });
+        try {
+            await emu.enableAudio();
+            emu.start();
+            assert.equal(emu.audioRunning, true);
+            for (const state of ['suspended', 'interrupted']) {
+                context.state = state;
+                assert.equal(emu.audioRunning, false);
+                const before = resumed;
+                fire(listeners.document, 'visibilitychange');
+                assert.equal(resumed, before + 1, `shown again, ${state}`);
+                context.state = state;
+                fire(listeners.canvas, 'pointerup');
+                assert.equal(resumed, before + 2, `a finger lifted, ${state}`);
+            }
+            globalThis.document.hidden = true;
+            context.state = 'suspended';
+            const before = resumed;
+            fire(listeners.document, 'visibilitychange');
+            assert.equal(resumed, before, 'not while hidden');
+        } finally {
+            emu.destroy();
+            [globalThis.AudioWorkletNode, globalThis.GainNode, globalThis.MessageChannel,
+                globalThis.cancelAnimationFrame, globalThis.document] = saved;
+        }
+    });
 } finally {
     await rm(dir, { recursive: true, force: true });
 }

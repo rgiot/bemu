@@ -40,6 +40,10 @@ const MAX_HIDDEN_FRAMES: u32 = 2;
 /// An underrun says that the machine was too slow, for this long: the sound queued again to start
 /// over does not say that it is fast enough.
 const LATE_MS: f64 = 5000.0;
+/// The sound's reports come every ~20 ms while it plays. None for this long and it is suspended (a
+/// phone does so when another application comes in front): the pacing goes by the display's clock
+/// until they come back.
+const REPORTS_STOPPED_MS: f64 = 500.0;
 
 /// What the pacer runs on: the page's clock, the machine and the sound.
 pub trait Env {
@@ -265,6 +269,11 @@ impl Pacer {
         self.outgoing.clear();
     }
 
+    /// The sound feed, while its reports keep coming: the clock of the real speed then.
+    fn sound_clock(&self, now: f64) -> Option<&Audio> {
+        self.audio.as_ref().filter(|a| now - a.arrived_at < REPORTS_STOPPED_MS)
+    }
+
     /// The sound made since the last call, for the worklet.
     pub fn take_outgoing(&mut self) -> Vec<f32> {
         std::mem::take(&mut self.outgoing)
@@ -361,9 +370,9 @@ impl Pacer {
         if self.speed != 1.0 {
             0
         } else {
-            match &self.audio {
+            let now = env.now();
+            match self.sound_clock(now) {
                 Some(audio) => {
-                    let now = env.now();
                     let queued = self.audio_buffered(now);
                     // (a machine with the time for every picture was late for another reason: to
                     // leave some out would not help it)
@@ -513,12 +522,12 @@ impl Pacer {
         if self.last_refresh.is_none_or(|last| now - last > DISPLAY_ASLEEP_MS) {
             return Ok(());
         }
-        if self.audio.is_none() {
+        if self.sound_clock(env.now()).is_none() {
             let elapsed = self.last_time.map_or(0.0, |last| now - last);
             self.last_time = Some(now);
             self.owed = (self.owed + elapsed).min(4.0 * FRAME_MS);
         }
-        let due = match self.audio {
+        let due = match self.sound_clock(env.now()) {
             Some(_) => self.frames_due(env),
             None => ((self.owed + FRAME_MS) / FRAME_MS).floor().max(0.0) as u32,
         };
@@ -526,7 +535,7 @@ impl Pacer {
             return Ok(());
         }
         let completed = self.run_to_a_picture(env, due)?;
-        if self.audio.is_none() {
+        if self.sound_clock(env.now()).is_none() {
             self.owed -= completed as f64 * FRAME_MS;
         }
         Ok(())
@@ -535,9 +544,10 @@ impl Pacer {
     /// The frames to run now at the real speed: those the speakers will miss, or without sound
     /// those the clock says.
     fn frames_due<E: Env>(&mut self, env: &mut E) -> u32 {
-        let frames = match &self.audio {
+        let now = env.now();
+        let frames = match self.sound_clock(now) {
             // the sound's clock: keep a little of it ahead of the speakers
-            Some(audio) => ((audio.target - self.audio_buffered(env.now())) * 1000.0 / FRAME_MS).ceil(),
+            Some(audio) => ((audio.target - self.audio_buffered(now)) * 1000.0 / FRAME_MS).ceil(),
             None => (self.owed / FRAME_MS).floor(),
         };
         frames.clamp(0.0, 4.0) as u32
@@ -547,8 +557,8 @@ impl Pacer {
         // Audio reports may have produced a picture since the last refresh. Present it before
         // doing more emulation: replacing it here loses a whole display opportunity.
         let between = self.frames_between_refreshes();
-        if self.speed == 1.0 && self.frame_pending && (self.audio.is_some() || between) {
-            if self.audio.is_none() {
+        if self.speed == 1.0 && self.frame_pending && (self.sound_clock(env.now()).is_some() || between) {
+            if self.sound_clock(env.now()).is_none() {
                 self.owed = (self.owed + elapsed).min(4.0 * FRAME_MS);
             }
             // (the picture is on the screen once this refresh is over: a slow machine makes the
@@ -587,9 +597,10 @@ impl Pacer {
             self.refreshes += 1;
             if self.refreshes >= self.refreshes_per_frame {
                 self.refreshes = 0;
-                let behind_target = match &self.audio {
+                let now = env.now();
+                let behind_target = match self.sound_clock(now) {
                     None => true,
-                    Some(audio) => self.audio_buffered(env.now()) < audio.target,
+                    Some(audio) => self.audio_buffered(now) < audio.target,
                 };
                 if behind_target {
                     self.run_to_a_picture(env, MAX_HIDDEN_FRAMES + 1)?;
@@ -598,7 +609,7 @@ impl Pacer {
             }
             return Ok(());
         }
-        if self.audio.is_none() {
+        if self.sound_clock(env.now()).is_none() {
             self.owed = (self.owed + elapsed).min(4.0 * FRAME_MS);
         }
         let frames = self.frames_due(env);
@@ -607,7 +618,7 @@ impl Pacer {
         while completed < frames && !env.stopped() && (completed == 0 || env.now() - start < REALTIME_BUDGET_MS) {
             completed += self.run_to_a_picture(env, frames - completed)?;
         }
-        if self.audio.is_none() {
+        if self.sound_clock(env.now()).is_none() {
             self.owed -= completed as f64 * FRAME_MS;
         }
         self.draw(env)
@@ -781,7 +792,7 @@ mod test {
                     if sound {
                         // (its speakers have nothing left, whatever they were sent)
                         let audio = p.audio.as_mut().unwrap();
-                        (audio.received, audio.playing) = (audio.sent, true);
+                        (audio.received, audio.playing, audio.arrived_at) = (audio.sent, true, env.now);
                     }
                     let (frames, unseen) = (env.frames - frames, env.unseen - unseen);
                     assert!(frames == 0 || env.draws > draws, "{cost} ms a frame: {frames} run, none shown");
@@ -822,6 +833,32 @@ mod test {
         silent_report(&mut p, &mut env, 3840.0, 1000.0, true);
         assert_eq!(env.frames, 6, "a report that acknowledges drained samples triggers a refill");
         assert_eq!(p.take_outgoing().len(), 6 * 960 * 2, "all the sound made goes to the worklet");
+    }
+
+    /// A phone that suspends the sound (another application in front) sends no report any more;
+    /// the last one may say that nothing plays, so what was sent since is never played.
+    #[test]
+    fn the_picture_goes_on_when_the_sound_reports_stop() {
+        for hertz in [50.0, 60.0, 90.0] {
+            let (mut p, mut env) = (Pacer::new(), Fake::new(1.0));
+            env.audio = 960 * 2;
+            p.attach_audio(&mut env, 48_000.0);
+            p.start();
+            tick(&mut p, &mut env, 0.0);
+            silent_report(&mut p, &mut env, 0.0, 0.0, false);
+            let mut before = (0, 0);
+            for i in 1..(3.0 * hertz) as u32 {
+                // (the last of the three seconds)
+                if i == (2.0 * hertz) as u32 {
+                    before = (env.frames, env.draws);
+                }
+                tick(&mut p, &mut env, f64::from(i) * 1000.0 / hertz);
+                p.take_outgoing();
+            }
+            let (frames, draws) = (env.frames - before.0, env.draws - before.1);
+            assert!((49..=52).contains(&frames), "{hertz} Hz: {frames} frames in a second");
+            assert!(draws >= 45, "{hertz} Hz: {draws} pictures in a second");
+        }
     }
 
     #[test]

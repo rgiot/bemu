@@ -188,6 +188,7 @@ have the focus, to the CPC otherwise.
   page does not keep up: `'auto'` runs as `'nop'`), or `'ga (device)'` and its
   like where something plugged keeps the machine at 16 MHz whatever was asked.
 - `muted`.
+- `audioRunning`: whether the sound plays (a browser holds it until a click, a key or a touch).
 - `tape`: `{ position, duration, playing }` (seconds), or `undefined` without a tape.
 
 **Events:**
@@ -296,7 +297,8 @@ setTimeout(() => emu.setSpeed(1), 10000); // back to real time once it has loade
   - Right Alt is the emulator's: its shortcuts have it, as in the desktop window (Help >
     Keyboard shortcuts), and alone it goes to the menus.
 - **Sound:** browsers only allow it after a click or a key, so it starts with the first click or
-  key in the emulator, or as soon as it runs when the page passed an `audioContext` made in a click. AudioWorklet also needs HTTPS or localhost; errors are reported through
+  key in the emulator (a touch once the finger is lifted), or as soon as it runs when the page passed an `audioContext` made in a click. Suspended by the system (another application in front), it is
+  resumed when the page is shown again. AudioWorklet also needs HTTPS or localhost; errors are reported through
   `'audio-error'` and in the console.
 - **Fullscreen:** the browser's Fullscreen API on the canvas.
 

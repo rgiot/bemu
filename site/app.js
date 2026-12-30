@@ -80,7 +80,9 @@ function indicators(emu, bar) {
   rate.className = 'rate';
   const cost = document.createElement('span');
   cost.className = 'cost';
-  bar.replaceChildren(...leds.map(({ drive }) => drive), rate, cost);
+  const mute = document.createElement('span');
+  mute.className = 'cost';
+  bar.replaceChildren(...leds.map(({ drive }) => drive), rate, cost, mute);
   bar.hidden = false;
   let frame = 0;
   let lastTick = 0;
@@ -94,6 +96,8 @@ function indicators(emu, bar) {
       rate.textContent = 'the emulator does not answer';
       cost.textContent = '';
     }
+    const silent = emu.running && !emu.audioRunning ? 'no sound yet: tap or click the picture' : '';
+    if (mute.textContent !== silent) mute.textContent = silent;
     leds.forEach(({ led }, i) => led.style.setProperty('--lit', emu.driveLeds?.[i] ?? 0));
     frame = requestAnimationFrame(tick);
   };
@@ -109,16 +113,21 @@ function indicators(emu, bar) {
     width = bar.clientWidth;
     bar.style.minHeight = `${bar.offsetHeight}px`;
   };
-  const onStats = ({ speed, performance }) => {
-    const { frameMs, drawMs, drawFps } = performance;
+  const onStats = ({ fps, speed, performance }) => {
+    const { frameMs, drawMs, drawFps, hidden, replaced } = performance;
     lastStats = lastTick;
-    recent.push({ drawFps, speed, frameMs, drawMs });
+    recent.push({ fps, drawFps, speed, frameMs, drawMs, hidden, replaced });
     if (recent.length > 4) recent.shift();
     const mean = (key) => recent.reduce((sum, s) => sum + s[key], 0) / recent.length;
-    // (the pictures really drawn, not the frames emulated)
-    rate.textContent = `${mean('drawFps').toFixed(0)} pictures/s, ${mean('speed').toFixed(2)}× real time`;
+    // (the frames emulated, 50 a second at real time, then the pictures really drawn)
+    rate.textContent = `${mean('speed').toFixed(2)}× real time (${mean('fps').toFixed(0)} frames/s), ${mean('drawFps').toFixed(0)} shown`;
     // what a frame costs this computer, of the 20 ms it lasts
-    cost.textContent = `emulation ${mean('frameMs').toFixed(1)} ms, drawing ${mean('drawMs').toFixed(1)} ms a frame`;
+    // (why a frame emulated is not shown: left without a picture to keep up, or followed by
+    // another one before the screen's refresh)
+    const lost = [['hidden', 'skipped'], ['replaced', 'replaced']]
+      .filter(([key]) => mean(key) >= 0.5)
+      .map(([key, name]) => `, ${mean(key).toFixed(0)} ${name}/s`).join('');
+    cost.textContent = `emulation ${mean('frameMs').toFixed(1)} ms, drawing ${mean('drawMs').toFixed(1)} ms a frame${lost}`;
     keepRoom();
   };
   emu.on('stats', onStats);

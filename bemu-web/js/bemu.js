@@ -288,6 +288,8 @@ export class Bemu {
         this.#listen(canvas, 'pointermove', pointer('move'));
         this.#listen(canvas, 'pointerdown', pointer('down'));
         this.#listen(canvas, 'pointerup', pointer('up'));
+        // a finger's touch is the user's gesture, which lets the sound start, only once lifted
+        this.#listen(canvas, 'pointerup', () => this.#startAudio());
         // the pointer going to the file input over a menu item is still over the item
         this.#listen(canvas, 'pointerleave', (event) => {
             if (event.relatedTarget !== this.#fileInput) pointer('leave')(event);
@@ -295,6 +297,10 @@ export class Bemu {
         if (typeof document !== 'undefined') {
             this.#listen(document, 'fullscreenchange', () =>
                 this.#send('uiFullscreen', document.fullscreenElement === canvas));
+            // a phone suspends the sound when another application comes in front
+            this.#listen(document, 'visibilitychange', () => {
+                if (!document.hidden && this.#running && this.#audio) this.#resumeAudio();
+            });
         }
         this.#listen(canvas, 'wheel', (event) => this.#send('uiWheel', event.deltaX, event.deltaY));
         this.#listen(canvas, 'blur', () => {
@@ -381,6 +387,8 @@ export class Bemu {
     get refreshesPerFrame() { return this.#state.refreshesPerFrame; }
     /** Times real time: 1, another factor, or Infinity (full speed). */
     get speed() { return this.#speed; }
+    /** Whether the sound plays: a browser holds it until a click, a key or a touch. */
+    get audioRunning() { return this.#audio?.context.state === 'running'; }
     /** Physical canvas size; the worker's transferred canvas cannot be read from the page. */
     get displaySize() { return { width: this.#size[0], height: this.#size[1] }; }
     /** Physical size for an undistorted CTM mask, or null without a GPU renderer. */
@@ -1101,12 +1109,18 @@ export class Bemu {
         if (this.#isCpcKey(event) || this.#rightAlt) event.preventDefault();
     }
 
+    /** The sound suspended, or interrupted (by the system: a call, another application). */
+    #resumeAudio() {
+        const { context } = this.#audio;
+        if (context.state !== 'running' && context.state !== 'closed') {
+            context.resume().catch((error) => this.#audioStateError(error));
+        }
+    }
+
     async #startAudio() {
         if (this.#destroyed) return;
         if (this.#audio) {
-            if (this.#audio.context.state === 'suspended') {
-                this.#audio.context.resume().catch((error) => this.#audioStateError(error));
-            }
+            this.#resumeAudio();
             if (this.#audio.context.state === 'running') this.#attachAudio();
             return;
         }
