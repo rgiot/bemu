@@ -120,8 +120,10 @@ image = "0.23.14"
 itertools = "0.10.0"
 lz4_flex = { version = "0.11", default-features = false }
 minifb = "0.28.0"
+muda = { version = "0.22", default-features = false }
 nuked-opl3 = "0.1"
 num = "0.4.0"
+objc2 = "0.6"
 pollster = "0.4"
 postcard = { version = "1", default-features = false }
 rar-reader = "0.1"
@@ -252,9 +254,9 @@ core-graphics = { workspace = true, optional = true }
 core-foundation = { workspace = true, optional = true }
 foreign-types = { workspace = true, optional = true }
 # Cmd+Q asked first, the files opened, the Dock's icon: src/frontend/macos_app.rs, icon.rs
-objc2 = { version = "0.6", optional = true }
+objc2 = { workspace = true, optional = true }
 # the menu bar: src/frontend/macos_menu.rs
-muda = { version = "0.22", default-features = false, optional = true }
+muda = { workspace = true, optional = true }
 
 # A web page (see bemu-web/): no terminal, sockets, threads or native windows; the CRT on WebGPU.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
