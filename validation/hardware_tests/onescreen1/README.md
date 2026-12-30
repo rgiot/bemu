@@ -33,9 +33,11 @@ steadies it. What the second film (15 s, the knob being turned) shows:
 - within one sweep, the scroller stays where it was, the logo under it is lower by as much, and a band of garbage, the
   same few lines over and over, fills the gap: some 35 lines (32 is within what the film allows).
 
-The last point looks like a longer frame sent by the CPC, which the CTM would show as well. Both cannot be true of the
-same signal, so either the CPC does not send the same thing in the two cases (each monitor feeds it its 5 V), or the film
-is misread here. To tell: a film of the same part on the CTM, 5 s.
+The last point looks like some frames sent about 35 lines too long by the CPC. The two monitors do not have the same circuits,
+nor the same tolerance. A CTM that waits for the late VSYNC keeps the picture in place: the text, the bars and the scroller
+come after the VSYNC, only the logo, at the very bottom, goes down for less than a tenth of a second. A GT65 that cannot
+wait that long starts a new picture before the VSYNC, and the picture jumps. Deduced, not shown. To check on the CTM: a band
+of garbage should flash just above the logo when the two bright bars cross.
 
 On bemu, CRTC 0, the syncs of 475 frames of this part are all the same, and no frame is longer (CRTC 1, 2 and 4 neither). The
 demo has code of its own for 4 frames out of 64: the routines at &16EE, &1AC7 and &20AA, picked at &13B6 when a table's
