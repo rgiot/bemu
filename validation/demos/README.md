@@ -48,28 +48,18 @@ takes a screenshot every 5 seconds:
 ## Onescreen Colonies #0-#3 against AMSpiriT Lite 1.16.0
 
 `cargo test --release --test it onescreen_colonies:: -- --ignored`: each demo is played on CRTC 1 with
-the Gate Array 40007 (the chip AMSpiriT emulates; bemu's default 40010 puts a palette write one
-pixel later: #2's colour bars were all one pixel off), 800 frames in a row from 20 s after the
-RUN; every AMSpiriT shot of `ocN/amspirit_1.16.0/` must have an identical frame. The two
-emulators start the demos 3 s apart (the CSL typing), then run them the same.
+the Gate Array 40007 (the chip AMSpiriT says it emulates), 800 frames in a row from 20 s after the RUN; every
+AMSpiriT shot of `ocN/amspirit_1.16.0/` must have an identical frame. The two emulators start the demos 3 s apart (the
+CSL typing), then run them the same. #3 is identical; the three others fail, and AMSpiriT is not the truth: photos of a
+real screen are wanted. `compare.png` in each folder shows what differs.
 
-- #0, #2, #3: 40 shots of AMSpiriT out of 40 have an identical frame in bemu. #0 had one pixel
-  off in its text box: a palette write that lands in the middle of a mode 1 pixel shows from the
-  next pixel in AMSpiriT (the ink is looked up on the pixel's first tick), from the very tick in
-  bemu; `validation/fuzz/gen_inkwrite_probe.py` measured it in modes 0, 1 and 2 (the instruction,
-  OUT (C),r, OUT (n),A or OUTI, makes no difference) and the Gate Array now does the same.
-- #1: its Vertical Nightmare part has, on every line, an HSYNC at C0=21 (R3=4) besides the line
-  sync at C0=50 (R3=6), 29 characters ahead of it: AMSpiriT's monitor pulls the picture 4 pixels
-  right, which bemu did not do (the pictures were 4-6 pixels apart from the split down).
-  `validation/fuzz/gen_pull3_probe.py` measured the pull of such a pulse in AMSpiriT (12 to 33
-  characters ahead, 1 to 4 us wide), bemu's monitor now does the same (`MONITOR_AHEAD_PULL`) and
-  the pictures match down to the first of two gaps where the demo leaves the second HSYNC out for
-  two lines: AMSpiriT then ends one pixel further right each time (4, 5, 6). bemu does too now
-  (`AheadPull` in src/monitor.rs, fitted on gaps of 1 to 4 lines). What is left: the demo also
-  narrows the line sync (R3=5) on these two lines, and AMSpiriT follows such a short change of
-  width differently (`validation/fuzz/gen_pull4_probe.py`: one line later, 1, 2, 5, 6, 7, 8 pixels
-  for a 1 us narrower sync, straight back when it lasted 8 lines or less) from bemu's line
-  oscillator (3, 5, 6, 7, 8, back by 3/8 a line); a few lines around each gap, up to 4 pixels.
-  Left as it is: AMSpiriT's response to the sync's width is not one filter (validation/fuzz/README.md),
-  bemu keeps the PLL that follows a moved sync for a narrowed one too (smooth R3 waves).
+- #0 and #2: an ink written shows a pixel of mode 2 sooner on bemu's 40007 than in AMSpiriT (one pixel of a letter in
+  #0, the sides of the colour bars in #2). With a 40010 bemu's frames are AMSpiriT's to the pixel. ACCC 9.1 has the 40007
+  a pixel ahead; no drawing of it shows an ink written there.
+- #1: its picture with the "J'en screen" logo has on most lines a second HSYNC of 2 usec, 29 usec ahead of the line
+  sync, and leaves it out for two lines, twice a frame (the line sync is then 3 usec and not 4). bemu's CTM bends
+  there: the letters of the logo are wavy. FARSYNC's captures show a real CTM that does so, but with pulses of
+  4 usec. AMSpiriT's are nearly straight, and its whole
+  picture is 6 pixels further left. `oc1/wanted.png` is the picture to photograph: it stands still from 40 to 45 s after
+  the RUN, the same on CRTC 0 and 1.
 
