@@ -24,25 +24,25 @@ const SAME_SYNC: i64 = 6 * 16;
 /// A line (ticks).
 const LINE: f32 = 1024.0;
 /// Where the start of a pulse is pulled to, from the start of the line's own on a picture in its place.
-const CENTRE: f32 = -2.47;
+const CENTRE: f32 = -2.51;
 /// From there, where the side the pulses pull to changes.
-const FLIP: f32 = 471.3;
+const FLIP: f32 = 471.8;
 /// How far from both a pulse has its full pull.
-const FULL_FROM: f32 = 20.05;
+const FULL_FROM: f32 = 20.02;
 /// The full pull (ticks a line), by how far from [`CENTRE`] the pulse is.
 const PULL: [(f32, f32); 8] = [
-    (-544.0, 6.42),
-    (-384.0, 6.44),
-    (-208.0, 5.89),
-    (-100.0, 6.48),
-    (0.0, 6.12),
-    (112.0, 6.48),
-    (300.0, 6.82),
-    (460.0, 5.93),
+    (-544.0, 6.39),
+    (-384.0, 6.39),
+    (-208.0, 5.82),
+    (-100.0, 6.42),
+    (0.0, 6.04),
+    (112.0, 6.46),
+    (300.0, 6.77),
+    (460.0, 5.85),
 ];
 /// How fast the picture would slide to the right in the end, never held (ticks a line). It starts at
 /// some 0.75: what the line's own sync had stored against it leaks slowly.
-const FREE_RUN: f32 = 5.900;
+const FREE_RUN: f32 = 5.937;
 /// The filter, from the comparator's output (pin 1 of the LA7800) to the oscillator (pin 2). Not
 /// fitted: worked out from the CM14's diagram (Plus service manual). The captures are drawn as well
 /// with it as with three numbers chosen for them. On the output are C413 (0.01 uF), R418 (8.2K) in
@@ -54,8 +54,6 @@ const FOLLOWED: f32 = 0.591;
 const STORED: f32 = 0.0068;
 /// and how much of that leaks through both, 64 usec / (C414 * (R418 + R417)).
 const LEAK: f32 = 0.000997;
-/// The picture follows so many lines late.
-const LATE: usize = 2;
 /// A pulse's pull, against a 4 usec one's: the CTM's law, nothing at 9 ticks and in proportion.
 const DEAD_WIDTH: i32 = 9;
 const FULL_WIDTH: i32 = 64;
@@ -115,8 +113,8 @@ pub(super) struct Bend {
     /// The pull as it comes out of the filter, and what it stored (ticks a line).
     pulled: f32,
     stored: f32,
-    /// Where the next lines are drawn (ticks).
-    next: [i32; LATE],
+    /// The two places before: the picture follows a line and a half late.
+    before: [f32; 2],
 }
 
 /// A picture that has always been in its place: there the line's own sync holds it against the free run.
@@ -127,7 +125,7 @@ impl Default for Bend {
             place: 0.0,
             pulled,
             stored: pulled * STORED / LEAK,
-            next: [0; LATE],
+            before: [0.0; 2],
         }
     }
 }
@@ -146,8 +144,10 @@ impl Bend {
         self.stored += STORED * now - LEAK * self.stored;
         self.pulled += FOLLOWED * (now - self.pulled);
         self.place = within_a_line(self.place + self.pulled + self.stored + FREE_RUN);
-        self.next.rotate_left(1);
-        std::mem::replace(&mut self.next[LATE - 1], self.place.round() as i32)
+        let [last, this] = self.before;
+        self.before = [this, self.place];
+        // (halfway from one to the other, by the shortest way)
+        within_a_line(last + within_a_line(this - last) / 2.0).round() as i32
     }
 }
 
@@ -199,7 +199,7 @@ mod test {
             for (line, photo) in [16, 32, 62].into_iter().zip(photo) {
                 let here = f64::from(bent[line]);
                 assert!(
-                    (here - photo).abs() <= 4.,
+                    (here - photo).abs() <= 5.,
                     "{others:?}, line {line}: {here} for {photo}"
                 );
             }

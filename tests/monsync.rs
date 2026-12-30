@@ -156,12 +156,13 @@ fn several_syncs_bend_it_as_on_the_real_cm14() {
     compare(&Case {
         cartridge: "multisync",
         pictures: 7,
-        measured: &[2, 3, 4, 7],
+        measured: &[2, 3, 4, 5, 7],
         moving: |picture, line| {
-            picture != 2
+            !matches!(picture, 2 | 5)
                 && ((39..48).contains(&line)
                     || (if picture == 7 { 101..124 } else { 127..154 }).contains(&line))
         },
-        near: |_| (2.3, 7.),
+        // (5 turns at once, from 7 pixels a line one way to 6 the other)
+        near: |picture| if picture == 5 { (3.2, 10.5) } else { (2.3, 7.) },
     });
 }

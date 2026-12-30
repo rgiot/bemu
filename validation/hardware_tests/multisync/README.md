@@ -30,18 +30,19 @@ any pulse being lost.
 
 ## A real CM14
 
-Captured on a 6128+ ([issue 421](https://github.com/rgiot/bemu/issues/421): short videos taken by hand, of
-all the pictures but 5). `measure.py` lays every frame on the flat card and finds where each line is:
-`real.csv`, in pixels of mode 2, `+` to the right. From one frame to the next a line's place changes by
-0.2 to 0.4 pixel, and by 3 in picture 2, where few rows are in their place to lay it. `real.jpg` has the
-pictures so laid, and picture 6 as it was filmed.
+Captured on a 6128+ ([issue 421](https://github.com/rgiot/bemu/issues/421): short videos taken by hand).
+`measure.py` lays every frame on the flat card and finds where each line is: `real.csv`, in pixels of mode 2,
+`+` to the right. From one frame to the next a line's place changes by 0.2 to 0.4 pixel, and by 3 in picture
+2, where few rows are in their place to lay it. `real.jpg` has the pictures so laid, and picture 6 as it was
+filmed.
 
 | Picture | The real CM14 |
 |---|---|
 | 2 | leaves its place at once, 7 then 8 pixels a line, and is locked after 57 lines, 392 to the right: 24 characters and a half. It comes back after the last of these lines, 5 then 6.5 a line |
 | 3 | to the right, 20 in 6 lines, then slides on to 100 |
 | 4 | 20 to the left, and stays there |
-| 6 | locked on the pulse at C0 = 22 from the top to the bottom |
+| 5 | to the right as picture 2, 164 in 26 lines, then at once back, 5 then 6 a line, and in its place 30 lines later |
+| 6 | locked on the pulse at C0 = 22 from the top to the bottom, from the first frame on |
 | 7 | to the right, 19 in 10 lines, then slides on to 41 |
 
 With MONSYNC's pictures these say how the monitor works. **Every sync pulse pulls the picture by about 6
@@ -54,11 +55,12 @@ until it has one of them for its own.
 The CM14's diagram, in the Plus service manual, says the same. The LA7800 compares each sync pulse with a
 wave made from the monitor's own flyback, which is one side of the line or the other. Its filter is drawn
 too: 0.01 uF, which follows the pull in one or two lines, and 1 uF with 8.2K and 56K, which keeps some of it
-over hundreds of lines. bemu's CM14 (`crates/bemu-core/src/monitor/cm14.rs`) takes the filter from the
-diagram, and the strength of the pull, the place where it changes side and the free run from the captures: the
-diagram does not have those. Its lines are within 2.2 pixels (RMS) of the real ones on picture 2, and 1.9 on the
-others of both cartridges (`tests/monsync.rs`): on all the lines for picture 2, and for the others but those
-where the picture starts to move or comes back.
+over hundreds of lines. Left free, a fit to the captures finds nearly the same filter. bemu's CM14
+(`crates/bemu-core/src/monitor/cm14.rs`) takes the filter from the diagram, and the strength of the pull, the
+place where it changes side and the free run from the captures: the diagram does not have those. Its lines
+are within 2 pixels (RMS) of the real ones on the pictures of both cartridges, 3 on picture 5
+(`tests/monsync.rs`): on all the lines for pictures 2 and 5, and for the others but those where the picture
+starts to move or comes back.
 
 Not measured: shorter pulses, and more than 88 lines (64 without any pulse).
 

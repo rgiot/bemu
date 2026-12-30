@@ -9,7 +9,7 @@ ordinary ones, and by the outline of the glass, which is the same in all: in pic
 their place. The outline is that of picture 4, where nearly the whole card is seen. A line's shift is
 then where its left edge is, followed from a line to the next, the median of the frames, less picture 1's
 (the camera's own bow). In picture 7 the black blocks hide that edge: it is the strips between them.
-Picture 6 is only shown: too little of the card is on the glass. Picture 5 was not captured.
+Picture 6 is only shown: too little of the card is on the glass.
 The corners of the card on the first frame, in pixels of a picture 640 across, are in CORNERS: a start for
 the fit, by eye. Needs numpy, scipy and OpenCV; about half a minute.
 """
@@ -32,10 +32,11 @@ CORNERS = {
     2: [(121, 154), (513, 154), (500, 410), (128, 409)],
     3: [(129, 128), (523, 133), (503, 379), (139, 383)],
     4: [(93, 103), (525, 101), (507, 367), (120, 377)],
+    5: [(92, 115), (498, 117), (482, 373), (112, 375)],
     7: [(116, 107), (505, 107), (487, 356), (133, 352)],
 }
 # the card is in its place above the first of these (400 to its height), and from the second on
-MOVED = {1: (400, 400), 2: (74, 400), 3: (74, 320), 4: (74, 300), 7: (74, 290)}
+MOVED = {1: (400, 400), 2: (74, 400), 3: (74, 320), 4: (74, 300), 5: (74, 240), 7: (74, 290)}
 SCALE = np.array([1, 1, 300, 1, 1, 300, 0.003, 0.003, 0.01, 0.01, 0.01, 0.03])
 XS = np.arange(-80, 720.1, 0.25)
 
@@ -133,13 +134,16 @@ def find_glass(name):
 
 
 def left_edge(flat):
-    """The card's left edge on each line, blue on its left and white on its right, followed from line 30."""
+    """The card's left edge on each line, blue on its left and white on its right, followed from line 30
+    and, where it is lost (picture 5 turns at once), from the bottom."""
     blue, _, red = [cv2.GaussianBlur(flat[..., k].astype(np.float32), (0, 0), 6, sigmaY=0.01) for k in range(3)]
     white = red / (cv2.GaussianBlur(np.maximum(blue, red), (0, 0), 200, sigmaY=0.01) + 8)
     found = np.full(200, np.nan)
-    for lines in (range(30, 200), range(30, -1, -1)):
+    for lines in (range(30, 200), range(30, -1, -1), range(194, 30, -1)):
         here, speed = 0.0, 0.0
         for y in lines:
+            if lines[0] == 194 and not np.isnan(found[y]):
+                break
             w, half = white[y], 0.5 * np.percentile(white[y], 95)
             up = np.flatnonzero((w[:-1] < half) & (w[1:] >= half))
             up = up[(up >= 36) & (blue[y, up - 36] > 60)]
@@ -196,7 +200,7 @@ def main():
             card[picture] = cv2.resize(np.clip(flat, 0, 255).astype(np.uint8), (640, 250), interpolation=cv2.INTER_AREA)
     middle = {picture: np.nanmedian(edges, 0) for picture, edges in left.items()}
     shifts = {}
-    for picture in (2, 3, 4, 7):
+    for picture in (2, 3, 4, 5, 7):
         shift = middle[picture] - middle[1]
         shift -= np.nanmedian(shift[20:38])
         if picture == 7:
@@ -213,7 +217,8 @@ def main():
     height, width = six.shape[:2]
     card[6] = cv2.resize(six[int(height * 0.1):int(height * 0.92), int(width * 0.12):int(width * 0.92)], (640, 250), interpolation=cv2.INTER_AREA)
     gap = np.zeros((250, 8, 3), np.uint8)
-    cv2.imwrite(os.path.join(HERE, "real.jpg"), np.vstack([np.hstack([card[a], gap, card[b]]) for a, b in ((1, 2), (3, 4), (6, 7))]),
+    card[8] = np.zeros_like(card[7])
+    cv2.imwrite(os.path.join(HERE, "real.jpg"), np.vstack([np.hstack([card[a], gap, card[b]]) for a, b in ((1, 2), (3, 4), (5, 6), (7, 8))]),
                 [cv2.IMWRITE_JPEG_QUALITY, 85])
 
 
