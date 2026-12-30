@@ -395,6 +395,12 @@ pub trait MonitorModel: Copy + Default + std::fmt::Debug + Send + 'static {
     /// Its picture slides on the lines without any sync (see [`MONITOR_SILENT_RATE`]). That changes from
     /// one CTM 644 to the next.
     const SLIDES_WITHOUT_SYNC: bool = true;
+    /// Syncs alternately early and late (R2 moved from line to line) nearly cancel in the line
+    /// oscillator; what is left sets alternate lines this many mode 2 pixels apart. 2 on a real CTM 644
+    /// for 1 usec either way (validation/hardware_tests/wobble), as in ACE-DL: Onescreen Colonies #2
+    /// smooths its diagonal bars with it. The CTM of Shaker D7's photos moves less, 0.8. Of the other
+    /// tubes only the GT65 was measured.
+    const WOBBLE: i64 = 2;
 
     /// The picture it shows of a frame: its first tick after the line's start, how many ticks
     /// across, its first line and how many lines. A tube's is the CTM 644's (see
@@ -463,6 +469,8 @@ impl MonitorModel for Gt65 {
     const LINE_SYNC: LineSync = LineSync::Gt65;
     /// (S&KOH again, filmed: issue 433.)
     const SLIDES_WITHOUT_SYNC: bool = false;
+    /// (Half a pixel on the photo of validation/hardware_tests/wobble: straight to the eye.)
+    const WOBBLE: i64 = 0;
 
     /// Never below its lit green.
     fn black_level(knob: u8) -> u8 {
@@ -1723,7 +1731,8 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         // demos that wave the picture line by line, e.g. What a Cool Weekend) half of the excess is
         // followed too, else the line lock lags beyond the capture window and the picture jumps.
         // The oscillator's filter is slow: syncs that fall alternately early and late (R2 moved from
-        // line to line, Shaker D7) cancel there, and the beam goes by their mean.
+        // line to line, Shaker D7) nearly cancel there, and the beam goes by their mean. What is left
+        // of them sets one line in two a little to the side: see `MonitorModel::WOBBLE`.
         // (two changes of side: a single one is a step there and back, followed as any step)
         let alternates = previous.signum() == -error.signum()
             && before.signum() == error.signum()
@@ -1735,10 +1744,17 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         };
         let big = (followed.abs() - MONITOR_PLL_KNEE).max(0);
         let small = followed.abs().min(MONITOR_PLL_KNEE);
-        let scaled = (small * 2 + big * 5) * followed.signum() + self.pll_rem; // in 1/10 of a tick
+        let ripple = if alternates && !M::FLAT_PANEL {
+            // (the filter answers a line late: the line of an early sync still has the late one's pull)
+            -M::WOBBLE * error.signum()
+        } else {
+            0
+        };
+        // in 1/10 of a tick
+        let scaled = (small * 2 + big * 5) * followed.signum() + self.pll_rem;
         self.pll_rem = scaled % 10;
         let pull = (scaled / 10).clamp(-MONITOR_PLL_MAX_PULL, MONITOR_PLL_MAX_PULL);
-        let start = error - pull + adj; // ticks since the new line start, at this sync
+        let start = error - pull - ripple + adj; // ticks since the new line start, at this sync
         if start >= 0 {
             self.x = start as usize;
         } else {
@@ -2964,6 +2980,61 @@ mod test {
             shifted.iter().all(|&x| (x - outside).abs() <= 6),
             "{outside}: {shifted:?}"
         );
+    }
+
+    /// The same syncs leave one line in two aside, by the monitor's own amount: the picture is to the left on the line that
+    /// follows the early sync, to the right on the one that follows the late sync (the photos of
+    /// validation/hardware_tests/wobble on a real CTM 644 and a real GT65).
+    #[test]
+    fn syncs_alternately_early_and_late_set_one_line_in_two_aside() {
+        wobbles::<Ctm644>(2);
+        wobbles::<CtmKrusty>(2);
+        wobbles::<Gt65>(0);
+    }
+
+    fn wobbles<M: MonitorModel>(step: i32) {
+        let mut mon = MonitorOf::<M>::default();
+        for _ in 0..3 {
+            for l in 0..312 {
+                let vsync = l < 16;
+                let start = match l {
+                    100..=250 if l % 2 == 0 => 736 - 16,
+                    100..=250 => 736 + 16,
+                    _ => 736,
+                };
+                for t in 0..RASTER_LINE_LENGTH {
+                    let hsync = (start..start + 64).contains(&t);
+                    let rgb = if hsync || vsync {
+                        (0., 0., 0.)
+                    } else if (300..316).contains(&t) {
+                        // white after an early sync (the previous line's), red after a late one
+                        let white = if l % 2 == 1 { 100. } else { 0. };
+                        (100., white, white)
+                    } else {
+                        (0., 0., 100.)
+                    };
+                    mon.receive(rgb.into(), Sync { vsync, hsync });
+                }
+            }
+        }
+        let rows: Vec<u32> = (130..190).collect();
+        let bars = rows
+            .iter()
+            .map(|&y| {
+                (0..M::ACTIVE_PIXELS as u32)
+                    .find(|&x| mon.image().get_pixel(x, y).0[0] > 100)
+                    .map_or(-1, |x| x as i32)
+            })
+            .collect::<Vec<_>>();
+        let after_early: Vec<bool> = rows
+            .iter()
+            .zip(&bars)
+            .map(|(&y, &x)| mon.image().get_pixel(x as u32 + 4, y).0[1] > 100)
+            .collect();
+        for (x, early) in bars.windows(2).zip(after_early.windows(2)) {
+            assert_ne!(early[0], early[1], "{after_early:?}");
+            assert_eq!(x[1] - x[0], if early[1] { -step } else { step }, "{bars:?}");
+        }
     }
 
     /// A CRTC-like frame of 312 lines with a white bar at ticks 300..316 of every line and a white
