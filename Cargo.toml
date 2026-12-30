@@ -113,6 +113,7 @@ foreign-types = "0.5"
 futures-util = { version = "0.3", default-features = false }
 getrandom = "0.2"
 getrandom-03 = { package = "getrandom", version = "0.3" }
+getrandom-04 = { package = "getrandom", version = "0.4" }
 gilrs = "0.11"
 hxcfe = "0.3.5"
 image = "0.23.14"
@@ -259,6 +260,8 @@ wgpu = { workspace = true, features = ["wgsl", "webgpu"], optional = true }
 getrandom = { workspace = true, features = ["js"] }
 # getrandom 0.3 also needs `getrandom_backend="wasm_js"`, see .cargo/config.toml
 getrandom-03 = { workspace = true, features = ["wasm_js"] }
+# (cubecl's, by rand)
+getrandom-04 = { workspace = true, features = ["wasm_js"] }
 
 [profile.test]
 # The tests run the emulator for whole frames, seconds of a CPC: unoptimised they took half an

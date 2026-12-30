@@ -5334,7 +5334,7 @@ a picture of 1024x350
 >>> GET /api/snapshot
 200 application/octet-stream
 Content-Disposition: attachment; filename="bemu.sna"
-2367 bytes
+2377 bytes
 
 >>> POST /api/media not a file
 400 application/json
