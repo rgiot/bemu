@@ -371,7 +371,7 @@ pub struct Args {
     display: Option<DisplayMode>,
 
     /// Renders the CRTs on the GPU (the default; --crt-gpu=false renders them on the CPU, which is
-    /// also what happens when there is no GPU).
+    /// also what happens when there is no GPU; on Windows the GPU draws them in any case).
     #[arg(long = "crt-gpu", value_name = "BOOL", default_value_t = true, num_args = 0..=1, default_missing_value = "true", action = clap::ArgAction::Set, help_heading = DISPLAY)]
     pub gpu: bool,
 

@@ -23,7 +23,9 @@ cubecl-runtime = { workspace = true, optional = true }
 # CubeCL's CPU backend (the CRT of the recordings and screenshots without a GPU) links a prebuilt LLVM
 # that tracel publishes for these targets only; keep this in step with `cubecl_cpu_backend` of build.rs (and of bemu's build.rs).
 # Its build script downloads the bundle (about 45-60 MB, 330 MB installed).
-[target.'cfg(any(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")), all(target_os = "macos", target_arch = "aarch64"), all(target_os = "windows", target_arch = "x86_64")))'.dependencies]
+# Not on Windows, where LLVM is some 57 MB of the executable: the GPU draws there (WARP, Windows'
+# software adapter, on a machine without one).
+[target.'cfg(any(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")), all(target_os = "macos", target_arch = "aarch64")))'.dependencies]
 cubecl = { workspace = true, features = ["std", "wgpu", "cpu"], optional = true }
 
 [dev-dependencies]

@@ -1,7 +1,7 @@
 //! The CRT filter that reads the picture back: recordings, screenshots, the examples. It runs the
 //! CubeCL kernels of `kernel.rs` on a client of its own, on the GPU (wgpu) or on CubeCL's CPU
-//! backend (LLVM, where a build of it exists: Linux x86_64 / aarch64, macOS aarch64,
-//! Windows x86_64). The window and the web page draw the kernels' picture directly instead
+//! backend (LLVM: Linux x86_64 / aarch64 and macOS aarch64; left out of Windows for its size).
+//! The window and the web page draw the kernels' picture directly instead
 //! (`CrtPass`).
 
 use crate::kernel::{frame_bytes, Pipeline};
