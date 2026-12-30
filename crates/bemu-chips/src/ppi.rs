@@ -424,7 +424,8 @@ impl<K: PpiKind> Ppi<K> {
             self.set_data_a_on_pins(port_a);
         }
         self.port_c_latch = port_c;
-        self.set_data_c_on_pins(port_c);
+        // (the nibbles that are inputs float)
+        self.drive_port_c();
     }
 
     /// The pins of port C its output nibbles drive (a real 8255: the CPC+'s ASIC drives them

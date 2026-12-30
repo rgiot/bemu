@@ -601,6 +601,8 @@ impl Motherboard {
             pub fn take_notices(&mut self) -> Vec<String>;
             /// The files saved since the last call (a watcher should not take them for outside changes).
             pub fn take_saved_disc_files(&mut self) -> Vec<String>;
+            /// Why the discs written to could not be saved, since the last call.
+            pub fn take_disc_errors(&mut self) -> Vec<String>;
             /// Put `image` in `drive` (None ejects), the disc there saved first if it was written to.
             /// It has no file until [`Motherboard::set_disc_file`] gives it one.
             pub fn insert_disc(&mut self, drive: FdcDrive, image: Option<bemu_media::disc_image::DiscImage>);

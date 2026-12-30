@@ -1464,9 +1464,9 @@ fn c4cpc(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
         id!("c4cpc-set-switches") => {
             let arg = arg!(command, "The C4CPC's switches", ArgKind::Choice(C4CPC_SLOTS));
             let text = arg.text();
-            let slot = u8::from_str_radix(text.trim(), 16)
-                .ok()
+            let slot = bemu_base::numbers::parse_in(&text, 16)
                 .filter(|slot| *slot < 16)
+                .map(|slot| slot as u8)
                 .ok_or_else(|| CommandError::Invalid("a slot from 0 to F".into()))?;
             let mb = target.motherboard_mut();
             mb.cartridge_device_mut::<C4Cpc>().ok_or_else(absent)?.set_switches(slot);

@@ -288,7 +288,11 @@ export class Engine {
                     this.setFrameSkip(request.on ? 'auto' : 'off');
                     this.#emit('ui-request', request);
                     break;
-                case 'runCsl': this.runCsl(request.text); break;
+                case 'runCsl':
+                    // (paused, the page is told that it runs again)
+                    this.runCsl(request.text);
+                    this.#emit('ui-request', { type: 'running' });
+                    break;
                 case 'stopCsl': this.stopCsl(); break;
                 case 'copyScreenshot': {
                     const png = this.#core.screenshot();

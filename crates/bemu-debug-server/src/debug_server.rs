@@ -1300,7 +1300,8 @@ impl DebugServer {
         if self.break_on_interrupt && motherboard.cpu().answered_interrupt() {
             self.stop_on_interrupt(motherboard);
         }
-        if let (Some(before), Some(after)) = (self.previous_beam.take(), self.beam) {
+        let previous_beam = self.previous_beam.take();
+        if let (Some(before), Some(after)) = (previous_beam, self.beam) {
             if let Some(index) = self
                 .raster_breakpoints
                 .iter()
@@ -1332,7 +1333,7 @@ impl DebugServer {
             self.stop(motherboard, StopInfo::of("step_out"));
         }
         if let (Some(target), Some(before), Some(after)) =
-            (self.run_to_beam.as_ref(), self.previous_beam, self.beam)
+            (self.run_to_beam.as_ref(), previous_beam, self.beam)
         {
             if target.passed(before, after) {
                 self.stop(motherboard, StopInfo::of("run_to_beam"));
@@ -2371,7 +2372,7 @@ impl DebugServer {
     /// The project file follows the names and the notes.
     fn keep_project(&self) -> Result<(), String> {
         match &self.project {
-            Some(file) => std::fs::write(file, self.project_text()).map_err(|error| format!("{file}: {error}")),
+            Some(file) => bemu_base::file::write_whole(file, self.project_text()).map_err(|error| format!("{file}: {error}")),
             None => Ok(()),
         }
     }
@@ -2469,16 +2470,7 @@ impl DebugServer {
         text: &str,
         layout: bemu_input::keyboard::KeyboardLayout,
     ) -> Result<(), String> {
-        let mut keys = Vec::new();
-        for c in text.chars() {
-            let c = if c == '\r' { '\n' } else { c };
-            keys.push(
-                layout
-                    .keys_of_char(c)
-                    .ok_or_else(|| format!("cannot type {c:?}"))?,
-            );
-        }
-        self.typing.extend(keys);
+        self.typing.extend(keys_to_type(text, layout)?);
         self.command();
         Ok(())
     }
@@ -2930,22 +2922,17 @@ impl DebugServer {
             .filter(|e| !e.is_empty())
         {
             // a statement: its address, &HHHH, 0xHHHH or @decimal
-            let hex = entry
-                .strip_prefix('&')
-                .or_else(|| entry.strip_prefix("0x"))
-                .or_else(|| entry.strip_prefix("0X"));
-            if let Some(hex) = hex {
-                statements.insert(u16::from_str_radix(hex, 16).map_err(|_| {
-                    ApiError::new(format!("{entry}: expected a statement's address (0xHHHH)"))
-                })?);
-            } else if let Some(decimal) = entry.strip_prefix('@') {
-                statements.insert(decimal.parse::<u16>().map_err(|_| {
-                    ApiError::new(format!("{entry}: expected a statement's address (@n)"))
-                })?);
+            let number = |text: &str, what: &str| {
+                bemu_base::numbers::parse(text)
+                    .and_then(|number| u16::try_from(number).ok())
+                    .ok_or_else(|| ApiError::new(format!("{entry}: expected {what}")))
+            };
+            if let Some(decimal) = entry.strip_prefix('@') {
+                statements.insert(number(decimal, "a statement's address (@n)")?);
+            } else if entry.bytes().all(|c| c.is_ascii_digit()) {
+                lines.insert(number(entry, "a BASIC line number (0-65535)")?);
             } else {
-                lines.insert(entry.parse::<u16>().map_err(|_| {
-                    ApiError::new(format!("{entry}: expected a BASIC line number (0-65535)"))
-                })?);
+                statements.insert(number(entry, "a BASIC line number, or a statement's address (0xHHHH)")?);
             }
         }
         Ok(reply(&self.set_basic_breakpoints_to(lines, statements)))
@@ -3020,6 +3007,8 @@ impl DebugServer {
             .map_err(|e| ApiError::new(format!("BASIC inject failed: {e:?}")))?;
         if reset {
             motherboard.restart();
+            // what was being typed was for the machine before
+            self.typing.clear();
             self.events.publish("reset", &ResetEvent { hard: true });
             self.pending_basic = Some(PendingBasic {
                 source,
@@ -3860,8 +3849,8 @@ impl DebugServer {
                             "{entry}: the Cnn: form is deprecated, use Bnn: (hex bank)"
                         ));
                     }
-                    let bank = u32::from_str_radix(&bank[1..], if decimal { 10 } else { 16 }).ok();
-                    let offset = u32::from_str_radix(offset.trim_start_matches("0x"), 16).ok();
+                    let bank = bemu_base::numbers::parse_in(&bank[1..], if decimal { 10 } else { 16 });
+                    let offset = bemu_base::numbers::parse_in(offset, 16);
                     let (Some(bank), Some(offset)) = (bank, offset) else {
                         return Err(ApiError::new(format!(
                             "{entry}: expected Bnn:hhhh (hex bank, hex offset)"
@@ -4323,13 +4312,7 @@ impl DebugServer {
         let text = typed.text.ok_or_else(|| {
             ApiError::field("text", "missing field \"text\": the characters to type")
         })?;
-        for c in text.chars() {
-            let c = if c == '\r' { '\n' } else { c };
-            let keys = layout
-                .keys_of_char(c)
-                .ok_or_else(|| ApiError::field("text", format!("cannot type {c:?}")))?;
-            self.typing.push_back(keys);
-        }
+        self.typing.extend(keys_to_type(&text, layout).map_err(|e| ApiError::field("text", e))?);
         Ok(reply(&CommandAck::new(self.command())))
     }
 
@@ -4783,6 +4766,15 @@ struct Binary<'b> {
     jump: Option<u16>,
 }
 
+/// The keys that type `text`, a combination a character; refused whole when one is not on the
+/// keyboard.
+fn keys_to_type(text: &str, layout: bemu_input::keyboard::KeyboardLayout) -> Result<Vec<Vec<CpcKey>>, String> {
+    text.chars()
+        .map(|c| if c == '\r' { '\n' } else { c })
+        .map(|c| layout.keys_of_char(c).ok_or_else(|| format!("cannot type {c:?}")))
+        .collect()
+}
+
 /// An AMSDOS header (128 bytes, checksum of bytes 0-66 at 67-68) gives the
 /// load address (21-22), the length (24-25) and the entry (26-27); a
 /// headerless file needs `name@LOAD[@ENTRY].ext`, hex addresses.
@@ -4790,8 +4782,9 @@ fn parse_binary<'b>(name: &str, bytes: &'b [u8]) -> Result<Binary<'b>, String> {
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     let mut parts = stem.split('@').skip(1);
     let hex = |text: &str| {
-        u16::from_str_radix(text, 16)
-            .map_err(|_| format!("{text}: expected a hex address in the name"))
+        bemu_base::numbers::parse_in(text, 16)
+            .and_then(|address| u16::try_from(address).ok())
+            .ok_or_else(|| format!("{text}: expected a hex address in the name"))
     };
     let named_load = parts.next().map(hex).transpose()?;
     let named_entry = parts.next().map(hex).transpose()?;
@@ -4799,7 +4792,8 @@ fn parse_binary<'b>(name: &str, bytes: &'b [u8]) -> Result<Binary<'b>, String> {
     let word = |at: usize| u16::from_le_bytes([bytes[at], bytes[at + 1]]);
     let has_header = bytes.len() >= 128 && {
         let sum: u16 = bytes[..67].iter().map(|&b| b as u16).sum();
-        sum == word(67)
+        // (zeros are no header)
+        sum != 0 && sum == word(67)
     };
     if has_header {
         let length = (word(24) as usize).min(bytes.len() - 128);

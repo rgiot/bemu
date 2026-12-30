@@ -620,6 +620,7 @@ impl DiscWindow {
                 .fixed_pos(pos + egui::vec2(12.0, 12.0))
                 .interactable(false)
                 .show(ui.ctx(), |ui| {
+                    super::widgets::whole_width(ui);
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
                         ui.label(format!("{names}\nLet go on the CPC's screen to load it in memory"));
                     });
@@ -1529,7 +1530,7 @@ impl Details {
                     });
                     ui.end_row();
                     ui.label("Bytes stored:");
-                    ui.add(egui::DragValue::new(&mut self.edit.stored).range(0..=0x8000).hexadecimal(4, false, true));
+                    ui.add(egui::DragValue::new(&mut self.edit.stored).range(1..=0x8000).hexadecimal(4, false, true));
                     ui.end_row();
                     if let Some(position) = position {
                         ui.label("Position:");

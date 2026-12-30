@@ -164,10 +164,12 @@ impl<V: VideoChips> Board<V> {
     /// program raises an SSM code, or a trigger on the PC is due.
     pub fn run_to<O: VideoOut>(&mut self, out: &mut O, end: usize) -> RunEnd {
         let codes = self.cpu.ssm_codes_waiting();
-        if self.t_state_counter.value() < end {
+        let start = self.t_state_counter.value();
+        if start < end {
+            // (the time run, and not the counter: it may start again from 0)
             self.instructions_until(out, |board, _| {
                 board.pc_trigger_due()
-                    || board.t_state_counter.value() >= end
+                    || board.t_state_counter.value().wrapping_sub(start) >= end - start
                     || board.cpu.ssm_codes_waiting() != codes
             });
         }
@@ -187,9 +189,12 @@ impl<V: VideoChips> Board<V> {
     /// that port alone (BUSY, bit 6).
     pub fn run_to_input<O: VideoOut>(&mut self, out: &mut O, free: usize, end: usize) -> bool {
         let sees = |board: &Self| board.t_state_counter.value() > free && board.next_reads_port_b();
-        if self.t_state_counter.value() < end && !sees(self) {
+        let start = self.t_state_counter.value();
+        if start < end && !sees(self) {
             self.instructions_until(out, |board, _| {
-                board.pc_trigger_due() || board.t_state_counter.value() >= end || sees(board)
+                board.pc_trigger_due()
+                    || board.t_state_counter.value().wrapping_sub(start) >= end - start
+                    || sees(board)
             });
         }
         sees(self)
@@ -276,8 +281,19 @@ impl Motherboard {
     /// frames nobody sees. Their I/O writes are dropped, as there is no beam to note them at.
     pub fn run_unseen(&mut self, t_states: usize) {
         self.set_video(false);
-        let end = self.t_state_counter().value() + t_states;
-        while !matches!(self.run_unseen_to(end), RunEnd::OutOfTime) {}
+        let start = self.t_state_counter().value();
+        loop {
+            let now = self.t_state_counter().value();
+            let run = now.wrapping_sub(start);
+            if run >= t_states {
+                break;
+            }
+            match now.saturating_add(t_states - run) {
+                end if end > now => _ = self.run_unseen_to(end),
+                // (the counter is at its last value)
+                _ => self.execute_next_opcode_no_video(),
+            }
+        }
         self.take_io_writes().for_each(drop);
         self.set_video(true);
     }

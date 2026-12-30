@@ -1663,7 +1663,7 @@ impl DebugServer {
             "stop" => {
                 let (name, lines) = self.monitor.recording.take().ok_or("nothing is recorded: record \"<file>\" starts")?;
                 let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
-                std::fs::write(&name, text).map_err(|error| format!("{name}: {error}"))?;
+                bemu_base::file::write_whole(&name, text).map_err(|error| format!("{name}: {error}"))?;
                 let _ = writeln!(out, "{} line(s) written to {name}", lines.len());
             }
             "playback" => {
@@ -1748,7 +1748,7 @@ impl DebugServer {
                     file.extend_from_slice(&amsdos_header(name, from as u16, length));
                 }
                 file.extend_from_slice(&data);
-                std::fs::write(name, file).map_err(|error| format!("{name}: {error}"))?;
+                bemu_base::file::write_whole(name, file).map_err(|error| format!("{name}: {error}"))?;
                 let _ = writeln!(out, "Saving {name} from 0x{from:04x} to 0x{to:04x} (0x{:x} bytes)", data.len());
             }
             "dump" | "undump" | "attach" | "autostart" | "screenshot" => {
@@ -1831,7 +1831,7 @@ impl DebugServer {
                     true => self.symbols.iter().map(|(label, address)| format!("{label} equ #{address:04X}\n")).collect(),
                     false => self.project_text(),
                 };
-                std::fs::write(name, text).map_err(|error| format!("{name}: {error}"))?;
+                bemu_base::file::write_whole(name, text).map_err(|error| format!("{name}: {error}"))?;
             }
             "show_labels" => {
                 let mut labels: Vec<(u16, &str)> = self.symbols.iter().map(|(label, address)| (address, label)).collect();

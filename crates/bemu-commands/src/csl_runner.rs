@@ -12,6 +12,7 @@
 //! apply (tape, snapshots, ROM configuration...) are recorded in
 //! [`CslReport::ignored`] rather than silently dropped.
 
+use bemu_base::counter::reached;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
@@ -945,7 +946,7 @@ impl CslRunner {
         let now = self.motherboard.t_state_counter().value();
         match self.waiting.as_mut() {
             None => true,
-            Some(Wait::Until(target) | Wait::Typing(target)) => now >= *target,
+            Some(Wait::Until(target) | Wait::Typing(target)) => reached(now, *target),
             Some(Wait::VsyncOff) => {
                 if !self.motherboard.crtc_vsync() {
                     self.waiting = Some(Wait::VsyncOn);
@@ -962,7 +963,7 @@ impl CslRunner {
                 if *raised {
                     return true;
                 }
-                if now < *deadline {
+                if !reached(now, *deadline) {
                     return false;
                 }
                 let note = format!(
@@ -979,7 +980,7 @@ impl CslRunner {
                 on,
                 deadline,
             }) => {
-                if now >= *deadline {
+                if reached(now, *deadline) {
                     let note = format!(
                         "wait_driveonoff: gave up after {} µs, motor never cycled {count} time(s)",
                         self.wait_timeout_us
@@ -1522,7 +1523,10 @@ impl CslRunner {
         };
         let key = self.key_events.front().map_or(end, |event| event.due_t_states);
         let now = self.motherboard.t_state_counter().value();
-        Some(end.min(key).min(now.saturating_add(t_states)).max(now + 1))
+        let left = |at: usize| if reached(now, at) { 0 } else { at.wrapping_sub(now) };
+        // (none at the counter's last value)
+        now.checked_add(1)?;
+        Some(now.saturating_add(left(end).min(left(key)).min(t_states).max(1)))
     }
 
     fn after_instruction(&mut self) -> Vec<u16> {
@@ -1581,7 +1585,9 @@ impl CslRunner {
     /// module is out of step.
     fn schedule_keys(&mut self, elements: &[KeyElement]) {
         let now = self.motherboard.t_state_counter().value();
-        let mut at = self.keys_busy_until.max(now);
+        // (the time of the last keys, once they are all typed, is over)
+        let busy = !self.key_events.is_empty() && !reached(now, self.keys_busy_until);
+        let mut at = if busy { self.keys_busy_until } else { now };
         let delays = self.settings.typing.unwrap_or_default();
         let units = |us: u64| us as usize * T_STATES_PER_UNIT;
 
@@ -1619,7 +1625,7 @@ impl CslRunner {
 
     fn apply_due_key_events(&mut self) {
         while let Some(event) = self.key_events.front() {
-            if event.due_t_states > self.motherboard.t_state_counter().value() {
+            if !reached(self.motherboard.t_state_counter().value(), event.due_t_states) {
                 break;
             }
             let event = self.key_events.pop_front().unwrap();

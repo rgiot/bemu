@@ -3,13 +3,19 @@
 use super::*;
 
 impl<V: VideoChips> Board<V> {
-    /// Provides the memory configuration for a proper access
-    /// Fill the extra RAM page `page` (a 128K snapshot's second 64K, ...).
+    /// Fill the extra RAM page `page` (a 128K snapshot's second 64K, ...), and the bank of a large
+    /// expansion card that answers in its place.
     pub fn load_extra_ram_page(&mut self, page: usize, data: &[u8]) {
         self.host_changed();
         self.memory.load_extra_page(page, data);
+        if let Some(card) = &mut self.large_ram_expansion {
+            for (bank, data) in card.ram_banks_mut().skip(4 * page).take(4).zip(data.chunks(0x4000)) {
+                bank[..data.len()].copy_from_slice(data);
+            }
+        }
     }
 
+    /// Provides the memory configuration for a proper access
     pub fn memory_config(&self) -> MemoryConfig {
         let mut ram_config = self.pal.get_ram_configuration();
         if let Some(expansion) = &self.large_ram_expansion {
@@ -80,6 +86,7 @@ impl<V: VideoChips> Board<V> {
             if self.large_ram_expansion_bank_count() != Some(64) {
                 self.plug_large_ram_expansion(64);
             }
+            self.ram_banking = true;
             return Ok(());
         }
         self.unplug_large_ram_expansion();
@@ -109,15 +116,19 @@ impl<V: VideoChips> Board<V> {
         asic.read(video, 0x4000 | (address & 0x3fff))
     }
 
-    /// Fit `data` as upper ROM `slot` (`None` empties the slot: selecting it gives BASIC, as
-    /// on a CPC).
     /// The ROM fitted in upper ROM `slot`, if any.
     pub fn upper_rom(&self, slot: u8) -> Option<&[u8]> {
         self.memory.upper_rom(slot)
     }
 
+    /// Fit `data` as upper ROM `slot` (`None` empties the slot: selecting it gives BASIC, as on a
+    /// CPC; the machine's own BASIC is back in slot 0).
     pub fn set_upper_rom(&mut self, slot: u8, data: Option<&[u8]>) -> Result<(), String> {
         self.host_changed();
+        if slot == 0 && data.is_none() {
+            self.memory.fit_basic(self.model, self.keyboard_layout);
+            return Ok(());
+        }
         self.memory.set_upper_rom(slot, data)
     }
 

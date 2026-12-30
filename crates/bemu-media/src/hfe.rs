@@ -217,6 +217,8 @@ struct PendingWrite {
     track: usize,
     side: usize,
     r: u8,
+    /// First cell of its data mark.
+    mark_at: usize,
     data: Vec<u8>,
 }
 
@@ -255,18 +257,26 @@ impl Bitstream {
     }
 
     /// Record that the FDC wrote sector `r` (its ID's R) of a track: the library writes it when
-    /// saving. A deleted data mark is encoded here, in the cells (`mark_at`: its first cell).
+    /// saving. What it cannot is encoded here, in the cells (`mark_at`: the first one of the data
+    /// mark): a deleted data mark, a sector whose R another has (`alone` false), and all of a
+    /// track with one of them.
+    #[allow(clippy::too_many_arguments)]
     pub fn sector_written(
         &mut self,
         track: usize,
         side: usize,
         r: u8,
+        alone: bool,
         mark_at: usize,
         deleted: bool,
         data: &[u8],
     ) {
-        if deleted {
-            self.tracks[track][side].write_data_field(mark_at, true, data);
+        if deleted || !alone || self.rebuilt.contains(&(track, side)) {
+            let cells = &mut self.tracks[track][side];
+            for write in self.writes.iter().filter(|w| w.track == track && w.side == side) {
+                cells.write_data_field(write.mark_at, false, &write.data);
+            }
+            cells.write_data_field(mark_at, deleted, data);
             self.rebuild(track, side);
         } else {
             self.writes
@@ -275,12 +285,13 @@ impl Bitstream {
                 track,
                 side,
                 r,
+                mark_at,
                 data: data.to_vec(),
             });
         }
     }
 
-    /// The cells of a track were written by the emulator: they replace the source's when saving.
+    /// All the cells of a track were written by the emulator: they replace the source's when saving.
     pub fn rebuild(&mut self, track: usize, side: usize) {
         if !self.rebuilt.contains(&(track, side)) {
             self.rebuilt.push((track, side));

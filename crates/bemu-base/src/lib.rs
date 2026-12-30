@@ -12,6 +12,7 @@ pub mod serde_arrays;
 pub mod serial_link;
 pub mod bits;
 pub mod counter;
+pub mod file;
 pub mod calendar;
 pub mod history;
 pub mod roms;

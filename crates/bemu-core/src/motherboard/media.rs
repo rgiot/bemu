@@ -9,6 +9,8 @@ pub(super) struct DiscFiles {
     /// [`Motherboard::set_disc_file`]), and those saved since [`Motherboard::take_saved_disc_files`].
     pub(super) files: [Option<String>; 2],
     pub(super) saved: Vec<String>,
+    /// Those that could not be, and why, since [`Motherboard::take_disc_errors`].
+    pub(super) errors: Vec<String>,
     /// See [`Motherboard::take_changed_discs`].
     pub(super) changed: [bool; 2],
 }
@@ -49,7 +51,11 @@ impl<V: VideoChips> Board<V> {
                 eprintln!("{file}: saved");
                 self.discs.saved.push(file);
             }
-            Err(e) => eprintln!("cannot save the disc: {e}"),
+            Err(e) => {
+                let error = format!("cannot save the disc: {e}");
+                eprintln!("{error}");
+                self.discs.errors.push(error);
+            }
         }
         #[cfg(target_arch = "wasm32")]
         let _ = (file, image);
@@ -58,6 +64,11 @@ impl<V: VideoChips> Board<V> {
     /// The files saved since the last call (a watcher should not take them for outside changes).
     pub fn take_saved_disc_files(&mut self) -> Vec<String> {
         std::mem::take(&mut self.discs.saved)
+    }
+
+    /// Why the discs written to could not be saved, since the last call.
+    pub fn take_disc_errors(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.discs.errors)
     }
 
     /// Put `image` in `drive` (None ejects), the disc there saved first if it was written to. It

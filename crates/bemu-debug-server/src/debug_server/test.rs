@@ -227,6 +227,19 @@ fn a_raster_breakpoint_stops_the_running_machine_on_its_line() {
             && stop.contains(r#""reason":"raster""#),
         "{stop}"
     );
+
+    // a run to a position of the beam, once and without a breakpoint there
+    call(&mut server, &mut mb, "POST", "/api/raster_bp?enable=0", "");
+    server.run_to_beam(100, 30);
+    for _ in 0..2 * 19968 {
+        step(&mut server, &mut mb);
+        if server.paused() {
+            break;
+        }
+    }
+    assert!(server.paused(), "it stops there");
+    let (_, position) = call(&mut server, &mut mb, "GET", "/api/beam", "");
+    assert_eq!(position["line"], 100, "{position}");
 }
 
 /// A 6128 booted to BASIC's prompt.
@@ -1584,6 +1597,26 @@ fn query_values_are_percent_decoded() {
     assert_eq!(percent_decode("game%40%34000.bin"), "game@4000.bin");
     assert_eq!(percent_decode("a+b%2"), "a b%2");
     assert_eq!(percent_decode("%é9"), "%é9");
+}
+
+/// A text with a character the keyboard has not is refused whole; a reset forgets what was being
+/// typed.
+#[test]
+fn a_text_is_typed_whole_or_not() {
+    let (mut server, mut mb) = (server(), machine());
+    let (code, _) = call(&mut server, &mut mb, "POST", "/api/keytype", r#"{"text":"AB\u4e00"}"#);
+    assert_eq!((code, server.typing.len()), (400, 0));
+    call(&mut server, &mut mb, "POST", "/api/keytype", r#"{"text":"AB"}"#);
+    assert_eq!(server.typing.len(), 2);
+    call(&mut server, &mut mb, "POST", "/api/basic?reset=1", "10 PRINT 1");
+    assert_eq!(server.typing.len(), 0);
+}
+
+/// Zeros are a binary without a header, not one of a header whose sum is right.
+#[test]
+fn zeros_are_no_amsdos_header() {
+    assert!(parse_binary("a.bin", &[0; 256]).is_err());
+    assert_eq!(parse_binary("a@4000.bin", &[0; 256]).unwrap().data.len(), 256);
 }
 
 #[test]

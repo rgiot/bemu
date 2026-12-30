@@ -101,7 +101,7 @@ impl XMem {
     /// The flash written to its file, if it changed.
     pub fn save(&mut self) -> Result<(), String> {
         if let (true, Some(file)) = (self.flash.changed(), &self.file) {
-            std::fs::write(file, self.flash.bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
+            bemu_base::file::write_whole(file, self.flash.bytes()).map_err(|e| format!("{}: {e}", file.display()))?;
             self.flash.kept();
         }
         Ok(())

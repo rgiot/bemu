@@ -543,6 +543,12 @@ pub(crate) fn warning(ui: &mut egui::Ui, text: impl Into<egui::RichText>) -> egu
     ui.colored_label(ui.visuals().warn_fg_color, text)
 }
 
+/// The content of an [`egui::Area`] may be as wide as the window: egui lays it out in the size it
+/// had before, where a text longer than the last one is cut in small lines.
+pub fn whole_width(ui: &mut egui::Ui) {
+    ui.set_max_width(ui.ctx().content_rect().width() - 32.0);
+}
+
 /// A separator that takes no width: in a column, a line across what is shown of the window
 /// (the window is sized to its content: a `ui.separator()` would take the window's whole width
 /// and keep it from ever getting narrower); in a row, the usual one. In a column narrower than

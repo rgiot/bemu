@@ -230,13 +230,8 @@ impl PicoGx {
             return Err(error(&"not the PicoGX's firmware"));
         }
         // (whole or not at all: a part of it would pass for the firmware the next time)
-        let (file, part) = (self.card.join(FIRMWARE), self.card.join(format!("{FIRMWARE}.part")));
-        std::fs::write(&part, &bytes)
-            .and_then(|()| std::fs::rename(&part, &file))
-            .map_err(|e| {
-                let _ = std::fs::remove_file(&part);
-                format!("{}: {e}", file.display())
-            })?;
+        let file = self.card.join(FIRMWARE);
+        bemu_base::file::write_whole(&file, &bytes).map_err(|e| format!("{}: {e}", file.display()))?;
         Ok(Some(FIRMWARE))
     }
 
@@ -411,7 +406,7 @@ impl PicoGx {
         };
         let file = self.save_file(cartridge);
         let written = std::fs::create_dir_all(self.card.join(SAVES_FOLDER))
-            .and_then(|()| std::fs::write(&file, &self.save_bytes));
+            .and_then(|()| bemu_base::file::write_whole(&file, &self.save_bytes));
         if let Err(e) = written {
             eprintln!("the PicoGX's save {}: {e}", file.display());
         }
@@ -606,12 +601,11 @@ fn ink(value: &str) -> Option<u8> {
         0x54, 0x44, 0x55, 0x5c, 0x58, 0x5d, 0x4c, 0x45, 0x4d, 0x56, 0x46, 0x57, 0x5e, 0x40, 0x5f,
         0x4e, 0x47, 0x4f, 0x52, 0x42, 0x53, 0x5a, 0x59, 0x5b, 0x4a, 0x43, 0x4b,
     ];
-    match value.strip_prefix('#') {
-        Some(number) => {
-            let ink = u8::from_str_radix(number, 16).ok()?;
-            OF_BASIC.contains(&ink).then_some(ink)
-        }
-        None => OF_BASIC.get(value.parse::<usize>().ok()?).copied(),
+    let number = bemu_base::numbers::parse(value)?;
+    if value.bytes().all(|c| c.is_ascii_digit()) {
+        OF_BASIC.get(number as usize).copied()
+    } else {
+        u8::try_from(number).ok().filter(|ink| OF_BASIC.contains(ink))
     }
 }
 

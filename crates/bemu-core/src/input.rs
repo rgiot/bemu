@@ -396,6 +396,10 @@ impl HostKeyboard {
             if held.iter().any(|key| !self.chosen_held.contains(key)) {
                 left.typed.clear();
             }
+            // (nor again and again)
+            if !held.is_empty() {
+                left.repeated.clear();
+            }
             for (host, key) in &self.chosen {
                 motherboard.keyboard_mut().set_pressed(*key, false);
                 if held.contains(host) {
@@ -1236,6 +1240,26 @@ mod test {
             keyboard.apply(&mut machine, &HostInput::default());
         }
         assert!(!machine.keyboard().is_pressed(CpcKey::Digit1));
+    }
+
+    /// A host key another CPC key is chosen for types its character neither when it goes down nor
+    /// as it repeats.
+    #[test]
+    fn a_chosen_key_does_not_repeat_its_character() {
+        let mut machine = crate::motherboard::MotherboardBuilder::default().build();
+        let mut keyboard = HostKeyboard::default();
+        keyboard.set_chosen(&[(HostKey::H, CpcKey::Space)]);
+        for (typed, repeated) in std::iter::once(("h", "")).chain(std::iter::repeat_n(("", "h"), 50)) {
+            let input = HostInput {
+                down: vec![HostKey::H],
+                typed: typed.chars().collect(),
+                repeated: repeated.chars().collect(),
+                ..Default::default()
+            };
+            keyboard.apply(&mut machine, &input);
+            assert!(machine.keyboard().is_pressed(CpcKey::Space));
+            assert!(!machine.keyboard().is_pressed(CpcKey::H));
+        }
     }
 
     /// Polls a keyboard as a frontend does: the host keys down and the characters typed.

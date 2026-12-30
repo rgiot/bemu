@@ -596,7 +596,10 @@ impl CrtcChip for Crtc0 {
 
     fn restored(&mut self, core: &mut Core) {
         self.adjust_counts_to_r5 = core.in_vertical_adjust;
-        self.last_line = false;
+        // (decided on C0<2: it is not looked at again on the line)
+        self.last_line = !core.in_vertical_adjust && core.vcc == core.regs[4] && self.c9_is_last(core);
+        self.additional_armed = self.last_line && core.hcc < 2;
+        self.additional_r5 = self.last_line && core.regs[5] > 0;
     }
 
     fn last_line(&self) -> bool {

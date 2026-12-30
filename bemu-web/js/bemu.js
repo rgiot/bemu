@@ -891,6 +891,9 @@ export class Bemu {
     /** What the menus ask the page: a file to pick, one to save, the volume, fullscreen. */
     #uiRequest(request) {
         switch (request?.type) {
+            case 'running':
+                this.#setRunning(true, false);
+                break;
             case 'fileTarget':
                 this.#showFileTarget(request.target);
                 break;

@@ -19,7 +19,28 @@ pub fn has_extension(name: &str, extensions: &[&str]) -> bool {
         .is_some_and(|extension| extensions.iter().any(|e| extension.eq_ignore_ascii_case(e)))
 }
 
-/// The parts of a path of the card. (`..` goes up, not above the card.)
+/// Whether `part` names something in a folder, and only that: what a program gives cannot lead out
+/// of the card (`..`, a separator, a drive of Windows).
+pub fn is_name(part: &str) -> bool {
+    !matches!(part, "" | "." | "..")
+        && !part.contains(['/', '\\', '\0'])
+        && !(cfg!(windows) && part.contains(':'))
+}
+
+/// Give the file or folder `from` of a card the name `to`, which nothing else has: as FAT, and not
+/// as the hosts that put a file in place of another.
+pub fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    if from == to {
+        return std::fs::metadata(from).map(drop);
+    }
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    std::fs::rename(from, to)
+}
+
+/// The parts of a path of the card. (`..` goes up, not above the card; what cannot be a name is
+/// left out.)
 pub fn components(path: &str) -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
     for part in path.split(['/', '\\']) {
@@ -28,7 +49,8 @@ pub fn components(path: &str) -> Vec<String> {
             ".." => {
                 parts.pop();
             }
-            part => parts.push(part.to_owned()),
+            part if is_name(part) => parts.push(part.to_owned()),
+            _ => {}
         }
     }
     parts

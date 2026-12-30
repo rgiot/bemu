@@ -24,6 +24,12 @@ pub trait Frontend {
     /// Whether the user has not closed the window.
     fn is_open(&self) -> bool;
 
+    /// The user closed the window, and is asked something before it goes: it stays. `false` when it
+    /// cannot.
+    fn keep_open(&mut self) -> bool {
+        false
+    }
+
     /// Whether the window can still be drawn, and its interface used, once the user closed it
     /// (closing only asked bemu to end): it then shows what bemu finishes before ending.
     fn shows_after_close(&self) -> bool {

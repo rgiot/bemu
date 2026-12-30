@@ -437,6 +437,7 @@ impl Condition {
         let mut parser = Parser {
             tokens,
             position: 0,
+            depth: 0,
         };
         let expr = parser.expression(0)?;
         if let Some(token) = parser.tokens.get(parser.position) {
@@ -487,6 +488,10 @@ fn tokenize(source: &str) -> Result<Vec<Token>, String> {
     let mut i = 0;
     let is_name_char = |c: char| c.is_ascii_alphanumeric() || c == '_';
     while i < chars.len() {
+        // (an operator is a level of the tree that says whether it holds)
+        if tokens.len() > MAX_TOKENS {
+            return Err(format!("condition too long: {MAX_TOKENS} words at most"));
+        }
         let c = chars[i];
         let value_expected = !matches!(
             tokens.last(),
@@ -553,10 +558,9 @@ fn tokenize(source: &str) -> Result<Vec<Token>, String> {
                 None => tokens.push(Token::Name(name)),
             }
         } else {
-            let rest: String = chars[i..].iter().collect();
             let operator = OPERATORS
                 .iter()
-                .find(|op| rest.starts_with(**op))
+                .find(|op| op.chars().enumerate().all(|(at, c)| chars.get(i + at) == Some(&c)))
                 .ok_or_else(|| format!("condition {source:?}: unexpected {c:?}"))?;
             tokens.push(Token::Operator(operator));
             i += operator.chars().count();
@@ -588,9 +592,14 @@ const LEVELS: &[&[&str]] = &[
 /// BASIC's `NOT`: looser than the comparisons, tighter than `AND`.
 const NOT_LEVEL: usize = 5;
 
+/// The most a condition is made of, and the most it is nested (each level is on the stack).
+const MAX_TOKENS: usize = 1000;
+const MAX_DEPTH: usize = 50;
+
 struct Parser {
     tokens: Vec<Token>,
     position: usize,
+    depth: usize,
 }
 
 impl Parser {
@@ -600,6 +609,17 @@ impl Parser {
         token
     }
 
+    /// `part`, inside what is being read.
+    fn nested(&mut self, part: impl FnOnce(&mut Self) -> Result<CondExpr, String>) -> Result<CondExpr, String> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err(format!("nested more than {MAX_DEPTH} times"));
+        }
+        let read = part(self);
+        self.depth -= 1;
+        read
+    }
+
     fn expression(&mut self, level: usize) -> Result<CondExpr, String> {
         if level == LEVELS.len() {
             return self.unary();
@@ -607,7 +627,7 @@ impl Parser {
         if level == NOT_LEVEL {
             if self.tokens.get(self.position) == Some(&Token::Operator("NOT")) {
                 self.position += 1;
-                let operand = self.expression(NOT_LEVEL)?;
+                let operand = self.nested(|parser| parser.expression(NOT_LEVEL))?;
                 return Ok(CondExpr::Unary('N', Box::new(operand)));
             }
             return self.expression(level + 1);
@@ -631,7 +651,7 @@ impl Parser {
             self.tokens.get(self.position).cloned()
         {
             self.position += 1;
-            let operand = self.unary()?;
+            let operand = self.nested(Self::unary)?;
             return Ok(if op == "+" {
                 operand
             } else {
@@ -651,7 +671,7 @@ impl Parser {
         match self.next() {
             Some(Token::Number(n)) => Ok(CondExpr::Number(n)),
             Some(Token::Open) => {
-                let inner = self.expression(0)?;
+                let inner = self.nested(|parser| parser.expression(0))?;
                 match self.next() {
                     Some(Token::Close) => Ok(inner),
                     _ => Err("missing ')'".to_owned()),
@@ -661,7 +681,7 @@ impl Parser {
                 if self.next() != Some(Token::Open) {
                     return Err(format!("{name} needs '('"));
                 }
-                let address = self.expression(0)?;
+                let address = self.nested(|parser| parser.expression(0))?;
                 if self.next() != Some(Token::Close) {
                     return Err(format!("{name}( needs ')'"));
                 }
@@ -884,5 +904,13 @@ mod condition_test {
         assert!(Condition::parse("(A == 1").is_err());
         assert!(Condition::parse("A == 1 )").is_err());
         assert!(Condition::parse("A @ 1").is_err());
+        // (nested, or long, beyond what the stack takes)
+        for (before, after) in [("(", ")"), ("-", ""), ("NOT ", ""), ("PEEK(", ")")] {
+            let nested = |times| Condition::parse(&[&before.repeat(times), "1", &after.repeat(times)].concat());
+            assert!(nested(20).is_ok(), "{before}");
+            assert!(nested(100_000).is_err(), "{before}");
+            assert!(nested(400).is_err(), "{before}");
+        }
+        assert!(Condition::parse(&format!("1{}", "+1".repeat(100_000))).is_err());
     }
 }

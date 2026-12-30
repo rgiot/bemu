@@ -555,11 +555,8 @@ impl Palette {
                         }
                     }
                     if keys.enter {
-                        let exact = self
-                            .query
-                            .trim()
-                            .parse::<u16>()
-                            .ok()
+                        let exact = bemu_base::numbers::parse(&self.query)
+                            .and_then(|number| u16::try_from(number).ok())
                             .filter(|n| choices.iter().any(|(c, _)| c == n));
                         taken = exact.or_else(|| choices.get(self.selected).map(|(n, _)| *n));
                     }

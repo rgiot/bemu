@@ -200,7 +200,7 @@ fn save(
     match arg {
         Arg::Path(_) | Arg::Text(_) if target.has_file_system() => {
             let path = arg.path()?;
-            std::fs::write(&path, data).map_err(|e| failed(format!("{}: {e}", path.display())))?;
+            bemu_base::file::write_whole(&path, data).map_err(|e| failed(format!("{}: {e}", path.display())))?;
             said(format!("{} written", path.display()))
         }
         _ => host(
@@ -267,6 +267,7 @@ fn insert_disc_with(
     let two_sided = image.nb_heads() > 1;
     let has_files = target.has_file_system() && !matches!(arg, Arg::Bytes { .. });
     let write_back = target.settings().is_some_and(|s| s.save_discs);
+    may_lose(target, drive)?;
     let mb = target.motherboard_mut();
     if autorun_wanted && two_sided && mb.fdc().drive_kind(drive) == DriveKind::ThreeInch {
         mb.fdc_mut().set_drive_kind(drive, DriveKind::ThreeAndHalfInch);
@@ -292,10 +293,30 @@ fn insert_disc_with(
     ))
 }
 
+/// The disc of `drive` is about to go: what is written to it is saved in its file, if it is to be
+/// (File > Write modified discs back). Where a person is there to answer, a disc whose changes would be
+/// lost stays until they are asked ([`CommandError::UnsavedDisc`], see [`CommandBus::take_losing`]).
+///
+/// [`CommandBus::take_losing`]: super::CommandBus::take_losing
+fn may_lose(target: &mut dyn CommandTarget, drive: FdcDrive) -> Result<(), CommandError> {
+    if !target.asks_before_losing() || !target.motherboard().fdc().is_modified(drive) {
+        return Ok(());
+    }
+    target.motherboard_mut().save_modified_discs();
+    let agreed = target.settings().is_some_and(|s| s.media.may_lose[drive as usize]);
+    if agreed || !target.motherboard().fdc().is_modified(drive) {
+        Ok(())
+    } else {
+        Err(CommandError::UnsavedDisc(drive))
+    }
+}
+
 fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<CommandResult> {
     let (drive, index, action) = drive_of(command.id.as_str())?;
     let letter = if index == 0 { 'A' } else { 'B' };
     Some((|| match action {
+        // (the disc the host put in goes)
+        "gotek" | "gotek-key" if may_lose(target, drive).is_err() => Err(CommandError::UnsavedDisc(drive)),
         // the disc goes in, whatever File > Autorun says (the second disc of a game, a check)
         "insert-no-autorun" => {
             let arg = arg!(command, "Insert a disc image (nothing starts)", ArgKind::OpenFile(DISC_FILES));
@@ -319,10 +340,11 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
         }
         "insert-from-archive" => {
             let entry = arg!(command, "Disc of the archive", ArgKind::Text).text();
-            let archive = target
-                .settings()
-                .filter(|s| !s.media.archive_discs[index].is_empty())
-                .and_then(|s| s.media.discs[index].clone())
+            // (without them, the window that has them answers)
+            let media = &settings(target)?.media;
+            let archive = Some(media)
+                .filter(|media| !media.archive_discs[index].is_empty())
+                .and_then(|media| media.discs[index].clone())
                 .ok_or_else(|| {
                     CommandError::Unavailable(format!(
                         "drive {letter}: the disc does not come from an archive"
@@ -339,6 +361,7 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
                 "New blank disc",
                 ArgKind::SaveFile(&["dsk"], "blank.dsk")
             );
+            may_lose(target, drive)?;
             let image = bemu_media::disc_image::DiscImage::blank_data();
             let file =
                 (target.has_file_system() && !matches!(arg, Arg::Bytes { .. })).then(|| arg.text());
@@ -375,6 +398,7 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
             said(format!("drive {letter}: the disc {} be written to", if protected { "cannot" } else { "can" }))
         }
         "remove-disc" => {
+            may_lose(target, drive)?;
             target.motherboard_mut().insert_disc(drive, None);
             target.motherboard_mut().set_disc_file(drive, None);
             if let Some(settings) = target.settings_mut() {
@@ -390,9 +414,10 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
                     false => said(format!("drive {letter}: the disc is written on its key")),
                 };
             }
-            let file = target
-                .settings()
-                .and_then(|s| s.media.discs[index].clone())
+            let file = settings(target)?
+                .media
+                .discs[index]
+                .clone()
                 .ok_or_else(|| CommandError::Unavailable("the disc has no file: Save as".into()))?;
             let image = target
                 .motherboard()
@@ -428,10 +453,16 @@ fn disc_command(command: &Command, target: &mut dyn CommandTarget) -> Option<Com
                 save_disc_file_as(&file, &image).map_err(failed)?;
                 // (of a Gotek's disc it is a copy: the disc stays the one of its key)
                 if !target.motherboard_mut().fdc_mut().store_device_disc(drive) {
+                    let mut write_back = false;
                     if let Some(settings) = target.settings_mut() {
                         settings.media.disc_inserted(index, Some(file.clone()));
+                        write_back = settings.save_discs;
                     }
-                    target.motherboard_mut().fdc_mut().mark_saved(drive);
+                    let mb = target.motherboard_mut();
+                    if write_back {
+                        mb.set_disc_file(drive, Some(file.clone()));
+                    }
+                    mb.fdc_mut().mark_saved(drive);
                 }
                 said(format!("{file} written"))
             } else {
@@ -965,7 +996,8 @@ mod ui_zoom_test {
 #[cfg(test)]
 mod archive_test {
     use super::*;
-    use crate::commands::HostSettings;
+    use crate::commands::{CommandBus, HostSettings};
+    use std::io::Write;
 
     /// A machine and a host with files.
     struct Host(Mb, HostSettings);
@@ -1070,7 +1102,6 @@ mod archive_test {
     /// both, and the other one replaces it.
     #[test]
     fn another_disc_of_the_archive_goes_in() {
-        use std::io::Write;
         let dir = std::env::temp_dir().join(format!("bemu_archive_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let rhino = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../validation/RHINO.DSK")).unwrap();
@@ -1126,5 +1157,134 @@ mod archive_test {
         assert!(host.1.media.archive_discs[0].is_empty());
         assert!(!state(id, &host).enabled);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A host with someone to answer questions.
+    struct Asked(Host);
+
+    impl CommandTarget for Asked {
+        fn motherboard(&self) -> &Mb {
+            &self.0 .0
+        }
+        fn motherboard_mut(&mut self) -> &mut Mb {
+            &mut self.0 .0
+        }
+        fn settings(&self) -> Option<&HostSettings> {
+            Some(&self.0 .1)
+        }
+        fn settings_mut(&mut self) -> Option<&mut HostSettings> {
+            Some(&mut self.0 .1)
+        }
+        fn asks_before_losing(&self) -> bool {
+            true
+        }
+    }
+
+    /// The disc of drive A changed, as the FDC does it.
+    fn change(mb: &mut Mb, value: u8) {
+        mb.fdc_mut()
+            .edit_image(FdcDrive::A, |disc| disc.write_sector_bytes(0, 0, 0, 0, 0, &[value]))
+            .unwrap()
+            .unwrap();
+    }
+
+    fn first_byte(spec: &str) -> u8 {
+        load_disc_file(spec).unwrap().track(0, 0).unwrap().sectors[0].data[0]
+    }
+
+    /// A disc is saved where it is from, however it was opened, and where it was saved as since.
+    #[test]
+    fn a_disc_is_written_back_to_its_own_file() {
+        let dir = std::env::temp_dir().join(format!("bemu_write_back_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let blank = bemu_media::disc_image::DiscImage::blank_data();
+        let path = |name: &str| dir.join(name).display().to_string();
+        for name in ["a.dsk", "b.dsk"] {
+            save_disc_file(&path(name), &blank).unwrap();
+        }
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file("sides/c.dsk", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(&blank.to_bytes()).unwrap();
+        std::fs::write(path("c.zip"), zip.finish().unwrap().into_inner()).unwrap();
+
+        let mut host = Host(Mb::default(), HostSettings::default());
+        host.1.save_discs = true;
+        host.1.autorun = false;
+        let run = |host: &mut Host, id: &str, arg: String| Command::with_arg(id, Arg::Path(arg.into())).unwrap().execute(host);
+        run(&mut host, "file-open", path("a.dsk")).unwrap();
+        change(&mut host.0, 1);
+        run(&mut host, "drive-a-save-disc-as", path("b.dsk")).unwrap();
+        change(&mut host.0, 2);
+        host.0.save_modified_discs();
+        assert_eq!((first_byte(&path("a.dsk")), first_byte(&path("b.dsk"))), (0xe5, 2));
+
+        // of an archive: by the archive, then named as the session keeps it
+        let inside = format!("{}#sides/c.dsk", path("c.zip"));
+        for (value, spec) in [(3, path("c.zip")), (4, inside.clone())] {
+            run(&mut host, "file-open", spec).unwrap();
+            assert_eq!(host.1.media.discs[0].as_deref(), Some(&*inside));
+            change(&mut host.0, value);
+            host.0.save_modified_discs();
+            assert_eq!(first_byte(&inside), value);
+        }
+        assert!(host.0.take_disc_errors().is_empty());
+
+        // one that cannot be saved is told
+        host.0.set_disc_file(FdcDrive::A, Some(path("none/d.dsk")));
+        change(&mut host.0, 5);
+        host.0.save_modified_discs();
+        assert_eq!(host.0.take_disc_errors().len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The changes of a disc are lost only when the user says so.
+    #[test]
+    fn a_disc_with_changes_does_not_go_before_the_question() {
+        let mut host = Asked(Host(Mb::default(), HostSettings::default()));
+        let mut bus = CommandBus::default();
+        host.0 .0.insert_disc(FdcDrive::A, Some(bemu_media::disc_image::DiscImage::blank_data()));
+        change(&mut host.0 .0, 1);
+        for id in ["drive-a-remove-disc", "exit"] {
+            bus.push_id(id);
+            bus.run(&mut host);
+            let losing = bus.take_losing().expect("asked");
+            assert_eq!((losing.command.id.as_str(), losing.drive), (id, FdcDrive::A));
+            assert!(host.0 .0.fdc().has_disk(FdcDrive::A));
+            assert_eq!(bus.take_reports().count(), 0);
+        }
+        bus.push_id("drive-a-remove-disc");
+        bus.run(&mut host);
+        let mut losing = bus.take_losing().unwrap();
+        losing.agreed[0] = true;
+        bus.push_losing(losing);
+        bus.run(&mut host);
+        assert!(!host.0 .0.fdc().has_disk(FdcDrive::A));
+
+        // agreed once: the next disc has its question
+        host.0 .0.insert_disc(FdcDrive::A, Some(bemu_media::disc_image::DiscImage::blank_data()));
+        change(&mut host.0 .0, 1);
+        bus.push_id("drive-a-remove-disc");
+        bus.run(&mut host);
+        assert!(bus.take_losing().is_some());
+    }
+
+    /// Update writes the snapshot loaded, never the one loaded before it.
+    #[test]
+    fn the_snapshot_to_update_is_the_last_one_loaded() {
+        let dir = std::env::temp_dir().join(format!("bemu_update_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut host = Host(Mb::default(), HostSettings::default());
+        let sna = bemu_snapshot::snapshot::save_sna_bytes(&host.0).unwrap();
+        let files = ["a.sna", "b.sna"].map(|name| dir.join(name));
+        files.iter().for_each(|file| std::fs::write(file, &sna).unwrap());
+        let mut load = |id: &str, arg: Arg| {
+            Command::with_arg(id, arg).unwrap().execute(&mut host).unwrap();
+            host.1.media.snapshot.clone()
+        };
+        assert_eq!(load("snapshot-load", Arg::Path(files[0].clone())).as_ref(), Some(&files[0]));
+        assert_eq!(load("file-open", Arg::Path(files[1].clone())).as_ref(), Some(&files[1]));
+        assert_eq!(load("snapshot-load", Arg::Text(files[0].display().to_string())).as_ref(), Some(&files[0]));
+        assert_eq!(load("file-open", Arg::Bytes { name: "c.sna".into(), data: sna }), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

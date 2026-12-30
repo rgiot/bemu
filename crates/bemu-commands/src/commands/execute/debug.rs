@@ -3,6 +3,7 @@
 //! ([`state`]).
 
 use super::*;
+use bemu_base::numbers::{parse, parse_in};
 
 /// Run `command` if it is one of this area's ([`elsewhere`] otherwise).
 pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
@@ -122,7 +123,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 Arg::Number(number) => (u32::try_from(*number).map_err(|_| invalid())?, None),
                 Arg::Text(text) => {
                     let (branch, at) = text.split_once('@').map_or((text.as_str(), None), |(b, t)| (b, Some(t)));
-                    let branch = branch.trim().parse::<u32>().map_err(|_| invalid())?;
+                    let branch = parse(branch).ok_or_else(invalid)?;
                     let at = at.map(|t| t.trim().parse::<usize>().map_err(|_| invalid())).transpose()?;
                     (branch, at)
                 }
@@ -514,11 +515,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let bytes = words
                 .map(|word| {
                     // bytes in hexadecimal, as a monitor takes them
-                    let digits = word
-                        .trim_start_matches(['&', '#', '$'])
-                        .trim_start_matches("0x");
-                    u8::from_str_radix(digits, 16)
-                        .ok()
+                    parse_in(word, 16)
+                        .and_then(|byte| u8::try_from(byte).ok())
                         .ok_or_else(|| CommandError::Invalid(format!("{word}: not a byte")))
                 })
                 .collect::<Result<Vec<u8>, _>>()?;
@@ -539,8 +537,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .map(|word| {
                     let (bank, rest) = word.split_once(':')?;
                     let (offset, byte) = rest.split_once('=')?;
-                    let offset = u16::from_str_radix(offset, 16).ok().filter(|offset| *offset < 0x4000)?;
-                    Some((bank.parse().ok()?, offset, u8::from_str_radix(byte, 16).ok()?))
+                    let offset = parse_in(offset, 16).filter(|offset| *offset < 0x4000)? as u16;
+                    Some((parse(bank)?.try_into().ok()?, offset, parse_in(byte, 16)?.try_into().ok()?))
                 })
                 .collect::<Option<Vec<(u16, u16, u8)>>>()
                 .ok_or_else(|| CommandError::Invalid("not BANK:OFFSET=BYTE".into()))?;
@@ -562,17 +560,17 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let mut words = text.split_whitespace();
             let pen = match words.next().map(str::to_uppercase).as_deref() {
                 Some("B" | "BORDER") => 16,
-                Some(word) => word
-                    .parse::<u8>()
-                    .ok()
+                Some(word) => parse(word)
                     .filter(|&pen| pen <= 16)
+                    .map(|pen| pen as u8)
                     .ok_or_else(|| CommandError::Invalid(format!("{word}: not a pen")))?,
                 None => return Err(CommandError::Invalid("PEN INK".into())),
             };
             let ink = words
                 .next()
-                .and_then(|word| word.parse::<u8>().ok())
+                .and_then(parse)
                 .filter(|&ink| ink <= 26)
+                .map(|ink| ink as u8)
                 .ok_or_else(|| CommandError::Invalid("an ink 0-26".into()))?;
             // the pen selected, then its ink, as the Z80 would write them; the pen the program
             // selected is selected again
@@ -806,19 +804,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let entry = arg.text();
             let entry = entry.trim();
             let (debugger, _) = debugger(target)?;
-            let statement = entry
-                .strip_prefix('&')
-                .or_else(|| entry.strip_prefix("0x"))
-                .map(|hex| u16::from_str_radix(hex, 16))
-                .transpose()
-                .map_err(|_| CommandError::Invalid(format!("{entry}: not a statement's address")))?;
-            let line = if statement.is_some() {
-                None
-            } else {
-                Some(entry.parse::<u16>().map_err(|_| {
-                    CommandError::Invalid(format!("{entry}: a line number, or 0xHHHH"))
-                })?)
-            };
+            let number = parse(entry)
+                .and_then(|number| u16::try_from(number).ok())
+                .ok_or_else(|| CommandError::Invalid(format!("{entry}: a line number, or 0xHHHH")))?;
+            // (a line is in decimal, as BASIC has it)
+            let is_line = entry.bytes().all(|c| c.is_ascii_digit());
+            let (line, statement) = (is_line.then_some(number), (!is_line).then_some(number));
             let mut lines = debugger.basic_line_breakpoints().clone();
             let mut statements = debugger.basic_statement_breakpoints().clone();
             if let Some(line) = line {

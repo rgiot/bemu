@@ -2,6 +2,7 @@
 //! frontends (see [`crate::autorun`]). One character after the other, each held for 2 frames then
 //! released for 2 frames, with `\(WAIT n)` pauses.
 
+use bemu_base::counter::reached;
 use std::collections::VecDeque;
 
 use bemu_input::keyboard::{CpcKey, KeyboardLayout};
@@ -160,7 +161,7 @@ impl Typist {
     pub(crate) fn starting_at(mut self, t_states: usize) -> Self {
         self.base = t_states;
         if let Some(latest) = &mut self.waiting_for_a_key {
-            *latest += t_states;
+            *latest = latest.wrapping_add(t_states);
         }
         self
     }
@@ -177,7 +178,7 @@ impl Typist {
         };
         let since = now.saturating_sub(self.base);
         let waiting = since >= JUMPBLOCK_READY && motherboard.pc_watch_hit();
-        if waiting || now >= latest {
+        if waiting || reached(now, latest) {
             motherboard.watch_pc(None);
             // the moment did not come: the machine does it now
             motherboard.fire_pc_trigger();
@@ -187,7 +188,7 @@ impl Typist {
             self.waiting_for_a_key = None;
             // a key pressed in the first scans after it is lost (between 20 and 50 ms): 100 ms
             let settle = if motherboard.model().is_plus() { KEY_SETTLE_PLUS_T_STATES } else { KEY_SETTLE_T_STATES };
-            self.next_at = now + if waiting { settle } else { 0 };
+            self.next_at = now.wrapping_add(if waiting { settle } else { 0 });
             return false;
         }
         // the jumpblock set up (or changed: another firmware), its routine watched
@@ -210,7 +211,7 @@ impl Typist {
         if self.wait_for_a_key(motherboard, now) {
             return;
         }
-        if now >= self.next_at {
+        if reached(now, self.next_at) {
             if let Some(source) = self.basic.take() {
                 // as LOAD would (BASIC is up by now: --type-at); what the tokenizer can't read
                 // is typed instead (slower: the firmware tokenizes it)
@@ -235,7 +236,7 @@ impl Typist {
                 }
             }
         }
-        if now < self.next_at {
+        if !reached(now, self.next_at) {
             // Held keys stay pressed even if something else (the window's
             // host keyboard) released them meanwhile.
             for &key in self.pressed.iter().flatten() {
@@ -253,7 +254,7 @@ impl Typist {
                     }
                     self.keys.push_front(Step::Keys(keys));
                     self.ahead = true;
-                    self.next_at = now + MODIFIER_AHEAD_T_STATES;
+                    self.next_at = now.wrapping_add(MODIFIER_AHEAD_T_STATES);
                     return;
                 }
                 Some(Step::Keys(keys)) => {
@@ -261,7 +262,7 @@ impl Typist {
                     (keys, true)
                 }
                 Some(Step::Pause(t_states)) => {
-                    self.next_at = now + t_states;
+                    self.next_at = now.wrapping_add(t_states);
                     return;
                 }
                 None => return,
@@ -273,7 +274,7 @@ impl Typist {
         if pressed {
             self.pressed = Some(keys);
         }
-        self.next_at = now + KEY_T_STATES;
+        self.next_at = now.wrapping_add(KEY_T_STATES);
     }
 }
 

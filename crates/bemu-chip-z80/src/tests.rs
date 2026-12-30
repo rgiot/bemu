@@ -435,3 +435,20 @@ fn registers_operation() {
     r16.inc();
     assert_eq!(r16.value(), 1);
 }
+
+/// /RESET clears I and R, and nothing begun before it is left to do.
+#[test]
+fn a_reset_forgets_what_was_begun() {
+    let mut cpu = Z80::default();
+    cpu.reset();
+    let (i, r) = (cpu.i.value(), cpu.r.value());
+    cpu.i.set(0x12);
+    cpu.r.set(0x34);
+    cpu.nmi_pending = true;
+    cpu.interruption_received = true;
+    cpu.ei_shadow = 1;
+    cpu.reset();
+    assert_eq!((cpu.i.value(), cpu.r.value()), (i, r));
+    assert_eq!((i, r), (0, 0));
+    assert!(!cpu.nmi_pending && !cpu.interruption_received && cpu.ei_shadow == 0);
+}

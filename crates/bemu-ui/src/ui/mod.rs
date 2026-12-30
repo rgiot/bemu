@@ -147,6 +147,8 @@ pub struct Gui {
     ctx: egui::Context,
     palette: Option<palette::Palette>,
     prompt: Option<prompt::Prompt>,
+    /// The command that waits to know what becomes of a disc's changes.
+    losing: Option<bemu_commands::commands::Losing>,
     views: BTreeSet<ViewKey>,
     windows: Windows,
     texts: Vec<(String, String)>,
@@ -325,6 +327,7 @@ impl Gui {
             ctx,
             palette: None,
             prompt: None,
+            losing: None,
             views: BTreeSet::new(),
             windows: Windows::default(),
             texts: Vec::new(),
@@ -789,7 +792,17 @@ impl Gui {
                 true
             }
             HostRequest::SaveFrom { view, id, file } => {
-                match self.windows.get(self.windows.used(*view)).file(id, file) {
+                let window = self.windows.get(self.windows.used(*view));
+                let data = window.file(id, file);
+                // (a source has changes until its file has them; it may be in a tab behind another)
+                #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+                if let Some(source) = window.sources().into_iter().find(|source| source.is_to_write(file)) {
+                    let written = source.write();
+                    let trouble = source.trouble().map(str::to_owned);
+                    self.notify(trouble.unwrap_or_else(|| format!("{} written", file.display())), !written);
+                    return true;
+                }
+                match data {
                     Some(data) => self.files.push((file.display().to_string(), data)),
                     None => self.notify("Nothing to save: open the window first", true),
                 }
@@ -1204,6 +1217,15 @@ impl Gui {
                 self.palette = None;
             }
         }
+        if let Some(losing) = bus.take_losing() {
+            self.losing = Some(losing);
+        }
+        // (one question at a time: Save as asks its file)
+        if self.prompt.is_none() {
+            if let Some(losing) = self.losing.take() {
+                self.losing = prompt::unsaved_disc(ctx, target, bus, losing);
+            }
+        }
         if let Some(prompt) = &mut self.prompt {
             match prompt.show(ctx, target) {
                 prompt::Answer::Waiting => {}
@@ -1344,33 +1366,47 @@ impl Gui {
         if self.toasts.is_empty() && self.progress.is_none() {
             return;
         }
-        egui::Area::new(egui::Id::unique("toasts"))
-            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -12.0])
-            .interactable(false)
-            .show(ctx, |ui| {
-                if let Some((text, fraction)) = &self.progress {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.label(text.as_str());
-                        ui.add(
-                            egui::ProgressBar::new(*fraction)
-                                .desired_width(320.0)
-                                .show_percentage(),
-                        );
-                    });
-                }
-                for toast in &self.toasts {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        let text = egui::RichText::new(&toast.text);
-                        ui.label(if toast.error {
-                            text.color(ui.visuals().error_fg_color)
-                        } else {
-                            text
-                        });
-                    });
-                }
-            });
+        show_toasts(ctx, &self.toasts, &self.progress);
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
+}
+
+/// The messages at the bottom of the picture, under a long task's progress: where they are.
+fn show_toasts(ctx: &egui::Context, toasts: &VecDeque<Toast>, progress: &Option<(String, f32)>) -> egui::Rect {
+    let id = egui::Id::unique("toasts");
+    let before = egui::AreaState::load(ctx, id).and_then(|area| area.size);
+    let shown = egui::Area::new(id)
+        .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -12.0])
+        .interactable(false)
+        .show(ctx, |ui| {
+            widgets::whole_width(ui);
+            if let Some((text, fraction)) = progress {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.label(text.as_str());
+                    ui.add(
+                        egui::ProgressBar::new(*fraction)
+                            .desired_width(320.0)
+                            .show_percentage(),
+                    );
+                });
+            }
+            for toast in toasts {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    let text = egui::RichText::new(&toast.text);
+                    ui.label(if toast.error {
+                        text.color(ui.visuals().error_fg_color)
+                    } else {
+                        text
+                    });
+                });
+            }
+        });
+    // (centred by the size it had before: drawn again where it goes)
+    let rect = shown.response.rect;
+    if before != Some(rect.size()) {
+        ctx.request_discard("the messages changed");
+    }
+    rect
 }
 
 /// In fullscreen, the bars hide this many seconds after the pointer was last used.
@@ -1431,6 +1467,31 @@ mod tests {
     use bemu_commands::commands::{CommandBus, CommandTarget, HostSettings};
     use bemu_debug_server::debug_server::DebugServer;
     use bemu_core::motherboard::Motherboard;
+
+    /// A message takes the lines it needs, whatever the width of the one before it.
+    #[test]
+    fn a_message_after_a_short_one_is_on_a_line() {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+            ..Default::default()
+        };
+        let mut shown = |text: &str| {
+            let toasts = VecDeque::from([Toast { text: text.to_owned(), error: false, until: 10.0 }]);
+            let mut rect = egui::Rect::NOTHING;
+            ctx.run_ui(input.clone(), |root| rect = show_toasts(root.ctx(), &toasts, &None)).textures_delta.clear();
+            rect
+        };
+        shown("ok");
+        let short = shown("ok");
+        let long = shown("the disc of the drive A is written back to its file: a_game_with_a_name.dsk");
+        assert_eq!(long.height(), short.height());
+        assert!(long.width() > 4.0 * short.width());
+        assert!((long.center().x - 400.0).abs() < 1.0, "in the middle at once: {long:?}");
+        let again = shown("ok");
+        assert_eq!(again.size(), short.size());
+        assert!(shown(&"a very long message ".repeat(20)).height() > short.height(), "wider than the picture");
+    }
 
     /// egui (since 0.37) has no fonts unless `default_fonts` is on: every character of the interface was a
     /// square.
@@ -2046,8 +2107,22 @@ mod tests {
         is(&open(&mut gui, "c.csl"), &[(0, "a"), (0, "b"), (1, "c")]);
         is(&open(&mut gui, "d.csl"), &[(0, "a"), (0, "b"), (1, "c"), (1, "d")]);
         gui.windows.use_now(first);
-        gui.handle(&HostRequest::SaveFrom { view: View::Script, id: name!("csl-save"), file: "e.csl".into() });
-        assert_eq!(gui.files.last().map(|(file, data)| (file.as_str(), data.as_slice())), Some(("e.csl", &b"b"[..])));
+        let folder = std::env::temp_dir().join(format!("bemu-save-source-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let save = |gui: &mut Gui, file: &std::path::Path| {
+            gui.handle(&HostRequest::SaveFrom { view: View::Script, id: name!("csl-save"), file: file.into() });
+            gui.windows.title(first)
+        };
+        // it has changes until they are written
+        assert_eq!(save(&mut gui, &folder.join("none/e.csl")), "e.csl* - CSL script");
+        assert_eq!(save(&mut gui, &folder.join("e.csl")), "e.csl - CSL script");
+        assert_eq!(std::fs::read(folder.join("e.csl")).unwrap(), b"b");
+        // the tab that asked is written, not the one shown since
+        gui.windows.sources(View::Script).next().unwrap().1.saving = true;
+        assert_eq!(save(&mut gui, &folder.join("f.csl")), "e.csl - CSL script");
+        assert_eq!(std::fs::read(folder.join("f.csl")).unwrap(), b"a");
+        assert!(gui.windows.sources(View::Script).all(|(_, source)| !source.changed));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// The Keyboard shortcuts window takes the next chord, whatever command has it.

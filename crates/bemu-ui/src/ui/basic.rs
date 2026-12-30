@@ -159,7 +159,7 @@ pub(super) fn line_picker(
         });
     if enter {
         // the line typed exactly, else the one chosen in the list
-        let exact = query.trim().parse::<u16>().ok().filter(|n| choices.iter().any(|(c, _)| c == n));
+        let exact = bemu_base::numbers::parse(query).and_then(|n| u16::try_from(n).ok()).filter(|n| choices.iter().any(|(c, _)| c == n));
         taken = exact.or_else(|| choices.get(*selected).map(|(n, _)| *n));
     }
     taken
@@ -396,7 +396,7 @@ impl ViewWindow for BasicWindow {
             ui.label("Go to line");
             // the line typed, or the next one of the program
             let found = |text: &str| {
-                let number = text.trim().parse::<u16>().ok()?;
+                let number = u16::try_from(bemu_base::numbers::parse(text)?).ok()?;
                 lines.iter().find(|l| l.number >= number).map(|l| l.number)
             };
             let valid = self.find.trim().is_empty() || found(&self.find).is_some();

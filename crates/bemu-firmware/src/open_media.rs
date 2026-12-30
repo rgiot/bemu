@@ -116,8 +116,9 @@ pub struct ArchiveEntry {
 /// (a page has no file to read it from again).
 #[derive(Clone)]
 pub struct ArchiveHold {
-    /// The archive's own name.
+    /// The archive's own name, its path when it is a file of the host (`on_disk`).
     pub name: String,
+    pub on_disk: bool,
     pub bytes: Arc<Vec<u8>>,
     /// What it holds that can be opened, the one opened first.
     pub entries: Vec<ArchiveEntry>,

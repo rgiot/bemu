@@ -220,6 +220,10 @@ hexadecimal. A protected BASIC program runs but is not listed.
 motor stops, when another disc replaces it and at the end. An HFE is saved as HFE v3, a DSK as an
 extended DSK, a disc taken from a zip archive replaces its entry (the other files are kept).
 
+Without it, the window asks before a disc the CPC or the disc editor wrote to is lost (another one
+inserted, the disc taken out, the end): Save, Save as..., Don't save or Cancel. A script and the
+debug server are not asked.
+
 Drives are 3" ones by default, as on a 664/6128 and the DDI-1's FD-1: one head, so the FDC's side
 select is ignored and the side read is the side put up; right Alt+F1 in the window turns the disc of drive A
 over (right Alt+Shift+F1: drive B), which reads the other side of a double-sided image. `--drive-a 3.5`
@@ -699,7 +703,7 @@ inputs plays it again. The mice, the light guns and the discs are not in the fil
 
 The Media browser (File > Media browser, desktop only) shows the discs, tapes, snapshots and
 cartridges of a folder and the files on a disc. The Messages window (Tools > Messages) keeps what
-the emulator said, and runs a command by its name: `poke-add &4000 9`.
+the emulator said and its errors.
 
 The Screen memory window (Debug > Code and memory > Screen memory) draws the memory as graphics: the screen by default, following the
 CRTC and the Gate Array, or any address, width, mode, paging and order of the bytes (the CRTC's, by
@@ -1262,7 +1266,7 @@ workspace keeps. What the machine does after a command is told there as in the t
 instructions of `step 3`, the lines of a `trace`, what the command of a checkpoint prints, the
 checkpoint that stopped a run and where.
 Debug > Monitor > Run a monitor command… runs one line from anywhere (the palette, a shortcut
-given to it, the Messages window: `monitor-run step 3`) and opens the window on its answer.
+given to it) and opens the window on its answer.
 
 What to know when coming from VICE:
 

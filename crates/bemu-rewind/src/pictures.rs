@@ -53,10 +53,13 @@ impl Pictures {
         let kept = self.kept.split_off(&t_state);
         let bytes = kept.values().map(|p| p.bytes.len()).sum();
         self.bytes -= bytes;
+        // (what comes in their place is to be thinned in turn)
+        let thinned_until = self.thinned_until;
+        self.thinned_until = thinned_until.min(t_state);
         Pictures {
             kept,
             bytes,
-            thinned_until: self.thinned_until.min(t_state),
+            thinned_until,
         }
     }
 
@@ -222,15 +225,44 @@ impl Timeline {
         self.count(-(freed as isize));
     }
 
-    /// The picture shown at `t_state` (the last kept at or before it, within a second): its
+    /// The picture shown at `t_state` (the last kept at or before it, within some a second): its
     /// T-state and its RGB pixels, [`PICTURE_WIDTH`] × [`PICTURE_HEIGHT`].
     pub fn picture_at(&self, t_state: usize) -> Option<(usize, Vec<u8>)> {
         let (&at, picture) = self.pictures.kept.range(..=t_state).next_back()?;
-        (t_state - at <= SPARSE_EVERY).then(|| (at, decode(&picture.bytes)))
+        (t_state - at <= SPARSE_EVERY + 2 * RECENT_EVERY).then(|| (at, decode(&picture.bytes)))
     }
 
     /// The pictures kept, and what they take.
     pub fn pictures(&self) -> (usize, usize) {
         (self.pictures.kept.len(), self.pictures.bytes())
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    fn filled(pictures: &mut Pictures, from: usize, to: usize) {
+        for t in (from..to).step_by(RECENT_EVERY) {
+            pictures.kept.insert(t, Picture { bytes: vec![0] });
+            pictures.bytes += 1;
+        }
+    }
+
+    /// The pictures of a branch are thinned as those they replace were.
+    #[test]
+    fn a_branch_is_thinned_too() {
+        let end = 10 * SPARSE_EVERY;
+        let mut pictures = Pictures::default();
+        filled(&mut pictures, 0, end);
+        pictures.thin(end);
+        let thin = pictures.kept.len();
+        pictures.split_off(5 * SPARSE_EVERY);
+        filled(&mut pictures, 5 * SPARSE_EVERY, end);
+        pictures.thin(end);
+        assert!(pictures.kept.len() <= thin + 1, "{} for {thin}", pictures.kept.len());
+        // and none is too far to be shown
+        let far = pictures.kept.keys().zip(pictures.kept.keys().skip(1)).map(|(a, b)| b - a).max().unwrap();
+        assert!(far <= SPARSE_EVERY + 2 * RECENT_EVERY, "{far}");
     }
 }

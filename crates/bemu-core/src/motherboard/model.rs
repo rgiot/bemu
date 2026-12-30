@@ -28,7 +28,8 @@ impl<V: VideoChips> Board<V> {
         let crtc_type = self.crtc_for_model(model);
         self.replace_crtc(crtc_type);
         self.memory.set_firmware(model, self.keyboard_layout);
-        self.ram_banking = model.has_ram_banking();
+        // (an expansion card decodes the MMR on any model)
+        self.ram_banking = model.has_ram_banking() || self.large_ram_expansion.is_some();
         self.set_disc_interface(model.has_disc_interface());
         self.pal.reset();
         if !model.is_plus() {

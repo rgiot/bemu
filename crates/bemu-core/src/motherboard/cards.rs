@@ -199,6 +199,8 @@ impl<V: VideoChips> Board<V> {
     pub fn unplug_printer(&mut self) -> Option<Box<dyn PrinterDevice>> {
         self.host_changed();
         let device = self.printer_port.take().and_then(|mut port| port.unplug());
+        // nothing drives BUSY: it is high, as with no printer
+        self.ppi.set_pin(PpiPin::B6, true);
         self.update_sound_mix();
         device
     }

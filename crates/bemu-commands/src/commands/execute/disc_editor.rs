@@ -220,7 +220,7 @@ fn edit(target: &mut dyn CommandTarget, change: &Value) -> CommandResult {
                 Some(folder) if target.has_file_system() => {
                     for (name, bytes) in &contents {
                         let path = std::path::Path::new(folder).join(name);
-                        std::fs::write(&path, bytes)
+                        bemu_base::file::write_whole(&path, bytes)
                             .map_err(|e| failed(format!("{}: {e}", path.display())))?;
                     }
                     said(format!("{} written in {folder}", list.join(", ")))

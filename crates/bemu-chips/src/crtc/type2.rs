@@ -147,6 +147,14 @@ impl CrtcChip for Crtc2 {
         self.lone_extra_line = false;
     }
 
+    fn restored(&mut self, core: &mut Core) {
+        let last = !core.in_vertical_adjust && core.vcc == core.regs[4] && core.vlc == core.regs[9];
+        self.last_line = last;
+        // (the HSYNC of the line is over)
+        self.previous_last_line = last && core.hcc > core.regs[2] && !core.hsync();
+        self.last_line_management = !(core.vcc.value() == 0 && core.vlc.value() == 0);
+    }
+
     // ---- register writes ----
 
     fn register_written(&mut self, core: &mut Core, r: u8, previous: PreviousRegisters) {

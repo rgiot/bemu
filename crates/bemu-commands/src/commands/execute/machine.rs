@@ -47,7 +47,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             // the file chosen for the slot asked (`5=`, below)
             let asked = target.settings_mut().and_then(|settings| settings.rom_slot.take());
             let text = arg.text();
-            let names_its_slot = text.split_once('=').is_some_and(|(slot, _)| slot.trim().parse::<u8>().is_ok());
+            let names_its_slot = text.split_once('=').is_some_and(|(slot, _)| bemu_base::numbers::parse(slot).is_some());
             let text = match asked.filter(|_| !names_its_slot) {
                 Some(slot) => format!("{slot}={text}"),
                 None => text,
@@ -55,10 +55,9 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let (slot, file) = text
                 .split_once('=')
                 .ok_or_else(|| CommandError::Invalid("SLOT=FILE".into()))?;
-            let slot: u8 = slot
-                .trim()
-                .parse()
-                .map_err(|_| CommandError::Invalid(format!("{slot}: a slot from 0 to 255")))?;
+            let slot = bemu_base::numbers::parse(slot)
+                .and_then(|number| u8::try_from(number).ok())
+                .ok_or_else(|| CommandError::Invalid(format!("{slot}: a slot from 0 to 255")))?;
             if file.trim().is_empty() {
                 settings(target)?.rom_slot = Some(slot);
                 return ask(command.id, "ROM file", ArgKind::OpenFile(&["rom", "bin"]));
