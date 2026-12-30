@@ -1656,6 +1656,12 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
                 (name!("video-rendering-mm12"), "MM12"),
                 (name!("video-rendering-trinitron"), "Trinitron"),
                 (name!("video-rendering-atari"), "Atari"),
+                (name!("video-rendering-raw-ctm"), "Raw CTM"),
+                (name!("video-rendering-raw-cm14"), "Raw CM14"),
+                (name!("video-rendering-raw-gt65"), "Raw GT65"),
+                (name!("video-rendering-raw-mm12"), "Raw MM12"),
+                (name!("video-rendering-raw-trinitron"), "Raw Trinitron"),
+                (name!("video-rendering-raw-atari"), "Raw Atari"),
             ];
             ui.vertical(|ui| {
                 for row in renderings.chunks(3) {

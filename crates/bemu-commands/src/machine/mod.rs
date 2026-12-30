@@ -309,7 +309,7 @@ impl Machine {
     /// The display of the settings; "ctm" is the colour monitor sold with the machine, so a CM14 on a
     /// CPC+ (which a cartridge makes of any model).
     pub fn display(&self) -> (DisplayMode, Warp) {
-        let mut mode = self.config.display().unwrap_or(DisplayMode::Raw);
+        let mut mode = self.config.display().unwrap_or(DisplayMode::RAW);
         if mode == DisplayMode::Crt(CrtProfile::Ctm644) && self.motherboard.model().is_plus() {
             mode = DisplayMode::Crt(CrtProfile::Cm14Krusty);
         }
@@ -1018,7 +1018,7 @@ mod tests {
         };
         assert_eq!(shown("6128", "ctm"), DisplayMode::Crt(CrtProfile::Ctm644));
         assert_eq!(shown("6128plus", "ctm"), DisplayMode::Crt(CrtProfile::Cm14Krusty));
-        assert_eq!(shown("6128plus", "raw"), DisplayMode::Raw);
+        assert_eq!(shown("6128plus", "raw"), DisplayMode::RAW);
         assert_eq!(shown("6128plus", "gt65"), DisplayMode::Crt(CrtProfile::Gt65));
     }
 

@@ -9,7 +9,7 @@ use super::{
     parse_chords, spec, Arrange, HostRequest, Outcome, Recording, Shortcuts, Speed, Theme, View,
 };
 use bemu_chips::crtc::CrtcType;
-use bemu_display::display::{crt::CrtProfile, DisplayMode};
+use bemu_display::display::{crt::CrtProfile, DisplayMode, RawMonitor};
 use bemu_chips::fdc::{DriveKind, FdcDrive};
 use bemu_chips::ga::GateArrayType;
 use bemu_core::input::{HostLayout, KeyboardMapping};
@@ -44,8 +44,14 @@ const PLATFORMS: [(&str, CpcModel); 6] = [
     ("gx4000", CpcModel::Gx4000),
 ];
 
-const RENDERINGS: [(&str, DisplayMode); 9] = [
-    ("raw", DisplayMode::Raw),
+const RENDERINGS: [(&str, DisplayMode); 15] = [
+    ("raw", DisplayMode::RAW),
+    ("raw-ctm", DisplayMode::Raw(RawMonitor::Ctm)),
+    ("raw-cm14", DisplayMode::Raw(RawMonitor::Cm14)),
+    ("raw-gt65", DisplayMode::Raw(RawMonitor::Gt65)),
+    ("raw-mm12", DisplayMode::Raw(RawMonitor::Mm12)),
+    ("raw-trinitron", DisplayMode::Raw(RawMonitor::Trinitron)),
+    ("raw-atari", DisplayMode::Raw(RawMonitor::Atari)),
     ("lcd", DisplayMode::Lcd),
     ("ctm", DisplayMode::Crt(CrtProfile::Ctm644)),
     ("krusty", DisplayMode::Crt(CrtProfile::CtmKrusty)),
@@ -1011,13 +1017,20 @@ mod archive_test {
         assert_eq!(host.1.display, DisplayMode::Lcd);
         assert_eq!(host.1.display.monitor().model_name(), "LCD");
         // every rendering of the menu has its command, and F9 goes through them all
-        let mut mode = DisplayMode::Raw;
-        for _ in 0..RENDERINGS.len() {
-            let (name, _) = RENDERINGS.iter().find(|(_, m)| *m == mode).expect("a rendering");
+        // (the raw pictures of each monitor as one)
+        for (name, mode) in RENDERINGS {
             assert!(crate::commands::spec(&format!("video-rendering-{name}")).is_some(), "{name}");
+            assert_eq!(name.parse(), Ok(mode));
+        }
+        let mut mode = DisplayMode::RAW;
+        for _ in RENDERINGS
+            .iter()
+            .filter(|(_, mode)| !mode.is_raw() || *mode == DisplayMode::RAW)
+        {
+            assert!(RENDERINGS.iter().any(|(_, m)| *m == mode), "{mode:?}");
             mode = mode.next();
         }
-        assert_eq!(mode, DisplayMode::Raw);
+        assert_eq!(mode, DisplayMode::RAW);
     }
 
     /// A CPC with a CTM that becomes a CPC+ has a CM14, and the CTM again when it is a CPC.

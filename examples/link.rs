@@ -170,7 +170,7 @@ impl Cpcs {
                 for (nth, screen) in screens(&mut self.cpcs).iter().enumerate() {
                     let path = path(name, nth, "png");
                     let saved = match display {
-                        DisplayMode::Raw => screen.save(&path),
+                        DisplayMode::Raw(_) => screen.save(&path),
                         _ => display.filter().render_to_image(screen).save(&path),
                     };
                     saved.map_err(|e| format!("{path}: {e}"))?;
@@ -194,7 +194,7 @@ fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let (mut link, mut disc) = (None, None);
     let (mut count, mut seed, mut folder, mut display) =
-        (2, 1u64, ".".to_owned(), DisplayMode::Raw);
+        (2, 1u64, ".".to_owned(), DisplayMode::RAW);
     let mut steps = Vec::new();
     while let Some(arg) = args.next() {
         let mut value = || {

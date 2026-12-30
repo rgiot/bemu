@@ -914,6 +914,17 @@ video is recorded nothing changes until its end. The raw picture has no tube, bu
 monitor puts them: a program that sends two line syncs, or none, bends it as a CTM's on a CPC and as a CM14's on a
 CPC+.
 
+The raw picture of another monitor is a choice of its own (Video > Monitor > Rendering > Raw CTM, Raw CM14..., or
+`--display raw-ctm`, `raw-cm14`, `raw-gt65`, `raw-mm12`, `raw-trinitron`, `raw-atari`), kept whatever the machine is.
+How the CTM and the CM14 take the sync is measured on photographs of real ones, and a GT65's lines are not moved by
+a second sync. Nobody measured the MM12, the Trinitron and the Atari: they bend as the CTM. The LCD has no tube, so
+no raw picture of its own.
+
+A monitor has nothing of the machine but the red, the green, the blue and the sync. On every tube, raw or not, a sync
+pulse is drawn at true black (0) wherever it is in the line, and a black ink is a dark grey (`--black-level`, 24 of 255), so
+the place of the sync can be seen. The Gate Array blanks the picture a little before the pulse and, for a wide
+HSYNC, after it: on the wire that is the voltage of a black ink, and it is drawn as one.
+
 `--display lcd` (Video > Monitor > Rendering > LCD, or right Alt+F2) shows the picture as a flat panel
 does behind what digitises a 15 kHz signal for it (a television's SCART input, a converter to
 HDMI, a capture rig), not as a tube:

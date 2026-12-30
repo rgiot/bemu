@@ -402,7 +402,19 @@ pub enum LineSync {
     OfMachine,
 }
 
+/// What a black ink is drawn at when nobody turned the knob (0-255, see [`Monitor::with_black_level`]):
+/// a dark grey that is told apart from the sync, which is at 0, in the raw picture and through every
+/// tube's shader (17 and 4 there for a CTM; at 8, ACE-DL's, 5 and 1: the same black to the eye). The dark
+/// parts of the photographs of real CTMs are lighter still, at 3.5 % of the light of a white; this
+/// is 0.9 %.
+pub const DEFAULT_BLACK_KNOB: u8 = 24;
+
 /// Which monitor the CPC is plugged into: how it takes the sync pulses and how dark its black is.
+///
+/// All it has of the machine is what its cable carries: the levels of R, G and B, and one sync, the
+/// composite one ([`MonitorOf::receive`] makes it of the two it is given, which nothing after it
+/// sees). A black ink and the Gate Array's blanking are one voltage, 0. A sync pulse is no light at
+/// all, on every tube and wherever it is in the line: the picture shows where it is.
 ///
 /// A type, not a value: [`MonitorOf`] is compiled once for each model, so what a model decides
 /// costs nothing at each pixel (its constants fold, the branches of the other model are not even
@@ -412,9 +424,6 @@ pub trait MonitorModel: Copy + Default + std::fmt::Debug + Send + 'static {
     const NAME: &'static str;
     /// What the other sync pulses of a line, or none at all, do to its picture.
     const LINE_SYNC: LineSync;
-    /// The sync comes on the video: any pulse is blacker than black and cuts the beam, where
-    /// with a separate sync only the pulses the line oscillator listens to do.
-    const SYNC_ON_VIDEO: bool;
 
     /// The picture it shows of a frame: its first tick after the line's start, how many ticks
     /// across, its first line and how many lines. A tube's is the CTM 644's (see
@@ -449,7 +458,6 @@ pub struct Ctm644;
 impl MonitorModel for Ctm644 {
     const NAME: &'static str = "CTM 644";
     const LINE_SYNC: LineSync = LineSync::Ctm644;
-    const SYNC_ON_VIDEO: bool = false;
 
     fn black_level(knob: u8) -> u8 {
         knob
@@ -465,16 +473,15 @@ pub struct Raw;
 impl MonitorModel for Raw {
     const NAME: &'static str = "raw";
     const LINE_SYNC: LineSync = LineSync::OfMachine;
-    const SYNC_ON_VIDEO: bool = Ctm644::SYNC_ON_VIDEO;
 
     fn black_level(knob: u8) -> u8 {
         Ctm644::black_level(knob)
     }
 }
 
-/// The GT64/GT65 green monitors: they take the LUM output, the sync mixed in, so every sync
-/// pulse is blacker than black and cuts the beam, where a black ink stays a lit green (only
-/// the HSYNC and VSYNC show black, on a real GT65's photo of Madness). Their line sync is
+/// The GT64/GT65 green monitors: they take the LUM output, the sync mixed in, blacker than black,
+/// where a black ink stays a lit green (only the HSYNC and VSYNC show black, on a real GT65's
+/// photo of Madness). Their line sync is
 /// discrete (a diode-pair phase comparator and an LC oscillator, no LA7800): the other pulses
 /// of a line do not pull the picture (Madness's two extra HSYNCs a line, which shift the
 /// CTM's picture, leave the GT65's straight).
@@ -484,7 +491,6 @@ pub struct Gt65;
 impl MonitorModel for Gt65 {
     const NAME: &'static str = "GT65";
     const LINE_SYNC: LineSync = LineSync::Alone;
-    const SYNC_ON_VIDEO: bool = true;
 
     /// Never below its lit green.
     fn black_level(knob: u8) -> u8 {
@@ -513,7 +519,6 @@ pub const KRUSTY_EXPONENT: f32 = 2.5;
 impl MonitorModel for CtmKrusty {
     const NAME: &'static str = "CTM 644 (Krusty)";
     const LINE_SYNC: LineSync = Ctm644::LINE_SYNC;
-    const SYNC_ON_VIDEO: bool = Ctm644::SYNC_ON_VIDEO;
 
     fn black_level(knob: u8) -> u8 {
         Ctm644::black_level(knob)
@@ -522,6 +527,21 @@ impl MonitorModel for CtmKrusty {
     /// The picture holds the light's square root.
     fn response(level: f32) -> f32 {
         100.0 * (level.max(0.0) / 100.0).powf(KRUSTY_EXPONENT / 2.0)
+    }
+}
+
+/// The Amstrad CM14, the colour monitor of the Plus range, with the Gate Array's colours as they are:
+/// what the raw picture of a CPC+ is, chosen whatever the machine. How it takes the sync pulses is
+/// measured on [`Cm14Krusty`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cm14;
+
+impl MonitorModel for Cm14 {
+    const NAME: &'static str = "CM14";
+    const LINE_SYNC: LineSync = LineSync::Cm14;
+
+    fn black_level(knob: u8) -> u8 {
+        knob
     }
 }
 
@@ -537,7 +557,6 @@ pub struct Cm14Krusty;
 impl MonitorModel for Cm14Krusty {
     const NAME: &'static str = "CM14 (Krusty)";
     const LINE_SYNC: LineSync = LineSync::Cm14;
-    const SYNC_ON_VIDEO: bool = CtmKrusty::SYNC_ON_VIDEO;
 
     fn black_level(knob: u8) -> u8 {
         CtmKrusty::black_level(knob)
@@ -558,7 +577,6 @@ pub struct Mm12;
 impl MonitorModel for Mm12 {
     const NAME: &'static str = "MM12";
     const LINE_SYNC: LineSync = Ctm644::LINE_SYNC;
-    const SYNC_ON_VIDEO: bool = Ctm644::SYNC_ON_VIDEO;
 
     fn black_level(knob: u8) -> u8 {
         knob
@@ -573,7 +591,6 @@ pub struct Trinitron;
 impl MonitorModel for Trinitron {
     const NAME: &'static str = "Trinitron";
     const LINE_SYNC: LineSync = Ctm644::LINE_SYNC;
-    const SYNC_ON_VIDEO: bool = Ctm644::SYNC_ON_VIDEO;
 
     fn black_level(knob: u8) -> u8 {
         knob
@@ -588,7 +605,6 @@ pub struct AtariColor;
 impl MonitorModel for AtariColor {
     const NAME: &'static str = "Atari colour";
     const LINE_SYNC: LineSync = Ctm644::LINE_SYNC;
-    const SYNC_ON_VIDEO: bool = Ctm644::SYNC_ON_VIDEO;
 
     fn black_level(knob: u8) -> u8 {
         knob
@@ -617,7 +633,6 @@ pub struct Lcd;
 impl MonitorModel for Lcd {
     const NAME: &'static str = "LCD";
     const LINE_SYNC: LineSync = LineSync::Alone;
-    const SYNC_ON_VIDEO: bool = false;
     // the unblanked picture is 12 ticks left of the CTM's and 6 lines above (800 ticks from tick
     // 135 of the line, 287 lines from line 25 of the frame, on the firmware's screen): the
     // standard's window begins 1.5 usec before it, and here one line above
@@ -627,8 +642,9 @@ impl MonitorModel for Lcd {
     const HEIGHT: usize = 288;
     const FLAT_PANEL: bool = true;
 
+    /// Darker than a tube's.
     fn black_level(knob: u8) -> u8 {
-        knob
+        knob / 3
     }
 }
 
@@ -833,12 +849,13 @@ pub struct MonitorOf<M: MonitorModel, F: FullFrame = Cropped> {
     line_length: usize,
     frame_lines: usize,
     vsync_window_lines: usize,
-    vsync_color: Rgb<u8>,
+    /// What a sync pulse is drawn with (0 but for [`Self::debug`]): one longer than a line's, and another.
+    long_sync_color: Rgb<u8>,
+    sync_color: Rgb<u8>,
     /// When the frame oscillator last restarted (`now` ticks).
     frame_t0: u64,
     /// How long the last two frames lasted (ticks), the last one second; 0: not known.
     frame_lengths: [u64; 2],
-    hsync_color: Rgb<u8>,
     /// Level (0-255) the beam draws a black ink at: see [`Monitor::with_black_level`].
     black_level: u8,
     /// The monitor plugged in.
@@ -952,7 +969,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         }
     }
 
-    fn with_colors(vsync_color: Rgb<u8>, hsync_color: Rgb<u8>) -> Self {
+    fn with_colors(long_sync_color: Rgb<u8>, sync_color: Rgb<u8>) -> Self {
         MonitorOf {
             texture: RgbImage::new(M::ACTIVE_PIXELS as u32, M::HEIGHT as u32),
             frame: None,
@@ -994,10 +1011,10 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             line_length: RASTER_LINE_LENGTH,
             frame_lines: MONITOR_FREE_RUN_LINES,
             vsync_window_lines: MONITOR_VSYNC_WINDOW_START_LINES,
-            vsync_color,
+            long_sync_color,
+            sync_color,
             frame_t0: 0,
             frame_lengths: [0; 2],
-            hsync_color,
             black_level: 0,
             model: std::marker::PhantomData,
             brightness: None,
@@ -1106,7 +1123,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         }
     }
 
-    /// Generate a debug monitor that colours vbl and vsync
+    /// Generate a debug monitor that colours the sync: the line's pulses, and a longer one (a frame's)
     pub fn debug() -> Self {
         Self::with_colors(VSYNC_DEBUG_COLOR, HSYNC_DEBUG_COLOR)
     }
@@ -1267,11 +1284,11 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         self.receive_impl::<true>(rgb, sync);
     }
 
-    /// Whether the next tick, with `sync`, is in the common interval between two pulses, inside
+    /// Whether the next tick, with the composite `sync`, is in the common interval between two pulses, inside
     /// its line: it changes no sync or oscillator state.
     #[inline(always)]
-    fn is_between_pulses(&self, sync: Sync) -> bool {
-        sync.hsync == sync.vsync
+    fn is_between_pulses(&self, sync: bool) -> bool {
+        !sync
             && self.hsync_run == 0
             && self.vsync_level == 0
             && self.x < self.line_length
@@ -1303,17 +1320,16 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         (line.wrapping_sub(M::FIRST_LINE), at - M::FIRST_PIXEL as isize)
     }
 
-    /// The colour a tick paints: the picture's, or the one a sync is shown with (`edge`: a
-    /// flat panel's, see `LCD_SYNC_EDGE`).
+    /// The colour a tick paints: the picture's, or none where the composite `sync` is active (`edge`:
+    /// a flat panel's, see `LCD_SYNC_EDGE`).
     #[inline(always)]
-    fn colour_painted(&mut self, rgb: RgbLevels, vsync: bool, edge: bool, hsync: bool) -> Rgb<u8> {
-        if vsync {
-            self.vsync_color
-        } else if edge {
+    fn colour_painted(&mut self, rgb: RgbLevels, edge: bool, sync: bool) -> Rgb<u8> {
+        if edge {
             LCD_SYNC_EDGE
-        } else if hsync && (M::SYNC_ON_VIDEO || self.hsync_listened) {
-            // (a GT65's sync comes on its video: any pulse cuts the beam)
-            self.hsync_color
+        } else if sync && self.hsync_run > MONITOR_HPULSE_MAX {
+            self.long_sync_color
+        } else if sync && (!M::FLAT_PANEL || self.hsync_listened) {
+            self.sync_color
         } else {
             self.pixel(rgb)
         }
@@ -1374,13 +1390,16 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         let (skipped, shown) = ((from - first) as usize, (to - from) as usize);
         let mut colours = [[0u8; 3]; 16];
         if row.len() == 1 {
-            colours = [self.colour_painted(row[0], sync.vsync, false, pulse).0; 16];
+            colours = [self.colour_painted(row[0], false, pulse).0; 16];
         } else {
             // (a pixel lasts several ticks in most modes)
-            let mut last = (row[skipped], self.colour_painted(row[skipped], sync.vsync, false, pulse).0);
+            let mut last = (
+                row[skipped],
+                self.colour_painted(row[skipped], false, pulse).0,
+            );
             for (colour, &levels) in colours[..shown].iter_mut().zip(&row[skipped..]) {
                 if !levels.same_bits(last.0) {
-                    last = (levels, self.colour_painted(levels, sync.vsync, false, pulse).0);
+                    last = (levels, self.colour_painted(levels, false, pulse).0);
                 }
                 *colour = last.1;
             }
@@ -1442,11 +1461,12 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         // sync is active when exactly one of them is. The monitor separates it itself: the line
         // oscillator follows the ends of its pulses, the frame oscillator a pulse long enough. When a
         // C-VSYNC begins right where a C-HSYNC ends (R3l <= 6), the two make one pulse.
+        // (nothing below sees more than this one signal and the levels)
         let sync = hsync != vsync;
         // The common interval between pulses changes no sync or oscillator state.
-        if FAST && self.is_between_pulses(Sync { vsync, hsync }) {
+        if FAST && self.is_between_pulses(sync) {
             self.pass_between_pulses();
-            self.paint(rgb, vsync, false);
+            self.paint(rgb, false);
             return;
         }
         let hsync_pulse = self.hsync_run;
@@ -1469,7 +1489,6 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
                 self.vsync_seen = false;
             }
         }
-        let hsync = sync;
 
         // vertical synchronisation: the beam flies back to the top
         let mut frame_start = false;
@@ -1486,7 +1505,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         let x_before = self.x;
         let was_locked = self.locked;
         let was_locked_now = was_locked;
-        if hsync_pulse > MONITOR_MIN_HSYNC_TICKS && !hsync {
+        if hsync_pulse > MONITOR_MIN_HSYNC_TICKS && !sync {
             self.long_sync_at = self.now;
         }
         let min_pulse = if self.now - self.long_sync_at
@@ -1497,12 +1516,12 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             MONITOR_MIN_HSYNC_TICKS
         };
         let pulse_end = hsync_pulse > min_pulse
-            && !hsync
+            && !sync
             && (!self.locked || self.x >= self.line_length - MONITOR_HSYNC_WINDOW_MARGIN);
         let free_run = self.x >= self.line_length;
         // a sync that comes after the oscillator went round only corrects its phase
         let late_pulse = hsync_pulse > min_pulse
-            && !hsync
+            && !sync
             && !pulse_end
             && was_locked_now
             && self.ran_free
@@ -1510,8 +1529,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         let line_end = pulse_end || free_run;
         // the sync pulses, dated, for the second-sync discriminator
         if hsync_pulse > 0
-            && !hsync
-            && !vsync
+            && !sync
             && (MONITOR_HPULSE_MIN..=MONITOR_HPULSE_MAX).contains(&hsync_pulse)
         {
             let start = self.now - hsync_pulse as u64;
@@ -1608,11 +1626,11 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             self.hold -= 1;
             return;
         }
-        self.paint(rgb, vsync, hsync);
+        self.paint(rgb, sync);
     }
 
     #[inline(always)]
-    fn paint(&mut self, rgb: RgbLevels, vsync: bool, hsync: bool) {
+    fn paint(&mut self, rgb: RgbLevels, sync: bool) {
         // (a step to the right during the line jumps over pixels of the texture: they are painted too)
         let mut skipped = 0;
         if self.train_lines > 0 && self.x.is_multiple_of(16) {
@@ -1638,7 +1656,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             && self.x < FULL_FRAME_WIDTH as usize
             && self.line < FULL_FRAME_HEIGHT as usize;
         if visible || in_full {
-            let pixel = self.colour_painted(rgb, vsync, edge, hsync);
+            let pixel = self.colour_painted(rgb, edge, sync);
             if visible {
                 // `visible`: inside the texture
                 let at = (y * M::ACTIVE_PIXELS + px) * 3;
@@ -2890,10 +2908,9 @@ mod test {
         monitor.shift = monitor.train_shift(0);
         monitor.line = MONITOR_FIRST_LINE;
         monitor.texture.fill(0);
-        let black = RgbLevels::from((0.0, 0.0, 0.0));
-        monitor.vsync_color = Rgb([255, 255, 255]);
+        let white = RgbLevels::from((100.0, 100.0, 100.0));
         for _ in 0..RASTER_LINE_LENGTH {
-            monitor.paint(black, true, false);
+            monitor.paint(white, false);
         }
         let texture: &[u8] = &monitor.texture;
         let row = &texture[..MONITOR_ACTIVE_PIXELS * 3];
@@ -3127,30 +3144,94 @@ mod test {
         assert_eq!(mon.shift, 0, "and the picture is back after the pulses");
     }
 
-    /// A pulse the locked line oscillator does not listen to does not blank the beam
-    /// (AMSpiriT, validation/fuzz/gen_pull2_probe.py: a narrow extra pulse before a wide sync).
+    /// Where a sync pulse is, no light is drawn, on every tube: told apart from a black ink, also for a
+    /// pulse in the middle of the line, which the locked line oscillator does not listen to.
     #[test]
-    fn an_ignored_pulse_does_not_blank_the_beam() {
-        let mut mon = Monitor::default();
-        for l in 0..120 {
-            for t in 0..RASTER_LINE_LENGTH {
-                let main = (736..800).contains(&t);
-                let other = l >= 30 && (400..464).contains(&t);
-                let hsync = main || other;
-                mon.receive(
-                    (100., 0., 0.).into(),
-                    Sync {
-                        vsync: false,
-                        hsync,
-                    },
-                );
+    fn every_sync_is_blacker_than_a_black_ink() {
+        fn check<M: MonitorModel>() {
+            let mut monitor = MonitorOf::<M>::default();
+            monitor.set_black_knob(DEFAULT_BLACK_KNOB);
+            for l in 0..120 {
+                for t in 0..RASTER_LINE_LENGTH {
+                    let main = (736..800).contains(&t);
+                    let other = l >= 30 && (400..464).contains(&t);
+                    let hsync = main || other;
+                    monitor.receive(
+                        RgbLevels::BLACK,
+                        Sync {
+                            vsync: false,
+                            hsync,
+                        },
+                    );
+                }
             }
+            let row: Vec<_> = (0..M::ACTIVE_PIXELS as u32)
+                .map(|x| monitor.texture.get_pixel(x, 60).0)
+                .collect();
+            let blacks = row.iter().filter(|p| **p == [0, 0, 0]).count();
+            assert_eq!(blacks, 64, "{}", M::NAME);
+            let ink = [M::black_level(DEFAULT_BLACK_KNOB); 3];
+            assert!(ink[0] >= DEFAULT_BLACK_KNOB, "{}", M::NAME);
+            assert_eq!(
+                row.iter().filter(|p| **p == ink).count(),
+                row.len() - 64,
+                "{}",
+                M::NAME
+            );
         }
-        // the oscillator is locked: the pulse is not listened to, nothing goes black in the lines drawn
-        let blacks = (0..MONITOR_ACTIVE_PIXELS as u32)
-            .filter(|&x| mon.texture.get_pixel(x, 40).0 == [0, 0, 0])
-            .count();
-        assert_eq!(blacks, 0);
+        check::<Ctm644>();
+        check::<Raw>();
+        check::<Cm14>();
+        check::<Gt65>();
+        check::<Mm12>();
+        check::<CtmKrusty>();
+        check::<Cm14Krusty>();
+        check::<Trinitron>();
+        check::<AtariColor>();
+    }
+
+    /// The picture is made of the levels and of one sync, the composite one: the same picture whether
+    /// that sync comes from one counter of the machine or from the other.
+    #[test]
+    fn the_picture_is_made_of_the_levels_and_the_composite_sync() {
+        fn check<M: MonitorModel>() {
+            let [mut one, mut other] = [(); 2].map(|()| MonitorOf::<M>::default());
+            for monitor in [&mut one, &mut other] {
+                monitor.set_black_knob(DEFAULT_BLACK_KNOB);
+            }
+            for l in 0..3 * 312 {
+                for t in 0..RASTER_LINE_LENGTH {
+                    let hsync = (736..800).contains(&t)
+                        || (200..230).contains(&(l % 312)) && (300..332).contains(&t);
+                    let vsync = l % 312 < 4;
+                    // (black ink during the frame's sync, not the Gate Array's blanking)
+                    let ink = if vsync || hsync {
+                        0.0
+                    } else {
+                        (t / 16 % 3) as f32 * 50.0
+                    };
+                    let levels = RgbLevels::from((ink, 0.0, ink));
+                    one.receive(levels, Sync { vsync, hsync });
+                    let sync = hsync != vsync;
+                    other.receive(
+                        levels,
+                        Sync {
+                            vsync: !sync,
+                            hsync: true,
+                        },
+                    );
+                }
+            }
+            assert!(
+                one.texture == other.texture && one.frame == other.frame,
+                "{}",
+                M::NAME
+            );
+        }
+        check::<Ctm644>();
+        check::<Raw>();
+        check::<Cm14>();
+        check::<Gt65>();
     }
 
     /// Madness's extra HSYNCs (two a line) on a GT65: the picture does not move, and each pulse

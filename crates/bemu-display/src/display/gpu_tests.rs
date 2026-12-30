@@ -439,7 +439,7 @@ fn the_flat_panel_is_drawn_as_its_filter_makes_it() {
     // the frame arrives while the raw picture is shown, then the panel comes on
     let first = panel_frame(0);
     picture.upload(&queue, &first);
-    let raw = draw(&mut picture, DisplayMode::Raw);
+    let raw = draw(&mut picture, DisplayMode::RAW);
     assert_eq!(raw.len(), RAW_WIDTH * RAW_HEIGHT);
     let shown = draw(&mut picture, lcd);
     assert_eq!(picture.renderer(), "flat panel's picture");
@@ -456,8 +456,58 @@ fn the_flat_panel_is_drawn_as_its_filter_makes_it() {
     assert!(worst <= 1, "the panel shown: worst {worst}, {off} off");
 
     // back to the raw picture: the last frame, not the one it had when the panel came on
-    let raw = draw(&mut picture, DisplayMode::Raw);
+    let raw = draw(&mut picture, DisplayMode::RAW);
     assert_eq!(picture.renderer(), "raw picture");
     let (worst, off) = compare(&filtered(&mut RawFilter, &second), &raw);
     assert!(worst <= 1, "the raw picture back: worst {worst}, {off} off");
+}
+
+/// Where a sync pulse is can be told from a black ink through the glass of every tube: at the default
+/// black level, on a black screen and among white text (its glow lifts both).
+#[test]
+fn a_sync_is_told_from_a_black_ink_through_every_tube() {
+    use bemu_core::monitor::DEFAULT_BLACK_KNOB;
+    for profile in [
+        CrtProfile::Ctm644,
+        CrtProfile::CtmKrusty,
+        CrtProfile::Cm14Krusty,
+        CrtProfile::Trinitron,
+        CrtProfile::Gt65,
+        CrtProfile::Mm12,
+        CrtProfile::AtariColor,
+    ] {
+        for text in [false, true] {
+            let is_text = |y: usize| text && (y / 8).is_multiple_of(2);
+            // a pulse of 4 usec in every line
+            let src = RgbImage::from_fn(SRC_WIDTH as u32, SRC_HEIGHT as u32, |x, y| {
+                if (350..414).contains(&x) {
+                    Rgb([0; 3])
+                } else if is_text(y as usize) && (x / 4).is_multiple_of(2) {
+                    Rgb([255; 3])
+                } else {
+                    Rgb([DEFAULT_BLACK_KNOB; 3])
+                }
+            });
+            let mut crt =
+                KernelCrt::new(profile.params(), Warp::of(profile, 0.0), Backend::Cpu).unwrap();
+            let (w, h) = crt.output_size();
+            let mut out = vec![0; w * h];
+            crt.render(&src, &mut out);
+            // the mean level of a part of the lines without text
+            let mean = |columns: std::ops::Range<usize>| {
+                let columns = columns.start * w / SRC_WIDTH..columns.end * w / SRC_WIDTH;
+                let levels: Vec<u32> = (h * 45 / 100..h * 55 / 100)
+                    .filter(|y| !is_text(y * SRC_HEIGHT / h))
+                    .flat_map(|y| out[y * w..][columns.clone()].iter())
+                    .flat_map(|p| [p >> 16 & 255, p >> 8 & 255, p & 255])
+                    .collect();
+                f64::from(levels.iter().sum::<u32>()) / levels.len() as f64
+            };
+            let (ink, sync) = (mean(280..340), mean(362..402));
+            assert!(
+                ink > sync + 8.0,
+                "{profile:?}, text {text}: ink {ink}, sync {sync}"
+            );
+        }
+    }
 }
