@@ -794,9 +794,9 @@ impl Gui {
             HostRequest::SaveFrom { view, id, file } => {
                 let window = self.windows.get(self.windows.used(*view));
                 let data = window.file(id, file);
-                // (a source has changes until its file has them)
+                // (a source has changes until its file has them; it may be in a tab behind another)
                 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
-                if let Some(source) = window.source() {
+                if let Some(source) = window.sources().into_iter().find(|source| source.is_to_write(file)) {
                     let written = source.write();
                     let trouble = source.trouble().map(str::to_owned);
                     self.notify(trouble.unwrap_or_else(|| format!("{} written", file.display())), !written);
@@ -2117,6 +2117,11 @@ mod tests {
         assert_eq!(save(&mut gui, &folder.join("none/e.csl")), "e.csl* - CSL script");
         assert_eq!(save(&mut gui, &folder.join("e.csl")), "e.csl - CSL script");
         assert_eq!(std::fs::read(folder.join("e.csl")).unwrap(), b"b");
+        // the tab that asked is written, not the one shown since
+        gui.windows.sources(View::Script).next().unwrap().1.saving = true;
+        assert_eq!(save(&mut gui, &folder.join("f.csl")), "e.csl - CSL script");
+        assert_eq!(std::fs::read(folder.join("f.csl")).unwrap(), b"a");
+        assert!(gui.windows.sources(View::Script).all(|(_, source)| !source.changed));
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

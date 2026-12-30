@@ -199,6 +199,11 @@ impl SourceEditor {
         self.text.clone().into_bytes()
     }
 
+    /// Whether `file` is what [`Self::save_as`] gave it, not written yet.
+    pub fn is_to_write(&self, file: &Path) -> bool {
+        self.changed && self.modified.is_none() && self.file.as_deref() == Some(file)
+    }
+
     /// Its file written, if it has one and the text is not what it has. `false`: it could not be,
     /// or another program wrote it since.
     pub fn save_now(&mut self) -> bool {
