@@ -16,10 +16,8 @@ pub(crate) fn fetch(url: &str, cache: &Path) -> Result<Vec<u8>, String> {
     }
     let bytes = download(url)?;
     std::fs::create_dir_all(cache).map_err(|e| format!("{}: {e}", cache.display()))?;
-    // written whole, then renamed: an interrupted download is not taken for the file
-    let partial = cache.join(format!("{name}.part"));
-    std::fs::write(&partial, &bytes).map_err(|e| format!("{}: {e}", partial.display()))?;
-    std::fs::rename(&partial, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // an interrupted download is not taken for the file
+    bemu_base::file::write_whole(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(bytes)
 }
 

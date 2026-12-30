@@ -3,12 +3,13 @@
 //! (`bemu::audio_mix::Pacing`): the machine waits while enough sound is ahead.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bemu::psg::AudioConfig;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, SampleFormat, SizedSample};
+use cpal::{ErrorKind, FromSample, SampleFormat, SizedSample};
 
 /// Interleaved stereo samples waiting for the device.
 #[derive(Default)]
@@ -19,6 +20,8 @@ struct Queue {
 pub struct AudioOut {
     rate: u32,
     queue: Arc<Mutex<Queue>>,
+    /// The device takes no more sound (a headset unplugged...).
+    lost: Arc<AtomicBool>,
     // playing until dropped
     _stream: cpal::Stream,
 }
@@ -31,16 +34,18 @@ impl AudioOut {
         let supported = output_config(&device)?;
         let config = supported.config();
         let queue = Arc::new(Mutex::new(Queue::default()));
+        let lost = Arc::new(AtomicBool::new(false));
         let stream = match supported.sample_format() {
-            SampleFormat::F32 => build::<f32>(&device, &config, &queue),
-            SampleFormat::I16 => build::<i16>(&device, &config, &queue),
-            SampleFormat::I32 => build::<i32>(&device, &config, &queue),
+            SampleFormat::F32 => build::<f32>(&device, &config, &queue, &lost),
+            SampleFormat::I16 => build::<i16>(&device, &config, &queue, &lost),
+            SampleFormat::I32 => build::<i32>(&device, &config, &queue, &lost),
             other => Err(format!("unsupported sample format {other}")),
         }?;
         stream.play().map_err(|e| e.to_string())?;
         Ok(Self {
             rate: config.sample_rate,
             queue,
+            lost,
             _stream: stream,
         })
     }
@@ -60,6 +65,11 @@ impl AudioOut {
         }
     }
 
+    /// Whether another one is to be opened: its device is gone.
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::Relaxed)
+    }
+
     /// How much sound is queued ahead of the device.
     pub fn buffered(&self) -> Duration {
         let samples = self.queue.lock().map_or(0, |queue| queue.samples.len());
@@ -71,8 +81,9 @@ fn build<T: SizedSample + FromSample<f32>>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     queue: &Arc<Mutex<Queue>>,
+    lost: &Arc<AtomicBool>,
 ) -> Result<cpal::Stream, String> {
-    let queue = Arc::clone(queue);
+    let (queue, lost) = (Arc::clone(queue), Arc::clone(lost));
     let channels = usize::from(config.channels.max(1));
     device
         .build_output_stream(
@@ -99,7 +110,12 @@ fn build<T: SizedSample + FromSample<f32>>(
                     }
                 }
             },
-            |error| log::error!("audio: {error}"),
+            move |error| {
+                log::error!("audio: {error}");
+                if matches!(error.kind(), ErrorKind::DeviceNotAvailable | ErrorKind::StreamInvalidated) {
+                    lost.store(true, Ordering::Relaxed);
+                }
+            },
             None,
         )
         .map_err(|e| e.to_string())

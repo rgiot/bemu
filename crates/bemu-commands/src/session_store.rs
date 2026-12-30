@@ -35,9 +35,8 @@ pub fn config_dir() -> Option<PathBuf> {
 
 /// Write `bytes` aside and rename it, so that a crash never leaves a file half written.
 pub fn write(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
-    let (path, partial) = (dir.join(name), dir.join(format!("{name}.partial")));
-    std::fs::write(&partial, bytes)
-        .and_then(|()| std::fs::rename(&partial, &path))
+    let path = dir.join(name);
+    bemu_base::file::write_whole(&path, bytes)
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -239,6 +238,10 @@ pub fn restore(target: &mut dyn CommandTarget, dir: &Path) -> Vec<String> {
         let result = Command::with_arg("snapshot-load", Arg::Path(state)).and_then(|c| c.execute(target));
         if let Err(e) = result {
             notes.push(format!("{STATE_FILE}: {e}"));
+        }
+        // (bemu's own file, not one of the user's to update)
+        if let Some(settings) = target.settings_mut() {
+            settings.media.snapshot = None;
         }
     }
     notes

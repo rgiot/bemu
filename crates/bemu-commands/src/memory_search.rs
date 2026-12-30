@@ -52,7 +52,9 @@ impl Pattern {
             }
             let bad = || format!("{word}: not bytes in hexadecimal");
             if let Some(digits) = word.strip_prefix(['&', '#', '$']).filter(|digits| digits.len() > 2) {
-                let value = u16::from_str_radix(digits, 16).map_err(|_| bad())?;
+                let value = bemu_base::numbers::parse_in(digits, 16)
+                    .and_then(|value| u16::try_from(value).ok())
+                    .ok_or_else(bad)?;
                 units.extend(value.to_le_bytes().map(Unit::Byte));
                 continue;
             }

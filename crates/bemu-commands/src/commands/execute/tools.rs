@@ -7,13 +7,17 @@ use super::*;
 pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     let id = command.id;
     match id {
-        id!("exit") => match target.request(HostRequest::Quit) {
-            Err(CommandError::Unsupported) => {
-                debugger(target)?.0.request_quit();
-                done()
+        id!("exit") => {
+            may_lose(target, FdcDrive::A)?;
+            may_lose(target, FdcDrive::B)?;
+            match target.request(HostRequest::Quit) {
+                Err(CommandError::Unsupported) => {
+                    debugger(target)?.0.request_quit();
+                    done()
+                }
+                other => other.map(|()| Outcome::Done(None)),
             }
-            other => other.map(|()| Outcome::Done(None)),
-        },
+        }
         id!("ui-zoom-in") | id!("ui-zoom-out") | id!("ui-zoom-reset") => {
             let settings = settings(target)?;
             settings.ui_zoom = match id {

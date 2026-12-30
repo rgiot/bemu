@@ -147,6 +147,8 @@ pub struct Gui {
     ctx: egui::Context,
     palette: Option<palette::Palette>,
     prompt: Option<prompt::Prompt>,
+    /// The command that waits to know what becomes of a disc's changes.
+    losing: Option<bemu_commands::commands::Losing>,
     views: BTreeSet<ViewKey>,
     windows: Windows,
     texts: Vec<(String, String)>,
@@ -325,6 +327,7 @@ impl Gui {
             ctx,
             palette: None,
             prompt: None,
+            losing: None,
             views: BTreeSet::new(),
             windows: Windows::default(),
             texts: Vec::new(),
@@ -789,7 +792,17 @@ impl Gui {
                 true
             }
             HostRequest::SaveFrom { view, id, file } => {
-                match self.windows.get(self.windows.used(*view)).file(id, file) {
+                let window = self.windows.get(self.windows.used(*view));
+                let data = window.file(id, file);
+                // (a source has changes until its file has them)
+                #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+                if let Some(source) = window.source() {
+                    let written = source.write();
+                    let trouble = source.trouble().map(str::to_owned);
+                    self.notify(trouble.unwrap_or_else(|| format!("{} written", file.display())), !written);
+                    return true;
+                }
+                match data {
                     Some(data) => self.files.push((file.display().to_string(), data)),
                     None => self.notify("Nothing to save: open the window first", true),
                 }
@@ -1202,6 +1215,15 @@ impl Gui {
             let recent: Vec<_> = bus.recent().collect();
             if !palette.show(ctx, target, bus, &recent) {
                 self.palette = None;
+            }
+        }
+        if let Some(losing) = bus.take_losing() {
+            self.losing = Some(losing);
+        }
+        // (one question at a time: Save as asks its file)
+        if self.prompt.is_none() {
+            if let Some(losing) = self.losing.take() {
+                self.losing = prompt::unsaved_disc(ctx, target, bus, losing);
             }
         }
         if let Some(prompt) = &mut self.prompt {
@@ -2046,8 +2068,17 @@ mod tests {
         is(&open(&mut gui, "c.csl"), &[(0, "a"), (0, "b"), (1, "c")]);
         is(&open(&mut gui, "d.csl"), &[(0, "a"), (0, "b"), (1, "c"), (1, "d")]);
         gui.windows.use_now(first);
-        gui.handle(&HostRequest::SaveFrom { view: View::Script, id: name!("csl-save"), file: "e.csl".into() });
-        assert_eq!(gui.files.last().map(|(file, data)| (file.as_str(), data.as_slice())), Some(("e.csl", &b"b"[..])));
+        let folder = std::env::temp_dir().join(format!("bemu-save-source-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let save = |gui: &mut Gui, file: &std::path::Path| {
+            gui.handle(&HostRequest::SaveFrom { view: View::Script, id: name!("csl-save"), file: file.into() });
+            gui.windows.title(first)
+        };
+        // it has changes until they are written
+        assert_eq!(save(&mut gui, &folder.join("none/e.csl")), "e.csl* - CSL script");
+        assert_eq!(save(&mut gui, &folder.join("e.csl")), "e.csl - CSL script");
+        assert_eq!(std::fs::read(folder.join("e.csl")).unwrap(), b"b");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     /// The Keyboard shortcuts window takes the next chord, whatever command has it.

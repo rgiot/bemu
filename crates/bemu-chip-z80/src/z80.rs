@@ -785,8 +785,20 @@ impl Z80 {
         self.sp.set(0xffff);
         self.pc.set(0x0000);
         self.af.set(0xffff);
+        self.i.set(0);
+        self.r.set(0);
         self.iff1 = false;
         self.iff2 = false;
+        // what the instruction before was about to do is over
+        self.ei_shadow = 0;
+        self.interruption_received = false;
+        self.interrupt_response = false;
+        self.im2_stage = 0;
+        self.nmi_pending = false;
+        self.nmi_in_progress = false;
+        self.ld_a_ir_ending = false;
+        self.expect_additional_fake_cycle = 0;
+        self.pending_ssm_low = None;
         // Real Z80 hardware always resets into Interrupt Mode 0 - firmware
         // explicitly executes `IM 1` as one of its first instructions
         // (the whole CPC interrupt architecture depends on IM1's constant

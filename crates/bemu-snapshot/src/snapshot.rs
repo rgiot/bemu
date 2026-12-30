@@ -83,7 +83,7 @@ pub fn save_sna_bytes_of(
 
 /// [`save_sna_bytes`] into the file `path`.
 pub fn save_sna(motherboard: &Motherboard, path: &str) -> Result<(), String> {
-    std::fs::write(path, save_sna_bytes(motherboard)?).map_err(|e| format!("{path}: {e}"))
+    bemu_base::file::write_whole(path, save_sna_bytes(motherboard)?).map_err(|e| format!("{path}: {e}"))
 }
 
 /// bemu's chunk: what the standard chunks leave out, for the machine to go on from the very cycle
@@ -96,6 +96,11 @@ pub fn save_sna(motherboard: &Motherboard, path: &str) -> Result<(), String> {
 ///   ([`DeviceState`](bemu_chips::expansion_port::DeviceState)).
 pub const BEMU_CHUNK: &str = "BEMU";
 
+/// The 16K banks on the board, reached or not: those of a large expansion card come after them.
+fn on_board_banks(motherboard: &Motherboard) -> usize {
+    motherboard.ram_banks().len() - 4 * motherboard.large_ram_expansion_bank_count().unwrap_or(0)
+}
+
 fn bemu_chunk(motherboard: &Motherboard) -> Vec<u8> {
     let mut chunk = Vec::new();
     let mut record = |code: &[u8; 4], data: &[u8]| {
@@ -104,8 +109,7 @@ fn bemu_chunk(motherboard: &Motherboard) -> Vec<u8> {
         chunk.extend_from_slice(data);
     };
     record(b"MOBO", &motherboard.save_state());
-    let machine_banks = motherboard.ram_dump().len() / 0x4000;
-    let card: Vec<u8> = motherboard.ram_banks()[machine_banks..]
+    let card: Vec<u8> = motherboard.ram_banks()[on_board_banks(motherboard)..]
         .iter()
         .flat_map(|bank| bank.iter().copied())
         .collect();
@@ -154,8 +158,10 @@ fn load_bemu_chunk(motherboard: &mut Motherboard, chunk: &[u8], memory: &[u8]) -
         .find(|(code, _)| code == b"XRAM")
         .map_or(&[][..], |(_, data)| data);
     let machine_banks = motherboard.ram_dump().len() / 0x4000;
-    let card_banks = motherboard.ram_banks().len() - machine_banks;
-    if card.len() != card_banks * 0x4000 || memory.len() > machine_banks * 0x4000 {
+    let card_banks = 4 * motherboard.large_ram_expansion_bank_count().unwrap_or(0);
+    // (an older snapshot has there the RAM that a machine of 64K does not reach)
+    let unreached = card_banks == 0 && !motherboard.has_ram_banking();
+    if (card.len() != card_banks * 0x4000 && !unreached) || memory.len() > machine_banks * 0x4000 {
         return Err(format!(
             "its RAM ({}K, and {}K on a card) is not the machine's ({}K, and {}K)",
             memory.len() / 1024,
@@ -179,11 +185,11 @@ fn load_bemu_chunk(motherboard: &mut Motherboard, chunk: &[u8], memory: &[u8]) -
             .expect("the machine takes back its own state");
         return Err(e);
     }
-    for (bank, data) in motherboard
-        .ram_banks_mut()
-        .into_iter()
-        .zip(memory.chunks(0x4000).chain(card.chunks(0x4000)))
-    {
+    let on_board = on_board_banks(motherboard);
+    let mut banks = motherboard.ram_banks_mut();
+    let (board, on_card) = banks.split_at_mut(on_board);
+    let taken = board.iter_mut().zip(memory.chunks(0x4000)).chain(on_card.iter_mut().zip(card.chunks(0x4000)));
+    for (bank, data) in taken {
         bank[..data.len()].copy_from_slice(data);
     }
     Ok(())
@@ -426,7 +432,8 @@ fn load_model(motherboard: &mut Motherboard, snapshot: &Snapshot) {
 fn load_memory(motherboard: &mut Motherboard, snapshot: &Snapshot) -> Result<(), String> {
     let memory = snapshot.memory_dump()?;
     for (address, &value) in memory.iter().take(0x10000).enumerate() {
-        motherboard.write_byte(address as u16, value);
+        // (whatever banks the machine has in the CPU's space now)
+        motherboard.write_base_ram(address as u16, value);
     }
     // the 128K (and more) snapshots: the following 64K pages go to the
     // extra RAM - an expansion on a 464/664, banked through the MMR.
@@ -1266,6 +1273,34 @@ mod breakpoint_test {
         }
         assert!(load_bemu_chunk(&mut machine, &bemu_chunk(&plain), &plain.ram_dump()).is_err());
         assert_eq!(machine.state_hash(), before, "no RAM of the card");
+    }
+
+    /// The RAM of a snapshot goes where it was, whatever the machine has in the CPU's space, and
+    /// on the card that answers for the second 64K; bemu's own chunk is taken whatever RAM the
+    /// machine had.
+    #[test]
+    fn the_ram_of_a_snapshot_goes_where_it_was() {
+        let mut saved = Motherboard::default();
+        saved.write_base_ram(0x4000, 0x12);
+        saved.load_extra_ram_page(0, &[0x34; 0x10000]);
+        let sna = save_sna_bytes_version(&saved, 2).unwrap();
+        let mut machine = Motherboard::default();
+        machine.set_total_ram_kb(Some(4160)).unwrap();
+        machine.force_mmr(0xc4);
+        load_sna_bytes(&mut machine, &sna).unwrap();
+        assert_eq!(machine.read_bank_byte(1, 0), Some(0x12));
+        assert_eq!(machine.read_bank_byte(4, 0), Some(0x34));
+
+        let mut small = Motherboard::default();
+        small.set_model(CpcModel::Cpc464);
+        for _ in 0..2_000_000 {
+            small.tick();
+        }
+        let mut machine = Motherboard::default();
+        machine.set_total_ram_kb(Some(576)).unwrap();
+        machine.set_model(CpcModel::Cpc464);
+        load_bemu_chunk(&mut machine, &bemu_chunk(&small), &small.ram_dump()).unwrap();
+        assert_eq!(machine.ram_dump(), small.ram_dump());
     }
 
     /// A snapshot loaded is another machine for a past kept (see bemu-rewind).

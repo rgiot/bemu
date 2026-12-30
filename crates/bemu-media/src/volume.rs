@@ -338,7 +338,7 @@ impl HostFolder {
             });
             match found {
                 Some((name, _)) => host.push(name),
-                None if index + 1 == path.len() => host.push(part),
+                None if index + 1 == path.len() && crate::card_folder::is_name(part) => host.push(part),
                 None => return Err(io::Error::new(io::ErrorKind::NotFound, part.clone())),
             }
         }
@@ -416,7 +416,12 @@ impl Volume for HostFolder {
 
     fn rename(&mut self, from: &[String], to: &[String]) -> io::Result<()> {
         self.sectors.forget();
-        std::fs::rename(self.host_path(from)?, self.host_path(to)?)
+        crate::card_folder::rename(&self.host_path(from)?, &self.host_path(to)?)
+    }
+
+    fn replace(&mut self, path: &[String], data: &[u8]) -> io::Result<()> {
+        self.sectors.forget();
+        bemu_base::file::write_whole(self.host_path(path)?, data)
     }
 
     fn query(&mut self) -> io::Result<(u32, u32, u8)> {
@@ -947,6 +952,34 @@ mod test {
         assert_eq!(volume.read_all(&path("Some folder/a long name.txt")).unwrap(), vec![7; 10_000]);
         assert_eq!(volume.query().unwrap().2, 0x0c);
         drop(volume);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// What a program gives as a name leads nowhere else than in the folder, and takes no other
+    /// file's place.
+    #[test]
+    fn a_folder_is_not_left_by_a_name() {
+        let folder = std::env::temp_dir().join(format!("bemu_volume_out_{}", std::process::id()));
+        let card = folder.join("card");
+        std::fs::create_dir_all(&card).unwrap();
+        std::fs::write(folder.join("EVIL.TXT"), b"the user's").unwrap();
+        for name in ["A.TXT", "B.TXT"] {
+            std::fs::write(card.join(name), name).unwrap();
+        }
+        let mut volume = open(&card, FolderWrites::Kept).unwrap();
+        let named = |name: &str| vec![name.to_owned()];
+        let absolute = folder.join("EVIL.TXT").display().to_string();
+        for out in ["../EVIL.TXT", "..", "..\\EVIL.TXT", "", &absolute] {
+            assert!(volume.rename(&named("A.TXT"), &named(out)).is_err(), "{out}");
+            assert!(volume.create(&named(out)).is_err(), "{out}");
+            assert!(volume.lookup(&named(out)).is_none(), "{out}");
+        }
+        assert!(volume.rename(&named("A.TXT"), &named("B.TXT")).is_err());
+        volume.rename(&named("A.TXT"), &named("C.TXT")).unwrap();
+        drop(volume);
+        assert_eq!(std::fs::read(folder.join("EVIL.TXT")).unwrap(), b"the user's");
+        assert_eq!(std::fs::read(card.join("B.TXT")).unwrap(), b"B.TXT");
+        assert_eq!(std::fs::read(card.join("C.TXT")).unwrap(), b"A.TXT");
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

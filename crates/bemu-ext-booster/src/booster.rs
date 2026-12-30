@@ -685,10 +685,10 @@ impl Booster {
     /// Write the EEPROM and the flash to their files.
     pub fn save(&mut self) -> std::io::Result<()> {
         if let Some(path) = &self.eeprom_file {
-            std::fs::write(path, self.eeprom)?;
+            bemu_base::file::write_whole(path, self.eeprom)?;
         }
         if let (Some(path), true) = (&self.flash_file, self.flash_dirty) {
-            std::fs::write(path, &self.flash)?;
+            bemu_base::file::write_whole(path, &self.flash)?;
             self.flash_dirty = false;
         }
         Ok(())
@@ -761,6 +761,9 @@ impl bemu_chips::expansion_port::DeviceState for Booster {
     /// The serial link, the files and the sound sampled stay.
     fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
         let mut saved: Booster = bemu_chips::expansion_port::decode_state(state)?;
+        if saved.flash.len() != FLASH_SIZE || usize::from(saved.page_buffer_position) >= PAGE_SIZE {
+            return Err("a damaged state of the Booster".to_owned());
+        }
         std::mem::swap(&mut saved.link, &mut self.link);
         saved.eeprom_file = self.eeprom_file.take();
         saved.flash_file = self.flash_file.take();
@@ -856,6 +859,22 @@ impl ExpansionDevice for Booster {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// A state cut or damaged is refused, not kept until the board reads beyond it.
+    #[test]
+    fn a_damaged_state_is_refused() {
+        use bemu_chips::expansion_port::DeviceState;
+        let mut board = Booster::new(Model::BoosterPlus);
+        let good = board.save_state();
+        board.flash.truncate(10);
+        let short = board.save_state();
+        board.restore_state(&good).unwrap();
+        board.page_buffer_position = 0xff;
+        let beyond = board.save_state();
+        assert!(board.restore_state(&short).is_err());
+        assert!(board.restore_state(&beyond).is_err());
+        assert!(board.restore_state(&good).is_ok());
+    }
 
     /// Another file given as the EEPROM or the program memory is refused, and left as it was.
     #[test]

@@ -8,6 +8,7 @@
 //! recorded flags say, to format - so it works on this model, loaded from
 //! standard or extended DSK bytes and written back as extended DSK bytes.
 
+use crate::card_folder::has_extension;
 use cpclib_disc::AnyDisc;
 
 const DISC_INFO_LEN: usize = 0x100;
@@ -172,6 +173,24 @@ pub struct Track {
     pub filler: u8,
     /// In the order they pass under the head after the index hole.
     pub sectors: Vec<Sector>,
+}
+
+impl Track {
+    /// The bytes its sectors store, but the one `index`.
+    fn stored_without(&self, index: usize) -> usize {
+        self.sectors.iter().enumerate().filter(|(i, _)| *i != index).map(|(_, sector)| sector.data.len()).sum()
+    }
+}
+
+/// Whether the sectors of a track, which store `bytes`, fit a DSK: it gives the size of a track in
+/// 256 bytes, on a byte.
+fn room_for(bytes: usize) -> Result<(), String> {
+    const MOST: usize = 0xff * 256 - TRACK_INFO_LEN;
+    if bytes <= MOST {
+        Ok(())
+    } else {
+        Err(format!("{bytes} bytes: a track of a DSK stores {MOST}"))
+    }
 }
 
 /// A whole disc, indexed by (head, track). Its serde form is all of it, to the last cell (an image
@@ -370,13 +389,16 @@ impl DiscImage {
             .track_mut(head, track)
             .ok_or_else(|| format!("track {track} side {head}: not formatted"))?;
         let filler = t.filler;
+        let others = t.stored_without(index);
         let sector = t
             .sectors
             .get_mut(index)
             .ok_or_else(|| format!("track {track}: no sector {index}"))?;
-        if edit.stored > 0x8000 {
-            return Err(format!("{} bytes: too many for a sector", edit.stored));
+        // (a DSK reads 0 as the size of the N)
+        if edit.stored == 0 || edit.stored > 0x8000 {
+            return Err(format!("{} bytes: a sector stores 1 to 32768", edit.stored));
         }
+        room_for(others + edit.stored)?;
         sector.c = edit.c;
         sector.h = edit.h;
         sector.r = edit.r;
@@ -408,12 +430,18 @@ impl DiscImage {
             .track_mut(head, track)
             .ok_or_else(|| format!("track {track} side {head}: not formatted"))?;
         let filler = t.filler;
+        let others = t.stored_without(index);
         let sector = t
             .sectors
             .get_mut(index)
             .ok_or_else(|| format!("track {track}: no sector {index}"))?;
         let (len, copies) = (sector.nominal_len(), sector.copies());
         if add {
+            let stored = (copies + 1) * len;
+            if stored > usize::from(u16::MAX) {
+                return Err(format!("{stored} bytes: too many for a sector"));
+            }
+            room_for(others + stored)?;
             let last = sector.read_copy(copies - 1, filler);
             sector.data.truncate(copies * len);
             sector.data.extend(last);
@@ -456,6 +484,7 @@ impl DiscImage {
             usize::from(track),
             usize::from(head),
             sector.r,
+            t.sectors.iter().filter(|other| other.r == sector.r).count() == 1,
             *mark_at,
             sector.is_deleted(),
             &data,
@@ -500,6 +529,9 @@ impl DiscImage {
     /// extended DSK (its sectors, whatever it was loaded from).
     pub fn encoded(&self, hfe: bool) -> Result<Vec<u8>, String> {
         if !hfe {
+            for t in self.tracks.iter().flatten() {
+                room_for(t.stored_without(usize::MAX)).map_err(|e| format!("track {} side {}: {e}", t.track, t.head))?;
+            }
             return Ok(self.to_bytes());
         }
         match self.clone().save_hfe() {
@@ -643,7 +675,7 @@ impl DiscImage {
             Some(0x01) => 1,
             _ => 0,
         };
-        let Some(track) = self.track(directory_track, 0).or_else(|| self.track(0, 0)) else {
+        let Some(track) = self.track(0, directory_track).or_else(|| self.track(0, 0)) else {
             return Vec::new();
         };
         let mut sectors: Vec<&Sector> = track.sectors.iter().collect();
@@ -758,25 +790,22 @@ pub fn load_dsk(buffer: &[u8]) -> Result<DiscImage, String> {
 /// The extensions of the disc images an archive is searched for.
 const DISC_EXTENSIONS: [&str; 2] = ["dsk", "hfe"];
 
-fn has_extension(name: &str, extensions: &[&str]) -> bool {
-    std::path::Path::new(name)
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            extensions
-                .iter()
-                .any(|wanted| ext.eq_ignore_ascii_case(wanted))
-        })
-}
-
 /// A disc image from the bytes of a file named `name`: a DSK or extended DSK, an HFE image (kept as
 /// its bitstream), or a zip, 7z or tar.gz archive holding one of them. In an archive, `entry`
 /// names the image (its path in the archive, the case ignored); without it the first DSK or HFE
 /// file is taken.
 pub fn load_disc_bytes(bytes: &[u8], name: &str, entry: Option<&str>) -> Result<DiscImage, String> {
+    load_disc_inside(bytes, name, entry, 0)
+}
+
+/// [`load_disc_bytes`], of a file inside `depth` archives.
+fn load_disc_inside(bytes: &[u8], name: &str, entry: Option<&str>, depth: usize) -> Result<DiscImage, String> {
     if is_archive(bytes) {
+        if depth > 2 {
+            return Err(format!("{name}: an archive in an archive, and so on"));
+        }
         let (entry_name, data) = zip_entry(bytes, entry).map_err(|e| format!("{name}: {e}"))?;
-        return load_disc_bytes(&data, &entry_name, None)
+        return load_disc_inside(&data, &entry_name, None, depth + 1)
             .map_err(|e| format!("{name}#{entry_name}: {e}"));
     }
     if let Some(entry) = entry {
@@ -813,6 +842,7 @@ const SEVENZ_MAGIC: &[u8] = &[b'7', b'z', 0xBC, 0xAF, 0x27, 0x1C];
 /// Every file of a 7z or tar.gz archive, with its path. (A zip is read entry by entry instead.)
 fn unpack_all(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut files = Vec::new();
+    let mut left = MAX_UNPACKED;
     if bytes.starts_with(SEVENZ_MAGIC) {
         let mut reader = sevenz_rust2::ArchiveReader::new(
             std::io::Cursor::new(bytes),
@@ -821,7 +851,7 @@ fn unpack_all(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         .map_err(|e| format!("7z: {e}"))?;
         reader
             .for_each_entries(|entry, data| {
-                let content = read_capped(data)?;
+                let content = read_capped(data, &mut left)?;
                 if !entry.is_directory() {
                     files.push((entry.name().to_owned(), content));
                 }
@@ -839,8 +869,10 @@ fn unpack_all(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
             // a path that would climb out of its folder is not a file of the program
             let Ok(path) = entry.sanitized_path() else { continue };
             // an entry that cannot be read (encrypted, a solid continuation) is left out, not the archive
-            if let Ok(content) = archive.extract_to_vec(index) {
-                files.push((path, content));
+            let mut content = Capped { bytes: Vec::new(), left };
+            if archive.extract(index, &mut content).is_ok() {
+                left = content.left;
+                files.push((path, content.bytes));
             }
         }
     } else {
@@ -855,26 +887,45 @@ fn unpack_all(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
                 .map_err(|e| format!("tar.gz: {e}"))?
                 .to_string_lossy()
                 .into_owned();
-            let content = read_capped(&mut entry).map_err(|e| format!("tar.gz: {e}"))?;
+            let content = read_capped(&mut entry, &mut left).map_err(|e| format!("tar.gz: {e}"))?;
             files.push((name, content));
         }
     }
     Ok(files)
 }
 
-/// The most an archive's entry unpacks to: no medium of a CPC is larger, and a small archive can
-/// claim any size.
+/// The most the files read of an archive unpack to together: no medium of a CPC is larger, and a
+/// small archive can claim any size.
 const MAX_UNPACKED: u64 = 256 << 20;
 
-/// The whole of an archive's entry, refused beyond [`MAX_UNPACKED`].
-fn read_capped(entry: &mut dyn std::io::Read) -> std::io::Result<Vec<u8>> {
+/// The whole of an archive's entry, refused beyond what is `left` of [`MAX_UNPACKED`].
+fn read_capped(entry: &mut dyn std::io::Read, left: &mut u64) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
     let mut content = Vec::new();
-    entry.take(MAX_UNPACKED + 1).read_to_end(&mut content)?;
-    if content.len() as u64 > MAX_UNPACKED {
-        return Err(std::io::Error::other("an entry of the archive unpacks to more than 256 MB"));
-    }
+    entry.take(*left + 1).read_to_end(&mut content)?;
+    *left = left.checked_sub(content.len() as u64).ok_or_else(too_much)?;
     Ok(content)
+}
+
+fn too_much() -> std::io::Error {
+    std::io::Error::other("the archive unpacks to more than 256 MB")
+}
+
+/// What is written to it, refused beyond `left`.
+struct Capped {
+    bytes: Vec<u8>,
+    left: u64,
+}
+
+impl std::io::Write for Capped {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.left = self.left.checked_sub(bytes.len() as u64).ok_or_else(too_much)?;
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Every file of an archive (zip, 7z or tar.gz) with its path, in the archive's order.
@@ -884,6 +935,7 @@ pub fn archive_files(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     }
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
     let mut files = Vec::new();
+    let mut left = MAX_UNPACKED;
     for index in 0..archive.len() {
         // an entry that cannot be read (encrypted, an unknown method) is left out, not the archive
         let Ok(mut file) = archive.by_index(index) else { continue };
@@ -891,7 +943,7 @@ pub fn archive_files(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
             continue;
         }
         let name = file.name().to_owned();
-        let Ok(data) = read_capped(&mut file) else { continue };
+        let Ok(data) = read_capped(&mut file, &mut left) else { continue };
         files.push((name, data));
     }
     Ok(files)
@@ -940,7 +992,7 @@ pub fn zip_entry_with(
     .clone();
     if let Some(mut archive) = zip {
         let mut file = archive.by_name(&chosen).map_err(|e| e.to_string())?;
-        let data = read_capped(&mut file).map_err(|e| e.to_string())?;
+        let data = read_capped(&mut file, &mut MAX_UNPACKED.clone()).map_err(|e| e.to_string())?;
         return Ok((chosen, data));
     }
     let data = unpacked
@@ -954,7 +1006,6 @@ pub fn zip_entry_with(
 /// The content of the entry of the archive `bytes` (zip, 7z or tar.gz) whose file name is `name`'s
 /// (the directories and the case ignored), if there is one.
 pub fn zip_entry_by_file_name(bytes: &[u8], name: &str) -> Option<Vec<u8>> {
-    use std::io::Read;
     if !is_archive(bytes) {
         return None;
     }
@@ -978,9 +1029,8 @@ pub fn zip_entry_by_file_name(bytes: &[u8], name: &str) -> Option<Vec<u8>> {
         .file_names()
         .find(|n| !n.ends_with('/') && file_name(n) == wanted)?
         .to_owned();
-    let mut data = Vec::new();
-    archive.by_name(&entry).ok()?.read_to_end(&mut data).ok()?;
-    Some(data)
+    let mut file = archive.by_name(&entry).ok()?;
+    read_capped(&mut file, &mut MAX_UNPACKED.clone()).ok()
 }
 
 /// The paths of the disc images (DSK, HFE) the archive `bytes` (zip, 7z or tar.gz) holds, in the
@@ -1047,7 +1097,7 @@ pub fn split_disc_spec(spec: &str) -> (&str, Option<&str>) {
 /// image as HFE version 3 (by the HxC library, with what the FDC wrote), anything else as an
 /// extended DSK. In a
 /// zip archive the entry is replaced (the first disc image when none is named), the other files
-/// kept; the archive is written to a temporary file first, then renamed.
+/// kept.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn save_disc_file(spec: &str, image: &DiscImage) -> Result<(), String> {
     write_disc_file(spec, image, image.is_hfe())
@@ -1080,7 +1130,7 @@ fn write_disc_file(spec: &str, image: &DiscImage, hfe: bool) -> Result<(), Strin
         ));
     }
     if !has_extension(path, &["zip"]) {
-        return std::fs::write(path, content).map_err(|e| format!("{path}: {e}"));
+        return bemu_base::file::write_whole(path, content).map_err(|e| format!("{path}: {e}"));
     }
     use std::io::{Read, Write};
     let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
@@ -1109,9 +1159,7 @@ fn write_disc_file(spec: &str, image: &DiscImage, hfe: bool) -> Result<(), Strin
         }
     }
     let zipped = out.finish().map_err(|e| e.to_string())?.into_inner();
-    let temporary = format!("{path}.saving");
-    std::fs::write(&temporary, zipped).map_err(|e| format!("{temporary}: {e}"))?;
-    std::fs::rename(&temporary, path).map_err(|e| format!("{path}: {e}"))
+    bemu_base::file::write_whole(path, zipped).map_err(|e| format!("{path}: {e}"))
 }
 
 /// A disc image file: a DSK, an HFE, `archive.zip` (its first disc image) or `archive.zip#entry`.
@@ -1348,6 +1396,26 @@ mod test {
         assert_eq!(sector.read_copy(0, 0), vec![0x43; 512]);
         assert_eq!(sector.st1 | sector.st2, 0, "a good CRC");
 
+        // a deleted mark written after another sector of the track: both are kept, and what is
+        // written next
+        let mut image = back;
+        let fill = |image: &mut DiscImage, index: usize, value: u8, deleted: bool| {
+            let sector = &mut image.track_mut(0, 0).unwrap().sectors[index];
+            sector.data.fill(value);
+            sector.st2 = if deleted { flag::ST2_CONTROL_MARK } else { 0 };
+            image.sector_written(0, 0, index);
+        };
+        fill(&mut image, 0, 0x45, false);
+        fill(&mut image, 1, 0x46, true);
+        fill(&mut image, 2, 0x47, false);
+        save_disc_file(&hfe, &image).unwrap();
+        let back = load_disc_file(&hfe).unwrap();
+        let read: Vec<_> = back.track(0, 0).unwrap().sectors[..3]
+            .iter()
+            .map(|sector| (sector.read_copy(0, 0), sector.is_deleted(), sector.st1))
+            .collect();
+        assert_eq!(read, [(vec![0x45; 512], false, 0), (vec![0x46; 512], true, 0), (vec![0x47; 512], false, 0)]);
+
         // in a zip: the entry replaced, the other files kept
         let zip = dir.join("pack.zip").display().to_string();
         std::fs::write(
@@ -1371,6 +1439,56 @@ mod test {
         let archive = zip::ZipArchive::new(std::fs::File::open(&zip).unwrap()).unwrap();
         assert_eq!(archive.file_names().count(), 2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Archives one in the other are not followed for ever, what they unpack to is limited.
+    #[test]
+    fn an_archive_is_not_trusted() {
+        let mut inside = DiscImage::blank_data().to_bytes();
+        for depth in 1..=4 {
+            inside = zip_of(&[("a.dsk", &inside)]);
+            assert_eq!(load_disc_bytes(&inside, "a.zip", None).is_ok(), depth <= 3);
+        }
+        let mut left = 10;
+        assert_eq!(read_capped(&mut &[1u8; 6][..], &mut left).unwrap().len(), 6);
+        assert_eq!(left, 4);
+        assert!(read_capped(&mut &[1u8; 5][..], &mut left).is_err());
+    }
+
+    /// What a DSK cannot say is refused, not cut.
+    #[test]
+    fn a_track_too_big_for_a_dsk_is_refused() {
+        let mut image = DiscImage::formatted_data();
+        let sector = &image.track(0, 0).unwrap().sectors[0];
+        let edit = |stored| SectorEdit { c: sector.c, h: sector.h, r: sector.r, n: sector.n, deleted: false, id_error: false, data_error: false, stored };
+        let (none, big, whole) = (edit(0), edit(0x8000), edit(512));
+        assert!(image.edit_sector(0, 0, 0, &none).is_err());
+        image.edit_sector(0, 0, 0, &big).unwrap();
+        assert!(image.edit_sector(0, 0, 1, &big).is_err());
+        image.edit_sector(0, 0, 0, &whole).unwrap();
+        while image.sector_copies(0, 0, 0, true).is_ok() {}
+        assert_eq!(image.track(0, 0).unwrap().sectors[0].copies(), (65280 - 256) / 512 - 8);
+        same_sectors(&load_dsk(&image.encoded(false).unwrap()).unwrap(), &image);
+
+        image.track_mut(0, 0).unwrap().sectors[1].data.resize(0x4000, 0);
+        assert!(image.encoded(false).is_err());
+    }
+
+    /// The directory of a system disc is after its two reserved tracks, on the first side.
+    #[test]
+    fn a_system_disc_has_its_catalogue_on_track_2() {
+        let mut image = DiscImage::formatted_data();
+        for track in 0..3 {
+            for (index, sector) in image.track_mut(0, track).unwrap().sectors.iter_mut().enumerate() {
+                sector.r = 0x41 + index as u8;
+            }
+        }
+        let entry = &mut image.track_mut(0, 2).unwrap().sectors[0].data[..32];
+        entry.fill(0);
+        entry[1..12].copy_from_slice(b"GAME    BAS");
+        entry[15] = 8;
+        let catalogue = image.amsdos_catalog();
+        assert_eq!(catalogue.len(), 1, "{catalogue:?}");
     }
 
     #[test]

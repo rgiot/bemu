@@ -66,6 +66,11 @@ impl Input {
         }
     }
 
+    /// How many keys are held.
+    pub fn keys_held(&self) -> u32 {
+        self.keys.iter().map(|line| line.load(Ordering::Relaxed).count_ones()).sum()
+    }
+
     pub fn release_keys(&self) {
         for line in &self.keys {
             line.store(0, Ordering::Relaxed);
@@ -677,11 +682,9 @@ impl Machine {
             turned_over: self.motherboard.fdc().disc_side(FdcDrive::A) != 0,
         };
         let write = |name: &str, bytes: &[u8]| {
-            // written aside, then renamed: a state half written is never read
+            // a state half written is never read
             let path = dir.join(name);
-            let partial = dir.join(format!("{name}.partial"));
-            std::fs::write(&partial, bytes)
-                .and_then(|()| std::fs::rename(&partial, &path))
+            bemu_base::file::write_whole(&path, bytes)
                 .map_err(|e| format!("{}: {e}", path.display()))
         };
         if let Some(medium) = &self.medium {

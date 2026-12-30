@@ -666,13 +666,17 @@ impl SdCard {
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
         match self {
-            Self::Host => std::fs::rename(from, to),
+            Self::Host => bemu_media::card_folder::rename(from, to),
             Self::Memory(card) => card.rename(&parts_of(from), &parts_of(to)),
         }
     }
 
     fn copy(&self, from: &Path, to: &Path) -> io::Result<()> {
         match self {
+            // (on itself, the host would empty it first)
+            Self::Host if std::fs::canonicalize(from)? == std::fs::canonicalize(to).unwrap_or_default() => {
+                Err(io::ErrorKind::AlreadyExists.into())
+            }
             Self::Host => std::fs::copy(from, to).map(drop),
             Self::Memory(card) => {
                 let data = card.read(&parts_of(from))?;
@@ -1325,7 +1329,8 @@ impl M4Board {
                 .map(|(name, _)| name.clone());
             match found {
                 Some(found) => path.push(found),
-                None => path.push(part),
+                None if bemu_media::card_folder::is_name(part) => path.push(part),
+                None => return Err(format!("{part}: not a name")),
             }
         }
         Ok(path)
@@ -1735,7 +1740,9 @@ impl bemu_chips::expansion_port::DeviceState for M4Board {
         self.selected_rom = saved.selected_rom;
         self.slot = saved.slot;
         self.command = saved.command;
+        // (a snapshot is a file of anyone's: its folder stays in the card)
         self.cwd = saved.cwd;
+        self.cwd.retain(|part| bemu_media::card_folder::is_name(part));
         self.pattern = saved.pattern;
         self.started_seconds = saved.started_seconds;
         self.clock_ticks = saved.clock_ticks;
@@ -2378,6 +2385,34 @@ mod test {
         let mut bytes = Vec::new();
         disc.to_buffer(&mut bytes);
         std::fs::write(path, bytes).unwrap();
+    }
+
+    /// A copy on itself, or a name another file has, leaves the files as they are, and a snapshot's
+    /// folder stays in the card.
+    #[test]
+    fn no_file_is_lost_by_a_copy_or_a_name() {
+        let (mut board, sd) = board("keep");
+        for name in ["one.bas", "two.bas"] {
+            std::fs::write(sd.join(name), name).unwrap();
+        }
+        let two = |a: &str, b: &str| [nul_terminated(a), nul_terminated(b)].concat();
+        for (command, a, b) in [
+            (C_COPYFILE, "one.bas", "ONE.BAS"),
+            (C_COPYFILE2, "one.bas", "ONE.BAS"),
+            (C_RENAME, "one.bas", "two.bas"),
+        ] {
+            assert_ne!(run(&mut board, command, &two(a, b))[0], 0, "{command:x}");
+        }
+        for name in ["one.bas", "two.bas"] {
+            assert_eq!(std::fs::read(sd.join(name)).unwrap(), name.as_bytes());
+        }
+        assert_eq!(run(&mut board, C_COPYFILE, &two("one.bas", "three.bas"))[0], 0);
+
+        board.cwd = vec!["..".into(), "/etc".into(), "games".into()];
+        use bemu_base::device::DeviceState;
+        let state = board.save_state();
+        board.restore_state(&state).unwrap();
+        assert_eq!(board.cwd, ["games"]);
     }
 
     /// A DSK image is entered as a directory (RulezCharge's "Reset + Open .DSK"), its AMSDOS

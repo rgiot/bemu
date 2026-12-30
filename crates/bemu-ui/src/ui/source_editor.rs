@@ -14,9 +14,6 @@ use super::completion::{self, Completion};
 use super::theme;
 use super::widgets;
 
-/// The longest source kept with the windows (a longer one is in a file).
-const KEPT: usize = 256 * 1024;
-
 /// Seconds between two looks at the file, which another editor may write.
 const LOOK: f64 = 1.0;
 
@@ -192,12 +189,12 @@ impl SourceEditor {
         self.completion.close();
     }
 
-    /// The text, to be written to `file`: its file from now on.
+    /// `file` is its file from now on: the text, to be written there ([`Self::write`]).
     pub fn save_as(&mut self, file: &Path) -> Vec<u8> {
         self.file = Some(file.to_owned());
         // not written yet
         self.modified = None;
-        self.changed = false;
+        self.changed = true;
         self.trouble = None;
         self.text.clone().into_bytes()
     }
@@ -216,7 +213,7 @@ impl SourceEditor {
     /// Its file written, whatever it has.
     pub fn write(&mut self) -> bool {
         let Some(file) = self.file.clone() else { return false };
-        match std::fs::write(&file, &self.text) {
+        match bemu_base::file::write_whole(&file, &self.text) {
             Ok(()) => {
                 self.modified = modified(&file);
                 self.changed = false;
@@ -233,6 +230,11 @@ impl SourceEditor {
     /// The file, and when it was modified: what changes when it is written, here or elsewhere.
     pub fn version(&self) -> Option<(PathBuf, Option<SystemTime>)> {
         self.file.clone().map(|file| (file, self.modified))
+    }
+
+    /// What went wrong with its file.
+    pub fn trouble(&self) -> Option<&str> {
+        self.trouble.as_deref()
     }
 
     /// Follow what another program writes in the file.
@@ -629,9 +631,9 @@ impl SourceEditor {
 
     /// Its part of what a workspace keeps.
     pub fn save(&self, saved: &mut serde_json::Value) {
-        // the text of a file unchanged is read from it again
+        // the text of a file unchanged is read from it again, what no file has is kept whole
         let text = (self.changed || self.file.is_none()).then_some(&self.text);
-        saved["text"] = serde_json::json!(text.filter(|text| text.len() <= KEPT));
+        saved["text"] = serde_json::json!(text);
         saved["file"] = serde_json::json!(self.file);
         saved["modified"] = serde_json::json!(self.modified.and_then(millis));
         saved["languageServer"] = serde_json::json!(self.program);

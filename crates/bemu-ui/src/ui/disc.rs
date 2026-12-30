@@ -1529,7 +1529,7 @@ impl Details {
                     });
                     ui.end_row();
                     ui.label("Bytes stored:");
-                    ui.add(egui::DragValue::new(&mut self.edit.stored).range(0..=0x8000).hexadecimal(4, false, true));
+                    ui.add(egui::DragValue::new(&mut self.edit.stored).range(1..=0x8000).hexadecimal(4, false, true));
                     ui.end_row();
                     if let Some(position) = position {
                         ui.label("Position:");

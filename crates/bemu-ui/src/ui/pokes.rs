@@ -108,7 +108,10 @@ impl PokesWindow {
             }
             ui.separator();
             let field = ui.add(egui::TextEdit::singleline(&mut self.by).hint_text("-1").desired_width(50.0));
-            let by = self.by.trim().parse::<i16>().ok();
+            let typed = self.by.trim();
+            let (less, number) = typed.strip_prefix('-').map_or((false, typed), |number| (true, number));
+            let number = bemu_base::numbers::parse(number.trim_start_matches('+'));
+            let by = number.and_then(|by| i16::try_from(if less { -i64::from(by) } else { by.into() }).ok());
             let enter = widgets::submitted(&field);
             if ui.add_enabled(by.is_some(), egui::Button::new("Changed by")).clicked() || enter {
                 pass = by.map(Pass::By).or(pass);

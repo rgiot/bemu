@@ -1,4 +1,5 @@
 use super::*;
+use super::facade::on_board;
 // (the board itself: these tests look at its parts)
 type Motherboard = super::Board<bemu_chips::video::Discrete40010<bemu_chips::crtc::Crtc0>>;
 
@@ -67,6 +68,75 @@ fn bank_and_write(model: CpcModel, extra_pages: Option<usize>) -> Motherboard {
         mb.execute_next_opcode_no_video();
     }
     mb
+}
+
+/// A 4M card banks its RAM on any model, one the machine becomes too.
+#[test]
+fn a_4m_card_banks_whatever_the_model() {
+    let mut mb = super::Motherboard::default();
+    mb.set_total_ram_kb(Some(4160)).unwrap();
+    mb.set_model(CpcModel::Cpc464);
+    assert_eq!((mb.has_ram_banking(), mb.total_ram_kb()), (true, 4160));
+}
+
+/// A run goes on over the end of the T-state counter (a web page's has 32 bits, some 18 minutes).
+#[test]
+fn a_run_goes_over_the_end_of_the_counter() {
+    let mut mb = super::Motherboard::default();
+    let mut other = super::Motherboard::default();
+    on_board!(&mut mb, board => board.t_state_counter = (usize::MAX - 0x3fff).into());
+    for t_states in [5_000, 20_000, 80_000] {
+        mb.run_unseen(t_states);
+        other.run_unseen(t_states);
+        assert_eq!(mb.t_state_counter().value().wrapping_sub(usize::MAX - 0x3fff), other.t_state_counter().value());
+        assert_eq!((mb.pc(), mb.nops_counter().value()), (other.pc(), other.nops_counter().value()));
+    }
+}
+
+/// A printer that takes what it is given at once.
+struct NeverBusy;
+
+impl PrinterDevice for NeverBusy {
+    fn update(&mut self, _: &PrinterPort) {}
+    fn busy(&self) -> Option<bool> {
+        Some(false)
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+/// With no printer any more, BUSY reads as on a machine that never had one.
+#[test]
+fn an_unplugged_printer_is_not_busy() {
+    use bemu_chips::ppi::PpiPin;
+    let mut mb = super::Motherboard::default();
+    let busy = |mb: &super::Motherboard| on_board!(mb, board => board.ppi.get_pin(PpiPin::B6));
+    let alone = busy(&mb);
+    mb.plug_printer(Box::new(NeverBusy));
+    mb.run_unseen(100);
+    assert_ne!(busy(&mb), alone);
+    mb.unplug_printer();
+    mb.run_unseen(100);
+    assert_eq!(busy(&mb), alone);
+}
+
+/// The slot 0 without the ROM that was put there has the machine's BASIC again.
+#[test]
+fn the_basic_comes_back_in_slot_0() {
+    for model in [CpcModel::Cpc464, CpcModel::Cpc6128, CpcModel::Cpc6128Plus] {
+        let mut mb = super::Motherboard::default();
+        mb.set_model(model);
+        let own = mb.upper_rom(0).map(<[u8]>::to_vec);
+        assert_eq!(own.is_none(), model.is_plus());
+        mb.set_upper_rom(0, Some(&[0x55; 0x4000])).unwrap();
+        mb.set_upper_rom(0, None).unwrap();
+        assert_eq!(mb.upper_rom(0).map(<[u8]>::to_vec), own);
+        mb.execute_next_opcode_no_video();
+    }
 }
 
 #[test]

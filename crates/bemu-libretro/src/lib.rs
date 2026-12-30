@@ -21,10 +21,27 @@ struct Core {
     input: Option<InputStateFn>,
     machine: Option<Machine>,
     keys: Input,
+    /// The CPC keys each key of the frontend's keyboard holds, by its code: the character it comes
+    /// up with may be another (Shift released first).
+    held: std::collections::BTreeMap<c_uint, Vec<CpcKey>>,
     picture: Vec<u32>,
     size: (u32, u32),
     /// The device the frontend plugged in port 1 (`retro_set_controller_port_device`).
     device: c_uint,
+}
+
+impl Core {
+    /// The key `code` of the frontend's keyboard holds `keys` (none: it is up), instead of those
+    /// it held.
+    fn hold(&mut self, code: c_uint, keys: Vec<CpcKey>) {
+        let press = |key: &CpcKey, down| {
+            let (line, bit) = key.matrix_position();
+            self.keys.key(line * 8 + bit, down);
+        };
+        let before = self.held.insert(code, keys).unwrap_or_default();
+        before.iter().for_each(|key| press(key, false));
+        self.held.values().flatten().for_each(|key| press(key, true));
+    }
 }
 
 /// libretro.h's RETRO_DEVICE_SUBCLASS: a kind of `base` device, numbered `id`.
@@ -215,7 +232,7 @@ unsafe extern "C" fn key_event(down: bool, code: c_uint, character: u32, _: u16)
         (_, 305 | 306) => vec![CpcKey::Control],
         _ => vec![],
     };
-    core(|c| keys.iter().for_each(|key| { let (line, bit) = key.matrix_position(); c.keys.key(line * 8 + bit, down) }));
+    core(|c| c.hold(code, if down { keys } else { vec![] }));
 }
 
 #[no_mangle]
@@ -398,6 +415,20 @@ mod device_tests {
         assert_eq!(ids, [DEVICE_JOYPAD, 0x102, 0x202, 0x104], "RETRO_DEVICE_SUBCLASS's numbers");
         assert!(PORTS.0[1].types.is_null(), "the list of ports ends");
         assert!(DESCRIPTORS.0.last().unwrap().description.is_null(), "the list of buttons ends");
+    }
+
+    /// A key comes up whatever character the frontend gives it then, another of the same CPC key
+    /// staying down.
+    #[test]
+    fn a_key_released_is_up_whatever_its_character() {
+        let mut core = Core::default();
+        let held = |core: &Core| core.keys.keys_held();
+        core.hold(303, vec![CpcKey::Shift]);
+        core.hold(97, vec![CpcKey::Shift, CpcKey::A]);
+        core.hold(303, vec![]);
+        assert_eq!(held(&core), 2);
+        core.hold(97, vec![]);
+        assert_eq!(held(&core), 0);
     }
 
     #[test]

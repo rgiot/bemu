@@ -502,6 +502,25 @@ fn a_bemu_leaves() {
     assert_eq!(device.others(), 0);
 }
 
+/// The place of a bemu is the one it started at: the keys on their way when another leaves are not
+/// given to it.
+#[test]
+fn a_bemu_keeps_its_place_until_the_next_start() {
+    let machines = [3, 5, 7].iter().map(|&wait| cpc(CpcModel::Cpc6128, &talker(wait))).collect();
+    let mut bemus = linked(machines, Duration::ZERO);
+    let places = |bemu: &Bemu| match &bemu.session.role {
+        Role::Host { guests, .. } => guests.iter().map(|guest| (guest.number, guest.place)).collect::<Vec<_>>(),
+        Role::Guest { .. } => unreachable!(),
+    };
+    let before = places(&bemus[0]);
+    assert_eq!(before.iter().map(|(_, place)| *place).collect::<Vec<_>>(), [1, 2]);
+    bemus[0].session.dismiss(before[0].0, None);
+    assert_eq!(places(&bemus[0]), before[1..]);
+    bemus.remove(1);
+    run_until(&mut bemus, "two are left", |bemus| bemus.iter().all(|bemu| bemu.session.players() == 2));
+    assert_eq!(places(&bemus[0]), [(before[1].0, 1)]);
+}
+
 /// Two CPCs on the crossed cable; a third is not taken, nor one with the other link.
 #[test]
 fn the_cable_takes_two() {

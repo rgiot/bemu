@@ -235,6 +235,10 @@ impl CommandTarget for Core<'_> {
     fn csl_running(&self) -> bool {
         self.csl.is_some()
     }
+    /// (The discs of a script are its own.)
+    fn asks_before_losing(&self) -> bool {
+        self.gui && self.csl.is_none()
+    }
     fn csl_log(&self) -> Option<bemu::csl_runner::CslLog> {
         self.csl_log.clone()
     }
@@ -264,19 +268,15 @@ impl Series {
 
     /// "FOLDER [every N|Nf]": N seconds apart, or N frames.
     pub(crate) fn parse(text: &str) -> Self {
-        let mut words = text.split_whitespace();
-        let folder = PathBuf::from(words.next().unwrap_or("."));
-        let mut every = 100;
-        while let Some(word) = words.next() {
-            if word == "every" {
-                if let Some(n) = words.next() {
-                    every = match n.strip_suffix('f') {
-                        Some(frames) => frames.parse().unwrap_or(1),
-                        None => (n.parse::<f64>().unwrap_or(2.0) * 50.0) as u64,
-                    };
-                }
-            }
-        }
+        // (a folder may have spaces)
+        let every = |n: &str| match n.strip_suffix('f') {
+            Some(frames) => bemu_base::numbers::parse(frames).map(u64::from),
+            None => n.parse::<f64>().ok().map(|seconds| (seconds * 50.0) as u64),
+        };
+        let text = text.trim();
+        let asked = text.rsplit_once("every ").and_then(|(folder, n)| Some((folder.trim(), every(n.trim())?)));
+        let (folder, every) = asked.unwrap_or((text, 100));
+        let folder = PathBuf::from(if folder.is_empty() { "." } else { folder });
         Self {
             folder,
             every: every.max(1),
@@ -517,7 +517,7 @@ impl Window {
                     self.notify("debug server stopped".into(), false);
                 }
             }
-            HostRequest::SaveFile { name, data } => match std::fs::write(&name, data) {
+            HostRequest::SaveFile { name, data } => match bemu_base::file::write_whole(&name, data) {
                 Ok(()) => self.notify(format!("{name} written"), false),
                 Err(e) => self.notify(format!("{name}: {e}"), true),
             },
@@ -1582,7 +1582,16 @@ pub fn run_window(
     // the host's pointer captured for a mouse plugged (a click on the picture captures it)
     let mut pointer_captured = false;
 
-    while window.window.is_open() && !stop_requested() && !window.quit {
+    while !stop_requested() && !window.quit {
+        if !window.window.is_open() {
+            // closed with a disc that has changes no file has: asked first, as File > Exit does
+            let fdc = core.motherboard.fdc();
+            let unsaved = [bemu::fdc::FdcDrive::A, bemu::fdc::FdcDrive::B].into_iter().any(|drive| fdc.is_modified(drive));
+            if !(core.asks_before_losing() && unsaved && window.window.keep_open()) {
+                break;
+            }
+            bus.push_id(id!("exit"));
+        }
         window.poll_encodings();
         // not while a beam position is asked: the pointer clicks the picture for the debugger
         #[cfg(feature = "gui")]
@@ -1769,7 +1778,7 @@ pub fn run_window(
 
         let turn = bemu::frame::turn(&mut core.debugger, core.motherboard, &mut *window.monitor);
         bemu::commands::forget_changed_discs(&mut core);
-        for notice in turn.notices {
+        for notice in turn.notices.into_iter().chain(core.motherboard.take_disc_errors()) {
             window.notify(notice, true);
         }
         // the screen as it was at the time gone to: the replay's last whole frame, not the one
@@ -1988,5 +1997,22 @@ mod frame_skip_tests {
         assert_eq!(pictures, [2, 5, 8]);
         // not behind (or not wanted): every picture
         assert!((0..9).all(|_| !skip_picture(false, 0)));
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::Series;
+
+    #[test]
+    fn a_series_is_a_folder_and_how_often() {
+        let read = |text: &str| {
+            let series = Series::parse(text);
+            (series.folder.display().to_string(), series.every)
+        };
+        assert_eq!(read("shots"), ("shots".into(), 100));
+        assert_eq!(read("my shots every 3f"), ("my shots".into(), 3));
+        assert_eq!(read("shots every 0.5"), ("shots".into(), 25));
+        assert_eq!(read("every 1"), (".".into(), 50));
     }
 }

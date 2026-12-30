@@ -283,8 +283,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     debugger.add_advanced_breakpoint(breakpoint, mb);
                 }
             }
-            if let (Some(settings), Arg::Path(path)) = (target.settings_mut(), &arg) {
-                settings.media.snapshot = Some(path.clone());
+            // (one that has no file of its own, from an archive or a page, leaves none to update)
+            let file = target.has_file_system().then(|| arg.path().ok()).flatten();
+            if let Some(settings) = target.settings_mut() {
+                settings.media.snapshot = file;
             }
             said(format!("snapshot {name} loaded"))
         }
@@ -300,9 +302,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     ArgKind::SaveFile(SNAPSHOT_FILES, "bemu.sna")
                 ),
                 id!("snapshot-update") => Arg::Path(
-                    target
-                        .settings()
-                        .and_then(|s| s.media.snapshot.clone())
+                    settings(target)?
+                        .media
+                        .snapshot
+                        .clone()
                         .ok_or_else(|| {
                             CommandError::Unavailable("no snapshot loaded or saved yet".into())
                         })?,

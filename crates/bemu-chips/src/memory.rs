@@ -371,20 +371,12 @@ impl Readable for Rom {
 }
 
 impl Rom {
-    fn basic_6128_azerty() -> Self {
-        Self(Bank(*bemu_base::roms::BASIC6128_AZERTY))
-    }
-
     fn basic_6128() -> Self {
         Self(Bank(*bemu_base::roms::BASIC6128))
     }
 
     fn amsdos() -> Self {
         Self(Bank(*bemu_base::roms::AMSDOS))
-    }
-
-    fn os6128_azerty() -> Self {
-        Self(Bank(*bemu_base::roms::OS6128_AZERTY))
     }
 
     /// One of the embedded ROMs.
@@ -394,22 +386,6 @@ impl Rom {
 
     fn os6128() -> Self {
         Self(Bank(*bemu_base::roms::OS6128))
-    }
-
-    fn os464() -> Self {
-        Self(Bank(*bemu_base::roms::OS464))
-    }
-
-    fn basic464() -> Self {
-        Self(Bank(*bemu_base::roms::BASIC464))
-    }
-
-    fn os664() -> Self {
-        Self(Bank(*bemu_base::roms::OS664))
-    }
-
-    fn basic664() -> Self {
-        Self(Bank(*bemu_base::roms::BASIC664))
     }
 }
 
@@ -649,24 +625,14 @@ impl Memory {
         model: bemu_base::model::CpcModel,
         layout: bemu_input::keyboard::KeyboardLayout,
     ) {
-        use bemu_input::keyboard::KeyboardLayout;
-        use bemu_base::model::CpcModel;
-        let (os, basic) = match (model, layout) {
-            (CpcModel::Cpc464, KeyboardLayout::French) => {
-                (Rom::of(&bemu_base::roms::OS464_FR), Rom::of(&bemu_base::roms::BASIC464_FR))
+        match Self::firmware(model, layout) {
+            Some([os, basic]) => {
+                self.cartridge = None;
+                self.system_cartridge = false;
+                self.lower_rom = Rom::of(os);
+                self.upper_roms[0] = Some(Rom::of(basic));
             }
-            (CpcModel::Cpc464, _) => (Rom::os464(), Rom::basic464()),
-            (CpcModel::Cpc664, _) => (Rom::os664(), Rom::basic664()),
-            (CpcModel::Cpc6128, KeyboardLayout::Uk) => (Rom::os6128(), Rom::basic_6128()),
-            (CpcModel::Cpc6128, KeyboardLayout::French) => {
-                (Rom::os6128_azerty(), Rom::basic_6128_azerty())
-            }
-            (CpcModel::Cpc6128, KeyboardLayout::Spanish) => {
-                (Rom::of(&bemu_base::roms::OS6128_ES), Rom::of(&bemu_base::roms::BASIC6128_ES))
-            }
-            // the Danish 6128's BASIC is the English one
-            (CpcModel::Cpc6128, KeyboardLayout::Danish) => (Rom::of(&bemu_base::roms::OS6128_DK), Rom::basic_6128()),
-            (_, layout) => {
+            None => {
                 // a CPC+: the system cartridge, unless another one is in the slot
                 if self.cartridge.is_none() || self.system_cartridge {
                     self.cartridge = Some(crate::asic::Cartridge::system(layout));
@@ -674,13 +640,38 @@ impl Memory {
                 }
                 self.upper_roms[0] = None;
                 self.upper_roms[7] = None;
-                return;
             }
-        };
-        self.cartridge = None;
-        self.system_cartridge = false;
-        self.lower_rom = os;
-        self.upper_roms[0] = Some(basic);
+        }
+    }
+
+    /// The BASIC of `model` back as upper ROM 0 (see [`Self::set_firmware`]; a CPC+'s is in its
+    /// cartridge).
+    pub fn fit_basic(
+        &mut self,
+        model: bemu_base::model::CpcModel,
+        layout: bemu_input::keyboard::KeyboardLayout,
+    ) {
+        self.upper_roms[0] = Self::firmware(model, layout).map(|[_, basic]| Rom::of(basic));
+    }
+
+    /// The OS and the BASIC of `model`; none for a CPC+, whose cartridge has them.
+    fn firmware(
+        model: bemu_base::model::CpcModel,
+        layout: bemu_input::keyboard::KeyboardLayout,
+    ) -> Option<[&'static bemu_base::roms::PackedRom; 2]> {
+        use bemu_base::{model::CpcModel, roms};
+        use bemu_input::keyboard::KeyboardLayout;
+        Some(match (model, layout) {
+            (CpcModel::Cpc464, KeyboardLayout::French) => [&roms::OS464_FR, &roms::BASIC464_FR],
+            (CpcModel::Cpc464, _) => [&roms::OS464, &roms::BASIC464],
+            (CpcModel::Cpc664, _) => [&roms::OS664, &roms::BASIC664],
+            (CpcModel::Cpc6128, KeyboardLayout::Uk) => [&roms::OS6128, &roms::BASIC6128],
+            (CpcModel::Cpc6128, KeyboardLayout::French) => [&roms::OS6128_AZERTY, &roms::BASIC6128_AZERTY],
+            (CpcModel::Cpc6128, KeyboardLayout::Spanish) => [&roms::OS6128_ES, &roms::BASIC6128_ES],
+            // the Danish 6128's BASIC is the English one
+            (CpcModel::Cpc6128, KeyboardLayout::Danish) => [&roms::OS6128_DK, &roms::BASIC6128],
+            _ => return None,
+        })
     }
 
     /// Put `cartridge` in the slot of a CPC+ (`None`: the system cartridge back, in the language
@@ -871,8 +862,11 @@ impl Memory {
             match &self.upper_roms[index] {
                 Some(r) => &r.0,
                 None => {
-                    assert!(number != 0);
-                    self.upper_rom_bank(0, cartridge_page, expansion)
+                    debug_assert!(number != 0, "a CPC has its BASIC");
+                    match number {
+                        0 => &self.lower_rom.0,
+                        _ => self.upper_rom_bank(0, cartridge_page, expansion),
+                    }
                 }
             }
         }

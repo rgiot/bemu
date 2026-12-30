@@ -61,8 +61,6 @@ pub struct Emulator {
     motherboard: Motherboard,
     monitor: Monitor,
     frame: Option<RgbImage>,
-    /// The discs the page inserted, for a new machine.
-    discs: [Option<DiscImage>; 2],
     /// The M4's SD card, in memory: the page's files, whether the board is plugged or not.
     #[cfg(feature = "ext-m4")]
     m4_card: bemu::m4::MemoryCard,
@@ -151,7 +149,6 @@ impl Emulator {
             gfx,
             motherboard,
             frame: None,
-            discs: [None, None],
             #[cfg(feature = "ext-m4")]
             m4_card: bemu::m4::MemoryCard::new(),
             cartridge: None,
@@ -311,8 +308,10 @@ impl Emulator {
 
     pub fn eject(&mut self, drive: u8) {
         let unit = usize::from(drive.min(1));
-        self.machine().fdc_mut().insert_image(fdc_drive(unit), None);
-        self.discs[unit] = None;
+        self.motherboard.fdc_mut().insert_image(fdc_drive(unit), None);
+        if let Some(runner) = &mut self.csl {
+            runner.motherboard_mut().fdc_mut().insert_image(fdc_drive(unit), None);
+        }
     }
 
     /// A CDT (or TZX) tape in the cassette deck, rewound, PLAY down: it plays when the CPC starts
@@ -634,8 +633,10 @@ impl Emulator {
             runner.take_no_screenshots();
         }
         runner.set_machine(self.config.machine().map_err(|e| JsError::new(&e))?);
-        bemu::frame::start_script(&mut runner, &mut self.motherboard);
+        // (one that does not read changes nothing: the machine keeps its sound)
         runner.start_text(text, ".").map_err(|e| JsError::new(&e))?;
+        self.stop_csl();
+        bemu::frame::start_script(&mut runner, &mut self.motherboard);
         self.csl_log = Some(runner.log());
         self.csl = Some(runner);
         Ok(())
@@ -1199,11 +1200,14 @@ impl Emulator {
         }
     }
 
-    /// A disc goes in the drive `unit` of the machine that runs, and of the next ones.
+    /// A disc goes in the drive `unit` of the machine that runs, and of the page's: the next one
+    /// takes its discs.
     fn put_disc(&mut self, unit: usize, image: DiscImage) {
         let asked = self.config.drive_is_asked(unit);
-        insert_fitting(self.machine(), unit, image.clone(), asked);
-        self.discs[unit] = Some(image);
+        if let Some(runner) = &mut self.csl {
+            insert_fitting(runner.motherboard_mut(), unit, image.clone(), asked);
+        }
+        insert_fitting(&mut self.motherboard, unit, image, asked);
     }
 
     /// `motherboard` replaces the machine: the discs, the cartridge and the ROMs go in, the sound goes on.
@@ -1212,8 +1216,9 @@ impl Emulator {
         if let (Some(rate), None) = (self.audio_rate, motherboard.psg().audio_config()) {
             motherboard.set_audio_output(Some(AudioConfig::stereo(rate)));
         }
-        for (unit, disc) in self.discs.iter().enumerate() {
-            if let Some(disc) = disc {
+        // (as they are now: what was written to them, inserted or ejected from the menu too)
+        for unit in 0..2 {
+            if let Some(disc) = self.motherboard.fdc().image(fdc_drive(unit)) {
                 insert_fitting(&mut motherboard, unit, disc.clone(), self.config.drive_is_asked(unit));
             }
         }

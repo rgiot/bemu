@@ -914,8 +914,8 @@ impl<V: VideoChips> Board<V> {
         let before = self.t_state_counter.value();
         let after = before.wrapping_add(usize::from(t_states));
         self.t_state_counter = after.into();
-        let started = after.div_ceil(4) - before.div_ceil(4);
-        self.nops_counter = (self.nops_counter.value() + started).into();
+        let started = (before % 4 + usize::from(t_states)).div_ceil(4) - (before % 4).div_ceil(4);
+        self.nops_counter = self.nops_counter.value().wrapping_add(started).into();
     }
 
     /// The character the CRTC counted, given to the Gate Array for the picture: its two bytes

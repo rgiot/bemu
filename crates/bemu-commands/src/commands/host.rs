@@ -71,6 +71,8 @@ pub struct MediaPaths {
     pub cartridge: Option<String>,
     /// The cartridges used lately, the last first.
     pub recent_cartridges: Vec<String>,
+    /// The drives whose disc the command that runs may lose with its changes: the user said so.
+    pub(crate) may_lose: [bool; 2],
     /// Quick snapshots taken (`bemu_NNNN.sna`).
     pub(crate) quick_snapshots: usize,
 }
@@ -173,8 +175,9 @@ impl std::str::FromStr for TypingDelays {
             .split([' ', ','])
             .filter(|word| !word.is_empty())
             .map(|word| {
-                word.parse::<u64>()
-                    .map_err(|_| format!("{word}: a number of microseconds"))
+                bemu_base::numbers::parse(word)
+                    .map(u64::from)
+                    .ok_or_else(|| format!("{word}: a number of microseconds"))
             })
             .collect::<Result<Vec<_>, _>>()?;
         let press = *numbers

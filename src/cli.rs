@@ -1,5 +1,6 @@
 //! Command line of the `bemu` binary, independent of the window backend.
 
+use bemu_base::numbers::{parse, parse_in};
 use bemu::crtc::CrtcType;
 use bemu::display::DisplayMode;
 use bemu::input::{HostLayout, KeyboardMapping};
@@ -1140,14 +1141,14 @@ fn parse_multiplay(value: &str) -> Result<[bool; 2], String> {
 }
 
 fn parse_slot(value: &str) -> Result<u8, String> {
-    u8::from_str_radix(value, 16)
-        .ok()
+    parse_in(value, 16)
         .filter(|slot| *slot < 16)
+        .map(|slot| slot as u8)
         .ok_or_else(|| "a slot from 0 to F".to_owned())
 }
 
 fn parse_ram(value: &str) -> Result<usize, String> {
-    let kb: usize = value.parse().map_err(|_| "a size in KB".to_owned())?;
+    let kb = parse(value).ok_or("a size in KB")? as usize;
     if kb >= 64 && kb.is_multiple_of(64) && kb <= 576 {
         Ok(kb)
     } else {
@@ -1158,7 +1159,7 @@ fn parse_ram(value: &str) -> Result<usize, String> {
 /// The RAM of one of Vortex's cards.
 fn parse_vortex_ram(value: &str) -> Result<usize, String> {
     let sizes = [64, 128, 256, 320, 512];
-    value.parse().ok().filter(|kb| sizes.contains(kb)).ok_or_else(|| "64, 128, 256, 320 or 512 (KB)".to_owned())
+    parse(value).map(|kb| kb as usize).filter(|kb| sizes.contains(kb)).ok_or_else(|| "64, 128, 256, 320 or 512 (KB)".to_owned())
 }
 
 fn parse_charset(value: &str) -> Result<u8, String> {
@@ -1181,7 +1182,7 @@ fn parse_gate_array(value: &str) -> Result<bemu::ga::GateArrayType, String> {
 fn parse_rom(value: &str) -> Result<(u8, String), String> {
     value
         .split_once('=')
-        .and_then(|(slot, path)| Some((slot.trim().parse::<u8>().ok()?, path.to_owned())))
+        .and_then(|(slot, path)| Some((parse(slot)?.try_into().ok()?, path.to_owned())))
         .ok_or_else(|| "SLOT=FILE (slot 0-255)".to_owned())
 }
 
@@ -1191,10 +1192,9 @@ fn parse_ulifac_serial(value: &str) -> Result<String, String> {
 
 fn parse_every(value: &str) -> Result<Every, String> {
     match value.strip_suffix('f') {
-        Some(frames) => frames
-            .parse()
-            .ok()
+        Some(frames) => parse(frames)
             .filter(|n| *n > 0)
+            .map(Into::into)
             .map(Every::Frames)
             .ok_or_else(|| "Nf: N a whole number of frames, from 1".to_owned()),
         None => parse_seconds(value)

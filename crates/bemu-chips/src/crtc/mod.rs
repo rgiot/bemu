@@ -1172,7 +1172,7 @@ impl<C: CrtcChip> Crtc<C> {
         core.hcc = c.hcc;
         core.vcc = (c.vcc & 0x7f).into();
         core.vlc = (c.vlc & 0x1f).into();
-        core.vtac = c.vtac;
+        core.vtac = c.vtac & 0x1f;
         core.hsc = c.hsc & 0x0f;
         core.vsc = c.vsc & 0x0f;
         core.in_vertical_adjust = c.in_vertical_adjust;
@@ -2734,6 +2734,39 @@ mod test {
             }
         }
         seen
+    }
+
+    /// A CRTC restored in the middle of the frame's last line ends its frame there, as the one it
+    /// comes from; an adjustment count no register gives is cut to its 5 bits.
+    #[test]
+    fn test_a_restored_last_line_ends_the_frame() {
+        for kind in [CrtcType::Crtc0, CrtcType::Crtc1A, CrtcType::Crtc2, CrtcType::Crtc3, CrtcType::Crtc4] {
+            for (r5, c0) in [(0, 0), (0, 10), (0, 60), (3, 10), (3, 60)] {
+                let mut crtc = crtc_with(kind, &[(4, 10), (9, 7), (6, 9), (7, 9)]);
+                crtc.do_write_register(5, r5);
+                while !(crtc.vcc == 10 && crtc.vlc == 7) {
+                    crtc.update_memory_address();
+                }
+                if crtc.hcc != c0 {
+                    step_until_hcc(&mut crtc, c0);
+                }
+                let mut restored = Crtc::from(kind);
+                restored.restore(&crtc.registers(), 0, Some(crtc.counters()));
+                for _ in 0..12 {
+                    run_line(&mut crtc);
+                    run_line(&mut restored);
+                    assert_eq!(
+                        (restored.vcc.value(), restored.c9()),
+                        (crtc.vcc.value(), crtc.c9()),
+                        "{kind:?}, R5 {r5}, C0 {c0}"
+                    );
+                }
+            }
+        }
+        let mut crtc = crtc0();
+        let regs = crtc.registers();
+        crtc.restore(&regs, 0, Some(CrtcCounters { vtac: 0xff, ..Default::default() }));
+        assert_eq!(crtc.vtac, 0x1f);
     }
 
     /// ACCC 11.2.2, examples 1 to 3: the adjustment's C9 after a last line where R4 and R9 are

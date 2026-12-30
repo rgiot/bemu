@@ -326,6 +326,8 @@ pub enum CommandError {
     Invalid(String),
     /// It failed (a file that cannot be read...).
     Failed(String),
+    /// The changes of the disc in that drive would be lost: to be asked first.
+    UnsavedDisc(bemu_chips::fdc::FdcDrive),
 }
 
 impl std::fmt::Display for CommandError {
@@ -336,6 +338,7 @@ impl std::fmt::Display for CommandError {
             CommandError::Unavailable(why)
             | CommandError::Invalid(why)
             | CommandError::Failed(why) => f.write_str(why),
+            CommandError::UnsavedDisc(drive) => write!(f, "drive {drive:?}: the disc has changes that are not saved"),
         }
     }
 }
@@ -429,6 +432,11 @@ pub trait CommandTarget {
     /// The host reads and writes files on a disk (desktop), not only bytes (web page).
     fn has_file_system(&self) -> bool {
         cfg!(not(target_arch = "wasm32"))
+    }
+    /// Whether a person is asked before a disc goes with changes that no file has (by default they
+    /// are lost: a script, the debug API, a page).
+    fn asks_before_losing(&self) -> bool {
+        false
     }
     /// The host's monitor can be a flat panel (the LCD rendering): a web page holds a tube's.
     fn has_flat_panel(&self) -> bool {
@@ -592,7 +600,9 @@ impl Report {
 /// arguments they need, and the recent ones (for the palette).
 #[derive(Default)]
 pub struct CommandBus {
-    queue: VecDeque<Command>,
+    /// The commands to run, with the drives whose disc each may lose.
+    queue: VecDeque<(Command, [bool; 2])>,
+    losing: Option<Losing>,
     prompt: Option<ArgPrompt>,
     recent: VecDeque<&'static str>,
     reports: VecDeque<Report>,
@@ -602,12 +612,33 @@ pub struct CommandBus {
     activity: bool,
 }
 
+/// A command that did not run: the disc of `drive` would have gone with changes that no file has.
+/// The host asks, then queues it again ([`CommandBus::push_losing`]), or not.
+#[derive(Clone, Debug)]
+pub struct Losing {
+    pub command: Command,
+    pub drive: bemu_chips::fdc::FdcDrive,
+    /// The drives whose disc it may lose already.
+    pub agreed: [bool; 2],
+}
+
 /// How many commands the palette remembers.
 const RECENT: usize = 16;
 
 impl CommandBus {
     pub fn push(&mut self, command: Command) {
-        self.queue.push_back(command);
+        self.queue.push_back((command, [false; 2]));
+    }
+
+    /// Queue again what [`Self::take_losing`] gave, once its disc is saved, or may be lost
+    /// (`agreed`).
+    pub fn push_losing(&mut self, losing: Losing) {
+        self.queue.push_back((losing.command, losing.agreed));
+    }
+
+    /// The last command that would have lost the changes of a disc, to be asked about.
+    pub fn take_losing(&mut self) -> Option<Losing> {
+        self.losing.take()
     }
 
     /// How many commands wait.
@@ -673,10 +704,19 @@ impl CommandBus {
             };
             self.reports.push_back(Report { id: Some(id), result: result.map(Some).map_err(CommandError::Failed) });
         }
-        while let Some(command) = self.queue.pop_front() {
+        while let Some((command, agreed)) = self.queue.pop_front() {
             let command_id = command.id;
             let id = command_id.as_str();
+            let allow = |target: &mut dyn CommandTarget, drives| {
+                if let Some(settings) = target.settings_mut() {
+                    settings.media.may_lose = drives;
+                }
+            };
+            allow(target, agreed);
+            // (for the question, if it is not run)
+            let kept = target.asks_before_losing().then(|| command.clone());
             let result = command.execute(target);
+            allow(target, [false; 2]);
             // (a window gives the program at each letter typed: nobody asked for it)
             if id != "basic-put" {
                 self.recent.retain(|recent| *recent != id);
@@ -685,6 +725,9 @@ impl CommandBus {
             }
             match result {
                 Ok(Outcome::NeedsArg(prompt)) => self.prompt = Some(prompt),
+                Err(CommandError::UnsavedDisc(drive)) if kept.is_some() => {
+                    self.losing = kept.map(|command| Losing { command, drive, agreed });
+                }
                 Ok(Outcome::Done(message)) => self.reports.push_back(Report {
                     id: Some(command_id),
                     result: Ok(message),

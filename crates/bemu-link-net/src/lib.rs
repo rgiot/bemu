@@ -68,6 +68,8 @@ struct Guest {
     since: Instant,
     /// It said who it is, and plays (from the next start on).
     plays: bool,
+    /// Its place among the CPCs started together (the host's is 0), whoever left since.
+    place: usize,
     /// Its CPC, while they are gathered.
     machine: Option<(u64, Vec<u8>)>,
 }
@@ -461,6 +463,7 @@ impl Session {
                             peer,
                             since: Instant::now(),
                             plays: false,
+                            place: 0,
                             machine: None,
                         });
                     }
@@ -517,8 +520,7 @@ impl Session {
             return;
         };
         let taken = guests.iter().filter(|guest| guest.plays).count() + 1;
-        // its place among the CPCs that play: the host's is the first
-        let place = 1 + guests[..at].iter().filter(|guest| guest.plays).count();
+        let place = guests[at].place;
         let guest = &mut guests[at];
         let mut gone = None;
         match event {
@@ -558,7 +560,8 @@ impl Session {
                 gather = self.gathering.is_none();
             }
             Event::Said(Message::Changed) => gather = true,
-            Event::Said(Message::Keys { turn, keys, .. }) => {
+            // (place 0: it is not started yet)
+            Event::Said(Message::Keys { turn, keys, .. }) if place > 0 => {
                 if play.is_some_and(|play| play.give_keys(place, turn, keys)) {
                     for (other, guest) in guests.iter().enumerate() {
                         if other != at && guest.plays {
@@ -708,6 +711,10 @@ impl Session {
         let numbers: Vec<u32> = playing().map(|guest| guest.number).collect();
         for guest in guests.iter_mut() {
             guest.machine = None;
+            guest.place = 0;
+        }
+        for (you, guest) in guests.iter_mut().filter(|guest| guest.plays).enumerate() {
+            guest.place = you + 1;
         }
         if let Err((place, why)) = self.start(machine, &machines, 0, delay) {
             // (a CPC that cannot be built: its bemu goes)

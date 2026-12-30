@@ -313,6 +313,12 @@ impl Runner {
             None
         };
         let emulation = start.elapsed();
+        if self.audio.as_ref().is_some_and(AudioOut::is_lost) {
+            // (the device there is now, or none: the CPC keeps its speed)
+            self.audio = None;
+            self.next_frame = Instant::now();
+            self.update_audio();
+        }
         let samples = self.machine.take_audio();
         if let Some(audio) = &self.audio {
             audio.push(&samples, Pacing::DESKTOP.max);

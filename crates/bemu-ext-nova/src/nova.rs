@@ -95,7 +95,7 @@ impl Nova {
     /// Write the NVRAM to its file.
     pub fn save(&mut self) -> std::io::Result<()> {
         if let (Some(path), true) = (&self.file, self.dirty) {
-            std::fs::write(path, &self.ram)?;
+            bemu_base::file::write_whole(path, &self.ram)?;
             self.dirty = false;
         }
         Ok(())

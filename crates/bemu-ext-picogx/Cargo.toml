@@ -8,6 +8,7 @@ description = "Part of bemu, an emulator of the Amstrad CPC. The PicoGX: a CPC+ 
 repository.workspace = true
 
 [dependencies]
+bemu-base = { workspace = true }
 bemu-chips = { workspace = true }
 bemu-media = { workspace = true }
 ureq = { workspace = true, features = ["tls", "native-certs", "proxy-from-env"] }

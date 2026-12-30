@@ -32,11 +32,9 @@ const TICKS_PER_US: u32 = 16;
 
 /// `&FEBC`, `#FEBC`, `$FEBC`, `0xFEBC` or `FEBC`: one of [`BASES`].
 pub fn parse_base(text: &str) -> Result<u16, String> {
-    let digits = text
-        .trim_start_matches(['&', '#', '$'])
-        .trim_start_matches("0x")
-        .trim_start_matches("0X");
-    let base = u16::from_str_radix(digits, 16).map_err(|_| format!("{text}: not an address"))?;
+    let base = bemu_base::numbers::parse_in(text, 16)
+        .and_then(|base| u16::try_from(base).ok())
+        .ok_or_else(|| format!("{text}: not an address"))?;
     if BASES.contains(&base) {
         Ok(base)
     } else {

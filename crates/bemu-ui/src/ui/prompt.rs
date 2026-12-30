@@ -1,6 +1,7 @@
 //! The question a command asks for its argument: a text, an address, a value, a choice, a file.
 
-use bemu_commands::commands::{Arg, ArgKind, ArgPrompt, CommandTarget};
+use bemu_chips::fdc::FdcDrive;
+use bemu_commands::commands::{Arg, ArgKind, ArgPrompt, CommandBus, CommandTarget, Losing};
 
 use super::files::FileBrowser;
 
@@ -22,6 +23,53 @@ const LIVE: [&str; 6] = [
     name!("video-brightness-set"),
     name!("audio-volume-set"),
 ];
+
+/// The question about the changes of the disc that `losing` would lose. The command goes on once
+/// they are saved, or given up; what waits still is returned.
+pub(crate) fn unsaved_disc(
+    ctx: &egui::Context,
+    target: &dyn CommandTarget,
+    bus: &mut CommandBus,
+    mut losing: Losing,
+) -> Option<Losing> {
+    let index = losing.drive as usize;
+    if !target.motherboard().fdc().is_modified(losing.drive) {
+        bus.push_losing(losing);
+        return None;
+    }
+    let (letter, save, save_as) = match losing.drive {
+        FdcDrive::A => ('A', id!("drive-a-save-disc"), id!("drive-a-save-disc-as")),
+        FdcDrive::B => ('B', id!("drive-b-save-disc"), id!("drive-b-save-disc-as")),
+    };
+    let file = target.settings().and_then(|settings| settings.media.discs[index].clone());
+    let (mut given_up, mut cancelled) = (false, false);
+    egui::Window::new("Disc not saved")
+        .id(egui::Id::unique("unsaved disc"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            let name = file.as_deref().map_or(String::new(), |file| format!(" ({file})"));
+            ui.label(format!("The disc in drive {letter}{name} has changes that are not saved."));
+            ui.horizontal(|ui| {
+                if file.is_some() && ui.button("Save").clicked() {
+                    bus.push_id(save);
+                }
+                if ui.button("Save as...").clicked() {
+                    bus.push_id(save_as);
+                }
+                given_up = ui.button("Don't save").clicked();
+                cancelled = ui.button("Cancel").clicked();
+            });
+        });
+    cancelled |= ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    if given_up {
+        losing.agreed[index] = true;
+        bus.push_losing(losing);
+        return None;
+    }
+    (!cancelled).then_some(losing)
+}
 
 pub(crate) struct Prompt {
     question: ArgPrompt,

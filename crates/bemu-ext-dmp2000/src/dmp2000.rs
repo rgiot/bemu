@@ -562,7 +562,7 @@ impl Dmp2000 {
         let mut written = Vec::new();
         for (name, data) in self.files(prefix) {
             let path = std::path::PathBuf::from(name);
-            std::fs::write(&path, data)?;
+            bemu_base::file::write_whole(&path, data)?;
             written.push(path);
         }
         Ok(written)
@@ -1346,6 +1346,13 @@ impl bemu_chips::expansion_port::DeviceState for Dmp2000 {
     /// The font and where the pages go stay; the paper goes back to what was printed then.
     fn restore_state(&mut self, state: &[u8]) -> Result<(), String> {
         let mut saved: Dmp2000 = bemu_chips::expansion_port::decode_state(state)?;
+        if saved.channel >= saved.vertical_tabs.len()
+            || saved.downloads.len() != self.downloads.len()
+            || saved.page > saved.pages.len()
+            || saved.real_font.as_ref().is_some_and(|font| font.len() < 128)
+        {
+            return Err("a damaged state of the DMP2000".to_owned());
+        }
         std::mem::swap(&mut saved.font, &mut self.font);
         saved.export_prefix = self.export_prefix.take();
         saved.replaying = self.replaying;
@@ -1397,6 +1404,21 @@ mod test {
 
     fn printer() -> Dmp2000 {
         Dmp2000::with_os_rom(bemu_base::roms::OS6128.get())
+    }
+
+    /// A damaged state is refused, not kept until the printer reads beyond it.
+    #[test]
+    fn a_damaged_state_is_refused() {
+        use bemu_chips::expansion_port::DeviceState;
+        let good = printer().save_state();
+        let damages: [fn(&mut Dmp2000); 3] =
+            [|p| p.channel = 100, |p| p.downloads.clear(), |p| p.page = usize::MAX / 2];
+        for damage in damages {
+            let mut damaged = printer();
+            damage(&mut damaged);
+            assert!(printer().restore_state(&damaged.save_state()).is_err());
+        }
+        assert!(printer().restore_state(&good).is_ok());
     }
 
     fn send(printer: &mut Dmp2000, bytes: &[u8]) {

@@ -507,7 +507,7 @@ impl Asic {
                 self.unlocked &= value == UNLOCK_SEQUENCE[n];
                 LockSequence::Matched(n + 1)
             }
-            LockSequence::Matched(n) if value == UNLOCK_SEQUENCE[n] => LockSequence::Matched(n + 1),
+            LockSequence::Matched(n) if UNLOCK_SEQUENCE.get(n) == Some(&value) => LockSequence::Matched(n + 1),
             _ => restart(value, self.last_select),
         };
         self.last_select = value;

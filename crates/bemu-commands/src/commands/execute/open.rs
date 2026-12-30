@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use super::*;
+use bemu_media::disc_image::split_disc_spec;
 use bemu_firmware::open_media::{self, ArchiveEntry, ArchiveHold, Kind, Unknown};
 
 /// Run `command` if it is one of this area's ([`elsewhere`] otherwise).
@@ -17,6 +18,15 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
     match command.id {
         id!("file-open") => {
             let arg = arg!(command, "Open a file", ArgKind::OpenFile(&[]));
+            // `archive.zip#file`, as the discs of an archive are named
+            if let (true, Ok(path)) = (target.has_file_system(), arg.path()) {
+                let spec = path.display().to_string();
+                if let (archive, Some(entry)) = split_disc_spec(&spec) {
+                    let (name, bytes) = Arg::Path(archive.into()).bytes()?;
+                    hold_archive(target, &name, bytes, true)?;
+                    return open_archive_entry(target, entry);
+                }
+            }
             // a script keeps its path: its files (discs, snapshots) are searched in its folder
             if let Some(done) = open_written(target, &arg)? {
                 return Ok(done);
@@ -27,7 +37,8 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 }
             }
             let (name, bytes) = arg.bytes()?;
-            open_file(target, &name, bytes)
+            let on_disk = target.has_file_system() && arg.path().is_ok();
+            open_named(target, &name, bytes, on_disk)
         }
         id!("music-open") => {
             let (name, bytes) = arg!(command, "Open a song", ArgKind::OpenFile(SONGS)).bytes()?;
@@ -131,32 +142,34 @@ fn open_written(target: &mut dyn CommandTarget, arg: &Arg) -> Result<Option<Outc
     media::open_source(target, view, arg).map(Some)
 }
 
-/// Open the file `name` (its `bytes`): see the module.
-pub fn open_file(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> CommandResult {
+/// Open the file `name` (its `bytes`), a file of the host's when `on_disk`: see the module.
+fn open_named(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>, on_disk: bool) -> CommandResult {
     // before the archives: an Arkos Tracker song is a zip
     if is_song(name) {
         return open_song(target, name, bytes);
     }
     if bemu_media::disc_image::is_archive(&bytes) {
-        let entries = open_media::archive_entries(&bytes, SONGS);
-        if entries.is_empty() {
-            return Err(failed(format!("{name}: nothing to open in the archive")));
-        }
-        let hold = ArchiveHold {
-            name: name.to_owned(),
-            bytes: Arc::new(bytes),
-            entries,
-            current: 0,
-        };
-        if let Some(settings) = target.settings_mut() {
-            settings.media.archive = Some(hold);
-        }
+        hold_archive(target, name, bytes, on_disk)?;
         return open_entry(target, 0);
     }
     if let Some(settings) = target.settings_mut() {
         settings.media.archive = None;
     }
-    open_one(target, name, bytes)
+    let file = on_disk.then(|| name.to_owned());
+    open_one(target, name, bytes, file)
+}
+
+/// Keep the archive `name`, for its files to be opened from.
+fn hold_archive(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>, on_disk: bool) -> Result<(), CommandError> {
+    let entries = open_media::archive_entries(&bytes, SONGS);
+    if entries.is_empty() {
+        return Err(failed(format!("{name}: nothing to open in the archive")));
+    }
+    let hold = ArchiveHold { name: name.to_owned(), on_disk, bytes: Arc::new(bytes), entries, current: 0 };
+    if let Some(settings) = target.settings_mut() {
+        settings.media.archive = Some(hold);
+    }
+    Ok(())
 }
 
 /// Another file of the archive opened last (File > Archive entry).
@@ -164,19 +177,23 @@ fn open_archive_entry(target: &mut dyn CommandTarget, path: &str) -> CommandResu
     let index = target
         .settings()
         .and_then(|s| s.media.archive.as_ref())
-        .and_then(|archive| archive.entries.iter().position(|e| e.path == path))
+        .and_then(|archive| archive.entries.iter().position(|e| e.path.eq_ignore_ascii_case(path)))
         .ok_or_else(|| failed(format!("{path}: not in the archive opened last")))?;
     open_entry(target, index)
 }
 
 /// The file `index` of the archive held, opened.
 fn open_entry(target: &mut dyn CommandTarget, index: usize) -> CommandResult {
-    let (archive, entry): (Arc<Vec<u8>>, ArchiveEntry) = {
+    let (archive, entry, file): (Arc<Vec<u8>>, ArchiveEntry, Option<String>) = {
         let hold = target
             .settings()
             .and_then(|s| s.media.archive.as_ref())
             .ok_or_else(|| failed("no archive opened"))?;
-        (hold.bytes.clone(), hold.entries[index].clone())
+        let entry = hold.entries[index].clone();
+        // (an archive whose name does not say it is one cannot be named with its file)
+        let spec = format!("{}#{}", hold.name, entry.path);
+        let named = hold.on_disk && split_disc_spec(&spec).1.is_some();
+        (hold.bytes.clone(), entry, named.then_some(spec))
     };
     let data = open_media::archive_file(&archive, &entry.path).map_err(failed)?;
     if let Some(hold) = target.settings_mut().and_then(|s| s.media.archive.as_mut()) {
@@ -186,7 +203,7 @@ fn open_entry(target: &mut dyn CommandTarget, index: usize) -> CommandResult {
     if entry.kind == Kind::Song {
         return open_song(target, &name, data);
     }
-    open_one(target, &name, data)
+    open_one(target, &name, data, file)
 }
 
 /// The songs' extensions (YM only without the `music` feature).
@@ -257,7 +274,8 @@ fn play_ym(target: &mut dyn CommandTarget, name: &str, bytes: &[u8]) -> CommandR
 }
 
 /// A file that is not an archive, opened by what it is.
-fn open_one(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> CommandResult {
+/// `file` is where it is on the host, if it is there: its path, or `archive.zip#file`.
+fn open_one(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>, file: Option<String>) -> CommandResult {
     let kind = open_media::classify(name, &bytes).map_err(|why| match why {
         Unknown::Page => failed(format!("{name} is a web page, not a file")),
         Unknown::Unrecognised => failed(format!(
@@ -272,10 +290,17 @@ fn open_one(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>) -> Comma
             target,
             FdcDrive::A,
             0,
-            &Arg::Bytes { name: name.to_owned(), data: bytes },
+            // (with its file, it is saved there)
+            &match file {
+                Some(file) => Arg::Text(file),
+                None => Arg::Bytes { name: name.to_owned(), data: bytes },
+            },
         ),
         Kind::Cartridge => media::insert_cartridge(target, name, &bytes, true),
-        Kind::Snapshot => execute(with(id!("snapshot-load"), bytes)?, target),
+        Kind::Snapshot => match file.filter(|file| file == name) {
+            Some(file) => execute(Command::with_arg(id!("snapshot-load"), Arg::Path(file.into()))?, target),
+            None => execute(with(id!("snapshot-load"), bytes)?, target),
+        },
         Kind::Tape => execute(with(id!("tape-insert"), bytes)?, target),
         Kind::Script => execute(with(id!("csl-load"), bytes)?, target),
         // by its extension, before (see `open_file`)
@@ -429,7 +454,7 @@ mod test {
     fn open_file_plays_a_zipped_song() {
         let mut host = Host(Default::default());
         let Err(CommandError::Failed(why)) =
-            open_file(&mut host, "tune.ym", b"PK\x03\x04 no song".to_vec())
+            open_named(&mut host, "tune.ym", b"PK\x03\x04 no song".to_vec(), false)
         else {
             panic!("opened");
         };

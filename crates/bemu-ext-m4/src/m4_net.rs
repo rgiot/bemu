@@ -561,7 +561,7 @@ impl Network {
             .collect();
         let directory = sd.join("m4");
         let _ = std::fs::create_dir_all(&directory);
-        let _ = std::fs::write(directory.join("config.txt"), file);
+        let _ = bemu_base::file::write_whole(directory.join("config.txt"), file);
     }
 }
 

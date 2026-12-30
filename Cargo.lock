@@ -1064,6 +1064,7 @@ dependencies = [
 name = "bemu-ext-picogx"
 version = "1.0.0-rc1"
 dependencies = [
+ "bemu-base",
  "bemu-chips",
  "bemu-media",
  "ureq 2.12.1",

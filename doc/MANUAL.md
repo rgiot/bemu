@@ -220,6 +220,10 @@ hexadecimal. A protected BASIC program runs but is not listed.
 motor stops, when another disc replaces it and at the end. An HFE is saved as HFE v3, a DSK as an
 extended DSK, a disc taken from a zip archive replaces its entry (the other files are kept).
 
+Without it, the window asks before a disc the CPC or the disc editor wrote to is lost (another one
+inserted, the disc taken out, the end): Save, Save as..., Don't save or Cancel. A script and the
+debug server are not asked.
+
 Drives are 3" ones by default, as on a 664/6128 and the DDI-1's FD-1: one head, so the FDC's side
 select is ignored and the side read is the side put up; right Alt+F1 in the window turns the disc of drive A
 over (right Alt+Shift+F1: drive B), which reads the other side of a double-sided image. `--drive-a 3.5`

@@ -72,6 +72,8 @@ const MAX_SEGMENTS: usize = 32 << 20;
 /// Builds the signal: each pulse inverts the level.
 #[derive(Default)]
 struct Signal {
+    /// The pulses made, those of no length too.
+    pulses: usize,
     segments: Vec<Segment>,
     high: bool,
     /// How long the signal is so far, in [`Segment`] units.
@@ -81,6 +83,7 @@ struct Signal {
 
 impl Signal {
     fn pulse(&mut self, t_states: u32) {
+        self.pulses += 1;
         self.high = !self.high;
         self.hold(t_states * 2);
     }
@@ -215,7 +218,7 @@ impl Tape {
         let mut loop_start: Option<(usize, u16)> = None;
         while reader.at < bytes.len() {
             // (a loop around a tone is a few bytes for hours of tape)
-            if signal.segments.len() > MAX_SEGMENTS {
+            if signal.segments.len() > MAX_SEGMENTS || signal.pulses > 2 * MAX_SEGMENTS {
                 return Err("the tape is too long (a loop of its blocks?)".to_owned());
             }
             let id = reader.u8()?;
@@ -419,17 +422,7 @@ pub fn cdt_of_binary(name: &str, load: u16, entry: u16, data: &[u8], baud: u32) 
         for segment in payload.chunks(256) {
             let mut segment = segment.to_vec();
             segment.resize(256, 0);
-            let crc = !segment.iter().fold(0xffffu16, |mut crc, byte| {
-                crc ^= u16::from(*byte) << 8;
-                for _ in 0..8 {
-                    crc = if crc & 0x8000 != 0 {
-                        crc << 1 ^ 0x1021
-                    } else {
-                        crc << 1
-                    };
-                }
-                crc
-            });
+            let crc = !crate::hfe::crc16(&segment);
             bytes.extend_from_slice(&segment);
             bytes.extend_from_slice(&crc.to_be_bytes());
         }
@@ -768,6 +761,10 @@ mod test {
     fn a_loop_without_end_is_refused() {
         // 65535 times a tone of 65535 pulses
         let blocks = [0x24, 0xff, 0xff, 0x12, 0x01, 0x00, 0xff, 0xff, 0x25];
+        let bytes = [&b"ZXTape!\x1a\x01\x14"[..], &blocks].concat();
+        assert!(Tape::from_cdt(&bytes).is_err_and(|e| e.contains("too long")));
+        // pulses of no length make no tape, but take the time
+        let blocks = [0x24, 0xff, 0xff, 0x12, 0x00, 0x00, 0xff, 0xff, 0x25];
         let bytes = [&b"ZXTape!\x1a\x01\x14"[..], &blocks].concat();
         assert!(Tape::from_cdt(&bytes).is_err_and(|e| e.contains("too long")));
     }

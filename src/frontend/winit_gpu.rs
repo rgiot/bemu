@@ -1834,6 +1834,11 @@ impl Frontend for WinitGpuFrontend {
         !self.app.closed
     }
 
+    fn keep_open(&mut self) -> bool {
+        self.app.closed = self.app.gfx.is_none();
+        !self.app.closed
+    }
+
     fn shows_after_close(&self) -> bool {
         self.app.gfx.is_some()
     }
