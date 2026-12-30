@@ -6,7 +6,7 @@ fn cubecl_cpu_backend() -> bool {
     std::env::var_os("CARGO_FEATURE_KERNELS").is_some()
         && matches!(
             (os.as_str(), arch.as_str()),
-            ("linux", "x86_64" | "aarch64") | ("macos", "aarch64") | ("windows", "x86_64")
+            ("linux", "x86_64" | "aarch64") | ("macos", "aarch64")
         )
 }
 
