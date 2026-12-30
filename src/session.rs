@@ -216,6 +216,8 @@ impl CommandTarget for Core<'_> {
             | HostRequest::OpenAt(..)
             | HostRequest::ShowText { .. }
             | HostRequest::Compare { .. }
+            | HostRequest::EditDisc { .. }
+            | HostRequest::ImportToDisc(_)
             | HostRequest::OpenSource { .. }
             | HostRequest::LanguageServer(_)
             | HostRequest::Build { .. }
@@ -448,7 +450,7 @@ impl Window {
         self.window.set_shortcuts(&core.settings.shortcuts, asked);
     }
 
-    /// Do what only the window can do.
+    /// Do what only the window can do. (The interface asks about a disc of its own before the end.)
     fn request(&mut self, request: HostRequest, core: &mut Core, bus: &mut CommandBus) {
         #[cfg(feature = "gui")]
         if let Some(gui) = &mut self.gui {
@@ -1587,12 +1589,18 @@ pub fn run_window(
             // closed with a disc that has changes no file has: asked first, as File > Exit does
             let fdc = core.motherboard.fdc();
             let unsaved = [bemu::fdc::FdcDrive::A, bemu::fdc::FdcDrive::B].into_iter().any(|drive| fdc.is_modified(drive));
+            #[cfg(feature = "gui")]
+            let unsaved = unsaved || window.gui.as_mut().is_some_and(|gui| gui.unsaved_disc());
             if !(core.asks_before_losing() && unsaved && window.window.keep_open()) {
                 break;
             }
             bus.push_id(id!("exit"));
         }
         window.poll_encodings();
+        #[cfg(feature = "gui")]
+        if window.gui.as_mut().is_some_and(|gui| gui.take_quit()) {
+            break;
+        }
         // not while a beam position is asked: the pointer clicks the picture for the debugger
         #[cfg(feature = "gui")]
         let asks_beam = window.gui.as_ref().is_some_and(|gui| gui.wants_beam_position());

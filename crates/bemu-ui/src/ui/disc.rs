@@ -1,13 +1,13 @@
-//! The disc editor (Tools > Disc tools > Disc editor): the disc of a drive, as WinAPE's Disc
-//! Editor shows it. Its File system tab lists the AMSDOS files (cpclib-disc's reading, see
+//! The disc editor (Tools > Disc tools > Disc editor): a disc image it opens itself, in no drive
+//! (see [`super::disc_desk`]), or the disc of a drive, as WinAPE's Disc Editor shows it. Its File system tab lists the AMSDOS files (cpclib-disc's reading, see
 //! [`bemu_media::amsdos`]) to import, export, copy to the other drive, rename, delete and change
 //! the attributes or header of, their names in the characters of the machine's ROM (those below
 //! 32 too). Files of the host dropped on it are put on the disc; files dragged out of it and let
 //! go on the CPC's picture are loaded in memory; an ASCII file or a BASIC program can be copied
 //! as text. A program is run by the button before its name (the CPC restarts and `RUN"`s it).
 //! Its Viewer tab shows a file (see [`super::disc_viewer`]). Its Sector editor tab shows a sector's bytes to change, and its ID, flags and
-//! copies. Its CatArt tab shows what CAT shows (see [`super::catart`]). Every change goes
-//! through the `disc-edit` and `drive-x-import-file` commands.
+//! copies. Its CatArt tab shows what CAT shows (see [`super::catart`]). Every change to
+//! the disc of a drive goes through the `disc-edit` and `drive-x-import-file` commands.
 
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
@@ -20,6 +20,7 @@ use bemu_media::disc_image::{DiscImage, SectorEdit};
 use serde_json::{json, Value};
 
 use super::catart::{CatArt, RomFont};
+use super::disc_desk::Desk;
 use super::disc_viewer::{file_text, Viewer};
 use super::files::FileBrowser;
 use super::theme;
@@ -98,9 +99,10 @@ impl Cached {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct DiscWindow {
+    /// The disc shown: of drive A (0) or B (1), or the one opened here ([`DESK`]).
     pub(super) drive: usize,
+    desk: Option<Desk>,
     tab: Tab,
     show_system: bool,
     /// A header is added to the files imported without one, and taken off the files exported.
@@ -163,12 +165,89 @@ fn drive_of(index: usize) -> FdcDrive {
     }
 }
 
+/// The place of the disc opened in the window, after those of the drives.
+const DESK: usize = 2;
+
+/// A place, as the changes name it (`disc-edit`; a drive for all but [`DESK`]).
 fn letter(index: usize) -> &'static str {
-    ["a", "b"][index & 1]
+    ["a", "b", "desk"][index]
 }
 
-fn edit(bus: &mut CommandBus, change: Value) {
-    bus.push_with(id!("disc-edit"), Some(Arg::Text(change.to_string())));
+/// A place, as the window names it.
+fn place(index: usize) -> &'static str {
+    ["A", "B", "the disc image"][index]
+}
+
+/// What the window does to the discs: commands for that of a drive, kept until the window has drawn
+/// for its own.
+struct Edits<'a> {
+    bus: &'a mut CommandBus,
+    drive: usize,
+    /// Changes of the disc opened in the window, or copies to it.
+    changes: Vec<Value>,
+    imports: Vec<Arg>,
+}
+
+impl Edits<'_> {
+    fn edit(&mut self, change: Value) {
+        if self.drive == DESK || change["to"] == letter(DESK) {
+            self.changes.push(change);
+        } else {
+            self.bus.push_with(id!("disc-edit"), Some(Arg::Text(change.to_string())));
+        }
+    }
+
+    fn import(&mut self, arg: Arg) {
+        if self.drive == DESK {
+            self.imports.push(arg);
+        } else {
+            self.bus.push_with(&format!("drive-{}-import-file", letter(self.drive)), Some(arg));
+        }
+    }
+}
+
+/// Whether a file can be run from the disc shown, or why not (`None`: it is no program).
+fn runnable(drive: usize, file: &FileInfo) -> Option<Result<(), &'static str>> {
+    file.runnable().map(|runnable| match drive {
+        DESK => runnable.and(Err("Put the disc in a drive to run it")),
+        _ => runnable,
+    })
+}
+
+impl Default for DiscWindow {
+    /// On no drive: a disc can be looked at with the CPC left as it is.
+    fn default() -> Self {
+        Self {
+            drive: DESK,
+            desk: None,
+            tab: Tab::default(),
+            show_system: false,
+            headers: false,
+            selected: BTreeSet::new(),
+            anchor: None,
+            selected_at: 0.0,
+            renaming: None,
+            properties: None,
+            deleting: None,
+            focus_delete: false,
+            browser: None,
+            cached: Cached::default(),
+            side: 0,
+            track: 0,
+            sector: 0,
+            copy: 0,
+            cursor: 0,
+            nibble: None,
+            details: None,
+            files_here: false,
+            catart: CatArt::default(),
+            viewer: Viewer::default(),
+            prepared: false,
+            dragging: Vec::new(),
+            drag_pos: None,
+            font: None,
+        }
+    }
 }
 
 /// A field that is all hexadecimal (an address of a file's header).
@@ -192,8 +271,14 @@ impl ViewWindow for DiscWindow {
             self.prepared = true;
             CatArt::prepare();
         }
+        let mut drive = self.drive;
         ui.horizontal(|ui| {
-            tabs(ui, &mut self.drive, &[(0, "Drive A", ""), (1, "Drive B", "")]);
+            let places = [
+                (DESK, "Disc image", "A disc image opened here, in no drive: the CPC does not see it"),
+                (0, "Drive A", ""),
+                (1, "Drive B", ""),
+            ];
+            tabs(ui, &mut drive, &places);
             ui.separator();
             tabs(
                 ui,
@@ -206,38 +291,66 @@ impl ViewWindow for DiscWindow {
                 ],
             );
         });
-        let drive = drive_of(self.drive);
+        self.show(drive);
+        if self.drive == DESK {
+            let version = self.desk.as_ref().map(|desk| desk.version.0);
+            Desk::bar(&mut self.desk, ui, target, bus);
+            if self.desk.as_ref().map(|desk| desk.version.0) != version {
+                self.leave();
+            }
+        }
         let fdc = target.motherboard().fdc();
-        self.cached.now = (self.drive, fdc.disc_writes(), fdc.disc_swaps());
-        let Some(disc) = fdc.image(drive) else {
-            ui.separator();
-            ui.weak(format!("No disc in drive {}", super::widgets::drive_letter(self.drive)));
-            return;
+        // the window's own disc is apart while it is drawn
+        let mut desk = self.desk.take();
+        let mut edits = Edits { bus, drive: self.drive, changes: Vec::new(), imports: Vec::new() };
+        let disc = match self.drive {
+            DESK => desk.as_ref().map(|desk| &desk.image),
+            drive => fdc.image(drive_of(drive)),
         };
-        if let Some(file) = target
-            .settings()
-            .and_then(|s| s.media.discs[self.drive].clone())
-        {
-            ui.weak(file);
+        self.cached.now = match &desk {
+            Some(desk) if self.drive == DESK => (DESK, desk.version.0, desk.version.1),
+            _ => (self.drive, fdc.disc_writes(), fdc.disc_swaps()),
+        };
+        // where its files can be copied: the other drive, and what else has a disc
+        let others: Vec<(usize, bool)> = [0, 1, DESK]
+            .into_iter()
+            .filter(|&other| other != self.drive)
+            .map(|other| (other, if other == DESK { desk.is_some() } else { fdc.has_disk(drive_of(other)) }))
+            .filter(|&(other, has_disc)| other != DESK || has_disc)
+            .collect();
+        match disc {
+            Some(disc) => self.disc(ui, target, &mut edits, disc, &others),
+            None if self.drive == DESK => {
+                ui.separator();
+                ui.weak("No disc image open: Open… shows one here, and the CPC keeps the discs it has");
+                self.drops(ui, &mut edits, false);
+            }
+            None => {
+                ui.separator();
+                ui.weak(format!("No disc in drive {}", super::widgets::drive_letter(self.drive)));
+            }
         }
-        ui.separator();
-        match self.tab {
-            Tab::Files => self.files(ui, target, bus, disc),
-            Tab::Viewer => {
-                self.view(ui, bus, disc);
-                self.drops(ui, bus);
-            }
-            Tab::Sectors => {
-                self.sectors(ui, bus, disc);
-                self.drops(ui, bus);
-            }
-            Tab::CatArt => {
-                self.cached.of(disc);
-                let hash = self.cached.hash.unwrap_or_default();
-                self.catart.show(ui, disc, hash);
-                self.drops(ui, bus);
+        let Edits { bus, changes, imports, .. } = edits;
+        if let Some(desk) = &mut desk {
+            imports.iter().for_each(|file| desk.import(file));
+            for change in &changes {
+                match self.drive {
+                    DESK => desk.edit(bus, change),
+                    drive => fdc.image(drive_of(drive)).into_iter().for_each(|source| desk.copy_from(source, change)),
+                }
             }
         }
+        self.desk = desk;
+    }
+
+    /// What the window has opened itself, written to `file`.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_as(&mut self, file: &std::path::Path) -> Option<Result<(), String>> {
+        self.desk.as_mut().map(|desk| desk.save_as(file))
+    }
+
+    fn file(&mut self, _id: &str, file: &std::path::Path) -> Option<Vec<u8>> {
+        self.desk.as_mut()?.download(file)
     }
 
     /// Show the disc of a drive (`a` or `b`: File > Drive A/B > Disc editor…).
@@ -247,15 +360,7 @@ impl ViewWindow for DiscWindow {
             "b" | "B" => 1,
             _ => return,
         };
-        if drive != self.drive {
-            self.drive = drive;
-            self.selected.clear();
-            self.renaming = None;
-            self.properties = None;
-            self.details = None;
-            self.browser = None;
-            self.viewer = Viewer::default();
-        }
+        self.show(drive);
     }
 
     fn save(&self) -> Value {
@@ -265,7 +370,7 @@ impl ViewWindow for DiscWindow {
     }
 
     fn load(&mut self, saved: &Value) {
-        self.drive = saved["drive"].as_u64().unwrap_or(0).min(1) as usize;
+        self.drive = saved["drive"].as_u64().map_or(DESK, |drive| drive.min(DESK as u64) as usize);
         if saved["sectors"].as_bool() == Some(true) {
             self.tab = Tab::Sectors;
         }
@@ -307,7 +412,73 @@ fn has_parados(motherboard: &Motherboard) -> bool {
 }
 
 impl DiscWindow {
-    fn files(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus, disc: &DiscImage) {
+    /// Show the disc of another place.
+    fn show(&mut self, drive: usize) {
+        if drive != self.drive {
+            self.drive = drive;
+            self.leave();
+        }
+    }
+
+    /// Another disc is shown: what was chosen of the last one is not its own.
+    fn leave(&mut self) {
+        self.selected.clear();
+        self.anchor = None;
+        self.renaming = None;
+        self.properties = None;
+        self.deleting = None;
+        self.details = None;
+        self.browser = None;
+        self.nibble = None;
+        self.viewer = Viewer::default();
+    }
+
+    /// Open a disc image in the window, in no drive.
+    pub(super) fn open_disc(&mut self, file: String, image: DiscImage) {
+        self.show(DESK);
+        let version = self.desk.as_ref().map(|desk| desk.version.0);
+        Desk::open(&mut self.desk, image, Some(file));
+        if self.desk.as_ref().map(|desk| desk.version.0) != version {
+            self.leave();
+        }
+    }
+
+    /// Put a file of the host on the disc opened in the window. `false`: there is none.
+    pub(super) fn import_here(&mut self, file: &Arg) -> bool {
+        self.desk.as_mut().map(|desk| desk.import(file)).is_some()
+    }
+
+    /// The disc opened in the window, when no file has its changes.
+    pub(super) fn unsaved(&mut self) -> Option<&mut Desk> {
+        self.desk.as_mut().filter(|desk| desk.changed)
+    }
+
+    fn disc(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Edits, disc: &DiscImage, others: &[(usize, bool)]) {
+        let file = target.settings().and_then(|s| s.media.discs.get(self.drive)?.clone());
+        if let Some(file) = file {
+            ui.weak(file);
+        }
+        ui.separator();
+        match self.tab {
+            Tab::Files => self.files(ui, target, bus, disc, others),
+            Tab::Viewer => {
+                self.view(ui, bus, disc);
+                self.drops(ui, bus, true);
+            }
+            Tab::Sectors => {
+                self.sectors(ui, bus, disc);
+                self.drops(ui, bus, true);
+            }
+            Tab::CatArt => {
+                self.cached.of(disc);
+                let hash = self.cached.hash.unwrap_or_default();
+                self.catart.show(ui, disc, hash);
+                self.drops(ui, bus, true);
+            }
+        }
+    }
+
+    fn files(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut Edits, disc: &DiscImage, others: &[(usize, bool)]) {
         let catalogue = match self.cached.of(disc) {
             Ok(catalogue) => catalogue.clone(),
             Err(error) => {
@@ -334,8 +505,6 @@ impl DiscWindow {
                 "A ParaDOS disc, and the ROM in slot 7 is not ParaDOS: the CPC cannot read it (Machine > ROMs > ParaDOS)",
             );
         }
-        let other = 1 - self.drive;
-        let other_has_disc = target.motherboard().fdc().has_disk(drive_of(other));
         let files_here = target.has_file_system();
         self.files_here = files_here;
 
@@ -365,13 +534,17 @@ impl DiscWindow {
                         self.browser = Some((Browse::Import, FileBrowser::open(&[])));
                     }
                 } else {
-                    bus.push_id(&format!("drive-{}-import-file", letter(self.drive)));
+                    // (the page asks the file)
+                    match self.drive {
+                        DESK => bus.bus.push_id(id!("disc-editor-import")),
+                        drive => bus.bus.push_id(&format!("drive-{}-import-file", letter(drive))),
+                    }
                 }
             }
             let one = (selection.len() == 1)
                 .then(|| catalogue.files.iter().find(|f| f.key() == selection[0]))
                 .flatten();
-            let runnable = one.and_then(FileInfo::runnable);
+            let runnable = one.and_then(|file| runnable(self.drive, file));
             if icon_button(ui, Icon::Run, "Run", runnable == Some(Ok(())))
                 .on_hover_text("Restart the CPC and RUN the file selected")
                 .on_disabled_hover_text(runnable.and_then(Result::err).unwrap_or("Select a BASIC or binary program"))
@@ -390,12 +563,14 @@ impl DiscWindow {
             if ui.add_enabled(some, egui::Button::new("Export…")).on_hover_text("Write the files selected on the host").clicked() {
                 self.export_asking(bus, &selection);
             }
-            if ui
-                .add_enabled(some && other_has_disc, egui::Button::new(format!("Copy to {}", super::widgets::drive_letter(other))))
-                .on_hover_text("Copy the files selected to the disc of the other drive")
-                .clicked()
-            {
-                edit(bus, json!({ "op": "copy", "drive": letter(self.drive), "files": selection, "to": letter(other) }));
+            for &(other, has_disc) in others {
+                if ui
+                    .add_enabled(some && has_disc, egui::Button::new(format!("Copy to {}", place(other))))
+                    .on_hover_text("Copy the files selected to that disc")
+                    .clicked()
+                {
+                    bus.edit(json!({ "op": "copy", "drive": letter(self.drive), "files": selection, "to": letter(other) }));
+                }
             }
             if ui.add_enabled(selection.len() == 1, egui::Button::new("Rename")).clicked() {
                 self.start_renaming(&selection[0]);
@@ -410,7 +585,7 @@ impl DiscWindow {
             }
         });
 
-        self.drops(ui, bus);
+        self.drops(ui, bus, true);
 
         if let Some((browse, mut browser)) = self.browser.take() {
             ui.separator();
@@ -466,7 +641,7 @@ impl DiscWindow {
             if let Some(change) = properties.show(ui) {
                 if let Some(changes) = change {
                     for change in changes {
-                        edit(bus, json!(change).as_object().map_or(Value::Null, |c| {
+                        bus.edit(json!(change).as_object().map_or(Value::Null, |c| {
                             let mut c = c.clone();
                             c.insert("drive".into(), json!(letter(self.drive)));
                             Value::Object(c)
@@ -480,7 +655,7 @@ impl DiscWindow {
 
         let mut font = self.font.take();
         RomFont::of(&mut font, ui.ctx(), target.motherboard());
-        self.list(ui, bus, disc, &shown, other_has_disc.then_some(other), font.as_ref());
+        self.list(ui, bus, disc, &shown, others, font.as_ref());
         self.font = font;
         self.drag(ui, disc);
 
@@ -498,12 +673,12 @@ impl DiscWindow {
         });
     }
 
-    fn run(&self, bus: &mut CommandBus, file: &str) {
-        edit(bus, json!({ "op": "run", "drive": letter(self.drive), "file": file }));
+    fn run(&self, bus: &mut Edits, file: &str) {
+        bus.edit(json!({ "op": "run", "drive": letter(self.drive), "file": file }));
     }
 
     /// The Viewer tab: the file selected (the first of them), another chosen there.
-    fn view(&mut self, ui: &mut egui::Ui, bus: &mut CommandBus, disc: &DiscImage) {
+    fn view(&mut self, ui: &mut egui::Ui, bus: &mut Edits, disc: &DiscImage) {
         let files = match self.cached.of(disc) {
             Ok(catalogue) => catalogue.files.clone(),
             Err(error) => {
@@ -521,7 +696,7 @@ impl DiscWindow {
             return;
         };
         let version = (self.drive, self.cached.hash.unwrap_or_default());
-        let answer = self.viewer.show(ui, disc, version, &shown, file);
+        let answer = self.viewer.show(ui, disc, version, &shown, file, runnable(self.drive, file));
         if let Some(key) = answer.chosen {
             self.anchor = Some(key.clone());
             self.selected = BTreeSet::from([key]);
@@ -532,16 +707,13 @@ impl DiscWindow {
     }
 
     /// Put the file `path` of the host on the disc (a header added as the window says).
-    fn import(&self, bus: &mut CommandBus, path: &std::path::Path) {
-        bus.push_with(
-            &format!("drive-{}-import-file", letter(self.drive)),
-            Some(Arg::Text(json!({ "path": path, "header": self.headers }).to_string())),
-        );
+    fn import(&self, bus: &mut Edits, path: &std::path::Path) {
+        bus.import(Arg::Text(json!({ "path": path, "header": self.headers }).to_string()));
     }
 
     /// Export `files` to a folder the user chooses (the system's dialog where there is one;
     /// cancelled: nothing), or download them (a page).
-    fn export_asking(&mut self, bus: &mut CommandBus, files: &[String]) {
+    fn export_asking(&mut self, bus: &mut Edits, files: &[String]) {
         if !self.files_here {
             self.export(bus, files, None);
             return;
@@ -569,7 +741,7 @@ impl DiscWindow {
 
     /// The files of the host dropped on the window are put on the disc, whatever its tab shows
     /// (a page has its own drop zone, which opens what is dropped).
-    fn drops(&mut self, ui: &mut egui::Ui, bus: &mut CommandBus) {
+    fn drops(&mut self, ui: &mut egui::Ui, bus: &mut Edits, disc: bool) {
         let (hovering, dropped) = ui.input(|i| {
             #[cfg(not(target_arch = "wasm32"))]
             let dropped: Vec<std::path::PathBuf> =
@@ -583,23 +755,33 @@ impl DiscWindow {
                 .input(|i| i.pointer.latest_pos())
                 .is_some_and(|pos| ui.clip_rect().contains(pos));
         if hovering && over {
-            ui.colored_label(ui.visuals().hyperlink_color, "Let go to put the files on the disc");
+            ui.colored_label(ui.visuals().hyperlink_color, if disc { "Let go to put the files on the disc" } else { "Let go to open the disc image" });
         }
         if over {
             for path in dropped {
-                self.import(bus, &path);
+                // a disc image dropped on the window's own disc is the one to show
+                let image = self.drive == DESK
+                    && path.extension().is_some_and(|extension| ["dsk", "hfe"].iter().any(|disc| extension.eq_ignore_ascii_case(disc)));
+                if image {
+                    bus.bus.push_with(id!("disc-editor-open"), Some(Arg::Path(path.clone())));
+                } else if disc {
+                    self.import(bus, &path);
+                } else {
+                    // (the host opens it)
+                    continue;
+                }
                 super::claim_drop(ui.ctx(), path);
             }
         }
     }
 
-    fn delete(&mut self, bus: &mut CommandBus, files: &[String]) {
-        edit(bus, json!({ "op": "delete", "drive": letter(self.drive), "files": files }));
+    fn delete(&mut self, bus: &mut Edits, files: &[String]) {
+        bus.edit(json!({ "op": "delete", "drive": letter(self.drive), "files": files }));
         self.selected.clear();
     }
 
-    fn export(&self, bus: &mut CommandBus, files: &[String], folder: Option<String>) {
-        edit(bus, json!({ "op": "export", "drive": letter(self.drive), "files": files,
+    fn export(&self, bus: &mut Edits, files: &[String], folder: Option<String>) {
+        bus.edit(json!({ "op": "export", "drive": letter(self.drive), "files": files,
                           "folder": folder, "header": !self.headers }));
     }
 
@@ -645,10 +827,10 @@ impl DiscWindow {
     fn list(
         &mut self,
         ui: &mut egui::Ui,
-        bus: &mut CommandBus,
+        bus: &mut Edits,
         disc: &DiscImage,
         shown: &[&FileInfo],
-        other: Option<usize>,
+        others: &[(usize, bool)],
         rom_font: Option<&RomFont>,
     ) {
         let columns = [
@@ -817,7 +999,7 @@ impl DiscWindow {
                     );
                     let response = response.on_hover_text(tip);
                     // over the row, so that the click is the button's
-                    if let Some(runnable) = file.runnable() {
+                    if let Some(runnable) = runnable(self.drive, file) {
                         let button = egui::Rect::from_min_size(rect.min, egui::vec2(RUN + 4.0, ROW));
                         let run = ui.interact(button, list_id.with(("run", &key)), egui::Sense::click());
                         let tint = match runnable {
@@ -874,7 +1056,7 @@ impl DiscWindow {
                             .map(|f| f.key())
                             .filter(|k| self.selected.contains(k))
                             .collect();
-                        if file.runnable() == Some(Ok(())) && ui.button("Run").clicked() {
+                        if runnable(self.drive, file) == Some(Ok(())) && ui.button("Run").clicked() {
                             self.run(bus, &key);
                             ui.close();
                         }
@@ -892,9 +1074,9 @@ impl DiscWindow {
                             self.deleting = Some(selection.clone());
                             ui.close();
                         }
-                        if let Some(other) = other {
-                            if ui.button(format!("Copy to drive {}", super::widgets::drive_letter(other))).clicked() {
-                                edit(bus, json!({ "op": "copy", "drive": letter(self.drive), "files": selection, "to": letter(other) }));
+                        for &(other, _) in others.iter().filter(|(_, has_disc)| *has_disc) {
+                            if ui.button(format!("Copy to {}", place(other))).clicked() {
+                                bus.edit(json!({ "op": "copy", "drive": letter(self.drive), "files": selection, "to": letter(other) }));
                                 ui.close();
                             }
                         }
@@ -930,7 +1112,7 @@ impl DiscWindow {
                     Some(Some((key, to))) => {
                         let current = key.split_once(':').map_or(key.as_str(), |(_, n)| n);
                         if !to.is_empty() && !to.eq_ignore_ascii_case(current) {
-                            edit(bus, json!({ "op": "rename", "drive": letter(self.drive), "file": key, "to": to }));
+                            bus.edit(json!({ "op": "rename", "drive": letter(self.drive), "file": key, "to": to }));
                             let user = key.split_once(':').map_or("0", |(u, _)| u);
                             self.selected = BTreeSet::from([format!("{user}:{}", to.to_ascii_uppercase())]);
                         }
@@ -994,7 +1176,7 @@ impl DiscWindow {
         self.cursor = 0;
     }
 
-    fn sectors(&mut self, ui: &mut egui::Ui, bus: &mut CommandBus, disc: &DiscImage) {
+    fn sectors(&mut self, ui: &mut egui::Ui, bus: &mut Edits, disc: &DiscImage) {
         if !disc.is_double_sided() {
             self.side = 0;
         }
@@ -1060,13 +1242,13 @@ impl DiscWindow {
                     .on_hover_text("Add a copy of the sector (a weak sector: the FDC reads its copies in turn)")
                     .clicked()
                 {
-                    edit(bus, with("add-copy"));
+                    bus.edit(with("add-copy"));
                 }
                 if ui.add_enabled(!bitstream && copies > 1, egui::Button::new("−").small())
                     .on_hover_text("Remove the last copy of the sector")
                     .clicked()
                 {
-                    edit(bus, with("remove-copy"));
+                    bus.edit(with("remove-copy"));
                 }
                 let id = format!("({:02X} {:02X} {:02X} {:02X})", s.c, s.h, s.r, s.n);
                 let link = ui.link(id).on_hover_text(if bitstream {
@@ -1112,7 +1294,7 @@ impl DiscWindow {
                         .map(|t| hex_byte(t).unwrap_or(0))
                         .collect();
                     let e = &details.edit;
-                    edit(bus, json!({
+                    bus.edit(json!({
                         "op": "sector", "drive": letter(self.drive), "side": details.side,
                         "track": details.track, "sector": details.index,
                         "c": id[0], "h": id[1], "r": id[2], "n": id[3],
@@ -1205,7 +1387,7 @@ impl DiscWindow {
 
     /// The bytes of the sector, in hexadecimal and as text: a click puts the cursor on a byte,
     /// hexadecimal digits change it, the arrows move the cursor.
-    fn dump(&mut self, ui: &mut egui::Ui, bus: &mut CommandBus, data: &[u8]) {
+    fn dump(&mut self, ui: &mut egui::Ui, bus: &mut Edits, data: &[u8]) {
         let font = egui::FontId::monospace(12.0);
         let char_width = ui
             .painter()
@@ -1329,7 +1511,7 @@ impl DiscWindow {
                                 match self.nibble.take() {
                                     None => self.nibble = Some(digit),
                                     Some(high) => {
-                                        edit(bus, json!({
+                                        bus.edit(json!({
                                             "op": "write", "drive": letter(self.drive), "side": self.side,
                                             "track": self.track, "sector": self.sector, "copy": self.copy,
                                             "offset": cursor.clamp(0, data.len() as isize - 1), "bytes": [high << 4 | digit],
@@ -1561,6 +1743,7 @@ impl Details {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bemu_commands::commands::HostRequest;
 
     /// Properties left as they are write nothing (the disc is not modified); an address that
     /// is none, or no name, stops OK.
@@ -1648,7 +1831,7 @@ mod tests {
                 bemu_commands::commands::HostSettings::default(),
             );
             let mut gui = crate::ui::Gui::new();
-            gui.handle(&bemu_commands::commands::HostRequest::Open(bemu_commands::commands::View::Disc));
+            gui.handle(&HostRequest::OpenAt(bemu_commands::commands::View::Disc, "a".into()));
             let mut shown = Self { gui, target, bus: CommandBus::default(), time: 0.0, texts: Vec::new() };
             shown.settle();
             shown
@@ -1773,5 +1956,107 @@ mod tests {
             assert!(shown.catalogue(FdcDrive::A).free_kilobytes > free, "{disc}");
             assert!(shown.says("0 selected of 3"), "{disc}");
         }
+    }
+
+    /// A disc is opened, changed and saved in the window, the drives left as they are; then put in one.
+    #[test]
+    fn a_disc_is_edited_in_no_drive() {
+        let mut shown = Shown::new(PARADOS_DISCS[0], true);
+        let folder = std::env::temp_dir().join(format!("bemu-disc-desk-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("mine.dsk");
+        let mut disc = DiscImage::formatted_data();
+        amsdos::add_file(&mut disc, "0:ONE.BIN", &[1; 300], true).unwrap();
+        amsdos::add_file(&mut disc, "0:TWO.BIN", &[2; 300], true).unwrap();
+        // (found in the list by their load addresses)
+        amsdos::set_header(&mut disc, "0:ONE.BIN", 2, 0x1000, 0x1000).unwrap();
+        amsdos::set_header(&mut disc, "0:TWO.BIN", 2, 0x2000, 0x2000).unwrap();
+        std::fs::write(&file, disc.to_bytes()).unwrap();
+        let on_file = || {
+            let disc = DiscImage::from_bytes(&std::fs::read(&file).unwrap()).unwrap();
+            amsdos::catalogue(&disc).unwrap().files.iter().map(FileInfo::key).collect::<Vec<_>>()
+        };
+        let drives = |shown: &Shown| [FdcDrive::A, FdcDrive::B].map(|drive| shown.target.0.fdc().image(drive).cloned());
+        let before = drives(&shown);
+
+        shown.click("Disc image");
+        assert!(shown.says("No disc image open"), "{:?}", shown.texts);
+        let open = |shown: &mut Shown, file: &std::path::Path| {
+            let image = bemu_media::disc_image::load_disc_file(&file.display().to_string()).unwrap();
+            shown.gui.handle(&HostRequest::EditDisc { file: file.display().to_string(), image: Box::new(image) });
+            shown.settle();
+        };
+        open(&mut shown, &file);
+        assert!(shown.says("0 selected of 2") && shown.says("mine.dsk"), "{:?}", shown.texts);
+
+        // changed there only
+        shown.click("0x1000");
+        shown.click("Delete");
+        shown.click("Delete");
+        assert!(shown.says("0 selected of 1") && shown.says("mine.dsk (changed)"), "{:?}", shown.texts);
+        assert_eq!(on_file(), ["0:ONE.BIN", "0:TWO.BIN"]);
+        assert!(drives(&shown) == before);
+
+        // another one waits for an answer, and the end too
+        let other = folder.join("other.dsk");
+        std::fs::write(&other, DiscImage::formatted_data().to_bytes()).unwrap();
+        open(&mut shown, &other);
+        assert!(shown.says("Open other.dsk? The changes made here are not saved"));
+        shown.click("Cancel");
+        assert!(shown.says("mine.dsk (changed)"));
+        assert!(shown.gui.handle(&HostRequest::Quit), "asked first");
+        shown.settle();
+        assert!(shown.says("(mine.dsk) has changes that are not saved") && !shown.gui.take_quit());
+        shown.click("Cancel");
+        assert!(!shown.says("has changes that are not saved") && !shown.gui.take_quit());
+
+        // copied from a drive, saved
+        shown.click("Drive A");
+        shown.click("0x8000"); // the load address of CODE.BIN
+        shown.click("Copy to the disc image");
+        assert!(drives(&shown) == before);
+        shown.click("Disc image");
+        shown.click("Save");
+        assert_eq!(on_file(), ["0:CODE.BIN", "0:TWO.BIN"]);
+        assert!(!shown.says("(changed)"));
+        assert!(!shown.gui.handle(&HostRequest::Quit), "nothing to lose");
+
+        // to the disc of a drive, then in the drive
+        shown.click("0x8000");
+        shown.click("Copy to B");
+        assert_eq!(shown.names(FdcDrive::B), ["0:CODE.BIN"]);
+        shown.click("Insert in A");
+        assert_eq!(shown.names(FdcDrive::A), ["0:CODE.BIN", "0:TWO.BIN"]);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Written to another file, the disc is that one's; a file another program wrote is not lost at once.
+    #[test]
+    fn a_disc_edited_is_saved_as_another() {
+        let folder = std::env::temp_dir().join(format!("bemu-disc-desk-as-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (dsk, hfe) = (folder.join("new.dsk"), folder.join("new.hfe"));
+        let mut desk = None;
+        Desk::open(&mut desk, DiscImage::formatted_data(), None);
+        let mut desk = desk.unwrap();
+        assert!(!desk.save(), "a new disc has no file");
+        desk.edit(&mut CommandBus::default(), &json!({ "op": "put", "contents": [["0:A.BIN", [1, 2, 3]]] }));
+        assert!(desk.changed);
+        desk.edit(&mut CommandBus::default(), &json!({ "op": "rename", "file": "0:NONE", "to": "0:B" }));
+        assert!(desk.trouble().is_some());
+        desk.save_as(&dsk).unwrap();
+        assert!(!desk.changed && desk.trouble().is_none());
+        desk.save_as(&hfe).unwrap();
+        assert!(desk.image.is_hfe() && desk.name() == "new.hfe");
+        assert_eq!(amsdos::read_file(&desk.image, "0:A.BIN", true).unwrap()[..3], [1, 2, 3]);
+        assert!(!DiscImage::from_bytes(&std::fs::read(&dsk).unwrap()).unwrap().is_hfe());
+
+        desk.save_as(&dsk).unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(10);
+        std::fs::File::options().write(true).open(&dsk).unwrap().set_modified(later).unwrap();
+        desk.edit(&mut CommandBus::default(), &json!({ "op": "delete", "files": ["0:A.BIN"] }));
+        assert!(!desk.save() && desk.trouble().is_some_and(|why| why.contains("wrote the file since")));
+        assert!(desk.save(), "asked again");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

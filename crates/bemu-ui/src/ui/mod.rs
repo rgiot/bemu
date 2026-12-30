@@ -36,6 +36,7 @@ mod csl_log;
 mod monitor;
 mod catart;
 mod disc;
+mod disc_desk;
 mod disc_viewer;
 mod dock;
 mod events;
@@ -149,6 +150,10 @@ pub struct Gui {
     prompt: Option<prompt::Prompt>,
     /// The command that waits to know what becomes of a disc's changes.
     losing: Option<bemu_commands::commands::Losing>,
+    /// The end was asked, and waits for what becomes of the changes of the disc editor's own disc.
+    quitting: bool,
+    /// The end, that disc being saved or given up.
+    quit: bool,
     views: BTreeSet<ViewKey>,
     windows: Windows,
     texts: Vec<(String, String)>,
@@ -328,6 +333,8 @@ impl Gui {
             palette: None,
             prompt: None,
             losing: None,
+            quitting: false,
+            quit: false,
             views: BTreeSet::new(),
             windows: Windows::default(),
             texts: Vec::new(),
@@ -750,6 +757,21 @@ impl Gui {
                 self.texts.push((title.clone(), text.clone()));
                 true
             }
+            HostRequest::EditDisc { file, image } => {
+                self.open(ViewKey::of(View::Disc));
+                self.windows.disc().open_disc(file.clone(), (**image).clone());
+                true
+            }
+            HostRequest::ImportToDisc(file) => {
+                if !self.windows.disc().import_here(file) {
+                    self.notify("No disc image is open in the disc editor", true);
+                }
+                true
+            }
+            HostRequest::Quit => {
+                self.quitting = self.unsaved_disc();
+                self.quitting
+            }
             HostRequest::Compare { side, name, sna } => {
                 let key = ViewKey::of(View::Compare);
                 self.open(key);
@@ -793,6 +815,12 @@ impl Gui {
             }
             HostRequest::SaveFrom { view, id, file } => {
                 let window = self.windows.get(self.windows.used(*view));
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(written) = window.save_as(file) {
+                    let failed = written.is_err();
+                    self.notify(written.err().unwrap_or_else(|| format!("{} written", file.display())), failed);
+                    return true;
+                }
                 let data = window.file(id, file);
                 // (a source has changes until its file has them; it may be in a tab behind another)
                 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
@@ -812,6 +840,16 @@ impl Gui {
         }
     }
 
+    /// Whether the disc editor's own disc has changes that no file has.
+    pub fn unsaved_disc(&mut self) -> bool {
+        self.windows.unsaved_disc().is_some()
+    }
+
+    /// The end was asked, and nothing keeps it waiting any more (told once).
+    pub fn take_quit(&mut self) -> bool {
+        std::mem::take(&mut self.quit)
+    }
+
     /// Whether the interface answers `request` (for [`CommandTarget::can`]).
     pub fn can(request: &HostRequest) -> bool {
         matches!(
@@ -821,6 +859,8 @@ impl Gui {
                 | HostRequest::Arrange(_)
                 | HostRequest::ShowText { .. }
                 | HostRequest::Compare { .. }
+                | HostRequest::EditDisc { .. }
+                | HostRequest::ImportToDisc(_)
                 | HostRequest::SaveFrom { .. }
         ) || cfg!(all(feature = "assembler", not(target_arch = "wasm32")))
             && matches!(request, HostRequest::OpenSource { .. } | HostRequest::LanguageServer(_) | HostRequest::Build { .. })
@@ -1224,6 +1264,13 @@ impl Gui {
         if self.prompt.is_none() {
             if let Some(losing) = self.losing.take() {
                 self.losing = prompt::unsaved_disc(ctx, target, bus, losing);
+            }
+            if self.quitting {
+                match prompt::unsaved_image(ctx, bus, self.windows.unsaved_disc()) {
+                    Some(true) => (self.quitting, self.quit) = (false, true),
+                    Some(false) => self.quitting = false,
+                    None => {}
+                }
             }
         }
         if let Some(prompt) = &mut self.prompt {

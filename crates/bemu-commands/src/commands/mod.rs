@@ -40,7 +40,7 @@ pub use execute::symbos_set_up;
 pub use execute::futureos_set_up;
 #[cfg(all(feature = "os-impdos", feature = "ext-m4", feature = "ext-albireo", feature = "ext-xmem"))]
 pub use execute::impdos_set_up;
-pub use execute::{forget_changed_discs, state};
+pub use execute::{disc_editor, forget_changed_discs, state};
 pub use host::{
     Arrange, DeviceFiles, FrameTime, FrameTimes, HostRequest, HostSettings, MediaPaths, Recording, RestoreMode, Speed, Theme, TypingDelays, View,
     DEFAULT_DEBUG_PORT, RECENT_DISCS,
@@ -155,13 +155,13 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
     const SOURCES: &[&str] = execute::SOURCES;
     const PROJECTS: &[&str] = execute::PROJECTS;
     Some(match id {
-        "drive-a-select-disc" | "drive-a-insert-no-autorun" | "drive-b-select-disc" | "tools-disc-catalog" => DISCS,
+        "drive-a-select-disc" | "drive-a-insert-no-autorun" | "drive-b-select-disc" | "tools-disc-catalog" | "disc-editor-open" => DISCS,
         "tools-disc-convert" => &["dsk", "hfe"],
         "tape-insert" => bemu_media::tape::EXTENSIONS,
         "albireo-select-path" | "ulifac-select-usb" | "drive-a-gotek-image" | "drive-b-gotek-image" => &["img", "ima", "bin", "fat"],
         "snapshot-load" | "compare-file-a" | "compare-file-b" => &["sna"],
         // any file: the header tells whether it is one
-        "load-file" | "run-file" | "program-put" | "program-start" | "memory-block-load" | "assembler-language-server" | "file-open" | "drive-a-import-file" | "drive-b-import-file" => &[],
+        "load-file" | "run-file" | "program-put" | "program-start" | "memory-block-load" | "assembler-language-server" | "file-open" | "drive-a-import-file" | "drive-b-import-file" | "disc-editor-import" => &[],
         "music-open" => execute::open::SONGS,
         "config-load" => &["json"],
         "csl-load" | "csl-open" => &["csl"],

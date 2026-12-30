@@ -259,6 +259,20 @@ fn screen_dump() {
     }
 }
 
+/// The disc editor with a disc of its own.
+#[test]
+#[ignore]
+fn disc_image_dump() {
+    let Ok(dir) = std::env::var("BEMU_UI_DUMP") else { return };
+    let target = Target(Default::default(), bemu_commands::commands::debugger(), HostSettings::default());
+    let mut gui = Gui::new();
+    gui.set_native_views(true);
+    let mut image = bemu_media::disc_image::DiscImage::formatted_data();
+    bemu_media::amsdos::add_file(&mut image, "0:MINE.BIN", &[1; 300], true).unwrap();
+    gui.handle(&HostRequest::EditDisc { file: "/discs/mine.dsk".into(), image: Box::new(image) });
+    dump(dir.as_ref(), "disc-image", &mut gui, View::Disc, &target, [900.0, 560.0]);
+}
+
 #[test]
 #[ignore]
 fn render_dump() {
@@ -444,18 +458,19 @@ fn render_dump_on() {
     mb.fdc_mut().insert_image(bemu_chips::fdc::FdcDrive::A, Some(disc));
     settings.media.discs[0] = Some("alinka (f) (1991).dsk".into());
     let target = Target(mb, debugger, settings);
+    gui.handle(&HostRequest::OpenAt(View::Disc, "a".into()));
     dump(&dir, "disc", &mut gui, View::Disc, &target, size);
     // in an interface of its own (its font atlas complete in its first frames)
     let mut gui = Gui::new();
     gui.set_native_views(true);
-    gui.handle(&HostRequest::Open(View::Disc));
+    gui.handle(&HostRequest::OpenAt(View::Disc, "a".into()));
     gui.windows
         .get(ViewKey::of(View::Disc))
         .load(&serde_json::json!({ "sectors": true }));
     dump(&dir, "sectors", &mut gui, View::Disc, &target, size);
     let mut gui = Gui::new();
     gui.set_native_views(true);
-    gui.handle(&HostRequest::Open(View::Disc));
+    gui.handle(&HostRequest::OpenAt(View::Disc, "a".into()));
     gui.windows
         .get(ViewKey::of(View::Disc))
         .load(&serde_json::json!({ "catart": true, "mode": 1 }));

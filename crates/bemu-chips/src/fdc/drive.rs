@@ -443,11 +443,11 @@ impl Fdc {
 
     /// Change the disc of a drive with `edit` (a disc editor's change): it is modified when the
     /// change is made. `None` when the drive is empty.
-    pub fn edit_image<T>(
+    pub fn edit_image<T, E>(
         &mut self,
         drive: FdcDrive,
-        edit: impl FnOnce(&mut DiscImage) -> Result<T, String>,
-    ) -> Option<Result<T, String>> {
+        edit: impl FnOnce(&mut DiscImage) -> Result<T, E>,
+    ) -> Option<Result<T, E>> {
         let slot = &mut self.drives[drive.index()];
         let result = edit(slot.disc.as_mut()?);
         if result.is_ok() {

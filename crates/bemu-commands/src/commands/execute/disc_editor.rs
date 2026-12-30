@@ -2,6 +2,9 @@
 //! AMSDOS files (by cpclib-disc's manager, see [`bemu_media::amsdos`]) and its sectors. One
 //! command, `disc-edit`, takes them as JSON, so that the window, the palette and the debug API
 //! change a disc alike; `drive-x-import-file` puts a file of the host on a disc.
+//!
+//! The editor's own disc, in no drive (`disc-editor-open`), is the window's: it is changed by the
+//! same functions ([`change`], [`import_into`]).
 
 use super::*;
 use bemu_media::amsdos;
@@ -21,14 +24,31 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .map_err(|e| CommandError::Invalid(format!("disc-edit: {e}")))?;
             edit(target, &change)
         }
+        id!("disc-editor-open") => {
+            let arg = arg!(command, "A disc image to edit", ArgKind::OpenFile(DISC_FILES));
+            let (image, file) = load_disc(&arg)?;
+            host(target, HostRequest::EditDisc { file, image: Box::new(image) })
+        }
+        id!("disc-editor-import") => {
+            let arg = arg!(command, "Put a file on the disc", ArgKind::OpenFile(&[]));
+            host(target, HostRequest::ImportToDisc(arg))
+        }
+        id!("disc-editor-save") => {
+            let arg = arg!(command, "Save the disc of the disc editor", ArgKind::SaveFile(&["dsk", "hfe"], "disc.dsk"));
+            host(target, HostRequest::SaveFrom { view: View::Disc, id: command.id.as_str(), file: arg.text().into() })
+        }
         _ => Err(elsewhere()),
     }
 }
 
 /// How `id` shows, if it is one of this area's.
-pub(super) fn state(id: Id, _cx: &StateCx) -> Option<CommandState> {
+pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
     match id {
         id!("disc-edit") => Some(CommandState::enabled(true)),
+        // (a host with the window has them)
+        id!("disc-editor-open") | id!("disc-editor-import") | id!("disc-editor-save") => {
+            Some(CommandState::enabled(cx.target.can(&HostRequest::OpenAt(View::Disc, String::new()))))
+        }
         _ => None,
     }
 }
@@ -45,14 +65,13 @@ fn drive_named(change: &Value) -> Result<(FdcDrive, char), CommandError> {
 fn change_disc<T>(
     target: &mut dyn CommandTarget,
     (drive, letter): (FdcDrive, char),
-    change: impl FnOnce(&mut DiscImage) -> Result<T, String>,
+    change: impl FnOnce(&mut DiscImage) -> Result<T, CommandError>,
 ) -> Result<T, CommandError> {
     target
         .motherboard_mut()
         .fdc_mut()
         .edit_image(drive, change)
         .ok_or_else(|| CommandError::Unavailable(format!("drive {letter}: no disc")))?
-        .map_err(failed)
 }
 
 fn disc_of(target: &dyn CommandTarget, (drive, letter): (FdcDrive, char)) -> Result<&DiscImage, CommandError> {
@@ -91,18 +110,44 @@ fn files(change: &Value) -> Result<Vec<String>, CommandError> {
     Ok(list)
 }
 
-/// The changes, by their `op`:
+/// The files `list` of `disc`: each its name (`user:NAME.EXT`) and its bytes.
+pub fn read_files(disc: &DiscImage, list: &[String], header: bool) -> Result<Vec<(String, Vec<u8>)>, String> {
+    list.iter().map(|file| amsdos::read_file(disc, file, header).map(|bytes| (file.clone(), bytes))).collect()
+}
+
+/// Files given by [`read_files`] put on `disc`.
+pub fn put_files(disc: &mut DiscImage, contents: &[(String, Vec<u8>)]) -> Result<(), String> {
+    contents.iter().try_for_each(|(file, bytes)| amsdos::add_file(disc, file, bytes, false))
+}
+
+/// The files `list` of `disc` for the host, without their users.
+pub fn exported(disc: &DiscImage, change: &Value) -> Result<Vec<(String, Vec<u8>)>, CommandError> {
+    let header = change["header"].as_bool().unwrap_or(true);
+    let mut contents = read_files(disc, &files(change)?, header).map_err(failed)?;
+    for (name, _) in &mut contents {
+        *name = name.rsplit(':').next().unwrap_or(name).to_owned();
+    }
+    Ok(contents)
+}
+
+/// Files given by [`exported`] written in `folder`.
+pub fn write_files(folder: &str, contents: &[(String, Vec<u8>)]) -> Result<String, CommandError> {
+    for (name, bytes) in contents {
+        let path = std::path::Path::new(folder).join(name);
+        bemu_base::file::write_whole(&path, bytes).map_err(|e| failed(format!("{}: {e}", path.display())))?;
+    }
+    let names: Vec<&str> = contents.iter().map(|(name, _)| name.as_str()).collect();
+    Ok(format!("{} written in {folder}", names.join(", ")))
+}
+
+/// Change `disc`; what is said of it (nothing: an empty text). By `op`:
 /// - `write {side, track, sector (its index in the track), copy, offset, bytes: [..]}`
 /// - `sector {side, track, sector, c, h, r, n, deleted, id_error, data_error, stored}`
 /// - `add-copy` / `remove-copy {side, track, sector}`
 /// - `delete {files}`, `rename {file, to}`, `attributes {file, read_only, system}`
 /// - `header {file, type, load, exec}`
-/// - `copy {files, to: "a"|"b"}`: to the disc of the other drive
-/// - `export {files, folder, header}`: to the host (downloaded where there is no folder)
-/// - `run {file}`: the machine restarts and `RUN"`s it
-fn edit(target: &mut dyn CommandTarget, change: &Value) -> CommandResult {
-    let drive = drive_named(change)?;
-    let op = text(change, "op")?;
+/// - `put {contents: [[file, [bytes..]]..]}`: files given with their bytes
+pub fn change(disc: &mut DiscImage, change: &Value) -> Result<String, CommandError> {
     let place = |change: &Value| -> Result<(u8, u8, usize), CommandError> {
         Ok((
             change["side"].as_u64().unwrap_or(0) as u8,
@@ -110,22 +155,15 @@ fn edit(target: &mut dyn CommandTarget, change: &Value) -> CommandResult {
             number(change, "sector")? as usize,
         ))
     };
-    match op {
+    match text(change, "op")? {
         "write" => {
             let (side, track, index) = place(change)?;
-            let bytes: Vec<u8> = change["bytes"]
-                .as_array()
-                .ok_or_else(|| CommandError::Invalid("disc-edit: `bytes` is missing".into()))?
-                .iter()
-                .map(|b| b.as_u64().and_then(|b| u8::try_from(b).ok()))
-                .collect::<Option<_>>()
-                .ok_or_else(|| CommandError::Invalid("disc-edit: `bytes` are bytes".into()))?;
+            let bytes: Vec<u8> = serde_json::from_value(change["bytes"].clone())
+                .map_err(|_| CommandError::Invalid("disc-edit: `bytes` (a list of bytes) is missing".into()))?;
             let copy = change["copy"].as_u64().unwrap_or(0) as usize;
             let offset = number(change, "offset")? as usize;
-            change_disc(target, drive, |disc| {
-                disc.write_sector_bytes(side, track, index, copy, offset, &bytes)
-            })?;
-            done()
+            disc.write_sector_bytes(side, track, index, copy, offset, &bytes).map_err(failed)?;
+            Ok(String::new())
         }
         "sector" => {
             let (side, track, index) = place(change)?;
@@ -140,91 +178,66 @@ fn edit(target: &mut dyn CommandTarget, change: &Value) -> CommandResult {
                 data_error: flag("data_error"),
                 stored: number(change, "stored")? as usize,
             };
-            change_disc(target, drive, |disc| disc.edit_sector(side, track, index, &edit))?;
-            said(format!("track {track}: sector 0x{:02X} changed", edit.r))
+            disc.edit_sector(side, track, index, &edit).map_err(failed)?;
+            Ok(format!("track {track}: sector 0x{:02X} changed", edit.r))
         }
-        "add-copy" | "remove-copy" => {
+        op @ ("add-copy" | "remove-copy") => {
             let (side, track, index) = place(change)?;
-            let copies = change_disc(target, drive, |disc| {
-                disc.sector_copies(side, track, index, op == "add-copy")
-            })?;
-            said(format!("track {track}: {copies} copies of the sector"))
+            let copies = disc.sector_copies(side, track, index, op == "add-copy").map_err(failed)?;
+            Ok(format!("track {track}: {copies} copies of the sector"))
         }
         "delete" => {
             let list = files(change)?;
-            change_disc(target, drive, |disc| {
-                list.iter().try_for_each(|file| amsdos::delete_file(disc, file))
-            })?;
-            said(format!("{} deleted", list.join(", ")))
+            list.iter().try_for_each(|file| amsdos::delete_file(disc, file)).map_err(failed)?;
+            Ok(format!("{} deleted", list.join(", ")))
         }
         "rename" => {
             let (file, to) = (text(change, "file")?, text(change, "to")?);
-            change_disc(target, drive, |disc| amsdos::rename_file(disc, file, to))?;
-            said(format!("{file} renamed {to}"))
+            amsdos::rename_file(disc, file, to).map_err(failed)?;
+            Ok(format!("{file} renamed {to}"))
         }
         "attributes" => {
-            let file = text(change, "file")?;
-            let (read_only, system) = (
-                change["read_only"].as_bool().unwrap_or(false),
-                change["system"].as_bool().unwrap_or(false),
-            );
-            change_disc(target, drive, |disc| {
-                amsdos::set_attributes(disc, file, read_only, system)
-            })?;
-            done()
+            let flag = |key: &str| change[key].as_bool().unwrap_or(false);
+            amsdos::set_attributes(disc, text(change, "file")?, flag("read_only"), flag("system")).map_err(failed)?;
+            Ok(String::new())
         }
         "header" => {
-            let file = text(change, "file")?;
-            let (file_type, load, exec) = (
-                byte(change, "type")?,
-                number(change, "load")? as u16,
-                number(change, "exec")? as u16,
-            );
-            change_disc(target, drive, |disc| {
-                amsdos::set_header(disc, file, file_type, load, exec)
-            })?;
-            done()
+            let (load, exec) = (number(change, "load")? as u16, number(change, "exec")? as u16);
+            amsdos::set_header(disc, text(change, "file")?, byte(change, "type")?, load, exec).map_err(failed)?;
+            Ok(String::new())
         }
+        "put" => {
+            let contents: Vec<(String, Vec<u8>)> = serde_json::from_value(change["contents"].clone())
+                .map_err(|e| CommandError::Invalid(format!("disc-edit: `contents`: {e}")))?;
+            put_files(disc, &contents).map_err(failed)?;
+            let names: Vec<&str> = contents.iter().map(|(name, _)| name.as_str()).collect();
+            Ok(format!("{} written", names.join(", ")))
+        }
+        other => Err(CommandError::Invalid(format!("disc-edit: no change `{other}`"))),
+    }
+}
+
+/// The changes of [`change`], to the disc of a drive, and:
+/// - `copy {files, to: "a"|"b"}`: to the disc of the other drive
+/// - `export {files, folder, header}`: to the host (downloaded where there is no folder)
+/// - `run {file}`: the machine restarts and `RUN"`s it
+fn edit(target: &mut dyn CommandTarget, change: &Value) -> CommandResult {
+    let drive = drive_named(change)?;
+    match text(change, "op")? {
         "copy" => {
             let list = files(change)?;
             let to = drive_named(&serde_json::json!({ "drive": text(change, "to")? }))?;
             if to.0 == drive.0 {
                 return Err(CommandError::Invalid("copy: to the other drive".into()));
             }
-            let source = disc_of(target, drive)?;
-            let contents = list
-                .iter()
-                .map(|file| amsdos::read_file(source, file, true).map(|bytes| (file, bytes)))
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(failed)?;
-            change_disc(target, to, |disc| {
-                contents
-                    .iter()
-                    .try_for_each(|(file, bytes)| amsdos::add_file(disc, file, bytes, false))
-            })?;
+            let contents = read_files(disc_of(target, drive)?, &list, true).map_err(failed)?;
+            change_disc(target, to, |disc| put_files(disc, &contents).map_err(failed))?;
             said(format!("{} copied to drive {}", list.join(", "), to.1))
         }
         "export" => {
-            let list = files(change)?;
-            let header = change["header"].as_bool().unwrap_or(true);
-            let source = disc_of(target, drive)?;
-            let contents = list
-                .iter()
-                .map(|file| {
-                    let name = file.rsplit(':').next().unwrap_or(file).to_owned();
-                    amsdos::read_file(source, file, header).map(|bytes| (name, bytes))
-                })
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(failed)?;
+            let contents = exported(disc_of(target, drive)?, change)?;
             match change["folder"].as_str() {
-                Some(folder) if target.has_file_system() => {
-                    for (name, bytes) in &contents {
-                        let path = std::path::Path::new(folder).join(name);
-                        bemu_base::file::write_whole(&path, bytes)
-                            .map_err(|e| failed(format!("{}: {e}", path.display())))?;
-                    }
-                    said(format!("{} written in {folder}", list.join(", ")))
-                }
+                Some(folder) if target.has_file_system() => said(write_files(folder, &contents)?),
                 _ => {
                     for (name, data) in contents {
                         target.request(HostRequest::SaveFile { name, data })?;
@@ -252,7 +265,10 @@ fn edit(target: &mut dyn CommandTarget, change: &Value) -> CommandResult {
             target.when_ready(&typed, None)?;
             said(format!("{}: run from drive {}", found.name, drive.1))
         }
-        other => Err(CommandError::Invalid(format!("disc-edit: no change `{other}`"))),
+        _ => {
+            let what = change_disc(target, drive, |disc| self::change(disc, change))?;
+            if what.is_empty() { done() } else { said(what) }
+        }
     }
 }
 
@@ -281,15 +297,20 @@ pub(super) fn amsdos_name(host_name: &str) -> String {
     }
 }
 
-/// `drive-x-import-file`: a file of the host on the disc of the drive. Its argument is the file,
-/// or JSON `{path, name, user, header}`: the AMSDOS name (by default the host's name, cut), the
-/// user (0) and whether a binary header is added to data without one (false).
+/// `drive-x-import-file`: a file of the host on the disc of the drive ([`import_into`]).
 pub(super) fn import(
     target: &mut dyn CommandTarget,
     drive: FdcDrive,
     letter: char,
     arg: &Arg,
 ) -> CommandResult {
+    let name = change_disc(target, (drive, letter), |disc| import_into(disc, arg))?;
+    said(format!("{name} written on the disc of drive {letter}"))
+}
+
+/// A file of the host put on `disc`: its AMSDOS name. `arg` is the file, or JSON `{path, name, user, header}`: the AMSDOS name (by default the host's name, cut), the
+/// user (0) and whether a binary header is added to data without one (false).
+pub fn import_into(disc: &mut DiscImage, arg: &Arg) -> Result<String, CommandError> {
     let (source, name, user, header) = match arg {
         Arg::Text(json) if json.trim_start().starts_with('{') => {
             let options: Value = serde_json::from_str(json)
@@ -307,10 +328,8 @@ pub(super) fn import(
     let (host_name, data) = source.bytes()?;
     let name = name.unwrap_or_else(|| amsdos_name(&host_name));
     let key = format!("{user}:{name}");
-    change_disc(target, (drive, letter), |disc| {
-        amsdos::add_file(disc, &key, &data, header)
-    })?;
-    said(format!("{name} written on the disc of drive {letter}"))
+    amsdos::add_file(disc, &key, &data, header).map_err(failed)?;
+    Ok(name)
 }
 
 #[cfg(test)]

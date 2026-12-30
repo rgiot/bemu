@@ -987,6 +987,10 @@ pub enum HostRequest {
         name: String,
         sna: Vec<u8>,
     },
+    /// Open a disc image in the disc editor, in no drive: `file` it was read from (`archive.zip#entry`).
+    EditDisc { file: String, image: Box<bemu_media::disc_image::DiscImage> },
+    /// Put a file on the disc the disc editor opened itself.
+    ImportToDisc(super::Arg),
     /// Open a source (the text of a file) in `view`: the Assembler, Build, CSL script or BASIC
     /// program window (this one puts it in memory).
     OpenSource { view: View, file: PathBuf, text: String, line: Option<usize> },

@@ -100,6 +100,7 @@ impl Viewer {
         version: (usize, u64),
         files: &[&FileInfo],
         file: &FileInfo,
+        runnable: Option<Result<(), &'static str>>,
     ) -> Answer {
         let mut answer = Answer::default();
         let key = file.key();
@@ -122,7 +123,7 @@ impl Viewer {
                         }
                     }
                 });
-            if let Some(runnable) = file.runnable() {
+            if let Some(runnable) = runnable {
                 answer.run = icon_button(ui, Icon::Run, "Run", runnable.is_ok())
                     .on_hover_text("Restart the CPC and RUN it")
                     .on_disabled_hover_text(runnable.err().unwrap_or_default())

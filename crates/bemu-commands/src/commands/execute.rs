@@ -779,7 +779,7 @@ pub(crate) use choices::crtc_choice;
 #[cfg(feature = "debug")]
 mod debug;
 mod devices;
-mod disc_editor;
+pub mod disc_editor;
 mod machine;
 mod media;
 pub(crate) use media::{PROJECTS, SOURCES};

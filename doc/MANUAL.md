@@ -210,7 +210,13 @@ the library finds on each track, where they lie on it (CRC errors, deleted or mi
 bits of HFE v3 as they are), sector writes go through the library and Format Track writes the whole
 track.
 
-The disc editor (Tools > Disc tools > Disc editor) lists the files of a drive's disc. The ▶ before
+The disc editor (Tools > Disc tools > Disc editor) shows a disc image it opens itself (Open…, or a
+DSK or HFE dropped on it), or a new one: it is in no drive, and the CPC keeps the discs it has. Its
+changes are in its file once saved (Save, Save as…): it asks before they are lost. Insert in A or B puts it in a
+drive, where nothing starts. The Drive A and Drive B tabs show the discs of the drives, and files are copied
+from any of the three to another. File > Drive A > Disc editor… opens it on that drive.
+
+It lists the files of the disc. For the disc of a drive, the ▶ before
 a BASIC or binary program (or Run) restarts the CPC and `RUN"`s it, `|B` and `|USER` typed first
 where needed; a binary with no execution address cannot be run. A double-click (or View) opens the
 file in the Viewer tab: a BASIC program's listing, an ASCII file's text, or the bytes in

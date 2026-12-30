@@ -71,6 +71,42 @@ pub(crate) fn unsaved_disc(
     (!cancelled).then_some(losing)
 }
 
+/// The end asked while the disc opened in the disc editor has changes: whether to end, once answered.
+pub(super) fn unsaved_image(ctx: &egui::Context, bus: &mut CommandBus, desk: Option<&mut super::disc_desk::Desk>) -> Option<bool> {
+    // (saved meanwhile)
+    let Some(desk) = desk else { return Some(true) };
+    let mut answer = None;
+    egui::Window::new("Disc not saved")
+        .id(egui::Id::unique("unsaved image"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.label(format!("The disc opened in the disc editor ({}) has changes that are not saved.", desk.name()));
+            if let Some(why) = desk.trouble() {
+                super::widgets::warning(ui, why);
+            }
+            ui.horizontal(|ui| {
+                if desk.has_file() && ui.button("Save").clicked() && desk.save() {
+                    answer = Some(true);
+                }
+                if ui.button("Save as...").clicked() {
+                    bus.push_id(id!("disc-editor-save"));
+                }
+                if ui.button("Don't save").clicked() {
+                    answer = Some(true);
+                }
+                if ui.button("Cancel").clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        answer = Some(false);
+    }
+    answer
+}
+
 pub(crate) struct Prompt {
     question: ArgPrompt,
     text: String,

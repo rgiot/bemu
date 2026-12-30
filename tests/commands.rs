@@ -1571,7 +1571,7 @@ fn mark_of(file: &str) -> u8 {
 fn write_disc(host: &mut Host, drive: bemu::fdc::FdcDrive, mark: u8) {
     let edit = |disc: &mut bemu::disc_image::DiscImage| {
         disc.track_mut(0, 0).unwrap().sectors[0].data[0] = mark;
-        Ok(())
+        Ok::<(), String>(())
     };
     host.motherboard.fdc_mut().edit_image(drive, edit).unwrap().unwrap();
     host.motherboard.save_modified_discs();
@@ -1596,7 +1596,7 @@ fn a_disc_is_never_saved_in_the_file_of_the_one_before() {
     host.run_with(name!("drive-b-select-disc"), Arg::Text(game.clone())).unwrap();
     let edit = |disc: &mut bemu::disc_image::DiscImage| {
         disc.track_mut(0, 0).unwrap().sectors[0].data[0] = 3;
-        Ok(())
+        Ok::<(), String>(())
     };
     host.motherboard.fdc_mut().edit_image(FdcDrive::A, edit).unwrap().unwrap();
     host.run(name!("drives-swap")).unwrap();
@@ -1675,7 +1675,7 @@ fn the_discs_of_the_gotek_stay_on_its_key() {
     host.settings.media.discs[0] = Some(game.clone());
     let edit = |disc: &mut bemu::disc_image::DiscImage| {
         disc.track_mut(0, 0).unwrap().sectors[0].data[0] = 9;
-        Ok(())
+        Ok::<(), String>(())
     };
     host.motherboard.fdc_mut().edit_image(FdcDrive::A, edit).unwrap().unwrap();
     host.run(name!("drive-a-save-disc")).unwrap();
