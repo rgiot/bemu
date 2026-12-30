@@ -149,7 +149,7 @@ impl Gfx {
         let (Some(gpu), Some(target)) = (&mut self.gpu, &self.target) else {
             return Ok(());
         };
-        let mode = if gpu.crt { mode } else { DisplayMode::Raw };
+        let mode = if gpu.crt { mode } else { DisplayMode::RAW };
         if let Some(frame) = frame {
             gpu.picture.upload(&gpu.queue, frame);
         }
