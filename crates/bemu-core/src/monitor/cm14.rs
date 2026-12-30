@@ -1,79 +1,64 @@
 //! How an Amstrad CM14 moves its picture with the line syncs that are not one a line: measured on the
-//! captures of a real one, on a 6128+, showing the ten pictures of MONSYNC
-//! (`validation/hardware_tests/monsync`, which has the measures and the tool that made them).
+//! captures of a real one, on a 6128+, showing the pictures of MONSYNC and of MULTISYNC
+//! (`validation/hardware_tests`, which has the measures and the tools that made them).
 //!
-//! It is not the CTM 644's way (see `MonitorOf::discriminate`). Left alone, its line oscillator runs a
-//! little fast: the picture slides to the right, where the CTM's slides to the left. A second sync
-//! up to 29 usec after the line's holds the picture some 20 ticks to the left, and it does not creep
-//! on. One from 30 usec after on, which is one ahead of the next line's sync, pulls it to the right
-//! and leaves it to slide there. Two short syncs 5 usec apart do not bend it (Shaker D1).
+//! One law gives them all, that of the phase comparator of its LA7800. Every sync pulse pulls the picture by
+//! some 6 ticks a line, whatever its distance: to the left when it comes in the first 29 usec of the
+//! line as the monitor draws it, to the right after. So each pulls the start of the drawn line to
+//! itself, and their pulls add up, through a slow filter. Alone, the line oscillator runs a little
+//! fast: the picture slides to the right (where a CTM 644's slides to the left, see
+//! `MonitorOf::discriminate`). Hence:
 //!
-//! The pulses measured are of 4 usec, on 64 lines at most, 7, 19, 29 and 30 usec after the line sync
-//! and 13 and 7 before it. NOT MEASURED, and taken from there: the places in between (a straight line
-//! from one to the next), the shorter pulses (their pull shrinks as on the CTM), several other pulses
-//! a line (see [`Syncs::of`]), and more than 64 lines (the picture slides no further).
+//! - with the line's own pulse only, the picture is in its place, or on its way back there;
+//! - a second one less than 29 usec after it holds the picture some 20 ticks to the left, where the
+//!   line's own pulls back as much; a later one lets the picture slide to the right;
+//! - two of them there win over the line's own: the picture goes to the closest one ahead, and is
+//!   locked on it (Shaker AT F, 24 characters to the right).
+//!
+//! The pulses measured are of 4 usec, on 88 lines at most, and up to 64 lines had none. NOT MEASURED:
+//! the shorter pulses (their pull shrinks as on the CTM), and what comes after those lines (the same
+//! law goes on). Two syncs 5 usec apart are one (Shaker D1, seen not to bend).
 
-use super::interpolate;
-
-/// 1/256 tick: what positions and rates are counted in.
-const ONE: i32 = 256;
 /// The other pulses closer than this to the line sync, in ticks, are part of it.
 const SAME_SYNC: i64 = 6 * 16;
-/// Two pulses are as close to the line syncs within this (ticks).
-const AS_CLOSE: i64 = 16;
-/// The slide without any sync: how much on its first line (1/256 tick), and how much more on each
-/// line than on the one before (1/4096 tick).
-const SILENT: (i32, i32) = (166, 35);
-/// How long the picture was seen to slide.
-const SLIDE_LINES: i32 = 64;
-/// With one sync a line the picture goes back half of what is left each line, this much at most.
-const BACK: i32 = 6 * ONE;
-
-/// Where a second sync takes the picture, by how far after the line sync it starts (ticks): there it
-/// is held (1/256 tick), and how fast it goes there at most, in 1/256 tick a line.
-const HELD: [(i64, i64); 4] = [
-    (6 * 16, -22 * 256),
-    (19 * 16, -22 * 256),
-    (29 * 16, -19 * 256),
-    (30 * 16 - 1, -19 * 256),
+/// A line (ticks).
+const LINE: f32 = 1024.0;
+/// Where the start of a pulse is pulled to, from the start of the line's own on a picture in its place.
+const CENTRE: f32 = -2.47;
+/// From there, where the side the pulses pull to changes.
+const FLIP: f32 = 471.3;
+/// How far from both a pulse has its full pull.
+const FULL_FROM: f32 = 20.05;
+/// The full pull (ticks a line), by how far from [`CENTRE`] the pulse is.
+const PULL: [(f32, f32); 8] = [
+    (-544.0, 6.42),
+    (-384.0, 6.44),
+    (-208.0, 5.89),
+    (-100.0, 6.48),
+    (0.0, 6.12),
+    (112.0, 6.48),
+    (300.0, 6.82),
+    (460.0, 5.93),
 ];
-const HELD_REACH: [(i64, i64); 4] = [
-    (6 * 16, 1664),
-    (19 * 16, 1664),
-    (29 * 16, 512),
-    (30 * 16 - 1, 512),
-];
-/// From 30 usec after it is the next line sync it is ahead of, by so many ticks (34 usec then): the
-/// step it makes, how fast at most, and the slide it leaves, as [`SILENT`].
-const AHEAD: i64 = 30 * 16;
-const STEP: [(i64, i64); 4] = [
-    (6 * 16, 15 * 256),
-    (7 * 16, 15 * 256),
-    (13 * 16, 16 * 256),
-    (34 * 16, 11 * 256),
-];
-const STEP_REACH: [(i64, i64); 4] = [
-    (6 * 16, 1664),
-    (7 * 16, 1664),
-    (13 * 16, 1664),
-    (34 * 16, 307),
-];
-const SLIDE: [(i64, i64); 4] = [(6 * 16, 243), (7 * 16, 243), (13 * 16, 154), (34 * 16, 113)];
-const SLIDE_MORE: [(i64, i64); 4] = [(6 * 16, 16), (7 * 16, 16), (13 * 16, 24), (34 * 16, 82)];
+/// How fast the picture would slide to the right in the end, never held (ticks a line). It starts at
+/// some 0.75: what the line's own sync had stored against it leaks slowly.
+const FREE_RUN: f32 = 5.900;
+/// The filter, from the comparator's output (pin 1 of the LA7800) to the oscillator (pin 2). Not
+/// fitted: worked out from the CM14's diagram (Plus service manual). The captures are drawn as well
+/// with it as with three numbers chosen for them. On the output are C413 (0.01 uF), R418 (8.2K) in
+/// series with C414 (1 uF), and R417 (56K), which goes to the oscillator.
+///
+/// How much of a change of the pull shows on each line, 1 - exp(-64 usec / (C413 * (R418 // R417))):
+const FOLLOWED: f32 = 0.591;
+/// how much of it C414 stores, 64 usec / (C414 * R418) by R417's share of both resistors:
+const STORED: f32 = 0.0068;
+/// and how much of that leaks through both, 64 usec / (C414 * (R418 + R417)).
+const LEAK: f32 = 0.000997;
+/// The picture follows so many lines late.
+const LATE: usize = 2;
 /// A pulse's pull, against a 4 usec one's: the CTM's law, nothing at 9 ticks and in proportion.
 const DEAD_WIDTH: i32 = 9;
 const FULL_WIDTH: i32 = 64;
-
-/// What the syncs of a line do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Syncs {
-    /// The line's own, alone or with another inside its sync complex.
-    One,
-    /// Another one too.
-    Two(Other),
-    /// None at all.
-    None,
-}
 
 /// A sync that is not the line's, `width` ticks long: it starts `after` ticks from the line sync
 /// before it and `before` the one that comes.
@@ -84,85 +69,85 @@ pub(super) struct Other {
     pub width: i32,
 }
 
-impl Syncs {
-    /// The line's own sync and the `others`. Of several, the closest to a line sync counts, and two as
-    /// close, one on each side, undo each other: eight syncs a line, as far from one another, leave
-    /// the picture straight. That is seen on the photos of Shaker D4, on another CPC+'s monitor than the
-    /// CM14 measured; those of AT F (three syncs, the closest ahead of the line's) slide to the right.
-    pub(super) fn of(others: impl Iterator<Item = Other> + Clone) -> Self {
-        // (inside the sync complex: part of the line's)
-        let others = others.filter(|other| other.after > SAME_SYNC && other.before > SAME_SYNC);
-        let after = others.clone().map(|other| other.after).min();
-        let before = others.clone().map(|other| other.before).min();
-        let Some((after, before)) = after.zip(before) else {
-            return Self::One;
-        };
-        if others.clone().count() > 1 && (after - before).abs() <= AS_CLOSE {
-            return Self::One;
+impl Other {
+    /// Its pull against a 4 usec pulse's. (Inside the sync complex it is part of the line's.)
+    fn strength(&self) -> f32 {
+        if self.after <= SAME_SYNC || self.before <= SAME_SYNC {
+            return 0.0;
         }
-        others
-            .min_by_key(|other| other.after.min(other.before))
-            .map_or(Self::One, Self::Two)
+        (self.width.min(FULL_WIDTH) - DEAD_WIDTH).max(0) as f32 / (FULL_WIDTH - DEAD_WIDTH) as f32
     }
 }
 
+/// The same place in the line, within half a line of its start.
+fn within_a_line(at: f32) -> f32 {
+    if at >= LINE / 2.0 {
+        at - LINE
+    } else if at < -LINE / 2.0 {
+        at + LINE
+    } else {
+        at
+    }
+}
+
+/// How a pulse that starts so many ticks after the start of the line drawn pulls the picture (ticks a
+/// line, `+` to the right).
+fn pull(after: f32) -> f32 {
+    let from = within_a_line(after - CENTRE);
+    // (how much of it is past a place: it does not go from one side to the other at once)
+    let past = |place: f32| ((from - place + FULL_FROM) / (2.0 * FULL_FROM)).clamp(0.0, 1.0);
+    let side = 2.0 * (past(0.0) - past(FLIP)) - 1.0;
+    let full =
+        PULL.windows(2)
+            .find(|pair| from < pair[1].0)
+            .map_or(PULL[PULL.len() - 1].1, |pair| {
+                let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
+                y0 + (y1 - y0) * (from - x0) / (x1 - x0)
+            });
+    -side * full
+}
+
 /// Where the picture is, `+` to the right.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Bend {
-    /// The step of a second sync, or what is left of a bend that is over; and the slide. 1/256 tick.
-    pull: i32,
-    slide: i32,
-    /// Lines the slide has lasted.
-    lines: i32,
-    /// Where the next line is drawn (ticks): the picture follows a line late.
-    next: i32,
+    /// Ticks from its place, within half a line: further it is the line before's, or the next one's.
+    place: f32,
+    /// The pull as it comes out of the filter, and what it stored (ticks a line).
+    pulled: f32,
+    stored: f32,
+    /// Where the next lines are drawn (ticks).
+    next: [i32; LATE],
+}
+
+/// A picture that has always been in its place: there the line's own sync holds it against the free run.
+impl Default for Bend {
+    fn default() -> Self {
+        let pulled = -FREE_RUN / (1.0 + STORED / LEAK);
+        Self {
+            place: 0.0,
+            pulled,
+            stored: pulled * STORED / LEAK,
+            next: [0; LATE],
+        }
+    }
 }
 
 impl Bend {
-    /// A line with those `syncs`: how far (ticks) from its place the next one is drawn.
-    pub(super) fn line(&mut self, syncs: Syncs) -> i32 {
-        // (the slide's first line and what the others add, where the step goes, how fast at most)
-        let ((rate, more), target, reach) = match syncs {
-            Syncs::Two(Other {
-                after,
-                before,
-                width,
-            }) => {
-                let width = (width.min(FULL_WIDTH) - DEAD_WIDTH).max(0);
-                let pulled = |table: &[(i64, i64)], at| {
-                    interpolate(table, at) as i32 * width / (FULL_WIDTH - DEAD_WIDTH)
-                };
-                if after < AHEAD {
-                    (
-                        (0, 0),
-                        pulled(&HELD, after),
-                        interpolate(&HELD_REACH, after) as i32,
-                    )
-                } else {
-                    let slide = (pulled(&SLIDE, before), pulled(&SLIDE_MORE, before));
-                    (
-                        slide,
-                        pulled(&STEP, before),
-                        interpolate(&STEP_REACH, before) as i32,
-                    )
-                }
-            }
-            Syncs::None => (SILENT, self.pull, 0),
-            _ => ((0, 0), 0, BACK),
-        };
-        if rate == 0 {
-            // (held, or going back: from wherever it had slid to)
-            self.pull += std::mem::take(&mut self.slide);
-            self.lines = 0;
-        } else if self.lines < SLIDE_LINES {
-            self.slide += rate + more * self.lines / 16;
-            self.lines += 1;
-        }
-        self.pull += ((target - self.pull) / 2).clamp(-reach, reach);
-        std::mem::replace(
-            &mut self.next,
-            (self.pull + self.slide + ONE / 2).div_euclid(ONE),
-        )
+    /// A line with its `own` sync or without, and with `others`: how far (ticks) from its place the
+    /// next one is drawn.
+    pub(super) fn line(&mut self, own: bool, others: impl Iterator<Item = Other>) -> i32 {
+        let own = if own { pull(self.place) } else { 0.0 };
+        let others: f32 = others
+            .map(|other| (other.strength(), other.after as f32))
+            .filter(|&(strength, _)| strength > 0.0)
+            .map(|(strength, after)| strength * pull(within_a_line(self.place + after)))
+            .sum();
+        let now = own + others;
+        self.stored += STORED * now - LEAK * self.stored;
+        self.pulled += FOLLOWED * (now - self.pulled);
+        self.place = within_a_line(self.place + self.pulled + self.stored + FREE_RUN);
+        self.next.rotate_left(1);
+        std::mem::replace(&mut self.next[LATE - 1], self.place.round() as i32)
     }
 }
 
@@ -170,73 +155,99 @@ impl Bend {
 mod test {
     use super::*;
 
-    /// A pulse of 4 usec, so many usec from the line syncs.
-    fn other(after: i64, before: i64) -> Other {
+    /// A pulse of 4 usec, so many usec after the line sync.
+    fn other(after: i64) -> Other {
         Other {
             after: after * 16,
-            before: before * 16,
+            before: (64 - after) * 16,
             width: 64,
         }
     }
 
-    /// `lines` lines of `syncs`, then lines with one sync: the picture on each.
-    fn bent(syncs: Syncs, lines: usize) -> Vec<i32> {
+    /// `lines` lines with `others`, and their own sync or not, then `more` ordinary ones: the
+    /// picture on each.
+    fn bent(own: bool, others: &[Other], lines: usize, more: usize) -> Vec<i32> {
         let mut bend = Bend::default();
-        (0..lines + 24)
-            .map(|l| bend.line(if l < lines { syncs } else { Syncs::One }))
+        (0..lines + more)
+            .map(|l| {
+                let special = l < lines;
+                let others = if special { others } else { &[] };
+                bend.line(own || !special, others.iter().copied())
+            })
             .collect()
     }
 
-    /// The real CM14's pictures: after 8, 16, 32 and 62 lines (within 3 ticks), and back in its place
-    /// 20 lines after the end.
+    /// The real CM14's pictures, after 16, 32 and 62 lines, and back in their place 24 lines after
+    /// the end.
     #[test]
     fn the_picture_bends_as_the_real_one() {
-        let two = |after: i64, before: i64| Syncs::Two(other(after, before));
-        for (syncs, photo) in [
-            (two(7, 57), [-24., -24.5, -24., -25.]),
-            (two(19, 45), [-23., -22.7, -22., -21.5]),
-            (two(29, 35), [-15., -19.7, -19.2, -18.8]),
-            (two(30, 34), [15.3, 21.1, 37.6, 73.]),
-            (two(51, 13), [21.6, 26.7, 40., 65.]),
-            (two(57, 7), [23.6, 31.7, 49.5, 81.]),
-            (Syncs::None, [6., 12.1, 26.8, 56.5]),
+        for (own, others, photo) in [
+            (true, vec![other(19)], [-22.7, -22., -21.5]),
+            (true, vec![other(29)], [-19.7, -19.2, -18.8]),
+            (true, vec![other(30)], [21.1, 37.6, 73.]),
+            (true, vec![other(40)], [27.6, 43.5, 74.4]),
+            (true, vec![other(51)], [26.7, 40., 65.]),
+            (true, vec![other(57)], [31.7, 49.5, 81.]),
+            (
+                true,
+                (1..8).map(|n| other(n * 8)).collect(),
+                [18.5, 25., 38.],
+            ),
+            (false, vec![], [12.1, 26.8, 56.5]),
         ] {
-            let bent = bent(syncs, 64);
-            for (line, photo) in [8, 16, 32, 62].into_iter().zip(photo) {
+            let bent = bent(own, &others, 64, 64);
+            for (line, photo) in [16, 32, 62].into_iter().zip(photo) {
                 let here = f64::from(bent[line]);
                 assert!(
-                    (here - photo).abs() <= 3.,
-                    "{syncs:?}, line {line}: {here} for {photo}"
+                    (here - photo).abs() <= 4.,
+                    "{others:?}, line {line}: {here} for {photo}"
                 );
             }
-            assert_eq!(bent[64 + 20], 0, "{syncs:?}");
+            assert!(
+                bent[64 + 24..].iter().all(|at| at.abs() <= 3),
+                "{others:?}: {bent:?}"
+            );
         }
     }
 
-    /// Shaker D1: two syncs of 2 usec, 5 usec apart, on every line.
+    /// Shaker AT F, three syncs a line: the picture leaves its own for the second of the others, 24
+    /// usec ahead of it, stays there, and comes back. (It slides by 10 ticks a line: this is two
+    /// lines. `tests/monsync.rs` is closer, with the real lines.)
     #[test]
-    fn a_pair_of_short_syncs_does_nothing() {
+    fn two_pulses_ahead_take_the_picture() {
+        let bent = bent(true, &[other(29), other(40)], 88, 100);
+        for (line, photo) in [
+            (23, 138),
+            (39, 258),
+            (47, 320),
+            (103, 328),
+            (119, 243),
+            (135, 148),
+        ] {
+            assert!(
+                (bent[line] - photo).abs() <= 20,
+                "line {line}: {} for {photo}",
+                bent[line]
+            );
+        }
+        assert!(
+            bent[70..88].iter().all(|at| (386..=396).contains(at)),
+            "{bent:?}"
+        );
+        // (the filter still has something of such a long way: it goes slowly)
+        assert!(bent[180..].iter().all(|at| at.abs() <= 7), "{bent:?}");
+    }
+
+    /// An ordinary picture does not move, nor one with two syncs of 2 usec, 5 usec apart (Shaker D1).
+    #[test]
+    fn a_picture_in_its_place_stays_there() {
         let near = Other {
             after: 80,
             before: 944,
             width: 32,
         };
-        let bent = bent(Syncs::of([near].into_iter()), 312);
-        assert!(bent.iter().all(|&at| at == 0));
-    }
-
-    /// Shaker D4: eight syncs a line, 8 usec apart; and AT F: the closest of two is ahead.
-    #[test]
-    fn of_several_syncs_the_closest_counts() {
-        let train = (1..8).map(|n| other(n * 8, 64 - n * 8));
-        assert_eq!(Syncs::of(train), Syncs::One);
-        let (first, second) = (other(29, 35), other(40, 24));
-        assert_eq!(Syncs::of([first, second].into_iter()), Syncs::Two(second));
-        assert_eq!(Syncs::of([first].into_iter()), Syncs::Two(first));
-        // (alone in the middle: nothing undoes it)
-        assert_eq!(
-            Syncs::of([other(32, 32)].into_iter()),
-            Syncs::Two(other(32, 32))
-        );
+        for others in [&[][..], &[near]] {
+            assert!(bent(true, others, 5000, 0).iter().all(|&at| at == 0));
+        }
     }
 }

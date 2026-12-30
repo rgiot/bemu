@@ -37,9 +37,10 @@ by less than 0.1 pixel. `real.jpg` has the ten pictures so laid.
 | 9, 10 | slides to the **right**: 12 after 16 lines, 58 after 64 | to the left: 4, then 12 |
 
 Its line oscillator runs a little fast when nothing holds it, and a second pulse ahead of the line sync
-lets it go. bemu's CM14 has these laws (`crates/bemu-core/src/monitor/cm14.rs`): its lines are within
-0.8 pixel (RMS) of the real ones, 1.3 for picture 3, of which there is only the photograph
-(`tests/monsync.rs`). Not measured: more than 64 lines, shorter pulses, other places in the line.
+lets it go. What makes it do so was found with a second cartridge, [MULTISYNC](../multisync/README.md):
+every pulse pulls the picture alike, and to which side depends on where in the line it comes. bemu's CM14 has
+that one law (`crates/bemu-core/src/monitor/cm14.rs`): its lines are within 1.4 pixel (RMS) of the real ones,
+1.9 for picture 3, of which there is only the photograph (`tests/monsync.rs`). Not measured: shorter pulses.
 
 These are places within a picture. Where the whole of picture 2 is can only be told from the edges of the
 glass: about 9 pixels to the right of the others on the capture, 16 on bemu's CM14. One capture taken by

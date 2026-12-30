@@ -1238,10 +1238,18 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
     /// may be off the picture (the pixel on its left too).
     #[inline(always)]
     fn beam_pixel(&self) -> (usize, isize) {
-        (
-            self.line.wrapping_sub(M::FIRST_LINE),
-            self.x as isize - M::FIRST_PIXEL as isize + self.shift as isize,
-        )
+        let (mut line, mut at) = (self.line, self.x as isize + self.shift as isize);
+        // (a CM14's picture may be locked on another pulse, half a line away: what goes past the end
+        // of a line is at the start of the next one. That is during the flyback, never seen)
+        if matches!(M::LINE_SYNC, LineSync::Cm14 | LineSync::OfMachine) {
+            let length = RASTER_LINE_LENGTH as isize;
+            if at >= length {
+                (line, at) = (line + 1, at - length);
+            } else if at < 0 {
+                (line, at) = (line.wrapping_sub(1), at + length);
+            }
+        }
+        (line.wrapping_sub(M::FIRST_LINE), at - M::FIRST_PIXEL as isize)
     }
 
     /// The colour a tick paints: the picture's, or the one a sync is shown with (`edge`: a
@@ -1456,7 +1464,9 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             && (MONITOR_HPULSE_MIN..=MONITOR_HPULSE_MAX).contains(&hsync_pulse)
         {
             let start = self.now - hsync_pulse as u64;
-            if pulse_end {
+            // (a sync that comes just after the oscillator went round is the line's own all the same,
+            // and a CM14 counts them all: Shaker D7, R2 moved from line to line)
+            if pulse_end || (late_pulse && self.bends_as_cm14()) {
                 self.discriminate(start);
                 self.last_sync_start = Some(start);
                 self.pulses.clear();
@@ -1506,7 +1516,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             let silent = !std::mem::take(&mut self.pulse_in_line);
             if self.bends_as_cm14() {
                 if silent {
-                    self.shift = self.bend.line(cm14::Syncs::None);
+                    self.shift = self.bend.line(false, std::iter::empty());
                 }
             } else if !M::FLAT_PANEL {
                 let late = self.silent.line_ended(silent);
@@ -1701,7 +1711,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
                 before: (start - other) as i64,
                 width,
             });
-            self.shift = self.bend.line(cm14::Syncs::of(others));
+            self.shift = self.bend.line(true, others);
             return;
         }
         let mut target = 0i32;
