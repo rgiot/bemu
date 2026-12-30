@@ -722,7 +722,7 @@ fn the_discs_are_kept_with_the_past() {
         .edit_image(FdcDrive::A, |disc| {
             let track = disc.track_mut(0, 3).unwrap();
             track.sectors[0].data.fill(0x42);
-            Ok(())
+            Ok::<(), String>(())
         })
         .unwrap()
         .unwrap();

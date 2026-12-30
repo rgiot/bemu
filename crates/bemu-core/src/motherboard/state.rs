@@ -447,7 +447,7 @@ mod test {
         let mut machine = Motherboard::default();
         machine.insert_disc(FdcDrive::A, Some(bemu_media::disc_image::DiscImage::formatted_data()));
         let state = machine.save_state();
-        machine.fdc_mut().edit_image(FdcDrive::A, |_| Ok(())).unwrap().unwrap();
+        machine.fdc_mut().edit_image(FdcDrive::A, |_| Ok::<(), String>(())).unwrap().unwrap();
         assert!(machine.fdc().is_modified(FdcDrive::A));
         machine.restore_state(&state).unwrap();
         assert!(machine.fdc().is_modified(FdcDrive::A));

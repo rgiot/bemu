@@ -77,6 +77,12 @@ pub trait ViewWindow: Any {
     fn file(&mut self, _id: &str, _file: &std::path::Path) -> Option<Vec<u8>> {
         None
     }
+    /// What it has, written by itself to `file`, its own from now on (`None`: it does not, see
+    /// [`Self::file`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn save_as(&mut self, _file: &std::path::Path) -> Option<Result<(), String>> {
+        None
+    }
     /// The source it has, and gives it another: `text`, of `file`, at a line.
     #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
     fn source(&mut self) -> Option<&mut super::source_editor::SourceEditor> {
@@ -421,6 +427,18 @@ impl Windows {
             .or_insert_with(|| new_window(View::Compare, 0))
             .as_mut();
         window.downcast_mut().expect("the Compare states window")
+    }
+
+    /// The disc editor (made when it first opens).
+    pub(crate) fn disc(&mut self) -> &mut super::disc::DiscWindow {
+        let window: &mut dyn Any = self.get(ViewKey::of(View::Disc));
+        window.downcast_mut().expect("the disc editor")
+    }
+
+    /// The disc opened in the disc editor, when no file has its changes.
+    pub(super) fn unsaved_disc(&mut self) -> Option<&mut super::disc_desk::Desk> {
+        let window: &mut dyn Any = self.windows.get_mut(&ViewKey::of(View::Disc))?.as_mut();
+        window.downcast_mut::<super::disc::DiscWindow>()?.unsaved()
     }
 
     /// The Assembler window (made when it first opens).
