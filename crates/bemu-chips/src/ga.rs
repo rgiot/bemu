@@ -63,26 +63,6 @@ pub struct RgbLevels(pub(crate) (f32, f32, f32));
 impl RgbLevels {
     /// No light.
     pub const BLACK: Self = Self((0., 0., 0.));
-    /// No light because the Gate Array blanks the video (the black of the HSYNC and of the
-    /// vertical blanking), not because an ink is black. The same levels as [`Self::BLACK`], equal
-    /// to it and drawn as it is: only [`Self::is_blanked`] tells them apart (these zeros are
-    /// negative ones). On the wire the two are one voltage; what digitises the picture for a
-    /// flat panel shows where a blanking was all the same (see the monitor's `Lcd`).
-    pub const BLANKED: Self = Self((-0., -0., -0.));
-
-    /// The Gate Array is blanking the video (see [`Self::BLANKED`]).
-    #[inline(always)]
-    pub fn is_blanked(&self) -> bool {
-        self.0 .0.to_bits() == (-0.0f32).to_bits()
-    }
-
-    /// The same levels to the bit: [`Self::BLACK`] and [`Self::BLANKED`], equal, are not.
-    #[inline(always)]
-    pub fn same_bits(self, other: Self) -> bool {
-        let bits = |Self((r, g, b)): Self| [r.to_bits(), g.to_bits(), b.to_bits()];
-        bits(self) == bits(other)
-    }
-
     /// From levels out of 15 (a CPC+ palette entry's nibbles).
     pub const fn of_nibbles(red: u8, green: u8, blue: u8) -> Self {
         const fn level(nibble: u8) -> f32 {

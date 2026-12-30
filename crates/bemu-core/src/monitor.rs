@@ -549,8 +549,8 @@ impl MonitorModel for AtariColor {
 ///   Gate Array does not blank is in it (50 usec, 287 lines), with a strip of the blanking on the
 ///   left, on the right and above. Nothing is bent and nothing is hidden.
 /// - It has no line oscillator the other sync pulses of a line could pull: an HSYNC in the
-///   middle of the screen is the black of its blanking, with a thin dim line 2 usec into it
-///   ([`LCD_SYNC_EDGE`]), and the lines around it stay where they are (the capture of Horny
+///   middle of the screen is the black the Gate Array sends, with a thin dim line where its
+///   pulse starts ([`LCD_SYNC_EDGE`]), and the lines around it stay where they are (the capture of Horny
 ///   Bytes Lovers at Revision 2026).
 /// - It measures each frame and shows a black screen while they are not the standard's: see
 ///   [`LCD_FRAME_TOLERANCE_TICKS`] and [`LCD_RELOCK_FRAMES`].
@@ -596,17 +596,17 @@ pub const LCD_RELOCK_FRAMES: u32 = 120;
 /// black (the same capture: the picture is cut two or three frames after the odd one).
 pub const LCD_MUTE_DELAY_FRAMES: u32 = 2;
 
-/// What a flat panel's digitiser shows of an HSYNC in the screen: a thin dim line 2 usec after
-/// the Gate Array began to blank the video for it, where the Gate Array's own pulse to the
-/// monitor starts, or would (an HSYNC of 2 usec is blanked and gives the monitor no pulse; the
-/// line is there all the same, just after its black). Measured on the capture of Horny Bytes
-/// Lovers at Revision 2026, whose HSYNCs in the screen are 2 usec: each is such a line, 32 ticks
-/// after its blanking begins, about two samples wide and of this colour, in a staircase down the
-/// still picture as the demo moves the pulse a microsecond at a time, and one at each end of the
-/// box around the "B". A blanking shorter than 2 usec has none. The line's own HSYNC has its
-/// own, left of the picture.
+/// What a flat panel's digitiser shows of a sync pulse in the screen: a thin dim line, a little
+/// after the pulse starts. Measured on the capture of Horny Bytes Lovers at Revision 2026, whose
+/// HSYNCs in the screen are 2 usec: each is such a line, 32 ticks after its black begins, about
+/// two samples wide and of this colour, in a staircase down the still picture as the demo moves
+/// the pulse a microsecond at a time, and one at each end of the box around the "B". The Gate
+/// Array sends a spike for them (see its `monitor_sync`), 26 ticks after the black begins with a
+/// CRTC 0: the ticks left are what the digitiser takes to find a sync more than to show a
+/// colour. An HSYNC shorter than 2 usec gives no pulse, and no line. The line's own HSYNC has
+/// its own, left of the picture.
 const LCD_SYNC_EDGE: Rgb<u8> = Rgb([38, 44, 28]);
-const LCD_SYNC_EDGE_AT: u32 = 32;
+const LCD_SYNC_EDGE_AT: u32 = 6;
 const LCD_SYNC_EDGE_TICKS: u32 = 2;
 
 /// What a monitor keeps of a frame besides its visible picture: a type too (see
@@ -801,8 +801,8 @@ pub struct MonitorOf<M: MonitorModel, F: FullFrame = Cropped> {
     /// black, and the frames it stays black. It starts black, as when its input is chosen.
     mute_in: u32,
     muted: u32,
-    /// A flat panel's: the ticks the video has been blanked in a row (see `LCD_SYNC_EDGE`).
-    blanked_ticks: u32,
+    /// A flat panel's: the ticks since the last sync pulse started (see `LCD_SYNC_EDGE`).
+    since_pulse: u32,
 }
 
 /// One line of the beam log ([`Monitor::log_beam`]).
@@ -950,7 +950,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             beam_log: None,
             mute_in: 0,
             muted: if M::FLAT_PANEL { LCD_RELOCK_FRAMES } else { 0 },
-            blanked_ticks: 0,
+            since_pulse: u32::MAX,
         }
     }
 
@@ -1325,7 +1325,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
                 self.colour_painted(row[skipped], false, pulse).0,
             );
             for (colour, &levels) in colours[..shown].iter_mut().zip(&row[skipped..]) {
-                if !levels.same_bits(last.0) {
+                if levels != last.0 {
                     last = (levels, self.colour_painted(levels, false, pulse).0);
                 }
                 *colour = last.1;
@@ -1565,16 +1565,11 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             skipped = (shift - self.shift).max(0) as usize;
             self.shift = shift;
         }
-        // a flat panel: the ticks since the Gate Array began to blank the video, which go on
-        // through the line it shows 2 usec later (see `LCD_SYNC_EDGE`)
+        // a flat panel: the line it shows a little after a pulse starts (see `LCD_SYNC_EDGE`)
         let edge = M::FLAT_PANEL && {
-            let line = LCD_SYNC_EDGE_AT..LCD_SYNC_EDGE_AT + LCD_SYNC_EDGE_TICKS;
-            if rgb.is_blanked() || line.contains(&self.blanked_ticks) {
-                self.blanked_ticks = self.blanked_ticks.saturating_add(1);
-            } else {
-                self.blanked_ticks = 0;
-            }
-            (LCD_SYNC_EDGE_AT + 1..=LCD_SYNC_EDGE_AT + LCD_SYNC_EDGE_TICKS).contains(&self.blanked_ticks)
+            let starts = sync && self.hsync_run == 1;
+            self.since_pulse = if starts { 0 } else { self.since_pulse.saturating_add(1) };
+            (LCD_SYNC_EDGE_AT..LCD_SYNC_EDGE_AT + LCD_SYNC_EDGE_TICKS).contains(&self.since_pulse)
         };
         let (y, px) = self.beam_pixel();
         let px = px as usize;
@@ -3327,17 +3322,18 @@ mod lcd_test {
     }
 
     #[test]
-    fn a_blanking_in_the_screen_is_a_thin_line_two_microseconds_in() {
-        /// The row 100 of a grey frame whose lines are blanked from tick 400 for `blanked` ticks.
-        fn row<M: MonitorModel>(mut monitor: MonitorOf<M>, blanked: usize) -> Vec<[u8; 3]> {
+    fn a_sync_pulse_in_the_screen_is_a_thin_line_on_a_flat_panel() {
+        /// The row 100 of a grey frame whose lines are black from tick 400 for `black` ticks, with a
+        /// sync pulse of `pulse` ticks from tick 426, as the Gate Array sends them.
+        fn row<M: MonitorModel>(mut monitor: MonitorOf<M>, black: usize, pulse: usize) -> Vec<[u8; 3]> {
             let grey = RgbLevels::from((50.0, 50.0, 50.0));
             let mut last = None;
             for t in 0..2 * 312 * RASTER_LINE_LENGTH + 8 * RASTER_LINE_LENGTH {
                 let (line, x) = (t / RASTER_LINE_LENGTH % 312, t % RASTER_LINE_LENGTH);
-                // the line's own HSYNC is blanked too, as the Gate Array does
-                let blank = (400..400 + blanked).contains(&x) || (704..928).contains(&x);
-                let rgb = if blank { RgbLevels::BLANKED } else { grey };
-                monitor.receive(rgb, Sync { vsync: line < 4, hsync: (736..800).contains(&x) });
+                let blank = (400..400 + black).contains(&x) || (704..928).contains(&x);
+                let rgb = if blank { RgbLevels::BLACK } else { grey };
+                let hsync = (426..426 + pulse).contains(&x) || (736..800).contains(&x);
+                monitor.receive(rgb, Sync { vsync: line < 4, hsync });
                 last = monitor.take_frame().or(last);
             }
             let frame = last.expect("a frame");
@@ -3346,41 +3342,31 @@ mod lcd_test {
         let lit = |row: &[[u8; 3]]| -> Vec<usize> { (0..row.len()).filter(|x| row[*x] == LCD_SYNC_EDGE.0).collect() };
         // the black pixels of `row` from `from` on, as long as they follow each other
         let black = |row: &[[u8; 3]], from: usize| (from..row.len()).take_while(|x| row[*x] == [0, 0, 0]).count();
-        // 2 usec: its black, then the line on the two ticks after it
-        let panel = row(settled(), 32);
+        // an HSYNC of 2 usec, a spike: its black, then the line on the two ticks after it
+        let panel = row(settled(), 32, 1);
         let edge = lit(&panel);
         assert_eq!(edge.len(), 2, "{edge:?}");
         assert_eq!(edge[1], edge[0] + 1);
         assert_eq!(black(&panel, edge[0] - 32), 32);
         assert_ne!(panel[edge[0] - 33], [0, 0, 0]);
         assert_ne!(panel[edge[1] + 1], [0, 0, 0]);
-        // longer: the line at the same place, inside the black
-        let longer = row(settled(), 96);
+        // 6 usec: the line at the same place, inside the black
+        let longer = row(settled(), 96, 64);
         assert_eq!(lit(&longer), edge);
         assert_eq!(black(&longer, edge[0] - 32), 32);
         assert_eq!(black(&longer, edge[1] + 1), 62);
-        // 1 usec: no line
-        assert!(lit(&row(settled(), 16)).is_empty());
-        // a black ink is no blanking
-        let mut monitor = settled();
-        let mut last = None;
-        for t in 0..2 * 312 * RASTER_LINE_LENGTH {
-            let (line, x) = (t / RASTER_LINE_LENGTH % 312, t % RASTER_LINE_LENGTH);
-            let rgb = if (400..432).contains(&x) { RgbLevels::BLACK } else { RgbLevels::from((50.0, 50.0, 50.0)) };
-            monitor.receive(rgb, Sync { vsync: line < 4, hsync: (736..800).contains(&x) });
-            last = monitor.take_frame().or(last);
-        }
-        assert!(last.unwrap().pixels().all(|pixel| pixel.0 != LCD_SYNC_EDGE.0));
-        // a tube shows the black alone
-        let mut tube = Monitor::default();
-        standard(&mut tube, 2);
-        let tube = row(tube, 32);
-        assert!(lit(&tube).is_empty());
-        assert!(tube.windows(34).any(|run| run[0] != [0, 0, 0] && run[33] != [0, 0, 0] && run[1..33].iter().all(|pixel| *pixel == [0, 0, 0])));
-        // the two blacks are one for everything else
-        assert_eq!(RgbLevels::BLANKED, RgbLevels::BLACK);
-        assert!(RgbLevels::BLANKED.is_blanked() && !RgbLevels::BLACK.is_blanked());
-        assert_eq!(pixel_of::<Ctm644>(RgbLevels::BLANKED, 40), pixel_of::<Ctm644>(RgbLevels::BLACK, 40));
+        // black without a pulse, an ink or an HSYNC of 1 usec: no line
+        assert!(lit(&row(settled(), 32, 0)).is_empty());
+        // a tube has no such line, and nothing on it moves for a spike
+        let tube = |pulse| {
+            let mut tube = Monitor::default();
+            standard(&mut tube, 2);
+            row(tube, 32, pulse)
+        };
+        let (spike, none) = (tube(1), tube(0));
+        assert!(lit(&spike).is_empty());
+        assert!(none.windows(34).any(|run| run[0] != [0, 0, 0] && run[33] != [0, 0, 0] && run[1..33].iter().all(|pixel| *pixel == [0, 0, 0])));
+        assert_eq!(spike, none);
     }
 
     #[test]

@@ -2064,7 +2064,7 @@ impl<V: GaKind> Ga<V> {
         if let Some(plus) = self.plus.get() {
             return match plus.shown {
                 Some(entry) => plus.video.rgb(usize::from(entry)),
-                None => RgbLevels::BLANKED,
+                None => RgbLevels::BLACK,
             };
         }
         Self::levels_of(self.out.shown)
@@ -2088,14 +2088,23 @@ impl<V: GaKind> Ga<V> {
     fn levels_of(shown: Option<u8>) -> RgbLevels {
         match shown {
             Some(colour) => V::INKS[usize::from(colour & 31)],
-            None => RgbLevels::BLANKED,
+            None => RgbLevels::BLACK,
         }
     }
 
     /// The monitor's HSYNC and VSYNC, as they go out.
     pub fn monitor_sync(&self) -> (bool, bool) {
-        // (cut short by the HSYNC, see `GaKind::SYNC_TICKS`)
-        let hsync = self.out.monitor >> V::SYNC_TICKS & 1 != 0 && self.out.hsync & 2 != 0;
+        let history = self.out.monitor;
+        let on = history >> V::SYNC_TICKS & 1 != 0;
+        // An HSYNC of 2 usec ends just after the fall of CCLK that is the second one the chip counts,
+        // and which starts the monitor's HSYNC until the CRTC has let go of its pin: a spike of 1 to 3
+        // ticks, as late as the CRTC is (see `CrtcChip::hs_output_delay_ticks`). It goes out whole.
+        // DEDUCED, NOT MEASURED: the capture of Horny Bytes Lovers shows something on a flat panel at
+        // such an HSYNC, and this wire is all a panel has to know of it.
+        let ticks = (history >> V::SYNC_TICKS).trailing_ones()
+            + (history << (u8::BITS as u8 - V::SYNC_TICKS)).leading_ones();
+        // (a longer one is cut short by the HSYNC, see `GaKind::SYNC_TICKS`)
+        let hsync = on && (ticks <= 3 || self.out.hsync & 2 != 0);
         (hsync, self.out.vsync)
     }
 
