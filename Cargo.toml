@@ -10,7 +10,7 @@ repository.workspace = true
 keywords = ["amstrad", "cpc", "emulator", "z80", "debugger"]
 categories = ["emulators"]
 # what the published package holds: the program, not the tests, the examples nor their files
-include = ["/src", "/README.md", "/NOTICE.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE", "/LICENSE-GPL-3.0", "/doc/MANUAL.md"]
+include = ["/src", "/build.rs", "/README.md", "/NOTICE.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE", "/LICENSE-GPL-3.0", "/doc/MANUAL.md"]
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 

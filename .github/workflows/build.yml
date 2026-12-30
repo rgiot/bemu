@@ -121,6 +121,12 @@ jobs:
       # built while working on bemu (see Cargo.toml)
       - name: Build
         run: cargo build --profile dist --features gui
+      # a machine built on the main thread, whose stack is each system's own
+      - name: Start it
+        shell: bash
+        run: |
+          "target/dist/${{ matrix.executable }}" --screenshot started --seconds 1
+          ls started/*.png
       - uses: actions/download-artifact@v4
         with:
           name: source
