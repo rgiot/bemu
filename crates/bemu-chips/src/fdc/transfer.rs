@@ -31,6 +31,15 @@ pub(super) struct Transfer {
     pub(super) overrun: bool,
     /// Scan: whether a sector satisfied the condition.
     pub(super) scan_satisfied: bool,
+    /// Until when the chip looks for something on the disc (an ID, a data mark, an index hole): what
+    /// it finds is planned as the search begins, and holds if the drive still answers by then.
+    pub(super) looks_until: u64,
+    /// The registers as the search began: C, H, N, EOT, then R, ST1 and ST2.
+    pub(super) before: ([u8; 4], u8, u8, u8),
+    /// The disc left the drive while bytes went to it or came from it.
+    pub(super) torn: bool,
+    /// Format Track: all is written, the index hole is awaited.
+    pub(super) formatted: bool,
     /// The Seek or Recalibrate about to begin.
     pub(super) seek: Vec<u8>,
 }
@@ -194,10 +203,24 @@ impl Fdc {
     pub(super) fn execute(&mut self) {
         self.phase = Phase::Execution;
         self.st = self.execution_status();
-        let mut from = self.now_us;
         if self.timing {
             self.tick_pending = false;
-            match self.readable_from(drive_of(self.xfer.unit)) {
+        }
+        self.look(self.now_us);
+    }
+
+    /// Look for what the command wants next, from `from` on. The chip looks at READY as it searches
+    /// for an ID or a data mark (1A2), not while bytes pass nor while it waits for an index hole.
+    fn look(&mut self, mut from: u64) {
+        let drive = drive_of(self.xfer.unit);
+        let format = self.current_cmd == Cmd::FormatTrack;
+        let read_track_begins = self.current_cmd == Cmd::ReadTrack && !self.xfer.id_seen;
+        if !format && !read_track_begins && !self.ready_line(drive) {
+            self.ready_lost(from);
+            return;
+        }
+        if self.timing {
+            match self.readable_from(drive) {
                 Some(at) => from = from.max(at),
                 None => {
                     self.stalled = true;
@@ -205,13 +228,15 @@ impl Fdc {
                 }
             }
         }
+        self.xfer.before = (self.regs, self.r, self.st1, self.st2);
         match self.current_cmd {
             Cmd::ReadId => self.read_id(from),
+            Cmd::FormatTrack if self.xfer.formatted => self.format_ends(from),
             Cmd::FormatTrack => self.start_format(from),
-            Cmd::ReadTrack => {
+            Cmd::ReadTrack if read_track_begins => {
                 // from the index hole on, the sectors counted from 1
                 self.r = 1;
-                self.drives[drive_of(self.xfer.unit)].cursor = 0;
+                self.drives[drive].cursor = 0;
                 if self.timing {
                     let period = self.turn_under_head();
                     from = occurrence(from, 0, period) + INDEX_BLIND_BYTES * BYTE_US;
@@ -219,6 +244,41 @@ impl Fdc {
                 self.search_and_load(from);
             }
             _ => self.search_and_load(from),
+        }
+    }
+
+    /// READY fell during the command: Not Ready, abnormal termination.
+    fn ready_lost(&mut self, at_us: u64) {
+        self.units[self.xfer.unit].ready = false;
+        self.finish_with(at_us, st0::IC_ABNORMAL | st0::NR);
+    }
+
+    /// The disc of `drive` changed, or left (`disc`), or its motor stopped: what the command
+    /// under way there becomes.
+    pub(super) fn drive_lost(&mut self, drive: usize, disc: bool) {
+        if self.phase != Phase::Execution || drive_of(self.xfer.unit) != drive || self.stalled {
+            return;
+        }
+        if self.timing && self.now_us < self.xfer.looks_until {
+            // what it was going to find is not there any more
+            self.plan.clear();
+            self.next_byte_at = u64::MAX;
+            self.st = self.execution_status();
+            (self.regs, self.r, self.st1, self.st2) = self.xfer.before;
+            self.look(self.now_us);
+            self.set_wake();
+        } else if disc {
+            self.tear();
+        }
+    }
+
+    /// The disc leaves while the bytes of a sector pass: those that follow are noise for the
+    /// chip, and what it writes goes nowhere.
+    fn tear(&mut self) {
+        self.xfer.torn = true;
+        if !self.current_cmd.is_from_cpu() {
+            let next = if self.timing { self.asked } else { self.exec_pos + 1 };
+            self.exec_data.iter_mut().skip(next).for_each(|byte| *byte = 0xff);
         }
     }
 
@@ -252,6 +312,7 @@ impl Fdc {
             self.xfer.id_seen = true;
             self.passed(index);
             if !bad {
+                self.xfer.looks_until = id_end;
                 self.finish(id_end + ID_FOUND_US);
                 return;
             }
@@ -262,6 +323,7 @@ impl Fdc {
     /// Two index holes passed: No Data if there were IDs, else no address mark.
     fn nothing_found(&mut self, give_up: u64) {
         self.st1 |= if self.xfer.id_seen { st1::ND } else { st1::MA };
+        self.xfer.looks_until = give_up;
         self.finish(give_up + GIVE_UP_US);
     }
 
@@ -339,6 +401,7 @@ impl Fdc {
     /// (DE without DD), no such sector (ND), or no data address mark (MA/MD), as the medium
     /// recorded it.
     fn has_data(&mut self, index: usize, id_end: u64) -> bool {
+        self.xfer.looks_until = id_end;
         let sector = self.sector_under(index);
         let (st1, st2) = (sector.st1, sector.st2);
         if has_bad_id(sector) {
@@ -367,6 +430,7 @@ impl Fdc {
                 self.xfer.data_start = occurrence(id_end, start, period);
             }
             self.xfer.data_end = self.xfer.data_start + transfer_size(self.regs[2]) as u64 * BYTE_US;
+            self.xfer.looks_until = self.xfer.data_start;
         }
     }
 
@@ -558,7 +622,10 @@ impl Fdc {
         self.st &= !msr::RQM;
         self.next_byte_at = u64::MAX;
 
-        if writes {
+        let torn = std::mem::take(&mut self.xfer.torn);
+        if torn {
+            self.xfer.bad_data |= !writes;
+        } else if writes {
             self.exec_data.resize(transfer_size(self.regs[2]), 0);
             self.store_written_sector(drive, head, index);
         } else if scans {
@@ -577,6 +644,10 @@ impl Fdc {
             self.finish(data_end + READ_ERROR_US);
             return;
         }
+        if torn && !self.timing {
+            self.ready_lost(self.now_us);
+            return;
+        }
         if scans && (self.xfer.scan_satisfied || self.xfer.other_mark) {
             if !self.xfer.scan_satisfied {
                 self.st2 |= st2::SN;
@@ -589,7 +660,7 @@ impl Fdc {
             return;
         }
         if self.next_sector() {
-            self.search_and_load(self.after_gap());
+            self.look(self.after_gap());
         } else {
             self.end_of_cylinder();
         }
@@ -671,7 +742,12 @@ impl Fdc {
 
     /// End of a data command at `at_us`, when EXM falls: its result, the registers as they are.
     pub(super) fn finish(&mut self, at_us: u64) {
-        self.st0 = self.st0_unit_head();
+        self.finish_with(at_us, 0);
+    }
+
+    /// (`st0`: what else its ST0 says.)
+    fn finish_with(&mut self, at_us: u64, st0: u8) {
+        self.st0 = self.st0_unit_head() | st0;
         // Anything wrong in ST1/ST2 makes the termination abnormal: a control mark or what a scan
         // found is not.
         if self.st1 != 0 || self.st2 & !(st2::CM | st2::SH | st2::SN) != 0 {

@@ -186,14 +186,18 @@ impl Fdc {
     }
 
     /// Another disc in drive `drive`, or none. The chip sees it by the READY line, which falls and rises
-    /// again if the motor turns; without drive timing it is told at once.
+    /// again if the motor turns; without drive timing it is told at once. (READY falls as the disc
+    /// leaves, as it does when the motor stops on the user's 6128: READYTST. The older EME-150 and
+    /// EME-155 drives keep it 200 to 400 ms.)
     fn disc_changed(&mut self, drive: usize) {
         if self.timing {
             // (200 to 400 ms on a CPC's 3" drive)
             const TAKES_DISC_US: u64 = 300_000;
             self.drives[drive].seen_from = self.now_us + TAKES_DISC_US;
+            self.drive_lost(drive, true);
             self.drive_answers();
         } else {
+            self.drive_lost(drive, true);
             self.units[drive].pending = true;
             self.units[drive].ready = self.has_medium(drive);
         }
@@ -327,6 +331,7 @@ impl Fdc {
             drive.cursor = 0;
             drive.reads.clear();
             self.disc_swaps += 1;
+            self.drive_lost(unit, true);
         }
         Some(told)
     }
