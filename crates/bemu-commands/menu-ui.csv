@@ -566,7 +566,7 @@ Tools,Pokes,Save as a .pok file…,,pokes-save,,"Write the pokes in a .pok file"
 Tools,Pokes,Hold or free a poke…,,poke-toggle,,"Hold the poke of that number, or put back what was there",,inp,,
 Tools,Pokes,Remove a poke…,,poke-remove,,"Take the poke of that number off the list, what was there put back",,inp,,
 Tools,Pokes,Remove every poke,,pokes-clear,,"Every poke off the list, what was there put back",,act,,
-Tools,Messages,,,view-log,,"Open the messages: what the emulator said and the errors, and a line to run a command",,act,Emu+Shift+L,
+Tools,Messages,,,view-log,,Open the messages: what the emulator said and the errors,,act,Emu+Shift+L,
 Tools,Auto-type,Type text…,,autotype-text,,"Type text on the CPC keyboard (keys as CSL key_output: \n, \(RET), \(WAIT n)…)",Asks the text,inp,,
 Tools,Auto-type,Paste clipboard,,autotype-paste,,Type the clipboard on the CPC keyboard,,act,Emu+V,
 Tools,Auto-type,Type text from file…,,autotype-file,,Type the content of a text file,,inp,,
