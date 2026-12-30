@@ -106,6 +106,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings.menu_visible = !settings.menu_visible;
             done()
         }
+        id!("ui-menu-system-toggle") => {
+            let settings = settings(target)?;
+            settings.system_menu = !settings.system_menu;
+            done()
+        }
         #[cfg(feature = "update")]
         id!("help-update") | id!("help-update-latest") => {
             use crate::update::Channel;
@@ -150,6 +155,7 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
         id!("view-memory-new") => host_can(target, HostRequest::OpenAnother(View::Memory)),
         id!("view-disassembly-new") => host_can(target, HostRequest::OpenAnother(View::Disassembly)),
         id!("ui-menu-toggle") => toggle(settings.is_some_and(|s| s.menu_visible)),
+        id!("ui-menu-system-toggle") => toggle(settings.is_some_and(|s| s.system_menu)),
         #[cfg(feature = "update")]
         id!("help-update") | id!("help-update-latest") => CommandState::enabled(!crate::update::running()),
         _ => return None,

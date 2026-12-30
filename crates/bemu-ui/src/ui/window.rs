@@ -296,21 +296,18 @@ const _: () = assert!(View::ALL.len() <= 1 << VIEW_BITS, "more views than a key'
 /// The windows of one view at most.
 pub(crate) const COPIES: u8 = 8;
 
-/// A window's key as the hosts know it (a window of the system each).
-pub type ViewId = u16;
-
 /// A window: its view, and which of its windows (0: the first; a view whose
 /// [`ViewInfo::copies`](bemu_commands::commands::ViewInfo::copies) opens several, [`COPIES`] at most).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ViewKey(pub ViewId);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ViewKey(u16);
 
 impl ViewKey {
     pub fn of(view: View) -> Self {
         Self::copy(view, 0)
     }
     pub fn copy(view: View, copy: u8) -> Self {
-        let index = View::ALL.iter().position(|v| *v == view).unwrap_or(0) as ViewId;
-        Self(index | (ViewId::from(copy.min(COPIES - 1)) << VIEW_BITS))
+        let index = View::ALL.iter().position(|v| *v == view).unwrap_or(0) as u16;
+        Self(index | (u16::from(copy.min(COPIES - 1)) << VIEW_BITS))
     }
     pub fn view(self) -> View {
         View::ALL[usize::from(self.0 & ((1 << VIEW_BITS) - 1))]
@@ -325,6 +322,27 @@ impl ViewKey {
             0 => title.to_owned(),
             n => format!("{title} {}", n + 1),
         }
+    }
+}
+
+/// A window of the interface, whatever it shows: what the hosts know of it. All of them are drawn
+/// by [`super::Gui`] from this key, in the main window or in one of the system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum WindowKey {
+    View(ViewKey),
+    /// A text to read, by its number.
+    Text(u32),
+    /// A command asks its argument.
+    Question,
+    /// What becomes of the changes of a drive's disc, which a command would lose.
+    UnsavedDisc,
+    /// The same of the disc editor's own disc, bemu being left.
+    UnsavedImage,
+}
+
+impl From<ViewKey> for WindowKey {
+    fn from(key: ViewKey) -> Self {
+        Self::View(key)
     }
 }
 
@@ -363,8 +381,11 @@ impl Windows {
         key.title()
     }
 
-    /// Whether the window of `key` has a source with changes that no file has.
+    /// Whether the window of `key` has a source, or a disc, with changes that no file has.
     pub fn unsaved(&mut self, key: ViewKey) -> bool {
+        if key.view() == View::Disc {
+            return self.unsaved_disc().is_some();
+        }
         #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
         if let Some(window) = self.windows.get_mut(&key) {
             return window.sources().iter().any(|source| source.changed);
@@ -442,7 +463,7 @@ impl Windows {
     }
 
     /// The Assembler window (made when it first opens).
-    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    #[cfg(all(test, feature = "assembler", not(target_arch = "wasm32")))]
     pub(super) fn assembler(&mut self, key: ViewKey) -> &mut super::assembler::AssemblerWindow {
         let window: &mut dyn Any = self.get(key);
         window.downcast_mut::<super::tabs::Tabs<_>>().expect("the Assembler window").shown()
@@ -539,44 +560,13 @@ impl Windows {
             ui.ctx().request_repaint();
         }
     }
+}
 
-    /// The window of `key` inside the main one (the web page; the preferences...): as large
-    /// as its content, a long one scrolled, unless the user sizes it. Whether it is to be docked.
-    pub fn show(
-        &mut self,
-        key: ViewKey,
-        open: &mut bool,
-        ctx: &egui::Context,
-        target: &dyn CommandTarget,
-        bus: &mut CommandBus,
-    ) -> bool {
-        let info = key.view().info();
-        if info.title.is_empty() {
-            return false;
-        }
-        let mut window = egui::Window::new(self.title(key))
-            // (the one `Gui` brings to the front, and knows the place of)
-            .id(egui::Id::unique(key.title()))
-            .open(open)
-            .resizable(info.resizable.is_some());
-        if let Some([width, height]) = info.resizable {
-            window = window.default_size(egui::vec2(width, height));
-        }
-        let mut dock = false;
-        window.show(ctx, |ui| {
-            dock = dock_button(ui);
-            // sized by the user: its content has the window's size, whatever it becomes;
-            // else as large as its content, a long one scrolled
-            let area = match info.resizable {
-                Some(_) => egui::ScrollArea::both().auto_shrink([false, false]),
-                None => egui::ScrollArea::both()
-                    .auto_shrink([true, true])
-                    .max_width(760.0)
-                    .max_height(560.0),
-            };
-            area.show(ui, |ui| self.contents(key, ui, target, bus));
-        });
-        dock
+/// The texts of a window sized to its content are not wrapped to its width: the content's size is
+/// its own, and says the window's. Those of a window `resizable` by the user are.
+pub(super) fn keep_lines(ui: &mut egui::Ui, resizable: bool) {
+    if !resizable {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
     }
 }
 

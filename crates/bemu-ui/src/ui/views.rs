@@ -1422,7 +1422,24 @@ fn history(
         });
 }
 
+/// bemu's logo, in a texture of the context it is drawn in (made by tools/icons.py).
+fn logo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let kept = egui::Id::unique("logo");
+    if let Some(texture) = ctx.data(|data| data.get_temp(kept)) {
+        return Some(texture);
+    }
+    let picture = image::load_from_memory(include_bytes!("logo.png")).ok()?.to_rgba8();
+    let size = [picture.width() as usize, picture.height() as usize];
+    let pixels = egui::ColorImage::from_rgba_unmultiplied(size, picture.as_raw());
+    let texture = ctx.load_texture("logo", pixels, egui::TextureOptions::LINEAR);
+    ctx.data_mut(|data| data.insert_temp(kept, texture.clone()));
+    Some(texture)
+}
+
 pub(super) fn about(ui: &mut egui::Ui, cx: &mut Cx) {
+    if let Some(logo) = logo(ui.ctx()) {
+        ui.image(&logo);
+    }
     ui.heading(format!("bemu {}", env!("CARGO_PKG_VERSION")));
     ui.label("An Amstrad CPC, CPC+ and GX4000 emulator.");
     ui.label(env!("CARGO_PKG_AUTHORS"));
@@ -1730,11 +1747,15 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
             ui.end_row();
             for (id, label) in [
                 (name!("ui-menu-toggle"), "Menu bar"),
+                (name!("ui-menu-system-toggle"), "Menus in the Mac's menu bar"),
                 (name!("audio-mute-toggle"), "Mute"),
                 (name!("discs-save-automatically-toggle"), "Write discs back"),
                 (name!("overlay-toggle"), "CRTC / GA overlay"),
                 (name!("overlay-interrupts-toggle"), "Interrupts overlay"),
-            ] {
+            ]
+            .into_iter()
+            .filter(|(id, _)| !commands::absent(id))
+            {
                 ui.label("");
                 super::widgets::command_checkbox(ui, target, bus, id, label);
                 ui.end_row();

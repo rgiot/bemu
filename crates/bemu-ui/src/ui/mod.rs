@@ -87,6 +87,7 @@ pub(crate) mod widgets;
 pub mod window;
 pub mod workspace;
 
+pub use menu::{MenuAction, SystemItem};
 pub use paint::Painter;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -97,7 +98,7 @@ use bemu_commands::commands::{
 use bemu_input::joystick::Joysticks;
 use bemu_input::keyboard::CpcKey;
 use window::{ViewKey, Windows, COPIES};
-pub use window::ViewId;
+pub use window::WindowKey;
 
 /// A file the host is asked to pick (a web page opens its file chooser): the command `id` then
 /// runs with it.
@@ -143,6 +144,24 @@ struct Toast {
     until: f64,
 }
 
+/// A text the host shows, in a window.
+struct ShownText {
+    number: u32,
+    title: String,
+    text: String,
+}
+
+/// Where a window is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Place {
+    /// Beside the picture, a tab of the main window.
+    Docked,
+    /// Over the picture, inside the main window.
+    Inside,
+    /// A window of the system.
+    System,
+}
+
 /// The user interface's state.
 pub struct Gui {
     ctx: egui::Context,
@@ -156,7 +175,9 @@ pub struct Gui {
     quit: bool,
     views: BTreeSet<ViewKey>,
     windows: Windows,
-    texts: Vec<(String, String)>,
+    texts: Vec<ShownText>,
+    /// The texts shown since the start.
+    texts_shown: u32,
     toasts: VecDeque<Toast>,
     /// A long task's progress (a video being encoded): its text and how far it is, from 0 to 1.
     progress: Option<(String, f32)>,
@@ -179,13 +200,15 @@ pub struct Gui {
     /// When the pointer was last used (moved, clicked, scrolled): in fullscreen the bars hide
     /// [`BARS_HIDE_S`] after it.
     pointer_seen: f64,
-    /// The debugger's windows are windows of the system (the desktop), each with its own
-    /// context, not windows drawn inside the main one (the web page).
+    /// The windows are windows of the system (the desktop), each with its own context, not windows
+    /// drawn inside the main one (the web page): see [`Gui::place`].
     native_views: bool,
-    view_contexts: BTreeMap<ViewKey, egui::Context>,
+    contexts: BTreeMap<WindowKey, egui::Context>,
+    /// The menus are in the system's own menu bar (macOS), not in the window.
+    system_menu: bool,
     /// The windows to bring to the front: the embedded ones at the next frame, the system's
     /// by the host ([`Self::take_focus_requests`]).
-    focus: Vec<ViewKey>,
+    focus: Vec<WindowKey>,
     /// Where the windows of the system are (as the host last said, or a workspace).
     geometries: BTreeMap<ViewKey, workspace::Geometry>,
     /// The size each window's content last wanted (points): it opens at it next time.
@@ -205,9 +228,9 @@ pub struct Gui {
     pick_held: bool,
 }
 
-/// Files dragged out of a debugger's window of the system.
+/// Files dragged out of a window of the system.
 pub struct DragOut {
-    pub view: ViewId,
+    pub view: WindowKey,
     /// Where they were let go, in the window's points (outside it).
     pub pos: egui::Pos2,
     /// Their name and bytes (an AMSDOS file, header included).
@@ -294,10 +317,10 @@ fn take_temp<T: Clone + Default + Send + Sync + 'static>(ctx: &egui::Context, na
     ctx.data_mut(|data| data.remove_temp::<T>(egui::Id::unique(name)))
 }
 
-/// A debugger's window of the system: its key, title and context (see [`Gui::native_views`]).
+/// A window of the system: its key, title and context (see [`Gui::native_views`]).
 #[derive(Clone)]
 pub struct NativeView {
-    pub key: ViewId,
+    pub key: WindowKey,
     pub title: String,
     /// Sized by the user from this size (points), else to its content.
     pub resizable: Option<[f32; 2]>,
@@ -306,7 +329,19 @@ pub struct NativeView {
     /// The size its content wanted last time (points): the host opens it so, not to resize it
     /// once its content is measured.
     pub size_hint: Option<[f32; 2]>,
+    /// A question: it stays over the main window, at this place of it.
+    pub over_main: Option<egui::Align2>,
+    /// It has changes that no file has.
+    pub edited: bool,
     pub ctx: egui::Context,
+}
+
+/// Where egui keeps the window of `key` drawn inside the main one.
+fn area_of(key: WindowKey) -> egui::Id {
+    match key {
+        WindowKey::View(key) => egui::Id::unique(key.title()),
+        key => egui::Id::unique(("window", key)),
+    }
 }
 
 fn new_context() -> egui::Context {
@@ -338,6 +373,7 @@ impl Gui {
             views: BTreeSet::new(),
             windows: Windows::default(),
             texts: Vec::new(),
+            texts_shown: 0,
             toasts: VecDeque::new(),
             progress: None,
             file_requests: Vec::new(),
@@ -349,7 +385,8 @@ impl Gui {
             pointer_seen: 0.0,
             was_paused: false,
             native_views: false,
-            view_contexts: BTreeMap::new(),
+            contexts: BTreeMap::new(),
+            system_menu: false,
             focus: Vec::new(),
             geometries: BTreeMap::new(),
             fitted: BTreeMap::new(),
@@ -363,8 +400,10 @@ impl Gui {
     }
 
     /// Where the window of the system of view `key` is now (the host says, each frame).
-    pub fn note_geometry(&mut self, key: ViewId, geometry: workspace::Geometry) {
-        self.geometries.insert(ViewKey(key), geometry);
+    pub fn note_geometry(&mut self, key: WindowKey, geometry: workspace::Geometry) {
+        if let WindowKey::View(key) = key {
+            self.geometries.insert(key, geometry);
+        }
     }
 
     /// The workspace: the windows open, where they are, their settings (and those of the
@@ -418,36 +457,135 @@ impl Gui {
         }
     }
 
-    /// Open the debugger's windows as windows of the system (a host that can open several).
+    /// Open the windows as windows of the system (a host that can open several).
     pub fn set_native_views(&mut self, native: bool) {
         self.native_views = native;
     }
 
-    /// The debugger's windows open, when they are windows of the system: the host opens one
-    /// for each (and closes the others), then runs [`Self::run_view`] with its input.
-    pub fn native_views(&mut self) -> Vec<NativeView> {
-        if !self.native_views {
-            return Vec::new();
+    /// The host shows the menus in the system's menu bar ([`Self::system_menus`]): the window has none.
+    pub fn set_system_menu(&mut self, system: bool) {
+        self.system_menu = system;
+    }
+
+    /// The menus as they are now, for the system's menu bar.
+    pub fn system_menus(&mut self, target: &dyn CommandTarget) -> Vec<SystemItem> {
+        let windows = self.menu_windows();
+        menu::system(&self.ctx, target, &windows)
+    }
+
+    /// An item of the system's menus was chosen.
+    pub fn run_menu(&mut self, action: MenuAction, bus: &mut CommandBus) {
+        match action {
+            MenuAction::Command(id, arg) => bus.push_with(id, arg.map(Arg::Text)),
+            MenuAction::Window(action) => self.window_action(action),
         }
-        let open: BTreeSet<ViewKey> = self
-            .views
-            .iter()
-            .copied()
-            .filter(|key| key.view().info().debugger && !self.dock.has(*key))
-            .collect();
-        self.view_contexts.retain(|key, _| open.contains(key));
+    }
+
+    /// The windows the Window menu lists: all but the questions.
+    fn menu_windows(&mut self) -> Vec<(WindowKey, String)> {
+        let mut windows = self.open_windows();
+        windows.retain(|key| self.over_main(*key).is_none());
+        windows.into_iter().map(|key| (key, self.title(key))).collect()
+    }
+
+    fn window_action(&mut self, action: menu::WindowAction) {
+        match action {
+            menu::WindowAction::Focus(WindowKey::View(key)) => self.open(key),
+            menu::WindowAction::Focus(key) => self.focus.push(key),
+            menu::WindowAction::CloseAll => {
+                for (key, _) in self.menu_windows() {
+                    self.close_view(key);
+                }
+            }
+        }
+    }
+
+    /// The windows open, whatever they show. One that is not listed here is drawn nowhere.
+    fn open_windows(&self) -> Vec<WindowKey> {
+        let views = self.views.iter().copied().map(WindowKey::View);
+        let texts = self.texts.iter().map(|text| WindowKey::Text(text.number));
+        // (one question at a time: Save as asks its file)
+        let question = if self.prompt.is_some() {
+            Some(WindowKey::Question)
+        } else if self.losing.is_some() {
+            Some(WindowKey::UnsavedDisc)
+        } else {
+            self.quitting.then_some(WindowKey::UnsavedImage)
+        };
+        views.chain(texts).chain(question).collect()
+    }
+
+    /// Where the window of `key` is drawn: the one place that says it, for all of them.
+    fn place(&self, key: WindowKey) -> Place {
+        match key {
+            WindowKey::View(key) if self.dock.has(key) => Place::Docked,
+            _ if !self.native_views => Place::Inside,
+            WindowKey::View(_) => Place::System,
+            // (one of the system would be behind the main one, which has the whole screen)
+            _ if self.fullscreen => Place::Inside,
+            _ => Place::System,
+        }
+    }
+
+    fn title(&mut self, key: WindowKey) -> String {
+        match key {
+            WindowKey::View(key) => self.windows.title(key),
+            WindowKey::Text(number) => self.text(number).map_or(String::new(), |text| text.title.clone()),
+            WindowKey::Question => self.prompt.as_ref().map_or("", |prompt| prompt.title()).to_owned(),
+            WindowKey::UnsavedDisc | WindowKey::UnsavedImage => "Disc not saved".to_owned(),
+        }
+    }
+
+    fn text(&self, number: u32) -> Option<&ShownText> {
+        self.texts.iter().find(|text| text.number == number)
+    }
+
+    /// Sized by the user from this size (points), else to its content.
+    fn resizable(&self, key: WindowKey) -> Option<[f32; 2]> {
+        match key {
+            WindowKey::View(key) => key.view().info().resizable,
+            WindowKey::Text(_) => Some([460.0, 440.0]),
+            WindowKey::Question if self.prompt.as_ref().is_some_and(prompt::Prompt::browses) => Some([480.0, 460.0]),
+            _ => None,
+        }
+    }
+
+    /// Where a question is on the main window (`None`: a window that is no question).
+    fn over_main(&self, key: WindowKey) -> Option<egui::Align2> {
+        match key {
+            WindowKey::View(_) | WindowKey::Text(_) => None,
+            // a position on the picture is clicked there: the question keeps out of its way
+            WindowKey::Question if self.prompt.as_ref().is_some_and(prompt::Prompt::asks_beam) => {
+                Some(egui::Align2::RIGHT_BOTTOM)
+            }
+            _ => Some(egui::Align2::CENTER_CENTER),
+        }
+    }
+
+    /// The windows open that are windows of the system: the host opens one for each (and closes
+    /// the others), then runs [`Self::run_view`] with its input.
+    pub fn native_views(&mut self) -> Vec<NativeView> {
+        let mut open = self.open_windows();
+        open.retain(|key| self.place(*key) == Place::System);
+        self.contexts.retain(|key, _| open.contains(key));
         open.into_iter()
-            .map(|key| NativeView {
-                key: key.0,
-                title: self.windows.title(key),
-                resizable: key.view().info().resizable,
-                geometry: self.geometries.get(&key).copied(),
-                size_hint: self.fitted.get(&key).copied(),
-                ctx: self
-                    .view_contexts
-                    .entry(key)
-                    .or_insert_with(new_context)
-                    .clone(),
+            .map(|key| {
+                let (geometry, size_hint, edited) = match key {
+                    WindowKey::View(key) => {
+                        (self.geometries.get(&key).copied(), self.fitted.get(&key).copied(), self.windows.unsaved(key))
+                    }
+                    _ => (None, Some([460.0, 110.0]), false),
+                };
+                NativeView {
+                    key,
+                    title: self.title(key),
+                    resizable: self.resizable(key),
+                    geometry,
+                    size_hint,
+                    over_main: self.over_main(key),
+                    edited,
+                    ctx: self.contexts.entry(key).or_insert_with(new_context).clone(),
+                }
             })
             .collect()
     }
@@ -534,11 +672,6 @@ impl Gui {
         self.open(ViewKey::copy(view, copy));
     }
 
-    /// Whether the window of `key` is one of the system when it is not docked.
-    fn of_the_system(&self, key: ViewKey) -> bool {
-        self.native_views && key.view().info().debugger
-    }
-
     /// Whether the picture has the whole screen, bars over it: fullscreen and nothing docked.
     fn picture_alone(&self) -> bool {
         self.fullscreen && !self.docked_open()
@@ -558,7 +691,7 @@ impl Gui {
         self.fullscreen = fullscreen;
         if fullscreen {
             for key in self.views.clone() {
-                if self.of_the_system(key) && !self.dock.has(key) {
+                if self.place(key.into()) == Place::System {
                     self.dock(key);
                     self.fullscreen_docked.insert(key);
                 }
@@ -575,7 +708,7 @@ impl Gui {
     /// The window of `key` open (docked, if it was when it closed, or while the main window has
     /// the whole screen), and in front.
     fn open(&mut self, key: ViewKey) {
-        if self.fullscreen && self.of_the_system(key) && !self.dock.has(key) {
+        if self.fullscreen && self.place(key.into()) == Place::System {
             self.dock(key);
             self.fullscreen_docked.insert(key);
         }
@@ -583,7 +716,7 @@ impl Gui {
         if self.dock.has(key) {
             self.dock.activate(key);
         } else if !opened {
-            self.focus.push(key);
+            self.focus.push(key.into());
         }
     }
 
@@ -591,13 +724,13 @@ impl Gui {
     fn close(&mut self, key: ViewKey) {
         self.windows.closed(key);
         self.views.remove(&key);
-        self.view_contexts.remove(&key);
+        self.contexts.remove(&key.into());
     }
 
     /// Dock the window of `key` in the main one: it leaves its window of the system.
     fn dock(&mut self, key: ViewKey) {
         self.windows.moved(key);
-        self.view_contexts.remove(&key);
+        self.contexts.remove(&key.into());
         self.dock.add(key);
     }
 
@@ -614,54 +747,147 @@ impl Gui {
     }
 
     /// The windows of the system to bring to the front (the Window menu, a view opened again).
-    pub fn take_focus_requests(&mut self) -> Vec<ViewId> {
-        if !self.native_views {
-            return Vec::new();
+    pub fn take_focus_requests(&mut self) -> Vec<WindowKey> {
+        let (system, others) = std::mem::take(&mut self.focus)
+            .into_iter()
+            .partition(|key| self.place(*key) == Place::System);
+        self.focus = others;
+        system
+    }
+
+    /// The window of `key` was closed: a question, without an answer.
+    pub fn close_view(&mut self, key: WindowKey) {
+        match key {
+            WindowKey::View(key) => self.close(key),
+            WindowKey::Text(number) => self.texts.retain(|text| text.number != number),
+            WindowKey::Question => self.prompt = None,
+            WindowKey::UnsavedDisc => self.losing = None,
+            WindowKey::UnsavedImage => self.quitting = false,
         }
-        let system = |key: &ViewKey| key.view().info().debugger && !self.dock.has(*key);
-        let keys: Vec<ViewId> = self.focus.iter().filter(|key| system(key)).map(|key| key.0).collect();
-        self.focus.retain(|key| !system(key));
-        keys
     }
 
-    /// The window of the system of view `key` was closed.
-    pub fn close_view(&mut self, key: ViewId) {
-        self.close(ViewKey(key));
+    /// What the window of `key` shows. Whether it stays open.
+    fn contents(&mut self, key: WindowKey, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) -> bool {
+        let question = !matches!(key, WindowKey::View(_) | WindowKey::Text(_));
+        if question && ui.ctx().input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            return false;
+        }
+        match key {
+            WindowKey::View(key) => self.windows.contents(key, ui, target, bus),
+            WindowKey::Text(number) => {
+                let Some(text) = self.text(number) else { return false };
+                ui.add(egui::Label::new(egui::RichText::new(text.text.as_str()).monospace()));
+            }
+            WindowKey::Question => {
+                let Some(prompt) = &mut self.prompt else { return false };
+                let (id, arg, stays) = match prompt.show(ui, target) {
+                    prompt::Answer::Waiting => return true,
+                    prompt::Answer::Cancelled => return false,
+                    prompt::Answer::Given(id, arg) => (id, arg, false),
+                    prompt::Answer::Live(id, arg) => (id, arg, true),
+                };
+                if let Ok(command) = commands::Command::with_arg(id, arg) {
+                    bus.push(command);
+                }
+                return stays;
+            }
+            WindowKey::UnsavedDisc => {
+                let Some(losing) = &mut self.losing else { return false };
+                match prompt::unsaved_disc(ui, target, bus, losing) {
+                    None => {}
+                    Some(false) => return false,
+                    Some(true) => {
+                        losing.agreed[losing.drive as usize] = true;
+                        self.losing.take().into_iter().for_each(|losing| bus.push_losing(losing));
+                        return false;
+                    }
+                }
+            }
+            WindowKey::UnsavedImage => {
+                let Some(desk) = self.windows.unsaved_disc() else { return false };
+                if let Some(quit) = prompt::unsaved_image(ui, bus, desk) {
+                    self.quit = quit;
+                    return false;
+                }
+            }
+        }
+        true
     }
 
-    /// Lay out one frame of the debugger's window `key` (a window of the system), and the size
+    /// The window of `key` inside the main one: as large as its content, a long one scrolled,
+    /// unless the user sizes it.
+    fn show_inside(&mut self, key: WindowKey, ctx: &egui::Context, target: &dyn CommandTarget, bus: &mut CommandBus) {
+        let (mut open, mut stays, mut dock) = (true, true, false);
+        let resizable = self.resizable(key);
+        let mut window = egui::Window::new(self.title(key))
+            .id(area_of(key))
+            .open(&mut open)
+            .resizable(resizable.is_some());
+        if let Some(size) = resizable {
+            window = window.default_size(size);
+        }
+        if let Some(align) = self.over_main(key) {
+            window = window
+                .collapsible(false)
+                .default_width(460.0)
+                .anchor(align, egui::vec2(-12.0, -12.0) * (align.to_sign().max(egui::Vec2::ZERO)));
+        }
+        window.show(ctx, |ui| {
+            if self.over_main(key).is_some() {
+                stays = self.contents(key, ui, target, bus);
+                return;
+            }
+            if let WindowKey::View(_) = key {
+                dock = window::dock_button(ui);
+            }
+            // sized by the user: its content has the window's size, whatever it becomes;
+            // else as large as its content, a long one scrolled
+            let area = match resizable {
+                Some(_) => egui::ScrollArea::both().auto_shrink([false, false]),
+                None => egui::ScrollArea::both()
+                    .auto_shrink([true, true])
+                    .max_width(760.0)
+                    .max_height(560.0),
+            };
+            area.show(ui, |ui| stays = self.contents(key, ui, target, bus));
+        });
+        if !open || !stays {
+            self.close_view(key);
+        } else if let (true, WindowKey::View(key)) = (dock, key) {
+            self.dock(key);
+        }
+    }
+
+    /// Lay out one frame of the window `key` (a window of the system), and the size
     /// its content wants, in points (the window takes it).
     pub fn run_view(
         &mut self,
-        key: ViewId,
+        key: WindowKey,
         raw: egui::RawInput,
         target: &dyn CommandTarget,
         bus: &mut CommandBus,
     ) -> Option<(egui::FullOutput, egui::Vec2)> {
-        let key = ViewKey(key);
-        // the interface zoom is the emulator window's: the debugger's windows keep their size
-        let ctx = self.view_contexts.get(&key)?.clone();
+        // the interface zoom is the emulator window's: the others keep their size
+        let ctx = self.contexts.get(&key)?.clone();
         ctx.data_mut(|data| data.insert_temp(egui::Id::unique(NATIVE_VIEW), true));
         apply_theme(&ctx, target);
         apply_shortcuts(&ctx, target);
-        let windows = &mut self.windows;
         let mut wanted = egui::Vec2::ZERO;
-        let mut dock = false;
+        let (mut stays, mut dock) = (true, false);
+        let resizable = self.resizable(key).is_some();
         let output = ctx.run_ui(raw, |ui| {
             let ctx = ui.ctx().clone();
             let panel = egui::CentralPanel::default().show(ui, |ui| {
                 let top = ui.cursor().top();
-                dock = window::dock_button(ui);
+                if let WindowKey::View(_) = key {
+                    dock = window::dock_button(ui);
+                }
                 let bar = egui::vec2(0.0, ui.cursor().top() - top);
-                // both ways: the lines keep their length (no wrapping to the window's width),
-                // so the content says how wide the window is to be
                 egui::ScrollArea::both()
                     .auto_shrink([true, true])
                     .show(ui, |ui| {
-                        // no text wraps to the window's width: the content's size is its own,
-                        // whatever the window's (the window is then sized to it)
-                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                        windows.contents(key, ui, target, bus);
+                        window::keep_lines(ui, resizable);
+                        stays = self.contents(key, ui, target, bus);
                     })
                     .content_size
                     + bar
@@ -672,7 +898,9 @@ impl Gui {
                     .total_margin()
                     .sum();
         });
-        if dock {
+        if !stays {
+            self.close_view(key);
+        } else if let (true, WindowKey::View(key)) = (dock, key) {
             self.dock(key);
         }
         self.follow_links();
@@ -681,10 +909,10 @@ impl Gui {
         // let go out of the window: the host knows whether that is on the CPC's picture
         if let Some((files, Some(pos))) = take_temp::<DraggedFiles>(&ctx, DRAG_OUT) {
             if !ctx.content_rect().contains(pos) {
-                self.drag_out = Some(DragOut { view: key.0, pos, files });
+                self.drag_out = Some(DragOut { view: key, pos, files });
             }
         }
-        if wanted.x > 0.0 && wanted.y > 0.0 {
+        if let (WindowKey::View(key), true) = (key, wanted.x > 0.0 && wanted.y > 0.0) {
             self.fitted.insert(key, [wanted.x, wanted.y]);
         }
         Some((output, wanted))
@@ -754,7 +982,8 @@ impl Gui {
                 true
             }
             HostRequest::ShowText { title, text } => {
-                self.texts.push((title.clone(), text.clone()));
+                self.texts_shown += 1;
+                self.texts.push(ShownText { number: self.texts_shown, title: title.clone(), text: text.clone() });
                 true
             }
             HostRequest::EditDisc { file, image } => {
@@ -770,6 +999,7 @@ impl Gui {
             }
             HostRequest::Quit => {
                 self.quitting = self.unsaved_disc();
+                self.focus.push(WindowKey::UnsavedImage);
                 self.quitting
             }
             HostRequest::Compare { side, name, sna } => {
@@ -794,7 +1024,7 @@ impl Gui {
                 // the sources being typed are part of what is built
                 let saved: Vec<bool> = self.windows.sources(View::Assembler).map(|(_, source)| source.save_now()).collect();
                 if saved.iter().all(|saved| *saved) {
-                    let ctx = self.view_contexts.get(&key).unwrap_or(&self.ctx).clone();
+                    let ctx = self.contexts.get(&key.into()).unwrap_or(&self.ctx).clone();
                     self.windows.build(key).build(&ctx, target, *open);
                 } else {
                     self.notify("A source of the Assembler windows could not be saved: nothing is built", true);
@@ -935,11 +1165,11 @@ impl Gui {
 
     /// Whether the keys go to the interface (a field, the palette, a menu) rather than the CPC.
     pub fn wants_keyboard(&self) -> bool {
-        // (a field of a debugger's own window takes the keys of that window only)
+        // (a window of the system takes the keys typed in it only)
         self.ctx.egui_wants_keyboard_input()
             || !self.keys_on_picture
             || self.palette.is_some()
-            || self.prompt.is_some()
+            || self.prompt.is_some() && self.place(WindowKey::Question) == Place::Inside
             || self.ctx.any_popup_open()
     }
 
@@ -1133,7 +1363,8 @@ impl Gui {
             }
         }
         // a command asks its argument
-        if self.prompt.is_none() {
+        // (one in a window of the system may be out of sight: the new one takes its place)
+        if self.prompt.is_none() || self.place(WindowKey::Question) == Place::System {
             if let Some(question) = bus.take_prompt() {
                 match (&question.kind, target.has_file_system()) {
                     (ArgKind::OpenFile(extensions), false) => {
@@ -1175,6 +1406,7 @@ impl Gui {
                     }
                     _ => self.prompt = Some(prompt::Prompt::new(question)),
                 }
+                self.focus.push(WindowKey::Question);
             }
         }
         let screen = ui.max_rect();
@@ -1182,22 +1414,16 @@ impl Gui {
         self.follow_fullscreen(fullscreen);
         let visible =
             target.settings().is_none_or(|s| s.menu_visible) && self.bars_shown(ctx, target);
-        if visible {
-            let windows: Vec<(ViewId, String)> =
-                self.views.iter().map(|key| (key.0, self.windows.title(*key))).collect();
+        let menus = visible && !self.system_menu;
+        if menus {
+            let windows = self.menu_windows();
             let panel = egui::Panel::top("menu")
                 .show(ui, |ui| menu::bar(ui, target, bus, &windows));
-            match panel.inner {
-                Some(menu::WindowAction::Focus(key)) => self.open(ViewKey(key)),
-                Some(menu::WindowAction::CloseAll) => {
-                    for key in self.views.clone() {
-                        self.close(key);
-                    }
-                }
-                None => {}
+            if let Some(action) = panel.inner {
+                self.window_action(action);
             }
         }
-        if !visible {
+        if !menus {
             menu_keys::hidden(ctx);
         }
         // the status bar, with the menus (shown and hidden together)
@@ -1259,108 +1485,40 @@ impl Gui {
         }
         if let Some(losing) = bus.take_losing() {
             self.losing = Some(losing);
+            self.focus.push(WindowKey::UnsavedDisc);
         }
-        // (one question at a time: Save as asks its file)
-        if self.prompt.is_none() {
-            if let Some(losing) = self.losing.take() {
-                self.losing = prompt::unsaved_disc(ctx, target, bus, losing);
-            }
-            if self.quitting {
-                match prompt::unsaved_image(ctx, bus, self.windows.unsaved_disc()) {
-                    Some(true) => (self.quitting, self.quit) = (false, true),
-                    Some(false) => self.quitting = false,
-                    None => {}
-                }
-            }
+        // (saved meanwhile: nothing to ask)
+        if self.losing.as_ref().is_some_and(|losing| !target.motherboard().fdc().is_modified(losing.drive)) {
+            self.losing.take().into_iter().for_each(|losing| bus.push_losing(losing));
         }
-        if let Some(prompt) = &mut self.prompt {
-            match prompt.show(ctx, target) {
-                prompt::Answer::Waiting => {}
-                prompt::Answer::Cancelled => {
-                    self.prompt = None;
-                }
-                prompt::Answer::Given(id, arg) => {
-                    if let Ok(command) = commands::Command::with_arg(id, arg) {
-                        bus.push(command);
-                    }
-                    self.prompt = None;
-                }
-                prompt::Answer::Live(id, arg) => {
-                    if let Ok(command) = commands::Command::with_arg(id, arg) {
-                        bus.push(command);
-                    }
-                }
+        if self.quitting && !self.unsaved_disc() {
+            (self.quitting, self.quit) = (false, true);
+        }
+        for key in self.open_windows() {
+            if self.place(key) == Place::Inside {
+                self.show_inside(key, ctx, target, bus);
             }
         }
-        let mut closed = Vec::new();
-        // the palette, the preferences... stay inside: they are not the debugger's
-        let embedded: Vec<ViewKey> = self
-            .views
-            .iter()
-            .copied()
-            .filter(|key| !self.dock.has(*key) && !(self.native_views && key.view().info().debugger))
-            .collect();
-        let mut docked = Vec::new();
-        for key in embedded {
-            let mut open = true;
-            if self.windows.show(key, &mut open, ctx, target, bus) {
-                docked.push(key);
-            }
-            if !open {
-                closed.push(key);
+        // the windows inside asked for: in front (the system's ones: the host's)
+        for key in std::mem::take(&mut self.focus) {
+            match self.place(key) {
+                Place::System => self.focus.push(key),
+                Place::Inside => ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, area_of(key))),
+                Place::Docked => {}
             }
         }
-        for key in closed {
-            self.close(key);
-        }
-        for key in docked {
-            self.dock(key);
-        }
-        // the embedded windows asked for: in front (the system's ones: the host's)
-        let native = self.native_views;
-        self.focus.retain(|key| {
-            if self.dock.has(*key) {
-                return false;
-            }
-            if native && key.view().info().debugger {
-                return true;
-            }
-            let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique(key.title()));
-            ctx.move_to_top(layer);
-            false
-        });
-        self.texts.retain_mut(|(title, text)| {
-            let mut open = true;
-            egui::Window::new(title.as_str())
-                .open(&mut open)
-                .default_width(420.0)
-                .show(ctx, |ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height(400.0)
-                        .show(ui, |ui| {
-                            ui.add(egui::Label::new(
-                                egui::RichText::new(text.as_str()).monospace(),
-                            ));
-                        });
-                });
-            open
-        });
         self.toasts(ctx);
     }
 
     /// Where the keyboard is after this frame's clicks, said by a frame around the picture when
     /// there is something else to type in. `area`: the picture's and the docked windows'.
     fn note_keys(&mut self, ctx: &egui::Context, area: egui::Rect) {
-        let native = self.native_views;
-        let others = self
-            .views
-            .iter()
-            .any(|key| self.dock.has(*key) || !(native && key.view().info().debugger));
+        let others = self.views.iter().any(|key| self.place((*key).into()) != Place::System);
         if self.picture_alone() || !others {
             self.keys_on_picture = true;
         } else if self.picture.is_none() {
             self.keys_on_picture = false;
-        } else if self.palette.is_none() && self.prompt.is_none() {
+        } else if self.palette.is_none() && (self.prompt.is_none() || self.place(WindowKey::Question) == Place::System) {
             let pressed = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
             if let (Some(pos), Some(picture)) = (pressed, self.picture) {
                 match ctx.layer_id_at(pos).map(|layer| layer.order) {
@@ -1803,7 +1961,7 @@ mod tests {
             position: [100, 200],
             size: Some([300.0, 400.0]),
         };
-        gui.note_geometry(ViewKey::of(View::Crtc).0, geometry);
+        gui.note_geometry(ViewKey::of(View::Crtc).into(), geometry);
         frame(&mut gui, &target, &mut bus, 0.0);
         let saved = gui.workspace();
         // as a file would give it back
@@ -1903,6 +2061,165 @@ mod tests {
         assert_eq!(again.native_views().len(), 1, "a window of the system again");
         again.handle(&HostRequest::Open(View::Z80));
         assert_eq!(again.native_views().len(), 2, "undocked while closed");
+    }
+
+    /// Where the host opens windows of the system, all are: every view, a text, each question. In
+    /// fullscreen the views are docked, the questions over the picture.
+    #[test]
+    fn every_window_is_one_of_the_system() {
+        let mut target = Target(
+            Motherboard::default(),
+            bemu_commands::commands::debugger(),
+            HostSettings::default(),
+        );
+        let mut bus = CommandBus::default();
+        let mut gui = Gui::new();
+        gui.set_native_views(true);
+        // (the palette is no window: a list over the picture, gone with a click)
+        let views: Vec<View> = View::ALL.into_iter().filter(|view| *view != View::Palette).collect();
+        for view in &views {
+            gui.handle(&HostRequest::Open(*view));
+        }
+        gui.handle(&HostRequest::ShowText { title: "A file".into(), text: "its text".into() });
+        let inside = |gui: &Gui| {
+            gui.ctx.memory(|memory| memory.areas().visible_layer_ids().iter().filter(|layer| layer.order == egui::Order::Middle).count())
+        };
+        let mut time = 0.0;
+        let mut check = |gui: &mut Gui, target: &Target, bus: &mut CommandBus, question: WindowKey, title: &str| {
+            for _ in 0..3 {
+                time += 0.02;
+                frame(gui, target, bus, time);
+            }
+            assert_eq!(inside(gui), 0, "{question:?}");
+            let native = gui.native_views();
+            assert_eq!(native.len(), views.len() + 2, "{question:?}");
+            for view in &views {
+                assert!(native.iter().any(|window| window.key == ViewKey::of(*view).into()), "{view:?}");
+            }
+            let window = native.iter().find(|window| window.key == question).expect("asked");
+            assert_eq!(window.title, title);
+            assert!(window.over_main.is_some());
+            // Escape in it: no answer
+            let raw = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            };
+            gui.run_view(question, raw, target, bus).expect("open").0.textures_delta.clear();
+            assert_eq!(gui.native_views().len(), views.len() + 1, "{question:?} closed");
+        };
+        bus.push_id(id!("debug-run-to-address"));
+        bus.run(&mut target);
+        let title = bus.prompt().expect("it asks").title;
+        check(&mut gui, &target, &mut bus, WindowKey::Question, title);
+
+        target.0.fdc_mut().insert_image(bemu_chips::fdc::FdcDrive::A, Some(bemu_media::disc_image::DiscImage::formatted_data()));
+        target.0.fdc_mut().edit_image(bemu_chips::fdc::FdcDrive::A, |disc| disc.write_sector_bytes(0, 0, 0, 0, 0, &[1])).unwrap().unwrap();
+        gui.losing = Some(commands::Losing {
+            command: commands::Command::new(id!("drive-a-remove-disc")).unwrap(),
+            drive: bemu_chips::fdc::FdcDrive::A,
+            agreed: Default::default(),
+        });
+        check(&mut gui, &target, &mut bus, WindowKey::UnsavedDisc, "Disc not saved");
+
+        gui.windows.disc().open_disc("mine.dsk".into(), bemu_media::disc_image::DiscImage::formatted_data());
+        gui.windows.disc().import_here(&Arg::Bytes { name: "A.BIN".into(), data: vec![1; 10] });
+        assert!(gui.handle(&HostRequest::Quit));
+        check(&mut gui, &target, &mut bus, WindowKey::UnsavedImage, "Disc not saved");
+        assert!(!gui.take_quit());
+
+        assert!(gui.handle(&HostRequest::Quit));
+        target.2.fullscreen = true;
+        frame(&mut gui, &target, &mut bus, 5.0);
+        frame(&mut gui, &target, &mut bus, 5.1);
+        assert!(gui.native_views().is_empty());
+        assert_eq!(inside(&gui), 2, "the text and the question");
+    }
+
+    /// egui's own windows are made at one place, which [`Gui::place`] leads to: no other can be
+    /// drawn inside the main window by mistake.
+    #[test]
+    fn a_window_is_made_at_one_place() {
+        fn sources(folder: &std::path::Path, found: &mut Vec<(String, usize)>) {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    sources(&path, found);
+                } else if path.extension().is_some_and(|extension| extension == "rs") {
+                    let made = std::fs::read_to_string(&path).unwrap().matches(concat!("egui::Window::", "new(")).count();
+                    if made > 0 {
+                        found.push((path.file_name().unwrap().to_string_lossy().into_owned(), made));
+                    }
+                }
+            }
+        }
+        let mut found = Vec::new();
+        sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+        found.sort();
+        assert_eq!(found, [("mod.rs".to_owned(), 1), ("palette.rs".to_owned(), 1)]);
+    }
+
+    /// The menus of the system's bar are the window's, which has none then: an item chosen there
+    /// runs its command.
+    #[test]
+    fn the_menus_are_the_systems_when_asked() {
+        fn find<'a>(items: &'a [SystemItem], path: &[&str]) -> Option<&'a SystemItem> {
+            items.iter().find_map(|item| match item {
+                SystemItem::Menu { label, items, .. } if *label == path[0] && path.len() > 1 => find(items, &path[1..]),
+                SystemItem::Menu { label, .. } | SystemItem::Item { label, .. } if *label == path[0] && path.len() == 1 => Some(item),
+                _ => None,
+            })
+        }
+        let mut target = Target(Motherboard::default(), bemu_commands::commands::debugger(), HostSettings::default());
+        let mut bus = CommandBus::default();
+        let mut gui = Gui::new();
+        gui.set_native_views(true);
+        frame(&mut gui, &target, &mut bus, 0.0);
+        let with_bar = gui.picture_rect().unwrap();
+        gui.set_system_menu(true);
+        gui.handle(&HostRequest::Open(View::Z80));
+        frame(&mut gui, &target, &mut bus, 0.02);
+        assert!(gui.picture_rect().unwrap().top() < with_bar.top(), "no bar in the window");
+        let menus = gui.system_menus(&target);
+        let tops: Vec<&str> = menus.iter().map(|menu| match menu {
+            SystemItem::Menu { label, .. } => label.as_str(),
+            _ => panic!("{menu:?}"),
+        }).collect();
+        assert_eq!((tops[0], tops[tops.len() - 1]), ("File", "Help"));
+        // every command of the menus is there
+        fn count(items: &[SystemItem]) -> usize {
+            items.iter().map(|item| match item {
+                SystemItem::Menu { items, .. } => count(items),
+                SystemItem::Item { action: Some(MenuAction::Command(..)), .. } => 1,
+                _ => 0,
+            }).sum()
+        }
+        let commands = commands::all().iter().filter(|spec| {
+            !spec.path.is_empty() && !commands::absent(spec.id) && spec.kind != commands::Kind::Submenu
+        });
+        assert_eq!(count(&menus), commands.count());
+
+        let choose = |gui: &mut Gui, target: &mut Target, bus: &mut CommandBus, menus: &[SystemItem], path: &[&str]| {
+            let Some(SystemItem::Item { action: Some(action), enabled: true, .. }) = find(menus, path) else {
+                panic!("no {path:?}");
+            };
+            gui.run_menu(action.clone(), bus);
+            bus.run(target);
+        };
+        choose(&mut gui, &mut target, &mut bus, &menus, &["Tools", "Theme", "Light"]);
+        assert_eq!(target.2.theme, commands::Theme::Light);
+        let checked = gui.system_menus(&target);
+        assert!(matches!(find(&checked, &["Tools", "Theme", "Light"]), Some(SystemItem::Item { checked: true, .. })));
+        gui.take_focus_requests();
+        choose(&mut gui, &mut target, &mut bus, &menus, &["Window", "Z80"]);
+        assert_eq!(gui.take_focus_requests(), [ViewKey::of(View::Z80).into()]);
+        choose(&mut gui, &mut target, &mut bus, &menus, &["Window", "Close all windows"]);
+        assert!(gui.native_views().is_empty());
     }
 
     /// The light theme: the bars, the windows and what is around the picture, of one colour.
@@ -2273,7 +2590,7 @@ mod tests {
         gui.handle(&HostRequest::Open(View::Joystick));
         gui.windows.input.joysticks.joy0.x = 1;
         gui.windows.input.joysticks.joy1.fire[0] = true;
-        gui.close_view(ViewKey::of(View::Joystick).0);
+        gui.close_view(ViewKey::of(View::Joystick).into());
         assert_eq!(gui.simulated_joysticks(), Joysticks::default());
     }
 
@@ -2297,12 +2614,12 @@ mod tests {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))),
                 ..Default::default()
             };
-            let (mut output, _) = gui.run_view(key.0, raw, &target, &mut bus).expect("open");
+            let (mut output, _) = gui.run_view(key.into(), raw, &target, &mut bus).expect("open");
             output.textures_delta.clear();
         };
         draw(&mut gui);
         assert!(gui.windows.state::<screen::ScreenState>(key).unwrap().has_texture());
-        gui.close_view(key.0);
+        gui.close_view(key.into());
         assert!(!gui.windows.state::<screen::ScreenState>(key).unwrap().has_texture());
         draw(&mut gui);
         assert!(gui.windows.state::<screen::ScreenState>(key).unwrap().has_texture());
@@ -2315,7 +2632,7 @@ mod tests {
         gui.handle(&HostRequest::Open(View::Keyboard));
         gui.windows.input.keys_held.push(CpcKey::Shift);
         gui.windows.input.ctrl_click = true;
-        gui.close_view(ViewKey::of(View::Keyboard).0);
+        gui.close_view(ViewKey::of(View::Keyboard).into());
         assert!(gui.virtual_keys_held().is_empty());
         assert!(!gui.virtual_keyboard_ctrl_click());
     }
@@ -2374,8 +2691,8 @@ mod tests {
                 if elsewhere {
                     field.request_focus();
                 }
+                answer = prompt.show(ui, target);
             });
-            answer = prompt.show(root.ctx(), target);
         })
         .textures_delta
         .clear();

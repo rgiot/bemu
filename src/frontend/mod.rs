@@ -7,6 +7,12 @@
 
 #[cfg(feature = "gpu-window")]
 mod display_rate;
+#[cfg(feature = "gpu-window")]
+mod icon;
+#[cfg(all(feature = "gpu-window", target_os = "macos"))]
+mod macos_app;
+#[cfg(all(feature = "gpu-window", feature = "gui", target_os = "macos"))]
+mod macos_menu;
 mod minifb_frontend;
 #[cfg(feature = "gpu-window")]
 mod winit_gpu;
@@ -100,7 +106,25 @@ pub trait Frontend {
         let _ = (output, picture, surround);
     }
 
-    /// Whether this frontend opens the debugger's windows as windows of the system.
+    /// Whether the system has a menu bar of its own (macOS), for the menus of the interface.
+    #[cfg(feature = "gui")]
+    fn has_system_menu(&self) -> bool {
+        false
+    }
+
+    /// The items chosen in the system's menus since the last call.
+    #[cfg(feature = "gui")]
+    fn take_menu_actions(&mut self) -> Vec<bemu::ui::MenuAction> {
+        Vec::new()
+    }
+
+    /// What the system's menu bar shows, asked when it is to be looked at again.
+    #[cfg(feature = "gui")]
+    fn set_system_menu(&mut self, menus: &mut dyn FnMut() -> Vec<bemu::ui::SystemItem>) {
+        let _ = menus;
+    }
+
+    /// Whether this frontend opens the interface's windows as windows of the system.
     #[cfg(feature = "gui")]
     fn has_view_windows(&self) -> bool {
         false
@@ -109,14 +133,14 @@ pub trait Frontend {
     /// Open a window of the system for each of `views` (closing the others); returns the
     /// views whose window the user closed.
     #[cfg(feature = "gui")]
-    fn sync_view_windows(&mut self, views: &[bemu::ui::NativeView]) -> Vec<bemu::ui::ViewId> {
+    fn sync_view_windows(&mut self, views: &[bemu::ui::NativeView]) -> Vec<bemu::ui::WindowKey> {
         let _ = views;
         Vec::new()
     }
 
     /// Where the window of view `key` is (for the workspace).
     #[cfg(feature = "gui")]
-    fn view_geometry(&self, key: bemu::ui::ViewId) -> Option<bemu::ui::workspace::Geometry> {
+    fn view_geometry(&self, key: bemu::ui::WindowKey) -> Option<bemu::ui::workspace::Geometry> {
         let _ = key;
         None
     }
@@ -129,30 +153,30 @@ pub trait Frontend {
     }
 
     /// Whether `pos` (points, in the window of view `key`, maybe out of it) is on the
-    /// emulator's window: what is dragged out of a debugger's window and let go there is
+    /// emulator's window: what is dragged out of another window and let go there is
     /// loaded. `false` where the system does not say where windows are (Wayland).
     #[cfg(feature = "gui")]
-    fn view_point_on_main(&self, key: bemu::ui::ViewId, pos: egui::Pos2) -> bool {
+    fn view_point_on_main(&self, key: bemu::ui::WindowKey, pos: egui::Pos2) -> bool {
         let _ = (key, pos);
         false
     }
 
     /// Bring the window of view `key` to the front (shown again if minimised).
     #[cfg(feature = "gui")]
-    fn focus_view_window(&mut self, key: bemu::ui::ViewId) {
+    fn focus_view_window(&mut self, key: bemu::ui::WindowKey) {
         let _ = key;
     }
 
     /// The input of the window of view `key` since the last call (`None`: not open yet).
     #[cfg(feature = "gui")]
-    fn view_input(&mut self, key: bemu::ui::ViewId) -> Option<egui::RawInput> {
+    fn view_input(&mut self, key: bemu::ui::WindowKey) -> Option<egui::RawInput> {
         let _ = key;
         None
     }
 
     /// Draw the window of view `key`, sized to fit `wanted` points.
     #[cfg(feature = "gui")]
-    fn set_view_output(&mut self, key: bemu::ui::ViewId, output: egui::FullOutput, wanted: egui::Vec2) {
+    fn set_view_output(&mut self, key: bemu::ui::WindowKey, output: egui::FullOutput, wanted: egui::Vec2) {
         let _ = (key, output, wanted);
     }
 

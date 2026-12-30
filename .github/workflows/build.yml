@@ -137,6 +137,25 @@ jobs:
           mkdir -p dist/doc
           cp "target/dist/${{ matrix.executable }}" README.md NOTICE.md LICENSE-MIT LICENSE-APACHE LICENSE-GPL-3.0 crates/bemu-ui/licenses.json dist/
           cp doc/MANUAL.md dist/doc/
+      # the menu entry and its icon, to copy in ~/.local/share
+      - name: Desktop entry
+        if: runner.os == 'Linux'
+        run: |
+          install -Dm644 assets/bemu.desktop dist/share/applications/bemu.desktop
+          install -Dm644 assets/icon-256.png dist/share/icons/hicolor/256x256/apps/bemu.png
+      # the application for the Finder, started as it does, with arguments; the archive below stays
+      # the program alone (the terminal's, and what --update takes)
+      - name: Application
+        if: runner.os == 'macOS'
+        run: |
+          mkdir app
+          cp -R dist/*.md dist/doc dist/LICENSE-* dist/licenses.json dist/SOURCE.txt app/
+          python3 tools/macos_app.py target/dist/bemu app/bemu.app
+          app/bemu.app/Contents/MacOS/bemu --version
+          open -n app/bemu.app --args --screenshot "$PWD/started-app" --seconds 1
+          for try in $(seq 60); do ls started-app/*.png 2> /dev/null && break; sleep 1; done
+          ls started-app/*.png
+          ditto -c -k app "bemu-${{ matrix.name }}.app.zip"
       - name: Archive Unix distribution
         if: runner.os != 'Windows'
         run: tar -czf "bemu-${{ matrix.name }}.tar.gz" -C dist .
@@ -399,6 +418,8 @@ jobs:
       # the firmware's names shown by the debuggers come from cpclib-asm's files
       - name: Check the firmware's names
         run: python3 tools/firmware_names.py --check
+      - name: Check the icons
+        run: python3 tools/icons.py --check
 
   # bemu's crates as crates.io would get them: each is built from its package alone, as
   # `cargo install bemu` builds them. Nothing is published (tools/publish.py does, for a release).

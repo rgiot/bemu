@@ -285,7 +285,7 @@ Development builds, refreshed after each change to the main branch ([all files](
 | Platform | Download |
 |---|---|
 | Linux x86-64 | [**bemu-linux-x86_64.tar.gz**](https://github.com/rgiot/bemu/releases/download/latest/bemu-linux-x86_64.tar.gz) |
-| macOS ARM64 | [**bemu-macos-arm64.tar.gz**](https://github.com/rgiot/bemu/releases/download/latest/bemu-macos-arm64.tar.gz) |
+| macOS ARM64 | [**bemu-macos-arm64.app.zip**](https://github.com/rgiot/bemu/releases/download/latest/bemu-macos-arm64.app.zip), the application; [the program alone](https://github.com/rgiot/bemu/releases/download/latest/bemu-macos-arm64.tar.gz), for the terminal ([first start](doc/MANUAL.md#on-a-mac)) |
 | Windows x86-64 | [**bemu-windows-x86_64.zip**](https://github.com/rgiot/bemu/releases/download/latest/bemu-windows-x86_64.zip) |
 | Windows ARM64 | [**bemu-windows-aarch64.zip**](https://github.com/rgiot/bemu/releases/download/latest/bemu-windows-aarch64.zip) |
 | Android | [bemu-droid.apk](https://github.com/rgiot/bemu/releases/download/latest/bemu-droid.apk) ([about](bemu-droid/README.md)) |

@@ -382,6 +382,7 @@ tools-disc-catalog,examples/disc_cat,filled,WinAPE
 tools-disc-convert,examples/dsk_to_hfe,filled,
 palette-open,new,added,"VS Code, RVM"
 ui-menu-toggle,new,added,
+ui-menu-system-toggle,new,added,
 preferences-open,new,added,all
 help-shortcuts,--help (after_long_help),added,
 help-api-doc,/api/doc,added,

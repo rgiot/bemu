@@ -10,7 +10,7 @@ repository.workspace = true
 keywords = ["amstrad", "cpc", "emulator", "z80", "debugger"]
 categories = ["emulators"]
 # what the published package holds: the program, not the tests, the examples nor their files
-include = ["/src", "/build.rs", "/README.md", "/NOTICE.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE", "/LICENSE-GPL-3.0", "/doc/MANUAL.md"]
+include = ["/src", "/assets", "/build.rs", "/README.md", "/NOTICE.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE", "/LICENSE-GPL-3.0", "/doc/MANUAL.md"]
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -120,8 +120,10 @@ image = "0.23.14"
 itertools = "0.10.0"
 lz4_flex = { version = "0.11", default-features = false }
 minifb = "0.28.0"
+muda = { version = "0.22", default-features = false }
 nuked-opl3 = "0.1"
 num = "0.4.0"
+objc2 = "0.6"
 pollster = "0.4"
 postcard = { version = "1", default-features = false }
 rar-reader = "0.1"
@@ -251,6 +253,10 @@ wgpu = { workspace = true, features = ["wgsl", "metal"], optional = true }
 core-graphics = { workspace = true, optional = true }
 core-foundation = { workspace = true, optional = true }
 foreign-types = { workspace = true, optional = true }
+# Cmd+Q asked first, the files opened, the Dock's icon: src/frontend/macos_app.rs, icon.rs
+objc2 = { workspace = true, optional = true }
+# the menu bar: src/frontend/macos_menu.rs
+muda = { workspace = true, optional = true }
 
 # A web page (see bemu-web/): no terminal, sockets, threads or native windows; the CRT on WebGPU.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -385,7 +391,7 @@ audio = ["dep:cpal"]
 # The CRT display filter on the GPU (wgpu), besides the CPU one.
 crt-gpu = ["dep:wgpu", "bemu-display/crt-gpu", "bemu-commands/crt-gpu"]
 # A winit + wgpu window that shows the (CRT) picture without reading it back.
-gpu-window = ["crt-gpu", "dep:winit", "gui", "dep:egui-winit", "dep:gilrs", "dep:core-graphics", "dep:core-foundation", "dep:foreign-types"]
+gpu-window = ["crt-gpu", "dep:winit", "gui", "dep:egui-winit", "dep:gilrs", "dep:core-graphics", "dep:core-foundation", "dep:foreign-types", "dep:objc2", "dep:muda"]
 # Open / save / folder questions asked by the system's file dialogs (rfd), not the egui browser.
 native-dialogs = ["bemu-ui?/native-dialogs"]
 # The menu bar, the command palette and the debugger's windows (egui), drawn by the GPU.

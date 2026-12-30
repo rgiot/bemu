@@ -79,6 +79,60 @@ fn placed(
     }
 }
 
+/// The title of the window that shows `title` (macOS says whose it is in its menu bar).
+#[cfg(feature = "gui")]
+fn titled(title: &str) -> String {
+    if cfg!(target_os = "macos") {
+        title.to_owned()
+    } else {
+        format!("bemu: {title}")
+    }
+}
+
+/// `attributes` for a question, of `size`: at `place` of the `main` window, over it as long as it
+/// is open where the system does that.
+#[cfg(feature = "gui")]
+fn over(
+    attributes: winit::window::WindowAttributes,
+    place: egui::Align2,
+    size: LogicalSize<f32>,
+    main: &Window,
+) -> winit::window::WindowAttributes {
+    let mut attributes = attributes.with_enabled_buttons(winit::window::WindowButtons::CLOSE);
+    if let Ok(at) = main.inner_position() {
+        let (whole, size) = (main.inner_size(), size.to_physical::<i32>(main.scale_factor()));
+        let along = |at: i32, whole: u32, size: i32, align: egui::Align| {
+            at + ((whole as i32 - size) as f32 * align.to_factor()) as i32
+        };
+        attributes = attributes.with_position(winit::dpi::PhysicalPosition::new(
+            along(at.x, whole.width, size.width, place.x()),
+            along(at.y, whole.height, size.height, place.y()),
+        ));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use winit::platform::windows::WindowAttributesExtWindows;
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Ok(RawWindowHandle::Win32(handle)) = main.window_handle().map(|handle| handle.as_raw()) {
+            attributes = attributes.with_owner_window(handle.hwnd.get());
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use winit::raw_window_handle::HasWindowHandle;
+        if let Ok(handle) = main.window_handle() {
+            // SAFETY: the main window is there while this one is made (then AppKit holds what it needs)
+            attributes = unsafe { attributes.with_parent_window(Some(handle.as_raw())) };
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android"), not(target_os = "ios")))]
+    {
+        use winit::platform::x11::{WindowAttributesExtX11, WindowType};
+        attributes = attributes.with_x11_window_type(vec![WindowType::Dialog]);
+    }
+    attributes
+}
+
 /// The user interface (egui) of the window: its input, and the last frame to draw.
 struct UiLayer {
     ctx: egui::Context,
@@ -102,11 +156,14 @@ impl Drop for UiLayer {
     }
 }
 
-/// A debugger's window, a window of the system: its surface on the main window's GPU device,
+/// A window of the interface, one of the system: its surface on the main window's GPU device,
 /// its own interface.
 struct ViewWindow {
     window: Arc<Window>,
     title: String,
+    /// It has changes that no file has, as the window says it (macOS).
+    edited: bool,
+    question: bool,
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     state: egui_winit::State,
@@ -210,6 +267,7 @@ impl ViewWindow {
         event_loop: &ActiveEventLoop,
         gfx: &Gfx,
         view: &bemu::ui::NativeView,
+        main: &Window,
     ) -> Result<Self, String> {
         let (title, ctx) = (view.title.as_str(), view.ctx.clone());
         // a window sized by the user starts at its size; the others are fitted to their content;
@@ -223,12 +281,15 @@ impl ViewWindow {
             Some([width, height]) => LogicalSize::new(width, height),
             None => LogicalSize::new(460.0, 520.0),
         };
-        let mut attributes = Window::default_attributes()
-            .with_title(format!("bemu: {title}"))
+        let mut attributes = super::icon::with_icon(Window::default_attributes())
+            .with_title(titled(title))
             .with_inner_size(initial_size);
         // where it was
         if let Some(geometry) = view.geometry {
             attributes = placed(attributes, geometry, event_loop);
+        }
+        if let Some(place) = view.over_main {
+            attributes = over(attributes, place, initial_size, main);
         }
         let window = Arc::new(
             event_loop
@@ -282,6 +343,8 @@ impl ViewWindow {
         );
         Ok(Self {
             title: title.to_owned(),
+            edited: false,
+            question: view.over_main.is_some(),
             window,
             surface,
             config,
@@ -427,7 +490,7 @@ impl ViewWindow {
 }
 
 struct Gfx {
-    /// Kept for the surfaces of the debugger's windows.
+    /// Kept for the surfaces of the other windows.
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     surface: wgpu::Surface<'static>,
@@ -888,6 +951,8 @@ struct App {
     chord_asked: bool,
     /// The shortcuts pressed since the last call.
     presses: Vec<Press>,
+    #[cfg(all(feature = "gui", target_os = "macos"))]
+    menu: Option<super::macos_menu::SystemMenu>,
     /// The files dropped on the window, not yet taken.
     dropped: Vec<std::path::PathBuf>,
     /// The keys pressed since the last poll, held or not by then (a press and its release
@@ -934,11 +999,11 @@ struct App {
     ui: Option<UiLayer>,
     /// Fullscreen asked by a command: done on the next events.
     wanted_fullscreen: Option<bool>,
-    /// The debugger's windows open, by view, and the ones to have (opened in the event loop).
-    views: HashMap<bemu::ui::ViewId, ViewWindow>,
+    /// The other windows open, and the ones to have (opened in the event loop).
+    views: HashMap<bemu::ui::WindowKey, ViewWindow>,
     wanted_views: Vec<bemu::ui::NativeView>,
-    /// The views whose window the user closed.
-    closed_views: Vec<bemu::ui::ViewId>,
+    /// The windows the user closed.
+    closed_views: Vec<bemu::ui::WindowKey>,
 }
 
 /// A video mode of `window`'s monitor at a multiple of 50 Hz, and how many of its refreshes
@@ -1198,21 +1263,26 @@ fn exclusive_fullscreen_works(event_loop: &ActiveEventLoop) -> bool {
 }
 
 impl App {
-    /// Open the debugger's windows wanted, close the others.
+    /// Open the windows wanted, close the others.
     fn sync_views(&mut self, event_loop: &ActiveEventLoop) {
         let wanted = &self.wanted_views;
         self.views
             .retain(|key, _| wanted.iter().any(|wanted| wanted.key == *key));
-        let Some(gfx) = &self.gfx else { return };
+        let (Some(gfx), Some(main)) = (&self.gfx, &self.window) else { return };
         for wanted in wanted {
             if let Some(view) = self.views.get_mut(&wanted.key) {
                 if view.title != wanted.title {
                     view.title.clone_from(&wanted.title);
-                    view.window.set_title(&format!("bemu: {}", wanted.title));
+                    view.window.set_title(&titled(&wanted.title));
+                }
+                if view.edited != wanted.edited {
+                    view.edited = wanted.edited;
+                    #[cfg(target_os = "macos")]
+                    winit::platform::macos::WindowExtMacOS::set_document_edited(&*view.window, wanted.edited);
                 }
                 continue;
             }
-            match ViewWindow::open(event_loop, gfx, wanted) {
+            match ViewWindow::open(event_loop, gfx, wanted, main) {
                 Ok(view) => {
                     self.views.insert(wanted.key, view);
                 }
@@ -1224,18 +1294,25 @@ impl App {
         }
     }
 
-    /// An event of a debugger's window: `true` when `id` is one.
+    /// An event of another window than the main one: `true` when `id` is one.
     fn view_event(&mut self, id: WindowId, event: &WindowEvent) -> bool {
         let Some((&key, view)) = self.views.iter_mut().find(|(_, v)| v.window.id() == id) else {
             return false;
         };
+        // Cmd+W closes a window
+        let command_w = cfg!(target_os = "macos")
+            && self.modifiers == ModifiersState::SUPER
+            && matches!(event, WindowEvent::KeyboardInput { event: key, .. }
+                if key.state == ElementState::Pressed && key.logical_key == Key::Character("w".into()));
+        let event = if command_w { &WindowEvent::CloseRequested } else { event };
         // the shortcuts: their function keys work there without the modifier
         match event {
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::Focused(false) => self.modifier.reset(),
             WindowEvent::MouseInput { .. } => self.modifier.used(),
             WindowEvent::KeyboardInput { event: pressed, .. } => {
-                let in_field = view.ctx.egui_wants_keyboard_input();
+                // (Enter answers a question, whatever has the focus in it)
+                let in_field = view.question || view.ctx.egui_wants_keyboard_input();
                 let taken = shortcut(
                     pressed,
                     self.modifiers,
@@ -1309,6 +1386,10 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.sync_views(event_loop);
         #[cfg(target_os = "macos")]
+        if super::macos_app::quit_asked() {
+            self.closed = true;
+        }
+        #[cfg(target_os = "macos")]
         self.settle_display_rate();
         if let Some(on) = self.wanted_fullscreen.take() {
             let now = self.fullscreen
@@ -1326,7 +1407,18 @@ impl ApplicationHandler for App {
         if self.window.is_some() {
             return;
         }
-        let mut attributes = Window::default_attributes().with_title("bemu");
+        #[cfg(target_os = "macos")]
+        {
+            // each window is its own: not a tab of the main one, whatever the system prefers
+            winit::platform::macos::ActiveEventLoopExtMacOS::set_allows_automatic_window_tabbing(event_loop, false);
+            super::icon::in_the_dock();
+            #[cfg(feature = "gui")]
+            match super::macos_menu::SystemMenu::new() {
+                Ok(menu) => self.menu = Some(menu),
+                Err(e) => eprintln!("no menu in the menu bar: {e}"),
+            }
+        }
+        let mut attributes = super::icon::with_icon(Window::default_attributes()).with_title("bemu");
         // where it was, as large as it was
         let (mut width, mut height) = self.size;
         #[cfg(feature = "gui")]
@@ -1372,7 +1464,7 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        // a debugger's window: its own interface, nothing for the CPC
+        // another window: its own interface, nothing for the CPC
         if self.view_event(id, &event) {
             return;
         }
@@ -1700,8 +1792,13 @@ impl WinitGpuFrontend {
         ui: Option<egui::Context>,
         #[cfg(feature = "gui")] main: Option<bemu::ui::workspace::Geometry>,
     ) -> Result<Self, String> {
-        let event_loop =
-            EventLoop::new().map_err(|e| format!("cannot start the event loop: {e}"))?;
+        let mut event_loop = EventLoop::builder();
+        #[cfg(all(feature = "gui", target_os = "macos"))]
+        // (bemu's own menu: macos_menu.rs)
+        winit::platform::macos::EventLoopBuilderExtMacOS::with_default_menu(&mut event_loop, false);
+        let event_loop = event_loop.build().map_err(|e| format!("cannot start the event loop: {e}"))?;
+        #[cfg(target_os = "macos")]
+        super::macos_app::answer();
         let width = INITIAL_WIDTH;
         let size = (width, width * picture.1 as f64 / picture.0 as f64);
         let mut frontend = Self {
@@ -1724,6 +1821,8 @@ impl WinitGpuFrontend {
                 shortcuts: Shortcuts::default(),
                 chord_asked: false,
                 presses: Vec::new(),
+                #[cfg(all(feature = "gui", target_os = "macos"))]
+                menu: None,
                 dropped: Vec::new(),
                 pressed: Vec::new(),
                 joysticks: Joysticks::default(),
@@ -1860,7 +1959,26 @@ impl Frontend for WinitGpuFrontend {
         true
     }
 
+    #[cfg(all(feature = "gui", target_os = "macos"))]
+    fn has_system_menu(&self) -> bool {
+        self.app.menu.is_some()
+    }
+
+    #[cfg(all(feature = "gui", target_os = "macos"))]
+    fn take_menu_actions(&mut self) -> Vec<bemu::ui::MenuAction> {
+        self.app.menu.as_mut().map_or(Vec::new(), |menu| menu.take_actions())
+    }
+
+    #[cfg(all(feature = "gui", target_os = "macos"))]
+    fn set_system_menu(&mut self, menus: &mut dyn FnMut() -> Vec<bemu::ui::SystemItem>) {
+        if let Some(menu) = &mut self.app.menu {
+            menu.show(menus);
+        }
+    }
+
     fn take_dropped(&mut self) -> Vec<std::path::PathBuf> {
+        #[cfg(target_os = "macos")]
+        self.app.dropped.extend(super::macos_app::take_opened());
         std::mem::take(&mut self.app.dropped)
     }
 
@@ -2082,7 +2200,7 @@ impl Frontend for WinitGpuFrontend {
         true
     }
 
-    fn sync_view_windows(&mut self, views: &[bemu::ui::NativeView]) -> Vec<bemu::ui::ViewId> {
+    fn sync_view_windows(&mut self, views: &[bemu::ui::NativeView]) -> Vec<bemu::ui::WindowKey> {
         let closed = std::mem::take(&mut self.app.closed_views);
         self.app.wanted_views = views
             .iter()
@@ -2092,7 +2210,7 @@ impl Frontend for WinitGpuFrontend {
         closed
     }
 
-    fn view_geometry(&self, key: bemu::ui::ViewId) -> Option<bemu::ui::workspace::Geometry> {
+    fn view_geometry(&self, key: bemu::ui::WindowKey) -> Option<bemu::ui::workspace::Geometry> {
         self.app.views.get(&key)?.geometry
     }
 
@@ -2116,7 +2234,7 @@ impl Frontend for WinitGpuFrontend {
         app.main
     }
 
-    fn view_point_on_main(&self, key: bemu::ui::ViewId, pos: egui::Pos2) -> bool {
+    fn view_point_on_main(&self, key: bemu::ui::WindowKey, pos: egui::Pos2) -> bool {
         let (Some(view), Some(main)) = (self.app.views.get(&key), self.app.window.as_ref()) else {
             return false;
         };
@@ -2133,7 +2251,7 @@ impl Frontend for WinitGpuFrontend {
             && y < f64::from(main_origin.y) + f64::from(size.height)
     }
 
-    fn focus_view_window(&mut self, key: bemu::ui::ViewId) {
+    fn focus_view_window(&mut self, key: bemu::ui::WindowKey) {
         if let Some(view) = self.app.views.get(&key) {
             view.window.set_minimized(false);
             view.window.set_visible(true);
@@ -2141,12 +2259,12 @@ impl Frontend for WinitGpuFrontend {
         }
     }
 
-    fn view_input(&mut self, key: bemu::ui::ViewId) -> Option<egui::RawInput> {
+    fn view_input(&mut self, key: bemu::ui::WindowKey) -> Option<egui::RawInput> {
         let view = self.app.views.get_mut(&key)?;
         Some(view.state.take_egui_input(&view.window))
     }
 
-    fn set_view_output(&mut self, key: bemu::ui::ViewId, output: egui::FullOutput, wanted: egui::Vec2) {
+    fn set_view_output(&mut self, key: bemu::ui::WindowKey, output: egui::FullOutput, wanted: egui::Vec2) {
         if let (Some(view), Some(gfx)) = (self.app.views.get_mut(&key), self.app.gfx.as_ref()) {
             let zoom = view.ctx.zoom_factor();
             view.fit(wanted, zoom);

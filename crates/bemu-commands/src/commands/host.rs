@@ -331,6 +331,8 @@ pub struct HostSettings {
     pub keyboard_sounds: bool,
     /// The menu bar shown.
     pub menu_visible: bool,
+    /// The menus in the menu bar of the system, where it has one (macOS), not in the window.
+    pub system_menu: bool,
     /// The interface's zoom (menus, windows), 0.5-3: the emulator's picture keeps its size.
     pub ui_zoom: f32,
     /// The colours of the interface.
@@ -580,6 +582,7 @@ impl Default for HostSettings {
             drive_sounds: false,
             keyboard_sounds: false,
             menu_visible: true,
+            system_menu: true,
             pokes: Vec::new(),
             inputs: Arc::default(),
             chosen_keys: Vec::new(),
@@ -774,9 +777,6 @@ pub struct ViewInfo {
     pub command: &'static str,
     /// Its title ("" for the palette, which is no window).
     pub title: &'static str,
-    /// One of the debugger's windows (on a desktop, a window of the system): not the
-    /// preferences, the shortcuts, the about box or the palette.
-    pub debugger: bool,
     /// Several can be open, each with its own settings (Memory, Disassembly).
     pub copies: bool,
     /// Sized by the user, from this size (in points), instead of to its content.
@@ -784,11 +784,10 @@ pub struct ViewInfo {
 }
 
 impl ViewInfo {
-    const fn debugger(command: &'static str, title: &'static str) -> Self {
+    const fn window(command: &'static str, title: &'static str) -> Self {
         Self {
             command,
             title,
-            debugger: true,
             copies: false,
             resizable: None,
         }
@@ -805,91 +804,83 @@ impl ViewInfo {
             ..self
         }
     }
-    const fn not_debugger(self) -> Self {
-        Self {
-            debugger: false,
-            ..self
-        }
-    }
 }
 
 impl View {
     pub const fn info(self) -> ViewInfo {
         use ViewInfo as I;
         match self {
-            View::Z80 => I::debugger("view-z80", "Z80"),
-            View::Stack => I::debugger("view-stack", "Stack"),
-            View::Crtc => I::debugger("view-crtc", "CRTC"),
-            View::GateArray => I::debugger("view-ga", "Gate Array"),
-            View::Psg => I::debugger("view-psg", "PSG"),
-            View::PlayCity => I::debugger("view-playcity", "PlayCity"),
-            View::Fdc => I::debugger("view-fdc", "FDC"),
-            View::MemoryMap => I::debugger("view-memmap", "Memory map"),
-            View::Memory => I::debugger("view-memory", "Memory").copies(),
-            View::Disassembly => I::debugger("view-disassembly", "Disassembly").copies(),
-            View::Basic => I::debugger("view-basic", "BASIC").resizable(620.0, 560.0),
+            View::Z80 => I::window("view-z80", "Z80"),
+            View::Stack => I::window("view-stack", "Stack"),
+            View::Crtc => I::window("view-crtc", "CRTC"),
+            View::GateArray => I::window("view-ga", "Gate Array"),
+            View::Psg => I::window("view-psg", "PSG"),
+            View::PlayCity => I::window("view-playcity", "PlayCity"),
+            View::Fdc => I::window("view-fdc", "FDC"),
+            View::MemoryMap => I::window("view-memmap", "Memory map"),
+            View::Memory => I::window("view-memory", "Memory").copies(),
+            View::Disassembly => I::window("view-disassembly", "Disassembly").copies(),
+            View::Basic => I::window("view-basic", "BASIC").resizable(620.0, 560.0),
             View::BasicVariables => {
-                I::debugger("view-basic-variables", "BASIC variables").resizable(440.0, 480.0)
+                I::window("view-basic-variables", "BASIC variables").resizable(440.0, 480.0)
             }
-            View::Disc => I::debugger("view-disc", "Disc editor").resizable(600.0, 460.0),
-            View::History => I::debugger("view-history", "Instruction history"),
-            View::Symbols => I::debugger("view-symbols", "Symbols"),
-            View::Beam => I::debugger("view-beam", "Beam"),
-            View::Breakpoints => I::debugger("view-breakpoints", "Breakpoints"),
-            View::Counters => I::debugger("view-counters", "Counters"),
-            View::Ppi => I::debugger("view-ppi", "PPI"),
-            View::Tape => I::debugger("view-tape", "Tape"),
-            View::Printer => I::debugger("view-printer", "Printer").resizable(560.0, 520.0),
-            View::CslLog => I::debugger("view-csl-log", "CSL log"),
-            View::Watch => I::debugger("view-watch", "Watch"),
-            View::Asic => I::debugger("view-asic", "ASIC (CPC+)"),
-            View::Screen => I::debugger("view-screen", "Screen memory").resizable(700.0, 640.0),
-            View::Compare => I::debugger("view-compare", "Compare states").resizable(760.0, 600.0),
-            View::Build => I::debugger("view-build", "Build").copies().resizable(760.0, 620.0),
-            View::Profile => I::debugger("view-profile", "Access map and profile").resizable(760.0, 660.0),
-            View::Events => I::debugger("view-events", "Events").resizable(960.0, 460.0),
-            View::Pokes => I::debugger("view-pokes", "Pokes").resizable(520.0, 520.0),
-            View::Machine => I::debugger("view-machine", "Machine settings").not_debugger().resizable(720.0, 520.0),
-            View::States => I::debugger("view-states", "Saved states").resizable(660.0, 480.0),
-            View::Log => I::debugger("view-log", "Messages").resizable(640.0, 360.0),
-            View::Monitor => I::debugger("view-monitor", "Monitor").resizable(760.0, 440.0),
-            View::Media => I::debugger("view-media", "Media browser").resizable(760.0, 480.0),
-            View::Keys => I::debugger("view-keys", "Keys and joysticks").not_debugger().resizable(620.0, 560.0),
-            View::Sound => I::debugger("view-sound", "Sound").resizable(560.0, 460.0),
-            View::Expansions => I::debugger("view-expansions", "Expansions").not_debugger().resizable(620.0, 520.0),
-            View::Performance => I::debugger("view-performance", "Performance").resizable(520.0, 420.0),
-            View::Find => I::debugger("view-find", "Find and blocks").resizable(760.0, 520.0),
-            View::BasicEditor => I::debugger("view-basic-editor", "BASIC program").resizable(640.0, 560.0),
-            View::Script => I::debugger("view-csl-script", "CSL script").copies().resizable(640.0, 560.0),
-            View::Assembler => I::debugger("view-assembler", "Assembler").copies().resizable(760.0, 620.0),
-            View::Palette => I::debugger("palette-open", "").not_debugger(),
-            View::Preferences => I::debugger("preferences-open", "Preferences").not_debugger(),
-            View::Shortcuts => I::debugger("help-shortcuts", "Keyboard shortcuts")
-                .resizable(760.0, 480.0)
-                .not_debugger(),
-            View::About => I::debugger("help-about", "About bemu").not_debugger(),
-            View::Licences => I::debugger("help-licences", "Third-party licences")
-                .not_debugger()
+            View::Disc => I::window("view-disc", "Disc editor").resizable(600.0, 460.0),
+            View::History => I::window("view-history", "Instruction history"),
+            View::Symbols => I::window("view-symbols", "Symbols"),
+            View::Beam => I::window("view-beam", "Beam"),
+            View::Breakpoints => I::window("view-breakpoints", "Breakpoints"),
+            View::Counters => I::window("view-counters", "Counters"),
+            View::Ppi => I::window("view-ppi", "PPI"),
+            View::Tape => I::window("view-tape", "Tape"),
+            View::Printer => I::window("view-printer", "Printer").resizable(560.0, 520.0),
+            View::CslLog => I::window("view-csl-log", "CSL log"),
+            View::Watch => I::window("view-watch", "Watch"),
+            View::Asic => I::window("view-asic", "ASIC (CPC+)"),
+            View::Screen => I::window("view-screen", "Screen memory").resizable(700.0, 640.0),
+            View::Compare => I::window("view-compare", "Compare states").resizable(760.0, 600.0),
+            View::Build => I::window("view-build", "Build").copies().resizable(760.0, 620.0),
+            View::Profile => I::window("view-profile", "Access map and profile").resizable(760.0, 660.0),
+            View::Events => I::window("view-events", "Events").resizable(960.0, 460.0),
+            View::Pokes => I::window("view-pokes", "Pokes").resizable(520.0, 520.0),
+            View::Machine => I::window("view-machine", "Machine settings").resizable(720.0, 520.0),
+            View::States => I::window("view-states", "Saved states").resizable(660.0, 480.0),
+            View::Log => I::window("view-log", "Messages").resizable(640.0, 360.0),
+            View::Monitor => I::window("view-monitor", "Monitor").resizable(760.0, 440.0),
+            View::Media => I::window("view-media", "Media browser").resizable(760.0, 480.0),
+            View::Keys => I::window("view-keys", "Keys and joysticks").resizable(620.0, 560.0),
+            View::Sound => I::window("view-sound", "Sound").resizable(560.0, 460.0),
+            View::Expansions => I::window("view-expansions", "Expansions").resizable(620.0, 520.0),
+            View::Performance => I::window("view-performance", "Performance").resizable(520.0, 420.0),
+            View::Find => I::window("view-find", "Find and blocks").resizable(760.0, 520.0),
+            View::BasicEditor => I::window("view-basic-editor", "BASIC program").resizable(640.0, 560.0),
+            View::Script => I::window("view-csl-script", "CSL script").copies().resizable(640.0, 560.0),
+            View::Assembler => I::window("view-assembler", "Assembler").copies().resizable(760.0, 620.0),
+            View::Palette => I::window("palette-open", ""),
+            View::Preferences => I::window("preferences-open", "Preferences"),
+            View::Shortcuts => I::window("help-shortcuts", "Keyboard shortcuts")
+                .resizable(760.0, 480.0),
+            View::About => I::window("help-about", "About bemu"),
+            View::Licences => I::window("help-licences", "Third-party licences")
                 .resizable(640.0, 560.0),
-            View::Joystick => I::debugger("joystick-simulated-window", "Joystick"),
-            View::Keyboard => I::debugger("keyboard-view", "Keyboard").resizable(820.0, 300.0),
-            View::Multiface => I::debugger("multiface-window", "Multiface II"),
-            View::MirageImager => I::debugger("imager-window", "Mirage Imager"),
-            View::C4Cpc => I::debugger("c4cpc-window", "C4CPC").resizable(400.0, 460.0),
-            View::XMem => I::debugger("xmem-window", "X-MEM").resizable(400.0, 460.0),
-            View::GotekA => I::debugger("drive-a-gotek-window", "Gotek, drive A").resizable(400.0, 480.0),
-            View::GotekB => I::debugger("drive-b-gotek-window", "Gotek, drive B").resizable(400.0, 480.0),
-            View::PicoGx => I::debugger("picogx-window", "PicoGX").resizable(400.0, 460.0),
-            View::Demozoo => I::debugger("demozoo-open", "Demozoo")
+            View::Joystick => I::window("joystick-simulated-window", "Joystick"),
+            View::Keyboard => I::window("keyboard-view", "Keyboard").resizable(820.0, 300.0),
+            View::Multiface => I::window("multiface-window", "Multiface II"),
+            View::MirageImager => I::window("imager-window", "Mirage Imager"),
+            View::C4Cpc => I::window("c4cpc-window", "C4CPC").resizable(400.0, 460.0),
+            View::XMem => I::window("xmem-window", "X-MEM").resizable(400.0, 460.0),
+            View::GotekA => I::window("drive-a-gotek-window", "Gotek, drive A").resizable(400.0, 480.0),
+            View::GotekB => I::window("drive-b-gotek-window", "Gotek, drive B").resizable(400.0, 480.0),
+            View::PicoGx => I::window("picogx-window", "PicoGX").resizable(400.0, 460.0),
+            View::Demozoo => I::window("demozoo-open", "Demozoo")
                 .copies()
                 .resizable(1000.0, 700.0),
-            View::Pouet => I::debugger("pouet-open", "Pouet")
+            View::Pouet => I::window("pouet-open", "Pouet")
                 .copies()
                 .resizable(1000.0, 700.0),
-            View::CpcPower => I::debugger("cpc-power-open", "CPC-Power")
+            View::CpcPower => I::window("cpc-power-open", "CPC-Power")
                 .copies()
                 .resizable(1000.0, 700.0),
-            View::CpcRulez => I::debugger("cpc-rulez-open", "CPC-Rulez")
+            View::CpcRulez => I::window("cpc-rulez-open", "CPC-Rulez")
                 .copies()
                 .resizable(1000.0, 700.0),
         }

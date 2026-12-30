@@ -1105,12 +1105,18 @@ impl Window {
     fn interface(&mut self, core: &Core, bus: &mut CommandBus) -> bool {
         #[cfg(feature = "gui")]
         if let Some(gui) = &mut self.gui {
+            let system_menu = self.window.has_system_menu() && core.settings.system_menu;
+            gui.set_system_menu(system_menu);
+            for action in self.window.take_menu_actions() {
+                gui.run_menu(action, bus);
+            }
+            self.window.set_system_menu(&mut || if system_menu { gui.system_menus(core) } else { Vec::new() });
             if let Some(raw) = self.window.ui_input() {
                 let output = gui.run(raw, core, bus);
                 self.window
                     .set_ui_output(output, gui.picture_rect(), gui.surround());
             }
-            // the debugger's windows, windows of the system
+            // the other windows, windows of the system
             let views = gui.native_views();
             for key in self.window.sync_view_windows(&views) {
                 gui.close_view(key);
@@ -1536,7 +1542,7 @@ pub fn run_window(
     let mut kept_at = std::time::Instant::now();
     #[cfg(feature = "gui")]
     let mut workspace_kept = None;
-    // the debugger's windows are windows of the system where the frontend opens several
+    // the interface's windows are windows of the system where the frontend opens several
     #[cfg(feature = "gui")]
     if let Some(gui) = &mut window.gui {
         gui.set_native_views(window.window.has_view_windows());
@@ -1653,7 +1659,7 @@ pub fn run_window(
         let claimed = window.gui.as_mut().map(|gui| gui.take_claimed_drops()).unwrap_or_default();
         #[cfg(not(feature = "gui"))]
         let claimed: Vec<std::path::PathBuf> = Vec::new();
-        // files dragged out of a debugger's window of the system, let go on the CPC: loaded
+        // files dragged out of a window of the system, let go on the CPC: loaded
         #[cfg(feature = "gui")]
         if let Some(out) = window.gui.as_mut().and_then(|gui| gui.take_drag_out()) {
             if window.window.view_point_on_main(out.view, out.pos) {

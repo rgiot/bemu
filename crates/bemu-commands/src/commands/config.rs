@@ -1005,6 +1005,7 @@ mod tests {
             name!("expansion-multiplay-toggle"),
             name!("multiplay-mouse-b-toggle"),
             name!("ui-menu-toggle"),
+            name!("ui-menu-system-toggle"),
             name!("discs-save-automatically-toggle"),
             name!("files-watch-toggle"),
             name!("cpclib-tools-automatically-toggle"),
@@ -1043,7 +1044,7 @@ mod tests {
         assert_eq!(settings.joystick_1, bemu_input::joystick::JoystickSource::None);
         assert_eq!(settings.joystick_2, bemu_input::joystick::JoystickSource::Simulated);
         assert_eq!((settings.snapshot_version, settings.stereo, settings.muted), (2, false, true));
-        assert!(settings.overlay && settings.overlay_interrupts && !settings.menu_visible && settings.save_discs && settings.watch_files);
+        assert!(settings.overlay && settings.overlay_interrupts && !settings.menu_visible && !settings.system_menu && settings.save_discs && settings.watch_files);
         assert_eq!((settings.autofire, settings.autofire_frames), ([false, true], 5));
         let chosen = (bemu_core::input::HostKey::Q, bemu_input::keyboard::CpcKey::Joy0Up);
         assert_eq!(settings.chosen_keys, [chosen]);

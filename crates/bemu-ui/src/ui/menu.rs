@@ -8,9 +8,130 @@ use bemu_commands::commands::{self, state, Arg, CommandBus, CommandSpec, Command
 const WINDOW: &str = "Window";
 
 /// What the Window menu asks.
-pub(crate) enum WindowAction {
-    Focus(super::window::ViewId),
+#[derive(Clone, Debug, PartialEq)]
+pub enum WindowAction {
+    Focus(super::window::WindowKey),
     CloseAll,
+}
+
+const NO_WINDOW: &str = "No window open";
+const CLOSE_ALL: &str = "Close all windows";
+
+/// What an item of a menu of the system does: [`super::Gui::run_menu`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuAction {
+    Command(&'static str, Option<String>),
+    Window(WindowAction),
+}
+
+/// The menus as data, for the menu bar of a system that has one (macOS): the same as [`bar`]'s.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SystemItem {
+    Line,
+    /// `action`: `None` for a text (always greyed out).
+    Item { label: String, shortcut: Option<String>, checked: bool, enabled: bool, action: Option<MenuAction> },
+    Menu { label: String, enabled: bool, items: Vec<SystemItem> },
+}
+
+/// A line of a menu of the registry.
+enum Entry {
+    Line,
+    Command(&'static CommandSpec),
+    /// A submenu: its path.
+    Menu(&'static [&'static str]),
+}
+
+/// The names of the bar's menus.
+fn tops() -> Vec<&'static [&'static str]> {
+    let mut tops: Vec<&'static [&'static str]> = Vec::new();
+    for spec in commands::all().iter().filter(|spec| !commands::absent(spec.id)) {
+        // (some commands are only in the palette)
+        if !spec.path.is_empty() && !tops.contains(&&spec.path[..1]) {
+            tops.push(&spec.path[..1]);
+        }
+    }
+    tops
+}
+
+/// The menus of the bar, for a system's own: `windows` as [`bar`]'s.
+pub(super) fn system(
+    ctx: &egui::Context,
+    target: &dyn CommandTarget,
+    windows: &[(super::window::WindowKey, String)],
+) -> Vec<SystemItem> {
+    tops()
+        .into_iter()
+        .map(|top| {
+            let mut items = Vec::new();
+            let plain = |label: &str, action| SystemItem::Item {
+                label: label.to_owned(),
+                shortcut: None,
+                checked: false,
+                enabled: true,
+                action,
+            };
+            if top[0] == WINDOW {
+                if windows.is_empty() {
+                    items.push(plain(NO_WINDOW, None));
+                }
+                for (key, title) in windows {
+                    items.push(plain(title, Some(MenuAction::Window(WindowAction::Focus(*key)))));
+                }
+                items.push(SystemItem::Line);
+                items.extend(system_level(ctx, top, target));
+                let close = (!windows.is_empty()).then_some(MenuAction::Window(WindowAction::CloseAll));
+                items.push(plain(CLOSE_ALL, close));
+            } else {
+                items = system_level(ctx, top, target);
+            }
+            SystemItem::Menu { label: top[0].to_owned(), enabled: true, items }
+        })
+        .collect()
+}
+
+fn system_level(ctx: &egui::Context, prefix: &[&str], target: &dyn CommandTarget) -> Vec<SystemItem> {
+    entries(prefix)
+        .into_iter()
+        .map(|entry| match entry {
+            Entry::Line => SystemItem::Line,
+            Entry::Menu(path) => SystemItem::Menu {
+                label: path[path.len() - 1].to_owned(),
+                enabled: true,
+                items: system_level(ctx, path, target),
+            },
+            Entry::Command(spec) => {
+                let state = state(spec.id, target);
+                if spec.kind == Kind::Submenu {
+                    let choices = choices(spec, target);
+                    let mut items: Vec<SystemItem> = Vec::new();
+                    if choices.is_empty() {
+                        items.push(SystemItem::Item {
+                            label: none_of(spec).to_owned(),
+                            shortcut: None,
+                            checked: false,
+                            enabled: false,
+                            action: None,
+                        });
+                    }
+                    items.extend(choices.into_iter().map(|(label, arg, checked)| SystemItem::Item {
+                        label,
+                        shortcut: None,
+                        checked,
+                        enabled: true,
+                        action: Some(MenuAction::Command(spec.id, Some(arg))),
+                    }));
+                    return SystemItem::Menu { label: label(spec), enabled: state.enabled, items };
+                }
+                SystemItem::Item {
+                    label: label(spec),
+                    shortcut: super::widgets::chord(ctx, spec.id),
+                    checked: state.checked && matches!(spec.kind, Kind::Toggle | Kind::StartStop | Kind::Radio),
+                    enabled: state.enabled,
+                    action: Some(MenuAction::Command(run(spec, state.checked), None)),
+                }
+            }
+        })
+        .collect()
 }
 
 /// The menu bar: the registry's menus, then Window (the windows open, `windows`: their key and
@@ -19,31 +140,25 @@ pub fn bar(
     ui: &mut egui::Ui,
     target: &dyn CommandTarget,
     bus: &mut CommandBus,
-    windows: &[(super::window::ViewId, String)],
+    windows: &[(super::window::WindowKey, String)],
 ) -> Option<WindowAction> {
     let mut action = None;
     menu_keys::begin(ui.ctx());
     egui::MenuBar::new().ui(ui, |ui| {
-        let mut tops = Vec::new();
-        let mut names: Vec<&str> = Vec::new();
-        for spec in commands::all().iter().filter(|spec| !commands::absent(spec.id)) {
-            // (some commands are only in the palette)
-            let Some(&name) = spec.path.first() else { continue };
-            if names.contains(&name) {
-                continue;
-            }
-            names.push(name);
+        let mut buttons = Vec::new();
+        for top in tops() {
+            let name = top[0];
             let menu = ui.menu_button((indent(ui), menu_keys::label(ui, 0, name)), |ui| {
                 if name == WINDOW {
                     action = window_menu(ui, target, bus, windows);
                 } else {
-                    level(ui, &spec.path[..1], target, bus);
+                    level(ui, top, target, bus);
                 }
             });
             menu_keys::note(&menu.response, 0, name, true);
-            tops.push(menu.response);
+            buttons.push(menu.response);
         }
-        switch_on_hover(ui.ctx(), &tops);
+        switch_on_hover(ui.ctx(), &buttons);
     });
     menu_keys::end(ui.ctx());
     action
@@ -54,11 +169,11 @@ fn window_menu(
     ui: &mut egui::Ui,
     target: &dyn CommandTarget,
     bus: &mut CommandBus,
-    windows: &[(super::window::ViewId, String)],
+    windows: &[(super::window::WindowKey, String)],
 ) -> Option<WindowAction> {
     let mut action = None;
     if windows.is_empty() {
-        ui.weak("No window open");
+        ui.weak(NO_WINDOW);
     }
     for (key, title) in windows {
         let window = ui
@@ -72,7 +187,7 @@ fn window_menu(
     }
     ui.separator();
     level(ui, &[WINDOW], target, bus);
-    let close = "Close all windows";
+    let close = CLOSE_ALL;
     let button = egui::Button::new((indent(ui), menu_keys::label(ui, 1, close)));
     let button = ui.add_enabled(!windows.is_empty(), button);
     menu_keys::note(&button, 1, close, false);
@@ -99,24 +214,15 @@ fn switch_on_hover(ctx: &egui::Context, tops: &[egui::Response]) {
 }
 
 /// The items and submenus under `prefix`, as they first come in the registry, a line between
-/// their groups (the specification's `sep` rows, and after a radio group). Returns the
-/// buttons of its submenus.
-fn level(
-    ui: &mut egui::Ui,
-    prefix: &[&str],
-    target: &dyn CommandTarget,
-    bus: &mut CommandBus,
-) -> Vec<egui::Response> {
-    let mut buttons = Vec::new();
+/// their groups (the specification's `sep` rows, and after a radio group).
+fn entries(prefix: &[&str]) -> Vec<Entry> {
+    let mut entries: Vec<Entry> = Vec::new();
     let depth = prefix.len();
-    let mut submenus: Vec<&str> = Vec::new();
     let mut previous_group: Option<&[&str]> = None;
     // no line at the top, nor two in a row
-    let mut after_line = true;
-    let line = |ui: &mut egui::Ui, after_line: &mut bool| {
-        if !*after_line {
-            ui.separator();
-            *after_line = true;
+    let line = |entries: &mut Vec<Entry>| {
+        if !matches!(entries.last(), None | Some(Entry::Line)) {
+            entries.push(Entry::Line);
         }
     };
     for spec in commands::all() {
@@ -124,35 +230,98 @@ fn level(
             continue;
         }
         if commands::SEPARATORS.contains(&(spec.id, depth)) {
-            line(ui, &mut after_line);
+            line(&mut entries);
         }
         if spec.path.len() == depth + 1 {
             // a line between a radio group and what follows
             if previous_group.is_some_and(|g| g != spec.group()) {
-                line(ui, &mut after_line);
+                line(&mut entries);
             }
             previous_group = (spec.kind == Kind::Radio).then(|| spec.group());
-            item(ui, spec, target, bus);
-            after_line = false;
+            entries.push(Entry::Command(spec));
         } else {
-            let name = spec.path[depth];
-            if submenus.contains(&name) {
+            let path = &spec.path[..=depth];
+            if entries.iter().any(|entry| matches!(entry, Entry::Menu(menu) if *menu == path)) {
                 continue;
             }
             if previous_group.is_some() {
-                line(ui, &mut after_line);
+                line(&mut entries);
             }
-            submenus.push(name);
             previous_group = None;
-            let menu = ui.menu_button((indent(ui), menu_keys::label(ui, depth, name)), |ui| {
-                level(ui, &spec.path[..=depth], target, bus);
-            });
-            menu_keys::note(&menu.response, depth, name, true);
-            buttons.push(menu.response);
-            after_line = false;
+            entries.push(Entry::Menu(path));
         }
     }
-    buttons
+    entries
+}
+
+/// The menu at `prefix`.
+fn level(ui: &mut egui::Ui, prefix: &[&str], target: &dyn CommandTarget, bus: &mut CommandBus) {
+    let depth = prefix.len();
+    for entry in entries(prefix) {
+        match entry {
+            Entry::Line => {
+                ui.separator();
+            }
+            Entry::Command(spec) => item(ui, spec, target, bus),
+            Entry::Menu(path) => {
+                let name = path[depth];
+                let menu = ui.menu_button((indent(ui), menu_keys::label(ui, depth, name)), |ui| {
+                    level(ui, path, target, bus);
+                });
+                menu_keys::note(&menu.response, depth, name, true);
+            }
+        }
+    }
+}
+
+/// What the item of `spec` says.
+fn label(spec: &CommandSpec) -> String {
+    match spec.kind {
+        Kind::Input => format!("{}…", spec.label().trim_end_matches('…')),
+        _ => spec.label().to_owned(),
+    }
+}
+
+/// The command a click on the item of `spec` runs, `checked` as it is.
+fn run(spec: &CommandSpec, checked: bool) -> &'static str {
+    match (spec.kind, spec.stop_id) {
+        (Kind::StartStop, Some(stop)) if checked => stop,
+        _ => spec.id,
+    }
+}
+
+/// Whether the submenu of `spec` lists the disc images of an archive.
+fn of_archive(spec: &CommandSpec) -> bool {
+    spec.id.ends_with("insert-from-archive") || spec.id == name!("open-archive-entry")
+}
+
+/// What the submenu of `spec` says when it has nothing.
+fn none_of(spec: &CommandSpec) -> &'static str {
+    if of_archive(spec) {
+        "No disc image in the archive"
+    } else {
+        "No recent disc"
+    }
+}
+
+/// The recent discs of a drive, or the disc images of the archive its disc came from: what the
+/// entry shows, its argument, whether it is the disc in the drive.
+fn choices(spec: &CommandSpec, target: &dyn CommandTarget) -> Vec<(String, String, bool)> {
+    let Some(s) = target.settings() else { return Vec::new() };
+    let drive = usize::from(spec.id.starts_with("drive-b"));
+    if spec.id == name!("open-archive-entry") {
+        // the files of the archive `file-open` opened last, and the one open now
+        let Some(archive) = &s.media.archive else { return Vec::new() };
+        let entries = archive.entries.iter().enumerate();
+        entries
+            .map(|(index, e)| (format!("{} ({})", e.path, e.kind.name()), e.path.clone(), index == archive.current))
+            .collect()
+    } else if of_archive(spec) {
+        let current = s.media.archive_disc(drive);
+        s.media.archive_discs[drive].iter().map(|e| (e.clone(), e.clone(), current == Some(e.as_str()))).collect()
+    } else {
+        s.media.recent_discs[drive].iter().map(|p| (p.clone(), p.clone(), false)).collect()
+    }
 }
 
 /// The menu item of the command `id`, as its menu shows it (nothing for a command this build
@@ -205,62 +374,16 @@ fn item(
     bus: &mut CommandBus,
 ) {
     let state = state(spec.id, target);
-    let label = match spec.kind {
-        Kind::Input => format!("{}…", spec.label().trim_end_matches('…')),
-        _ => spec.label().to_owned(),
-    };
+    let label = label(spec);
     let depth = spec.path.len().saturating_sub(1);
     let text = menu_keys::label(ui, depth, &label);
     let why_not = format!("Not available now\n\n{}", spec.note);
     if spec.kind == Kind::Submenu {
-        // the recent discs of a drive, or the disc images of the archive its disc came from:
-        // (what the entry shows, its argument, whether it is the disc in the drive)
-        let drive = usize::from(spec.id.starts_with("drive-b"));
-        let opened_archive = spec.id == name!("open-archive-entry");
-        let of_archive = spec.id.ends_with("insert-from-archive") || opened_archive;
-        let entries: Vec<(String, String, bool)> = target
-            .settings()
-            .map(|s| {
-                if opened_archive {
-                    // the files of the archive `file-open` opened last, and the one open now
-                    let held = s.media.archive.as_ref();
-                    held.map(|archive| {
-                        archive
-                            .entries
-                            .iter()
-                            .enumerate()
-                            .map(|(index, e)| {
-                                (
-                                    format!("{} ({})", e.path, e.kind.name()),
-                                    e.path.clone(),
-                                    index == archive.current,
-                                )
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default()
-                } else if of_archive {
-                    let current = s.media.archive_disc(drive);
-                    s.media.archive_discs[drive]
-                        .iter()
-                        .map(|e| (e.clone(), e.clone(), current == Some(e.as_str())))
-                        .collect()
-                } else {
-                    s.media.recent_discs[drive]
-                        .iter()
-                        .map(|p| (p.clone(), p.clone(), false))
-                        .collect()
-                }
-            })
-            .unwrap_or_default();
+        let (entries, of_archive) = (choices(spec, target), of_archive(spec));
         let response = ui.add_enabled_ui(state.enabled, |ui| {
             ui.menu_button((indent(ui), text), |ui| {
                 if entries.is_empty() {
-                    ui.weak(if of_archive {
-                        "No disc image in the archive"
-                    } else {
-                        "No recent disc"
-                    });
+                    ui.weak(none_of(spec));
                 }
                 for (shown, arg, current) in entries {
                     // a long path scrolls under the pointer instead of widening the menu
@@ -321,11 +444,7 @@ fn item(
         .on_hover_text(hover(spec))
         .on_disabled_hover_text(why_not);
     if clicked {
-        let id = match (spec.kind, spec.stop_id) {
-            (Kind::StartStop, Some(stop)) if state.checked => stop,
-            _ => spec.id,
-        };
-        bus.push_id(id);
+        bus.push_id(run(spec, state.checked));
         ui.close();
     }
 }

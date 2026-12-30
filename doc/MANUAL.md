@@ -11,10 +11,39 @@ package and demo; `bemu-android` contains the Android app, bemu-droid (its relea
 APKs). Extract the Unix tarballs to preserve executable permissions. Artifacts expire according
 to the repository's Actions retention policy.
 
+On Linux, bemu in the desktop's menu, with its icon (Wayland's taskbars have it from there only): put
+`bemu` in the `PATH`, and copy the archive's `share` folder in `~/.local`.
+
 The builds take cpclib (`cpcsdk/rust.cpclib`) from crates.io, at the version of the lock files.
 See [NOTICE.md](../NOTICE.md) for the bundled ROMs and library licences.
 The web demo must be served over HTTP, as described in [bemu-web/README.md](../bemu-web/README.md). The Android
 app, bemu-droid, is described in [bemu-droid/README.md](../bemu-droid/README.md). `bemu-libretro` is a libretro core (RetroArch...): `cd crates/bemu-libretro && cargo build --release`, then `retroarch -L target/release/libbemu_libretro.dylib game.dsk`; its options are the model, the CRTC, the language and the autorun.
+
+### On a Mac
+
+`bemu-macos-arm64.app.zip` holds `bemu.app`, to put in Applications; `bemu-macos-arm64.tar.gz` the program
+alone. They are the same bemu. Neither has a certificate of Apple's: macOS refuses a downloaded one at its
+first start, until it is allowed in System Settings > Privacy & Security, or with
+`xattr -dr com.apple.quarantine bemu.app`.
+
+The application takes the options of the command line (its files by their whole path with `open`, and `open -n` when a
+bemu runs already, for another one):
+
+```sh
+/Applications/bemu.app/Contents/MacOS/bemu --dsk demo.dsk --autorun
+open -a bemu --args --dsk "$PWD/demo.dsk" --autorun
+open -a bemu demo.dsk                      # as File > Open file
+```
+
+A disc, a tape, a snapshot or a cartridge opens with bemu from the Finder too (Open With), or dropped on
+its icon.
+
+`--update` works from the application too: its program is replaced and it is signed again.
+
+The menus are in the Mac's menu bar. Tools > Menus in the Mac's menu bar (in the Preferences too) puts them
+in bemu's window instead, and back; the choice is kept. The CPC waits while one of the Mac's menus is open.
+Cmd+O opens a file, Cmd+, the Preferences; Cmd+W closes a window other than the main one; Cmd+Q quits as
+File > Exit does (a disc not saved is asked about).
 
 ## Running the emulator
 
@@ -317,7 +346,8 @@ background: the next start is the new one. The other files of the archive (the m
 licences) are not replaced, and there is no build to take for a system the releases have none
 for (Linux on ARM, an Intel Mac).
 
-Each window is one of the system's own (in the page: drawn over the picture). Its Dock button puts
+Each window is one of the system's own, the questions too (in the page, or over a fullscreen picture for a
+question: drawn over the picture). Its Dock button puts
 it in the main window instead, beside the CPC's picture: a tab, to drag onto the edge of another
 for a row or a column, or onto its tabs to join them; the lines between them are dragged to size
 them. Its tab closes it or gives it its own window again (Undock); Window > Dock all windows and

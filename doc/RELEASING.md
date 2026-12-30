@@ -33,3 +33,14 @@ or a dependency that is not published, is seen before a release.
 
 The ROMs are in one crate, `bemu-roms`, whose licence file is `NOTICE.md`: the others are under
 bemu's own licence. The web package, the Android app and the libretro core are not published there.
+
+## The logo
+
+`assets/icon.png` is the only picture; what the systems want is made from it. For another logo:
+
+```sh
+python3 tools/icons.py new-logo.png   # any size from 256 pixels (1024 is best), its background transparent
+```
+
+then commit all it writes (the programs' icons, the Android launcher's and its colour, the pages', the About window's).
+CI's `tools/icons.py --check` fails when one of them is not the logo's.

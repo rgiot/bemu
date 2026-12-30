@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=bemu
+GenericName=Amstrad CPC emulator
+Comment=The Benediction emulator: an Amstrad CPC and CPC+ emulator
+Exec=bemu %f
+Icon=bemu
+StartupWMClass=bemu
+Categories=Game;Emulator;Development;
+Terminal=false
