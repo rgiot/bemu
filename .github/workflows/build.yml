@@ -152,7 +152,8 @@ jobs:
           cp -R dist/*.md dist/doc dist/LICENSE-* dist/licenses.json dist/SOURCE.txt app/
           python3 tools/macos_app.py target/dist/bemu app/bemu.app
           app/bemu.app/Contents/MacOS/bemu --version
-          open -n -W app/bemu.app --args --screenshot "$PWD/started-app" --seconds 1
+          open -n app/bemu.app --args --screenshot "$PWD/started-app" --seconds 1
+          for try in $(seq 60); do ls started-app/*.png 2> /dev/null && break; sleep 1; done
           ls started-app/*.png
           ditto -c -k app "bemu-${{ matrix.name }}.app.zip"
       - name: Archive Unix distribution

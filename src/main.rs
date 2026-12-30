@@ -197,9 +197,11 @@ fn main() {
     if let Some(code) = bemu::builder::asked() {
         std::process::exit(code);
     }
-    // (started from the Finder: in the disc's root, where nothing is theirs and nothing is written)
+    // (started by the system, from the Finder: in the disc's root, where nothing is the user's)
     #[cfg(target_os = "macos")]
-    if std::env::current_dir().is_ok_and(|folder| folder == std::path::Path::new("/")) {
+    if std::os::unix::process::parent_id() == 1
+        && std::env::current_dir().is_ok_and(|folder| folder == std::path::Path::new("/"))
+    {
         if let Some(home) = std::env::var_os("HOME") {
             let _ = std::env::set_current_dir(home);
         }

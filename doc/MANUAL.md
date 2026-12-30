@@ -26,7 +26,8 @@ alone. They are the same bemu. Neither has a certificate of Apple's: macOS refus
 first start, until it is allowed in System Settings > Privacy & Security, or with
 `xattr -dr com.apple.quarantine bemu.app`.
 
-The application takes the options of the command line (its files by their whole path with `open`):
+The application takes the options of the command line (its files by their whole path with `open`, and `open -n` when a
+bemu runs already, for another one):
 
 ```sh
 /Applications/bemu.app/Contents/MacOS/bemu --dsk demo.dsk --autorun
