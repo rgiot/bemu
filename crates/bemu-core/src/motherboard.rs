@@ -67,6 +67,7 @@ const CPU_BUS_PINS: u64 = Z80Pin::A8 as u64
 mod builder;
 mod cards;
 mod disasm;
+mod events;
 mod media;
 mod memory;
 mod model;
@@ -77,6 +78,7 @@ mod run;
 mod state;
 pub use builder::MotherboardBuilder;
 pub use disasm::{disassemble_bytes, disassemble_from};
+pub use events::{BoardEvent, BoardEvents};
 pub use probes::{BusAccess, BusAccessKind, IrregularSync, SyncKind};
 use media::DiscFiles;
 use probes::Probes;
@@ -648,7 +650,11 @@ impl<V: VideoChips> Board<V> {
     /// corresponding gate array information
     /// TODO check if it must be generated before or after
     pub fn tick(&mut self) -> (RgbLevels, Sync) {
-        self.tick_at::<OnTheTicks, { quarter::ANY_TICK }>(OnTheTicks)
+        let shown = self.tick_at::<OnTheTicks, { quarter::ANY_TICK }>(OnTheTicks);
+        if self.probes.events.is_on() {
+            self.note_events();
+        }
+        shown
     }
 
     /// One tick of the board, for the two ways of stepping it.
@@ -1420,10 +1426,23 @@ impl<V: VideoChips> Board<V> {
     fn instruction_on_the_ticks<O: VideoOut>(&mut self, out: &mut O) {
         let mut has_executed_first_state_counter = false;
         let mut has_finished_z80_execution = false;
+        // (asked once an instruction: nothing changes it meanwhile)
+        let watched = self.probes.events.is_on();
+        if watched {
+            // (what the beam did while nobody looked)
+            out.take_beam_starts();
+        }
 
         // execute the whole stuff as soon as it is necessary
         loop {
-            out.tick(self.tick());
+            let shown = self.tick_at::<OnTheTicks, { quarter::ANY_TICK }>(OnTheTicks);
+            if watched {
+                self.note_events();
+            }
+            out.tick(shown);
+            if watched {
+                self.note_beam(out.take_beam_starts());
+            }
 
             has_executed_first_state_counter |= !self.cpu.at_instruction_start();
 

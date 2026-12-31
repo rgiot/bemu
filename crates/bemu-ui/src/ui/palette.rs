@@ -571,6 +571,7 @@ impl Palette {
                     ArgKind::Number { min, max, .. } => format!("a number from {min} to {max}"),
                     ArgKind::Decimal { min, max, .. } => format!("a number from {min} to {max}"),
                     ArgKind::BeamPosition => "LINE,NOP: line 0-311, NOP 0-63".to_owned(),
+                    ArgKind::Counter => "NAME on line reset vsync backup LENGTH".to_owned(),
                     _ => String::new(),
                 };
                 self.field(ui, &hint);

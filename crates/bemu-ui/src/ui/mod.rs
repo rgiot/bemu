@@ -22,6 +22,7 @@ mod assembler;
 mod build;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 mod completion;
+mod counters;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 mod script;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]

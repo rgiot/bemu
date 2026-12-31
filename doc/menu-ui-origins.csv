@@ -141,7 +141,6 @@ basic-open,new,added,
 basic-save,new,added,
 counter-new,POST /api/counters,added,"ACE, RVM"
 counter-between,,new,TuxAPE
-vsync-counters-toggle,new,new,
 counter-toggle,POST /api/counters,added,
 counter-reset,POST /api/counters,added,
 counter-delete,DELETE /api/counters,added,

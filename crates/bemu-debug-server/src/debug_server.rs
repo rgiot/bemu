@@ -34,7 +34,7 @@
 //! `/api/breakpoints` for advanced breakpoints (memory/IO watchpoints, ranges and masks, stop or
 //! watch, conditions, see [`bemu_debug::breakpoints`]), the `watch` event for watch hits,
 //! `reason`/`kind`/`name`/`access`/`beam`/`counters`/`cmd_seq` in `z80_bp` events, `/api/counters`
-//! (named counters of the NOPs run), `/api/run_to`, the step modes, the symbols. Replies identify
+//! (named counters, of the NOPs run when made there), `/api/run_to`, the step modes, the symbols. Replies identify
 //! this emulator with `"frontend":"bemu"`.
 
 mod api_doc;
@@ -42,9 +42,8 @@ mod api_doc;
 mod http;
 mod mcp;
 mod monitor;
-mod vsync;
 pub use monitor::{Files, MonitorAnswer, MonitorCompleter, MonitorCompletion, MonitorLine, MonitorLineKind, MonitorShown};
-pub use vsync::VsyncFrame;
+pub use bemu_debug::counters::{CounterBank, Laps};
 #[cfg(not(target_arch = "wasm32"))]
 pub use http::Access;
 
@@ -63,14 +62,16 @@ use serde_json::{json, Value};
 
 use bemu_basic::basic_program;
 use bemu_debug::breakpoints::{
-    AdvancedBreakpoint, BreakpointAccess, BreakpointKind, Condition, ConditionContext,
+    AdvancedBreakpoint, BreakpointAccess, BreakpointKind, Condition, ConditionContext, Constant,
     CounterAction, RunMode,
 };
+use bemu_debug::counters::{CounterId, VariableId};
 use bemu_input::keyboard::CpcKey;
 use bemu_chips::memory::PhysicalAddress;
 use bemu_core::monitor::AnyMonitor;
 use bemu_core::motherboard::{
-    AccessMaps, BusAccess, BusAccessKind, InterruptSource, Motherboard, SyncKind, NOPS_PER_FRAME,
+    AccessMaps, BoardEvent, BoardEvents, BusAccess, BusAccessKind, InterruptSource, Motherboard, SyncKind,
+    NOPS_PER_FRAME,
 };
 use bemu_chips::z80::{HasValue, InterruptMode, Reg16, Reg8};
 
@@ -260,7 +261,7 @@ const ROUTES: &[Route] = &[
     Route { path: "/api/disc", methods: &["GET", "POST", "DELETE"], summary: "the disc of a drive (?drive=0|1): GET its image as the machine has it now (a .dsk), DELETE takes it out, POST new=data puts a blank one in, swap=1 exchanges the two drives' discs", extension: true },
     Route { path: "/api/beam", methods: &["GET"], summary: "beam position (?crop=1: relative to the screenshot), also in NOPs: nop, line, frame_nop", extension: false },
     Route { path: "/api/raster_bp", methods: &["GET", "POST"], summary: "beam breakpoint: ?x=&y= (or line=, nop=, frame_nop=), enable=0 clears, add=1 keeps the others", extension: false },
-    Route { path: "/api/counters", methods: &["GET", "POST", "DELETE"], summary: "named NOP counters: list, {name, action: create|reset|start|stop}, delete (?name=)", extension: true },
+    Route { path: "/api/counters", methods: &["GET", "POST", "DELETE"], summary: "named counters: list, {name, action: create|reset|start|stop}, delete (?name=)", extension: true },
     Route { path: "/api/basic", methods: &["POST"], summary: "load a BASIC program (text body) in place of the one in RAM (?reset=1, ?run=1)", extension: false },
     Route { path: "/api/basic_state", methods: &["GET"], summary: "BASIC program and variable areas, line and statement being run", extension: false },
     Route { path: "/api/basic_export", methods: &["GET"], summary: "the BASIC program in RAM as text", extension: false },
@@ -431,56 +432,6 @@ impl RasterBreakpoint {
     }
 }
 
-/// A named counter of emulated NOPs (T-states / 4), running or stopped.
-#[derive(Clone, Debug)]
-struct NopCounter {
-    t_states: u64,
-    running: bool,
-    /// What it had when it was last started.
-    started_at: u64,
-    laps: Laps,
-}
-
-impl NopCounter {
-    fn new(running: bool) -> Self {
-        Self { t_states: 0, running, started_at: 0, laps: Laps::default() }
-    }
-
-    fn start(&mut self) {
-        (self.running, self.started_at) = (true, self.t_states);
-    }
-
-    /// The time since it was started is a lap.
-    fn stop(&mut self) {
-        if std::mem::take(&mut self.running) {
-            self.laps.add((self.t_states - self.started_at) / T_STATES_PER_NOP as u64);
-        }
-    }
-}
-
-/// The times a counter ran, each from a start to the stop after it, in NOPs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Laps {
-    pub count: u64,
-    pub last: u64,
-    pub least: u64,
-    pub most: u64,
-    pub total: u64,
-}
-
-impl Laps {
-    fn add(&mut self, nops: u64) {
-        self.least = if self.count == 0 { nops } else { self.least.min(nops) };
-        self.most = self.most.max(nops);
-        (self.last, self.count, self.total) = (nops, self.count + 1, self.total + nops);
-    }
-
-    /// Their mean, 0 without any.
-    pub fn mean(&self) -> f64 {
-        self.total as f64 / self.count.max(1) as f64
-    }
-}
-
 /// The server: owned by the emulation thread.
 pub struct DebugServer {
     requests: Receiver<(ApiRequest, Sender<ApiResponse>)>,
@@ -595,13 +546,10 @@ pub struct DebugServer {
     beam: Option<Beam>,
     previous_beam: Option<Beam>,
     raster_breakpoints: Vec<RasterBreakpoint>,
-    counters: std::collections::BTreeMap<String, NopCounter>,
-    /// The debugger's own counters, reset at each VSYNC, and whether they were asked for with no
-    /// breakpoint that needs them.
-    vsync_counters: vsync::VsyncCounters,
-    vsync_counters_on: bool,
-    /// T-state counter after the previous instruction, for the counters.
-    counted_t_states: usize,
+    /// The counters and the variables, the system's and the user's.
+    counters: CounterBank,
+    /// What the board is to look for: what the counters that run and the breakpoints wait for.
+    wanted_events: BoardEvents,
     basic_breakpoints: std::collections::BTreeSet<u16>,
     /// BASIC statement breakpoints, by the statements' addresses (`/api/basic_listing`'s).
     basic_statement_breakpoints: std::collections::BTreeSet<u16>,
@@ -890,7 +838,7 @@ impl DebugServer {
             previous_beam: None,
             raster_breakpoints: Vec::new(),
             counters: Default::default(),
-            counted_t_states: 0,
+            wanted_events: Default::default(),
             basic_breakpoints: Default::default(),
             basic_statement_breakpoints: Default::default(),
             basic_stop_pc: None,
@@ -909,8 +857,6 @@ impl DebugServer {
             beam_stale: false,
             step_out_sp: None,
             step_frame: false,
-            vsync_counters: Default::default(),
-            vsync_counters_on: false,
             break_on_bad_vsync: false,
             break_on_interrupt: false,
             break_on_bad_hsync: false,
@@ -1101,63 +1047,77 @@ impl DebugServer {
     }
 
     /// The motherboard logs its bus and follows its syncs only while something here asks for it.
-    fn watch_what_is_needed(&self, motherboard: &mut Motherboard) {
+    fn watch_what_is_needed(&mut self, motherboard: &mut Motherboard) {
         motherboard.watch_bus(self.watches_bus());
         self.watch_needed_syncs(motherboard);
+        self.watch_needed_events(motherboard);
     }
 
     /// (a watch begun again forgets the syncs it saw: only when it changes)
     fn watch_needed_syncs(&self, motherboard: &mut Motherboard) {
-        let watch = self.break_on_bad_vsync || self.break_on_bad_hsync || self.counts_vsyncs();
+        let watch = self.break_on_bad_vsync || self.break_on_bad_hsync;
         if watch != motherboard.watches_syncs() {
             motherboard.watch_syncs(watch);
         }
     }
 
-    /// Whether the counters of the frame count: asked for, or needed by a breakpoint.
-    pub fn counts_vsyncs(&self) -> bool {
-        self.vsync_counters_on
-            || self.advanced.iter().any(|b| {
-                b.kind == BreakpointKind::Vsync
-                    || b.condition
-                        .as_ref()
-                        .is_some_and(Condition::reads_vsync_counters)
-            })
+    /// The counters that are read run, and the board looks for what the running ones and the
+    /// breakpoints wait for. To call when either changed.
+    fn watch_needed_events(&mut self, motherboard: &mut Motherboard) {
+        let conditions = || {
+            self.advanced
+                .iter()
+                .filter_map(|brk| brk.condition.as_ref())
+        };
+        let read: Vec<_> = conditions().flat_map(Condition::counters).collect();
+        let variables: Vec<_> = conditions().flat_map(Condition::variables).collect();
+        let events: Vec<_> = self
+            .advanced
+            .iter()
+            .filter_map(|brk| brk.kind.event())
+            .collect();
+        // (from now on: what nobody counted is not theirs)
+        self.counters.instruction(&[], motherboard);
+        self.counters.need(&read, &variables, &events);
+        self.wanted_events = self.counters.wanted();
+        events
+            .into_iter()
+            .for_each(|event| self.wanted_events.add(event));
+        motherboard.watch_events(self.wanted_events);
     }
 
-    /// Count (`true`) the NOPs and the lines since each VSYNC, or (`false`) only while a
-    /// breakpoint needs it.
-    pub fn set_counting_vsyncs(&mut self, on: bool, motherboard: &mut Motherboard) {
-        self.vsync_counters_on = on;
-        self.watch_needed_syncs(motherboard);
-        self.command();
+    /// Change the counters (or the variables): what `change` does applies from the instruction
+    /// about to run.
+    pub fn change_counters<T>(
+        &mut self,
+        motherboard: &mut Motherboard,
+        change: impl FnOnce(&mut CounterBank) -> T,
+    ) -> T {
+        self.counters.instruction(&[], motherboard);
+        let changed = change(&mut self.counters);
+        self.watch_needed_events(motherboard);
+        changed
     }
 
-    /// The NOPs and the lines since the last VSYNC (`None`: none seen since they are counted).
-    pub fn vsync_elapsed(&self) -> Option<VsyncFrame> {
-        self.vsync_counters.elapsed()
+    /// The counters and the variables.
+    pub fn counter_bank(&self) -> &CounterBank {
+        &self.counters
     }
 
-    /// The frames measured, the oldest first.
-    pub fn vsync_frames(&self) -> &VecDeque<VsyncFrame> {
-        self.vsync_counters.frames()
-    }
-
-    /// The value of `expression` now, with what only the debugger knows (the beam, the counters
-    /// of the frame).
+    /// The value of `expression` now, with what only the debugger knows (the beam, the counters).
     pub fn expression_value(&self, motherboard: &Motherboard, expression: &Condition) -> i64 {
         expression.value(&MachineContext {
             motherboard,
             access: None,
             beam: self.beam,
-            vsync: Some(&self.vsync_counters),
+            counters: Some(&self.counters),
         })
     }
 
-    /// The breakpoints on the VSYNC, `(index, as the monitor lists them)`.
-    pub fn vsync_breakpoints(&self) -> Vec<(usize, String)> {
+    /// The breakpoints on an event of the board, `(index, as the monitor lists them)`.
+    pub fn event_breakpoints(&self) -> Vec<(usize, String)> {
         (0..self.advanced.len())
-            .filter(|index| self.advanced[*index].kind == BreakpointKind::Vsync)
+            .filter(|index| self.advanced[*index].kind.event().is_some())
             .map(|index| (index, self.monitor_checkpoint_line(index)))
             .collect()
     }
@@ -1293,8 +1253,11 @@ impl DebugServer {
         }
         self.mark_applied();
         let stepped = std::mem::take(&mut self.stepping);
-        self.count_nops(motherboard);
-        let vsync = self.count_since_vsync(motherboard);
+        // what happened meanwhile, first of all counted (a machine replaced, a snapshot or another
+        // model, comes without the watch)
+        motherboard.watch_events(self.wanted_events);
+        let events = motherboard.take_events();
+        self.counters.instruction(&events, motherboard);
         // The instruction just executed: what made the accesses below.
         let executed_pc = self.fetched.as_ref().map(|(pc, _)| *pc);
         let executed = self.fetched;
@@ -1349,9 +1312,9 @@ impl DebugServer {
                 self.hit(index, None, motherboard);
             }
         }
-        if vsync {
+        for (event, _) in events {
             for index in 0..self.advanced.len() {
-                if self.advanced[index].kind == BreakpointKind::Vsync
+                if self.advanced[index].kind == BreakpointKind::Event(event)
                     && !self.advanced[index].disabled
                 {
                     self.hit(index, None, motherboard);
@@ -1453,25 +1416,6 @@ impl DebugServer {
                 self.before_running(motherboard);
             }
         }
-    }
-
-    /// Count the instruction just run in the counters of the frame, if they count. Whether a VSYNC
-    /// started in it.
-    fn count_since_vsync(&mut self, motherboard: &mut Motherboard) -> bool {
-        if !self.counts_vsyncs() {
-            return false;
-        }
-        // a machine replaced (a snapshot, another model) comes without the watch
-        if !motherboard.watches_syncs() {
-            motherboard.watch_syncs(true);
-            self.vsync_counters = Default::default();
-        }
-        if !(self.break_on_bad_vsync || self.break_on_bad_hsync) {
-            // (nobody else takes them)
-            motherboard.take_irregular_syncs();
-        }
-        self.vsync_counters
-            .instruction(motherboard, self.previous_beam, self.beam)
     }
 
     /// Stop on the first sync (of the kinds watched) that started an unusual time after the
@@ -1605,7 +1549,7 @@ impl DebugServer {
         &mut self,
         index: usize,
         access: Option<(BusAccess, Option<u16>)>,
-        motherboard: &Motherboard,
+        motherboard: &mut Motherboard,
     ) {
         let (access, by) = match access {
             Some((access, by)) => (Some(access), by),
@@ -1617,7 +1561,7 @@ impl DebugServer {
                 motherboard,
                 access,
                 beam: self.beam,
-                vsync: Some(&self.vsync_counters),
+                counters: Some(&self.counters),
             }) {
                 return;
             }
@@ -1630,6 +1574,10 @@ impl DebugServer {
         for (action, name) in &brk.counters {
             self.act_on_counter(*action, name);
         }
+        if !brk.counters.is_empty() {
+            // (a counter started may wait for something nobody did)
+            self.watch_needed_events(motherboard);
+        }
         let access = access.map(|access| EventAccess {
             access_type: match access.kind {
                 BusAccessKind::MemoryRead | BusAccessKind::IoRead => "read",
@@ -1640,10 +1588,6 @@ impl DebugServer {
             value: access.value,
             by: by.map(hex16),
         });
-        let ended = self
-            .vsync_counters
-            .last()
-            .filter(|_| brk.kind == BreakpointKind::Vsync);
         match brk.run {
             RunMode::Stop => self.stop(
                 motherboard,
@@ -1670,8 +1614,8 @@ impl DebugServer {
             }
             RunMode::Count => {}
         }
-        if let (RunMode::Stop, Some(frame)) = (brk.run, ended) {
-            self.stop_note = Some(format!("VSYNC after {}", frame.told()));
+        if let (RunMode::Stop, Some(event)) = (brk.run, brk.kind.event()) {
+            self.stop_note = Some(self.event_told(event));
         }
         // (the line the monitor gave it: run once this instruction is over)
         if let (Some(command), RunMode::Stop | RunMode::Watch) = (&brk.command, brk.run) {
@@ -1682,16 +1626,28 @@ impl DebugServer {
     /// A breakpoint's counter action (the instruction just executed is
     /// already counted).
     fn act_on_counter(&mut self, action: CounterAction, name: &str) {
-        let counter = match (action, self.counters.get_mut(name)) {
-            (_, Some(counter)) => counter,
+        let id = match (action, self.counters.counter(name)) {
+            (_, Some(id)) => id,
             (CounterAction::Stop, None) => return,
-            (_, None) => self.counters.entry(name.to_owned()).or_insert(NopCounter::new(false)),
+            (_, None) => match self.counters.define(name, Default::default(), false) {
+                Ok(id) => id,
+                Err(_) => return,
+            },
         };
         match action {
-            CounterAction::Start => counter.start(),
-            CounterAction::Stop => counter.stop(),
+            CounterAction::Start => self.counters.start(id),
+            CounterAction::Stop => self.counters.stop(id),
             // (what it measured before is kept: a breakpoint resets it at each lap)
-            CounterAction::Reset => (counter.t_states, counter.started_at) = (0, 0),
+            CounterAction::Reset => self.counters.reset(id),
+        }
+    }
+
+    /// `vsync: VSYNC_NOPS_ELAPSED 19968, VSYNC_LINES_ELAPSED 312`: an event, with what the
+    /// counters it resets had.
+    fn event_told(&self, event: BoardEvent) -> String {
+        match self.counters.told_at(event).as_str() {
+            "" => event.name().to_owned(),
+            told => format!("{}: {told}", event.name()),
         }
     }
 
@@ -1774,32 +1730,22 @@ impl DebugServer {
         }
     }
 
-    /// Add the T-states of the instruction just executed to the running
-    /// counters (a reset of the machine restarts its T-state counter).
-    fn count_nops(&mut self, motherboard: &Motherboard) {
-        // (a microsecond begun is used: an instruction may end a few T-states before its own does)
-        let now = motherboard.t_state_counter().value().next_multiple_of(T_STATES_PER_NOP);
-        let elapsed = now.checked_sub(self.counted_t_states).unwrap_or(now) as u64;
-        self.counted_t_states = now;
-        for counter in self.counters.values_mut().filter(|c| c.running) {
-            counter.t_states += elapsed;
-        }
-    }
-
-    /// The counters' NOPs, by name, for the events; `None` without counters.
+    /// The counters and the variables written, by name, for the events; `None` without any. (The
+    /// API's numbers have no sign: a negative variable is left out.)
     fn counters_map(&self) -> Option<std::collections::BTreeMap<String, u64>> {
-        let own = self.counts_vsyncs().then(|| self.vsync_counters.named());
-        (!self.counters.is_empty() || own.is_some()).then(|| {
-            self.counters
-                .iter()
-                .map(|(name, counter)| (name.clone(), counter.t_states / T_STATES_PER_NOP as u64))
-                .chain(
-                    own.into_iter()
-                        .flatten()
-                        .map(|(name, value)| (name.to_owned(), value)),
-                )
-                .collect()
-        })
+        let bank = &self.counters;
+        let counters = bank.listed().map(|id| (bank.name(id), bank.value(id)));
+        let variables = bank.variables().into_iter().map(|id| {
+            let value = bank
+                .variable_value(id)
+                .and_then(|value| u64::try_from(value).ok());
+            (bank.variable_name(id), value)
+        });
+        let map: std::collections::BTreeMap<_, _> = counters
+            .chain(variables)
+            .filter_map(|(name, value)| Some((name.to_owned(), value?)))
+            .collect();
+        (!map.is_empty()).then_some(map)
     }
 
     /// Whether the firmware's entries are named (`TXT_OUTPUT` for &BB5A) where the program has no
@@ -2083,7 +2029,7 @@ impl DebugServer {
                     access,
                     beam,
                     // (they are of the present: a run back does not know them)
-                    vsync: None,
+                    counters: None,
                 })
             })
         };
@@ -2195,7 +2141,7 @@ impl DebugServer {
         for brk in self.advanced.iter().filter(|brk| brk.run == RunMode::Stop) {
             for address in (0..=u16::MAX).filter(|&address| brk.covers(address)) {
                 match brk.kind {
-                    BreakpointKind::Vsync => {}
+                    BreakpointKind::Event(_) => {}
                     BreakpointKind::Exec => wanted.executed.set(address),
                     BreakpointKind::Memory => {
                         if brk.access != BreakpointAccess::Write {
@@ -2267,7 +2213,7 @@ impl DebugServer {
         let pc = motherboard.pc();
         self.fetched = Some((pc, instruction_bytes(motherboard, pc)));
         self.fetched_at = now;
-        self.counted_t_states = now;
+        self.counters.time_moved(motherboard);
         self.previous_beam = None;
         self.mark_applied();
         // why the machine may not be where it was: told with the stop
@@ -2526,8 +2472,7 @@ impl DebugServer {
             || self.autostart.is_some()
             || self.pending_basic.is_some()
             || self.basic_target.is_some()
-            || !self.counters.is_empty()
-            || self.vsync_counters_on
+            || self.counters.runs()
             || self.recording_history
             // the accesses the board logs are taken after each instruction, or pile up unread
             || self.tracing_bus
@@ -2645,18 +2590,22 @@ impl DebugServer {
 
     /// The times the counter `name` ran, from a start to a stop.
     pub fn laps(&self, name: &str) -> Laps {
-        self.counters.get(name).map_or_else(Laps::default, |counter| counter.laps)
+        self.counters
+            .counter(name)
+            .map(|id| self.counters.laps(id))
+            .unwrap_or_default()
     }
 
-    /// The counters' names and NOPs, and whether each runs.
+    /// The counters' names and values, and whether each runs: the user's, and those of the system
+    /// that run.
     pub fn counters(&self) -> Vec<(String, u64, bool)> {
-        self.counters
-            .iter()
-            .map(|(name, c)| {
+        let bank = &self.counters;
+        bank.listed()
+            .map(|id| {
                 (
-                    name.clone(),
-                    c.t_states / T_STATES_PER_NOP as u64,
-                    c.running,
+                    bank.name(id).to_owned(),
+                    bank.value(id).unwrap_or(0),
+                    bank.is_running(id),
                 )
             })
             .collect()
@@ -2865,7 +2814,7 @@ impl DebugServer {
             ("GET", "/api/basic_vars") => basic_vars(request, motherboard),
             ("POST", "/api/basic_bp") => self.set_basic_breakpoints(request),
             ("POST", "/api/basic_runto") => self.basic_run_to(request),
-            ("DELETE", "/api/counters") => self.delete_counters(request),
+            ("DELETE", "/api/counters") => self.delete_counters(request, motherboard),
             _ => unreachable!("{} {}", request.method, request.path),
         };
         result.unwrap_or_else(ApiError::response)
@@ -3165,13 +3114,14 @@ impl DebugServer {
 
     // --------------------------------------------------------- counters
 
+    /// (`nops`: what it counted, the API's name for it whatever its trigger)
     fn list_counters(&self) -> Vec<Counter> {
-        self.counters
-            .iter()
-            .map(|(name, counter)| Counter {
-                name: name.clone(),
-                nops: counter.t_states / T_STATES_PER_NOP as u64,
-                running: counter.running,
+        let counters = self.counters().into_iter();
+        counters
+            .map(|(name, nops, running)| Counter {
+                name,
+                nops,
+                running,
             })
             .collect()
     }
@@ -3179,54 +3129,59 @@ impl DebugServer {
     /// `POST /api/counters {"name", "action": create|reset|start|stop}`:
     /// a counter counts the NOPs the emulation runs while it is running
     /// (from its creation unless created with `"running": false`).
-    fn counter_command(&mut self, request: &ApiRequest, motherboard: &Motherboard) -> ApiResult {
+    fn counter_command(
+        &mut self,
+        request: &ApiRequest,
+        motherboard: &mut Motherboard,
+    ) -> ApiResult {
         let command: CounterCommand = body_as(request)?;
         let name = command
             .name
             .filter(|name| !name.is_empty())
             .ok_or_else(|| ApiError::field("name", "missing field \"name\": the counter's name"))?;
         let running = command.running.unwrap_or(true);
-        // Count from the instruction about to run.
-        self.count_nops(motherboard);
-        match command.action.unwrap_or(api::CounterAction::Create) {
-            api::CounterAction::Create => {
-                if self.counters.contains_key(&name) {
-                    return Err(ApiError::field(
-                        "name",
-                        format!("counter \"{name}\" exists (reset or delete it)"),
-                    ));
-                }
-                self.counters.insert(name, NopCounter::new(running));
+        let done = self.change_counters(motherboard, |bank| {
+            let action = command.action.unwrap_or(api::CounterAction::Create);
+            if matches!(action, api::CounterAction::Create) {
+                return bank.define(&name, Default::default(), running).map(|_| ());
             }
-            action => {
-                let counter = self
-                    .counters
-                    .get_mut(&name)
-                    .ok_or_else(|| ApiError::field("name", format!("no counter \"{name}\"")))?;
-                match action {
-                    api::CounterAction::Reset => *counter = NopCounter::new(counter.running),
-                    api::CounterAction::Start => counter.start(),
-                    _ => counter.stop(),
-                }
+            let id = bank
+                .counter(&name)
+                .ok_or_else(|| format!("no counter \"{name}\""))?;
+            match action {
+                api::CounterAction::Reset => bank.forget(id),
+                api::CounterAction::Start => bank.start(id),
+                _ => bank.stop(id),
             }
-        }
+            Ok(())
+        });
+        done.map_err(|error: String| ApiError::field("name", error))?;
         Ok(reply(&CountersChanged {
             ok: true,
             counters: self.list_counters(),
         }))
     }
 
-    fn delete_counters(&mut self, request: &ApiRequest) -> ApiResult {
+    fn delete_counters(
+        &mut self,
+        request: &ApiRequest,
+        motherboard: &mut Motherboard,
+    ) -> ApiResult {
         refuse_empty(request, "name", "the counter to delete (none: all)")?;
         let query: RemoveCounter = query_as(request)?;
-        match query.name {
-            None => self.counters.clear(),
-            Some(name) => {
-                if self.counters.remove(&name).is_none() {
-                    return Err(ApiError::field("name", format!("no counter \"{name}\"")));
-                }
+        let done = self.change_counters(motherboard, |bank| match query.name {
+            None => {
+                bank.delete_all();
+                Ok(())
             }
-        }
+            Some(name) => {
+                let id = bank
+                    .counter(&name)
+                    .ok_or_else(|| format!("no counter \"{name}\""))?;
+                bank.delete(id)
+            }
+        });
+        done.map_err(|error| ApiError::field("name", error))?;
         Ok(reply(&CountersChanged {
             ok: true,
             counters: self.list_counters(),
@@ -4040,10 +3995,9 @@ impl DebugServer {
     fn add_breakpoint(&mut self, request: &ApiRequest, motherboard: &mut Motherboard) -> ApiResult {
         let new: NewBreakpoint = body_as(request)?;
         let brk = match &new.remu {
-            Some(text) => {
-                AdvancedBreakpoint::parse_remu(text).map_err(|e| ApiError::field("remu", e))?
-            }
-            None => breakpoint_of(&new)?,
+            Some(text) => AdvancedBreakpoint::parse_remu_with(text, &self.counters)
+                .map_err(|e| ApiError::field("remu", e))?,
+            None => breakpoint_of(&new, &mut self.counters)?,
         };
         self.advanced.push(brk);
         self.watch_what_is_needed(motherboard);
@@ -4972,7 +4926,7 @@ pub fn expression_value(motherboard: &Motherboard, expression: &Condition) -> i6
         motherboard,
         access: None,
         beam: None,
-        vsync: None,
+        counters: None,
     })
 }
 
@@ -4982,122 +4936,116 @@ struct MachineContext<'m> {
     access: Option<BusAccess>,
     /// For `LineCount`/`LineCycle`: the beam, when a monitor drives it.
     beam: Option<Beam>,
-    /// For `VSYNC_NOPS_ELAPSED` and the others.
-    vsync: Option<&'m vsync::VsyncCounters>,
+    /// The debugger's own, when it is the debugger that asks.
+    counters: Option<&'m CounterBank>,
 }
 
 impl ConditionContext for MachineContext<'_> {
-    fn variable(&self, name: &str) -> Option<i64> {
-        let cpu = self.motherboard.cpu();
+    fn constant(&self, constant: Constant) -> Option<i64> {
+        let motherboard = self.motherboard;
+        let cpu = motherboard.cpu();
         let r8 = |reg: Reg8| Some(cpu.reg8(reg).get() as i64);
         let r16 = |reg: Reg16| Some(cpu.reg16(reg).get() as i64);
-        match name {
-            "A" => r8(Reg8::A),
-            "F" => r8(Reg8::F),
-            "B" => r8(Reg8::B),
-            "C" => r8(Reg8::C),
-            "D" => r8(Reg8::D),
-            "E" => r8(Reg8::E),
-            "H" => r8(Reg8::H),
-            "L" => r8(Reg8::L),
-            "I" => r8(Reg8::I),
-            "R" => r8(Reg8::R),
-            "IXH" => r8(Reg8::Ixh),
-            "IXL" => r8(Reg8::Ixl),
-            "IYH" => r8(Reg8::Iyh),
-            "IYL" => r8(Reg8::Iyl),
-            "AF" => r16(Reg16::Af),
-            "BC" => r16(Reg16::Bc),
-            "DE" => r16(Reg16::De),
-            "HL" => r16(Reg16::Hl),
-            "IX" => r16(Reg16::Ix),
-            "IY" => r16(Reg16::Iy),
-            "SP" => r16(Reg16::Sp),
-            "PC" => r16(Reg16::Pc),
-            "A'" => r8(Reg8::A2),
-            "F'" => r8(Reg8::F2),
-            "B'" => r8(Reg8::B2),
-            "C'" => r8(Reg8::C2),
-            "D'" => r8(Reg8::D2),
-            "E'" => r8(Reg8::E2),
-            "H'" => r8(Reg8::H2),
-            "L'" => r8(Reg8::L2),
-            "AF'" => r16(Reg16::Af2),
-            "BC'" => r16(Reg16::Bc2),
-            "DE'" => r16(Reg16::De2),
-            "HL'" => r16(Reg16::Hl2),
-            "IFF1" => Some(cpu.iff1() as i64),
-            "IFF2" => Some(cpu.iff2() as i64),
-            "IM" => Some(match cpu.im() {
+        let flag =
+            |bit: u8, set: bool| Some(((cpu.reg8(Reg8::F).get() >> bit & 1 == 1) == set) as i64);
+        let c = || motherboard.crtc_counters();
+        let mmr = || motherboard.mmr();
+        let rmr2 = || motherboard.ga_plus().map(|plus| plus.rmr2());
+        let asic_page = || rmr2().is_some_and(|rmr2| (rmr2 >> 3) & 3 == 3);
+        match constant {
+            Constant::A => r8(Reg8::A),
+            Constant::F => r8(Reg8::F),
+            Constant::B => r8(Reg8::B),
+            Constant::C => r8(Reg8::C),
+            Constant::D => r8(Reg8::D),
+            Constant::E => r8(Reg8::E),
+            Constant::H => r8(Reg8::H),
+            Constant::L => r8(Reg8::L),
+            Constant::I => r8(Reg8::I),
+            Constant::R => r8(Reg8::R),
+            Constant::Ixh => r8(Reg8::Ixh),
+            Constant::Ixl => r8(Reg8::Ixl),
+            Constant::Iyh => r8(Reg8::Iyh),
+            Constant::Iyl => r8(Reg8::Iyl),
+            Constant::Af => r16(Reg16::Af),
+            Constant::Bc => r16(Reg16::Bc),
+            Constant::De => r16(Reg16::De),
+            Constant::Hl => r16(Reg16::Hl),
+            Constant::Ix => r16(Reg16::Ix),
+            Constant::Iy => r16(Reg16::Iy),
+            Constant::Sp => r16(Reg16::Sp),
+            Constant::Pc => r16(Reg16::Pc),
+            Constant::A2 => r8(Reg8::A2),
+            Constant::F2 => r8(Reg8::F2),
+            Constant::B2 => r8(Reg8::B2),
+            Constant::C2 => r8(Reg8::C2),
+            Constant::D2 => r8(Reg8::D2),
+            Constant::E2 => r8(Reg8::E2),
+            Constant::H2 => r8(Reg8::H2),
+            Constant::L2 => r8(Reg8::L2),
+            Constant::Af2 => r16(Reg16::Af2),
+            Constant::Bc2 => r16(Reg16::Bc2),
+            Constant::De2 => r16(Reg16::De2),
+            Constant::Hl2 => r16(Reg16::Hl2),
+            Constant::Iff1 => Some(cpu.iff1() as i64),
+            Constant::Iff2 => Some(cpu.iff2() as i64),
+            Constant::Im => Some(match cpu.im() {
                 InterruptMode::Mode0 => 0,
                 InterruptMode::Mode1 => 1,
                 InterruptMode::Mode2 => 2,
             }),
-            "ADDRESS" => self.access.map(|a| a.address as i64),
-            "VALUE" => self.access.map(|a| a.value as i64),
-            "OLDVALUE" => self.access.map(|a| a.previous as i64),
-            _ => self.ace_variable(name),
-        }
-    }
-
-    fn peek(&self, address: u16) -> u8 {
-        self.motherboard.read_byte(address)
-    }
-}
-
-impl MachineContext<'_> {
-    /// ACE's variables beyond the registers: flags, CRTC, beam, memory.
-    fn ace_variable(&self, name: &str) -> Option<i64> {
-        let motherboard = self.motherboard;
-        let flags = motherboard.cpu().reg8(Reg8::F).get();
-        let flag = |bit: u8, set: bool| Some(((flags >> bit & 1 == 1) == set) as i64);
-        let c = motherboard.crtc_counters();
-        let mmr = motherboard.mmr();
-        let (lower_rom, upper_rom) = motherboard.ga_roms_paged();
-        let rmr2 = motherboard.ga_plus().map(|plus| plus.rmr2());
-        if let Some(number) = name
-            .strip_prefix("CRTCR")
-            .and_then(|n| n.parse::<u8>().ok())
-        {
-            return Some(motherboard.crtc_register_value(number) as i64);
-        }
-        match name {
-            "FLAGZ" => flag(6, true),
-            "FLAGNZ" => flag(6, false),
-            "FLAGC" => flag(0, true),
-            "FLAGNC" => flag(0, false),
-            "FLAGM" => flag(7, true),
-            "FLAGP" => flag(7, false),
-            "FLAGPE" => flag(2, true),
-            "FLAGPO" => flag(2, false),
-            "C0" => Some(c.hcc as i64),
-            "C3H" => Some(c.hsc as i64),
-            "C3V" => Some(c.vsc as i64),
-            "C4" => Some(c.vcc as i64),
-            "C5" => Some(c.vtac as i64),
-            "C9" => Some(c.vlc as i64),
-            "CRTCSEL" => Some(motherboard.crtc_selected_register() as i64),
-            "LINECOUNT" => self.beam.map(|beam| beam.line as i64),
-            name if name.starts_with("VSYNC_") => self.vsync.and_then(|vsync| vsync.variable(name)),
-            "LINECYCLE" => self.beam.map(|beam| beam.nop() as i64),
-            "MEMPAGE" => Some((mmr >> 3 & 7) as i64),
-            "MEMBANKMODE" => Some((mmr & 7) as i64),
-            "LOWERROMON" => Some(lower_rom as i64),
-            "UPPERROMON" => Some(upper_rom as i64),
-            "UPPERROMNUM" => Some(motherboard.upper_rom_number() as i64),
+            Constant::Address => self.access.map(|a| a.address as i64),
+            Constant::Value => self.access.map(|a| a.value as i64),
+            Constant::OldValue => self.access.map(|a| a.previous as i64),
+            Constant::FlagZ => flag(6, true),
+            Constant::FlagNz => flag(6, false),
+            Constant::FlagC => flag(0, true),
+            Constant::FlagNc => flag(0, false),
+            Constant::FlagM => flag(7, true),
+            Constant::FlagP => flag(7, false),
+            Constant::FlagPe => flag(2, true),
+            Constant::FlagPo => flag(2, false),
+            Constant::C0 => Some(c().hcc as i64),
+            Constant::C3h => Some(c().hsc as i64),
+            Constant::C3v => Some(c().vsc as i64),
+            Constant::C4 => Some(c().vcc as i64),
+            Constant::C5 => Some(c().vtac as i64),
+            Constant::C9 => Some(c().vlc as i64),
+            Constant::CrtcR(number) => Some(motherboard.crtc_register_value(number) as i64),
+            Constant::CrtcSel => Some(motherboard.crtc_selected_register() as i64),
+            Constant::LineCount => self.beam.map(|beam| beam.line as i64),
+            Constant::LineCycle => self.beam.map(|beam| beam.nop() as i64),
+            Constant::MemPage => Some((mmr() >> 3 & 7) as i64),
+            Constant::MemBankMode => Some((mmr() & 7) as i64),
+            Constant::LowerRomOn => Some(motherboard.ga_roms_paged().0 as i64),
+            Constant::UpperRomOn => Some(motherboard.ga_roms_paged().1 as i64),
+            Constant::UpperRomNum => Some(motherboard.upper_rom_number() as i64),
             // A Plus's RMR2 (on a CPC, none: the lower ROM is the firmware at 0):
             // the cartridge page the lower ROM is, where, or the ASIC's
             // registers at &4000 instead.
-            "LOWERROMNUM" => Some(rmr2.map_or(0, |rmr2| rmr2 & 7) as i64),
-            "LOWERROMADR" => Some(match rmr2.map_or(0, |rmr2| (rmr2 >> 3) & 3) {
+            Constant::LowerRomNum => Some(rmr2().map_or(0, |rmr2| rmr2 & 7) as i64),
+            Constant::LowerRomAdr => Some(match rmr2().map_or(0, |rmr2| (rmr2 >> 3) & 3) {
                 1 => 0x4000,
                 2 => 0x8000,
                 _ => 0,
             }),
-            "ASICPAGEON" => Some(rmr2.is_some_and(|rmr2| (rmr2 >> 3) & 3 == 3) as i64),
-            "ASICPAGEOFF" => Some(!rmr2.is_some_and(|rmr2| (rmr2 >> 3) & 3 == 3) as i64),
-            _ => None,
+            Constant::AsicPageOn => Some(asic_page() as i64),
+            Constant::AsicPageOff => Some(!asic_page() as i64),
         }
+    }
+
+    #[inline]
+    fn counter(&self, id: CounterId) -> Option<i64> {
+        self.counters?.value(id).map(|value| value as i64)
+    }
+
+    #[inline]
+    fn variable(&self, id: VariableId) -> Option<i64> {
+        self.counters?.variable_value(id)
+    }
+
+    fn peek(&self, address: u16) -> u8 {
+        self.motherboard.read_byte(address)
     }
 }
 
@@ -5175,7 +5123,7 @@ fn kind_name(kind: BreakpointKind) -> &'static str {
         BreakpointKind::Exec => "exec",
         BreakpointKind::Memory => "mem",
         BreakpointKind::Io => "io",
-        BreakpointKind::Vsync => "vsync",
+        BreakpointKind::Event(event) => event.name(),
     }
 }
 
@@ -5188,7 +5136,7 @@ fn location_name(location: PhysicalAddress) -> String {
     }
 }
 
-/// `None` for a breakpoint on the VSYNC: the API's types (cpclib's) have no such kind, the monitor
+/// `None` for a breakpoint on an event: the API's types (cpclib's) have no such kind, the monitor
 /// lists and removes it.
 fn breakpoint_typed(index: usize, brk: &AdvancedBreakpoint) -> Option<api::AdvancedBreakpoint> {
     Some(api::AdvancedBreakpoint {
@@ -5197,7 +5145,7 @@ fn breakpoint_typed(index: usize, brk: &AdvancedBreakpoint) -> Option<api::Advan
             BreakpointKind::Exec => api::BreakpointKind::Exec,
             BreakpointKind::Memory => api::BreakpointKind::Mem,
             BreakpointKind::Io => api::BreakpointKind::Io,
-            BreakpointKind::Vsync => return None,
+            BreakpointKind::Event(_) => return None,
         },
         access: match brk.access {
             BreakpointAccess::Read => api::BreakpointAccess::Read,
@@ -5233,7 +5181,11 @@ fn breakpoint_typed(index: usize, brk: &AdvancedBreakpoint) -> Option<api::Advan
     })
 }
 
-fn breakpoint_of(new: &NewBreakpoint) -> Result<AdvancedBreakpoint, ApiError> {
+/// The counters it acts on are made if there are none: its condition may read them.
+fn breakpoint_of(
+    new: &NewBreakpoint,
+    bank: &mut CounterBank,
+) -> Result<AdvancedBreakpoint, ApiError> {
     let mut brk = AdvancedBreakpoint::exec(0);
     brk.kind = match new.kind.unwrap_or(api::BreakpointKind::Exec) {
         api::BreakpointKind::Exec => BreakpointKind::Exec,
@@ -5257,10 +5209,6 @@ fn breakpoint_of(new: &NewBreakpoint) -> Result<AdvancedBreakpoint, ApiError> {
     brk.value = ranged("value", new.value, 0, 0xff)?.unwrap_or(0) as u8;
     brk.value_mask = ranged("valmask", new.valmask, 0, 0xff)?.unwrap_or(0) as u8;
     brk.name = new.name.clone();
-    brk.condition = match new.condition.as_deref().map(str::trim) {
-        None | Some("") => None,
-        Some(text) => Some(Condition::parse(text).map_err(|e| ApiError::field("condition", e))?),
-    };
     // "start"/"stop"/"reset": a counter name or a list of them.
     for (action, names) in [
         (CounterAction::Reset, &new.reset),
@@ -5280,6 +5228,24 @@ fn breakpoint_of(new: &NewBreakpoint) -> Result<AdvancedBreakpoint, ApiError> {
             "run",
             "run \"count\" needs counters to act on: start, stop or reset",
         ));
+    }
+    if let Some(text) = new
+        .condition
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
+        let mut with_its_own = bank.clone();
+        for (_, name) in &brk.counters {
+            if with_its_own.counter(name).is_none() {
+                with_its_own
+                    .define(name, Default::default(), false)
+                    .map_err(ApiError::new)?;
+            }
+        }
+        let condition = Condition::parse_with(text, &with_its_own);
+        brk.condition = Some(condition.map_err(|e| ApiError::field("condition", e))?);
+        *bank = with_its_own;
     }
     Ok(brk)
 }

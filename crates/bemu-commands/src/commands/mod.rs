@@ -307,6 +307,9 @@ pub enum ArgKind {
     /// A position of the beam, `LINE,NOP` (line 0-311 since the frame started, NOP 0-63 in the
     /// line): typed, or clicked on the picture.
     BeamPosition,
+    /// The definition of a counter, `NAME on line reset vsync backup LENGTH`
+    /// ([`bemu_debug::counters::CounterBank::define_as`]): typed, or made in a form.
+    Counter,
 }
 
 /// The question asked for an argument.

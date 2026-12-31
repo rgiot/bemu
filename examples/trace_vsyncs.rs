@@ -1,11 +1,13 @@
 //! After a CSL script, the length of each frame, from a VSYNC of the CRTC to the next, as the
-//! debugger's counters `VSYNC_NOPS_LAST` and `VSYNC_LINES_LAST` measure it: those alike in a row
-//! on one line, with the number of the first.
-//! `trace_vsyncs <script.csl> [<frames>] [ctm|gt65]`
+//! debugger's counters `VSYNC_NOPS_ELAPSED` and `VSYNC_LINES_ELAPSED` measure it: those alike in a
+//! row on one line, with the number of the first. Any other counter reset at the VSYNC may be given
+//! after them, as the monitor's `counter new` takes it.
+//! `trace_vsyncs <script.csl> [<frames>] [ctm|gt65] ["<name> on <trigger> reset vsync"]...`
 use bemu::csl_runner::CslRunner;
 use bemu::debug_server::DebugServer;
 use bemu::frame::run_frame;
 use bemu::monitor::{AnyMonitor, GreenMonitor, Monitor};
+use bemu_debug::counters::{CounterBank, CounterId, VSYNC_LINES_ELAPSED, VSYNC_NOPS_ELAPSED};
 
 fn main() {
     let mut args = std::env::args().skip(1);
@@ -34,11 +36,15 @@ fn main() {
         motherboard.model()
     );
     let mut debugger = DebugServer::with_requests(std::sync::mpsc::channel().1);
-    debugger.set_counting_vsyncs(true, motherboard);
-    // each frame is told with its place, whatever the number the debugger keeps
-    let mut run = (0, None);
-    let mut seen = 0;
-    let mut turns = 0;
+    let ids = debugger.change_counters(motherboard, |bank| {
+        let mut ids = vec![VSYNC_NOPS_ELAPSED, VSYNC_LINES_ELAPSED];
+        ids.iter().for_each(|id| bank.start(*id));
+        ids.extend(args.map(|text| bank.define_as(&text).expect("a counter")));
+        ids
+    });
+    // the frames are read as they come: the bank keeps the last ones only
+    let mut run: (usize, Vec<u64>) = (0, Vec::new());
+    let (mut seen, mut turns) = (0, 0);
     while seen < count && turns < 4 * count {
         run_frame(
             motherboard,
@@ -48,22 +54,32 @@ fn main() {
             4 * 40_000,
         );
         turns += 1;
-        let frames = debugger.vsync_frames();
-        assert!(frames.len() < 4096, "more frames than the debugger keeps");
-        for frame in frames.iter().skip(seen) {
-            if run.1.is_some_and(|before| before != *frame) {
-                print_run(seen, run);
-                run.0 = 0;
+        let bank = debugger.counter_bank();
+        let measured = bank.resets(ids[0]).len();
+        assert!(measured < 4096, "more frames than the debugger keeps");
+        for frame in seen..measured {
+            let had: Vec<u64> = ids
+                .iter()
+                .map(|id| bank.resets(*id).nth(frame).unwrap_or(0))
+                .collect();
+            if had != run.1 {
+                print_run(bank, &ids, frame, &run);
+                run = (0, had);
             }
-            run = (run.0 + 1, Some(*frame));
-            seen += 1;
+            run.0 += 1;
         }
+        seen = measured;
     }
-    print_run(seen, run);
+    print_run(debugger.counter_bank(), &ids, seen, &run);
 }
 
-fn print_run(end: usize, (times, frame): (usize, Option<bemu::debug_server::VsyncFrame>)) {
-    if let Some(frame) = frame {
-        println!("frame {:>5}: {times:>5} x {}", end - times, frame.told());
+fn print_run(bank: &CounterBank, ids: &[CounterId], end: usize, (times, had): &(usize, Vec<u64>)) {
+    if *times > 0 {
+        let told: Vec<_> = ids
+            .iter()
+            .zip(had)
+            .map(|(id, value)| format!("{} {value}", bank.name(*id)))
+            .collect();
+        println!("frame {:>5}: {times:>5} x {}", end - times, told.join(", "));
     }
 }

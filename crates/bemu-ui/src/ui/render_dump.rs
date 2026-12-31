@@ -763,10 +763,24 @@ fn gallery_on() {
     }
     let mut target = Target(mb, debugger, settings);
     // (a build with the card)
-    let _ = Command::new(id!("expansion-playcity-toggle")).unwrap().execute(&mut target);
-    for (id, arg) in [(name!("breakpoint-add"), "TXT_OUTPUT"), (name!("breakpoint-add"), "&4000"), (name!("counter-new"), "frame"),
-        (name!("counter-new"), "music"), (name!("counter-toggle"), "music"), (name!("breakpoint-add-basic"), "120")] {
-        if let Err(e) = Command::with_arg(id, Arg::Text(arg.into())).unwrap().execute(&mut target) {
+    let _ = Command::new(id!("expansion-playcity-toggle"))
+        .unwrap()
+        .execute(&mut target);
+    for (id, arg) in [
+        (name!("breakpoint-add"), "TXT_OUTPUT"),
+        (name!("breakpoint-add"), "&4000"),
+        (
+            name!("counter-new"),
+            "frame_length on line reset vsync backup LENGTH",
+        ),
+        (name!("counter-new"), "music"),
+        (name!("counter-toggle"), "music"),
+        (name!("breakpoint-add-basic"), "120"),
+    ] {
+        if let Err(e) = Command::with_arg(id, Arg::Text(arg.into()))
+            .unwrap()
+            .execute(&mut target)
+        {
             eprintln!("{id} {arg}: {e:?}");
         }
     }
