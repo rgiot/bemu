@@ -145,23 +145,85 @@ pub fn bar(
     let mut action = None;
     menu_keys::begin(ui.ctx());
     egui::MenuBar::new().ui(ui, |ui| {
-        let mut buttons = Vec::new();
-        for top in tops() {
-            let name = top[0];
-            let menu = ui.menu_button((indent(ui), menu_keys::label(ui, 0, name)), |ui| {
-                if name == WINDOW {
-                    action = window_menu(ui, target, bus, windows);
-                } else {
-                    level(ui, top, target, bus);
-                }
-            });
-            menu_keys::note(&menu.response, 0, name, true);
-            buttons.push(menu.response);
-        }
-        switch_on_hover(ui.ctx(), &buttons);
+        paged(ui, |ui| {
+            let mut buttons = Vec::new();
+            for top in tops() {
+                let name = top[0];
+                let menu = ui.menu_button((indent(ui), menu_keys::label(ui, 0, name)), |ui| {
+                    tall(ui, |ui| {
+                        if name == WINDOW {
+                            action = window_menu(ui, target, bus, windows);
+                        } else {
+                            level(ui, top, target, bus);
+                        }
+                    });
+                });
+                menu_keys::note(&menu.response, 0, name, true);
+                buttons.push(menu.response);
+            }
+            switch_on_hover(ui.ctx(), &buttons);
+            buttons
+        });
     });
     menu_keys::end(ui.ctx());
     action
+}
+
+/// The menus of the bar (`menus` draws them), in a window too narrow for them all (a phone's): they
+/// slide, under a finger, the wheel or the arrows at the ends; the one the keyboard is on is shown.
+fn paged(ui: &mut egui::Ui, menus: impl FnOnce(&mut egui::Ui) -> Vec<egui::Response>) {
+    let id = ui.id().with("menus");
+    // where they are: how far they slid, how far they may (of the last frame)
+    let (at, most) = ui.data(|data| data.get_temp::<(f32, f32)>(id)).unwrap_or_default();
+    let width = ui.available_width();
+    let mut asked = None;
+    let mut arrow = |ui: &mut egui::Ui, text: &str, what: &str, on: bool, to: f32| {
+        let arrow = ui.add_enabled(on, egui::Button::new(text)).on_hover_text(what);
+        if arrow.clicked() {
+            asked = Some(to.clamp(0.0, most));
+        }
+        arrow.rect.width() + ui.spacing().item_spacing.x
+    };
+    let narrow = most > 0.0;
+    let used = if narrow { arrow(ui, "◀", "The menus before", at > 0.0, at - width / 2.0) } else { 0.0 };
+    let mut area = egui::ScrollArea::horizontal()
+        .id_salt("menus")
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        // (the other arrow is as wide)
+        .max_width(width - 2.0 * used);
+    let slide = egui::Id::new("menus slide");
+    if let Some(to) = ui.data(|data| data.get_temp::<f32>(slide)) {
+        area = area.horizontal_scroll_offset(to);
+        ui.data_mut(|data| data.remove::<f32>(slide));
+    }
+    let shown = area.show(ui, |ui| {
+        ui.horizontal(|ui| {
+            for menu in menus(ui).iter().filter(|menu| menu.gained_focus()) {
+                menu.scroll_to_me(None);
+            }
+        });
+    });
+    let (at, room) = (shown.state.offset().x, shown.inner_rect.width());
+    let over = shown.content_size.x - room;
+    if narrow {
+        arrow(ui, "▶", "The menus after", at < over, at + width / 2.0);
+    }
+    if let Some(to) = asked {
+        ui.data_mut(|data| data.insert_temp(slide, to));
+        ui.ctx().request_repaint();
+    }
+    // (they fit without the arrows)
+    let now = if shown.content_size.x > width { over.max(1.0) } else { 0.0 };
+    if (now > 0.0) != narrow {
+        ui.ctx().request_repaint();
+    }
+    ui.data_mut(|data| data.insert_temp(id, (at, now)));
+}
+
+/// The items of a menu, that scroll when the window is not as tall.
+fn tall<R>(ui: &mut egui::Ui, items: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let height = ui.ctx().content_rect().height() - 2.0 * ui.spacing().interact_size.y;
+    egui::ScrollArea::vertical().max_height(height.max(60.0)).show(ui, items).inner
 }
 
 /// The Window menu: the windows open, then the commands that arrange them.
@@ -266,7 +328,7 @@ fn level(ui: &mut egui::Ui, prefix: &[&str], target: &dyn CommandTarget, bus: &m
             Entry::Menu(path) => {
                 let name = path[depth];
                 let menu = ui.menu_button((indent(ui), menu_keys::label(ui, depth, name)), |ui| {
-                    level(ui, path, target, bus);
+                    tall(ui, |ui| level(ui, path, target, bus));
                 });
                 menu_keys::note(&menu.response, depth, name, true);
             }
@@ -295,10 +357,17 @@ fn of_archive(spec: &CommandSpec) -> bool {
     spec.id.ends_with("insert-from-archive") || spec.id == name!("open-archive-entry")
 }
 
+/// Whether one of the entries of the submenu of `spec` is the one in the machine.
+fn has_current(spec: &CommandSpec) -> bool {
+    of_archive(spec) || spec.id == name!("cro-group")
+}
+
 /// What the submenu of `spec` says when it has nothing.
 fn none_of(spec: &CommandSpec) -> &'static str {
     if of_archive(spec) {
         "No disc image in the archive"
+    } else if spec.id == name!("cro-group") {
+        "No CRO opened"
     } else {
         "No recent disc"
     }
@@ -309,7 +378,10 @@ fn none_of(spec: &CommandSpec) -> &'static str {
 fn choices(spec: &CommandSpec, target: &dyn CommandTarget) -> Vec<(String, String, bool)> {
     let Some(s) = target.settings() else { return Vec::new() };
     let drive = usize::from(spec.id.starts_with("drive-b"));
-    if spec.id == name!("open-archive-entry") {
+    if spec.id == name!("cro-group") {
+        let groups = s.media.cro.as_ref().map(|cro| cro.groups(target.motherboard()));
+        groups.unwrap_or_default().into_iter().map(|(number, what, current)| (what, number, current)).collect()
+    } else if spec.id == name!("open-archive-entry") {
         // the files of the archive `file-open` opened last, and the one open now
         let Some(archive) = &s.media.archive else { return Vec::new() };
         let entries = archive.entries.iter().enumerate();
@@ -379,7 +451,7 @@ fn item(
     let text = menu_keys::label(ui, depth, &label);
     let why_not = format!("Not available now\n\n{}", spec.note);
     if spec.kind == Kind::Submenu {
-        let (entries, of_archive) = (choices(spec, target), of_archive(spec));
+        let (entries, has_current) = (choices(spec, target), has_current(spec));
         let response = ui.add_enabled_ui(state.enabled, |ui| {
             ui.menu_button((indent(ui), text), |ui| {
                 if entries.is_empty() {
@@ -387,7 +459,7 @@ fn item(
                 }
                 for (shown, arg, current) in entries {
                     // a long path scrolls under the pointer instead of widening the menu
-                    let shown = if of_archive {
+                    let shown = if has_current {
                         format!("{} {shown}", if current { "[x]" } else { "[ ]" })
                     } else {
                         shown
@@ -477,6 +549,59 @@ mod tests {
         .textures_delta
         .clear();
         tops
+    }
+
+    /// Every menu is reached in a window as narrow as a phone's: the arrows slide them.
+    #[test]
+    fn the_menus_that_do_not_fit_slide() {
+        let ctx = egui::Context::default();
+        let names = ["File", "Machine", "Video", "Audio", "Keyboard", "Debug", "Window", "Help"];
+        let frame = |width: f32, events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 300.0))),
+                events,
+                ..Default::default()
+            };
+            let mut last = egui::Rect::NOTHING;
+            ctx.run_ui(raw, |root| {
+                egui::Panel::top("bar").show(root, |ui| {
+                    egui::MenuBar::new().ui(ui, |ui| {
+                        paged(ui, |ui| {
+                            let menus: Vec<_> =
+                                names.iter().map(|name| ui.menu_button(*name, |ui| ui.label(*name)).response).collect();
+                            last = menus.last().unwrap().rect;
+                            menus
+                        });
+                    });
+                });
+            })
+            .textures_delta
+            .clear();
+            last
+        };
+        for _ in 0..3 {
+            frame(200.0, Vec::new());
+        }
+        assert!(frame(200.0, Vec::new()).left() > 200.0, "it does not fit");
+        let after = egui::pos2(190.0, 10.0);
+        let press = |pressed| egui::Event::PointerButton {
+            pos: after,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for _ in 0..6 {
+            frame(200.0, vec![egui::Event::PointerMoved(after), press(true)]);
+            frame(200.0, vec![press(false)]);
+            frame(200.0, Vec::new());
+        }
+        let last = frame(200.0, Vec::new());
+        assert!(last.right() <= 200.0, "{last:?}");
+        // a wide window has them all, no arrow
+        for _ in 0..3 {
+            frame(900.0, Vec::new());
+        }
+        assert!(frame(900.0, Vec::new()).right() < 900.0);
     }
 
     /// A check box and a radio button of a menu show their shortcut, as a plain item does.

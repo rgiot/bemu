@@ -249,6 +249,10 @@ static FINISHED: Mutex<Option<(Channel, Result<String, String>)>> = Mutex::new(N
 
 /// Start [`run`] in the background; false when one runs already. [`take_finished`] tells its end.
 pub fn start(channel: Channel) -> bool {
+    // (the tests run every command: the program to replace would be theirs)
+    if cfg!(test) {
+        return true;
+    }
     {
         let Ok(mut running) = RUNNING.lock() else { return false };
         if std::mem::replace(&mut *running, true) {

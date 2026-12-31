@@ -402,16 +402,16 @@ fn rom_set_run(id: &str, _: &str, target: &mut dyn CommandTarget) -> CommandResu
         // every ROM of the set that is in a slot goes, whatever the expansions are now: the set
         // was fitted for the ones that were plugged then
         for (slot, name) in rom_set_everything(id) {
-            if slot_holds(mb, slot, name) {
+            if slot_holds(mb, slot, &name) {
                 mb.set_upper_rom(slot, None).map_err(failed)?;
                 slots.push((slot, None));
             }
         }
     } else {
         for (slot, name) in rom_set(id, mb) {
-            let rom = bemu_base::roms::load_rom(name).map_err(failed)?;
+            let rom = bemu_base::roms::load_rom(&name).map_err(failed)?;
             mb.set_upper_rom(slot, Some(&rom)).map_err(failed)?;
-            slots.push((slot, Some(name.to_owned())));
+            slots.push((slot, Some(name)));
         }
     }
     // slot 7 was UniDOS or ParaDOS: AMSDOS again (when the machine has a disc interface)
@@ -475,7 +475,8 @@ fn symbos_run(target: &mut dyn CommandTarget) -> CommandResult {
             target,
             crate::symbos::CARTRIDGE,
             bemu_base::roms::SYMBOS_PLUS.get(),
-            false,
+            None,
+            cro::Machine::Kept,
         );
     }
     let id = id!("rom-set-symbos");
@@ -502,10 +503,10 @@ fn symbos_run(target: &mut dyn CommandTarget) -> CommandResult {
 /// SymbOS's ROMs in their slots.
 #[cfg(feature = "os-symbos")]
 fn symbos_roms(target: &mut dyn CommandTarget) -> Result<(), CommandError> {
-    for (slot, name) in crate::symbos::ROMS {
-        let rom = bemu_base::roms::load_rom(name).map_err(failed)?;
+    for (slot, name) in crate::symbos::roms() {
+        let rom = bemu_base::roms::load_rom(&name).map_err(failed)?;
         target.motherboard_mut().set_upper_rom(slot, Some(&rom)).map_err(failed)?;
-        note_rom(target, slot, Some(name.to_owned()));
+        note_rom(target, slot, Some(name));
     }
     Ok(())
 }
@@ -519,17 +520,19 @@ pub fn symbos_set_up(
     set_up: crate::symbos::SetUp,
     home: &std::path::Path,
 ) -> CommandResult {
+    use crate::background::prepared;
     use crate::symbos::SetUp;
     use bemu_ext_xmem::xmass::MODULE_SECTORS;
     if !target.has_file_system() || target.settings().is_none() {
         return Err(CommandError::Unsupported);
     }
     // the discs first: what fails leaves the machine as it is
+    let its = home.to_owned();
     let disc = match set_up {
-        SetUp::Disc => crate::symbos::floppy(home),
-        SetUp::M4 => crate::symbos::card(home),
+        SetUp::Disc => prepared("SymbOS's floppy disc", move || crate::symbos::floppy(&its)),
+        SetUp::M4 => prepared("SymbOS's files", move || crate::symbos::card(&its)),
         // (an image, not the folder: SymbOS writes its sectors)
-        SetUp::XMass { .. } | SetUp::Albireo { .. } => crate::symbos::disc(home, MODULE_SECTORS),
+        SetUp::XMass { .. } | SetUp::Albireo { .. } => prepared("SymbOS's disc", move || crate::symbos::disc(&its, MODULE_SECTORS)),
     };
     let disc = disc.map_err(failed)?;
     unplug_storage(target, set_up == SetUp::M4)?;
@@ -602,19 +605,27 @@ fn futureos_run(target: &mut dyn CommandTarget) -> CommandResult {
         return said("FutureOS removed");
     }
     let home = crate::futureos::home().ok_or_else(|| failed("no folder for FutureOS"))?;
-    futureos_roms(target, &home, false)?;
+    let roms = futureos_files(target, &home, false)?;
+    futureos_roms(target, roms)?;
     said("FutureOS fitted: reset, then |OS")
 }
 
-/// FutureOS's ROMs, for the machine and its language, in their slots.
+/// The files of FutureOS's ROMs, for the machine and its language, and the slot of each.
 #[cfg(feature = "os-futureos")]
-fn futureos_roms(target: &mut dyn CommandTarget, home: &std::path::Path, m4: bool) -> Result<(), CommandError> {
+fn futureos_files(target: &dyn CommandTarget, home: &std::path::Path, m4: bool) -> Result<Vec<(u8, std::path::PathBuf)>, CommandError> {
     if !target.has_file_system() || target.settings().is_none() {
         return Err(CommandError::Unsupported);
     }
     let slot = target.settings().map(|settings| settings.devices.m4_slot).filter(|_| m4);
     let mb = target.motherboard();
-    let roms = crate::futureos::roms(home, mb.model(), mb.keyboard_layout(), slot).map_err(CommandError::Unavailable)?;
+    let (its, model, layout) = (home.to_owned(), mb.model(), mb.keyboard_layout());
+    crate::background::prepared("FutureOS's ROMs", move || crate::futureos::roms(&its, model, layout, slot))
+        .map_err(CommandError::Unavailable)
+}
+
+/// FutureOS's ROMs in their slots.
+#[cfg(feature = "os-futureos")]
+fn futureos_roms(target: &mut dyn CommandTarget, roms: Vec<(u8, std::path::PathBuf)>) -> Result<(), CommandError> {
     for (slot, path) in roms {
         let rom = std::fs::read(&path).map_err(failed)?;
         target.motherboard_mut().set_upper_rom(slot, Some(&rom)).map_err(failed)?;
@@ -633,9 +644,16 @@ pub fn futureos_set_up(
 ) -> CommandResult {
     use crate::futureos::SetUp;
     let m4 = set_up == SetUp::M4;
-    // (what is not there yet first: what fails leaves the cards as they are)
-    futureos_roms(target, home, m4)?;
-    let disc = if m4 { crate::futureos::card(home) } else { crate::futureos::disc(home) }.map_err(failed)?;
+    // (what is not there yet first: what fails leaves the machine as it is)
+    let roms = futureos_files(target, home, m4)?;
+    let its = home.to_owned();
+    let disc = if m4 {
+        crate::background::prepared("FutureOS's files", move || crate::futureos::card(&its))
+    } else {
+        crate::background::prepared("FutureOS's disc", move || crate::futureos::disc(&its))
+    };
+    let disc = disc.map_err(failed)?;
+    futureos_roms(target, roms)?;
     unplug_storage(target, set_up == SetUp::M4)?;
     if target.motherboard().total_ram_kb() < 576 {
         target.motherboard_mut().set_total_ram_kb(Some(576)).map_err(failed)?;
@@ -698,7 +716,8 @@ fn impdos_roms(target: &mut dyn CommandTarget, home: &std::path::Path) -> Result
     if !target.has_file_system() || target.settings().is_none() {
         return Err(CommandError::Unsupported);
     }
-    let roms = crate::impdos::roms(home).map_err(failed)?;
+    let its = home.to_owned();
+    let roms = crate::background::prepared("impDOS's ROMs", move || crate::impdos::roms(&its)).map_err(failed)?;
     for set in [id!("rom-set-symbos"), id!("rom-set-unidos")] {
         if super::state_of(set, target).checked {
             run_command(target, set, None)?;
@@ -771,15 +790,16 @@ pub(super) fn symbos_install(target: &dyn CommandTarget) -> Vec<String> {
         if crate::symbos::installed(&root) {
             continue;
         }
-        notes.push(
-            match crate::symbos::cache_dir()
-                .ok_or_else(|| "no folder for bemu's downloads".to_owned())
-                .and_then(|cache| crate::symbos::install(&root, &cache))
-            {
-                Ok(files) => format!("SymbOS installed on {} ({files} files)", root.display()),
-                Err(e) => format!("SymbOS not installed on {}: {e}", root.display()),
-            },
-        );
+        let on = format!("SymbOS on {}", root.display());
+        let going_on = format!("SymbOS is being installed on {}", root.display());
+        let end = crate::background::job(&on, move || {
+            let cache = crate::symbos::cache_dir().ok_or_else(|| "no folder for bemu's downloads".to_owned());
+            match cache.and_then(|cache| crate::symbos::install(&root, &cache)) {
+                Ok(files) => Ok(format!("SymbOS installed on {} ({files} files)", root.display())),
+                Err(e) => Err(format!("SymbOS not installed on {}: {e}", root.display())),
+            }
+        });
+        notes.push(end.map_or(going_on, |end| end.unwrap_or_else(|e| e)));
     }
     notes
 }

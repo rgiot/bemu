@@ -45,8 +45,8 @@ CPC+ system cartridges, five bytes of which start BASIC without their menu.
 
 | Files | What | Whose |
 |---|---|---|
-| `os464`, `os664`, `os6128`, `basic464`, `basic664`, `basic6128`, `amsdos`; French: `os464_fr`, `basic464_fr`, `os6128_azerty`, `basic6128_azerty`; Spanish: `os6128_es`, `basic6128_es`; Danish: `os6128_dk` | The CPC's firmware, BASIC and AMSDOS | Amstrad and Locomotive Software. Amstrad has allowed their distribution with emulators that are not charged for, keeping its copyright. |
-| `plus_basic_uk.cpr`, `plus_basic_fr.cpr`, `plus_basic_es.cpr` | The system cartridge of the 464+ and 6128+ (English, French, Spanish): firmware, BASIC, AMSDOS, and the game Burnin' Rubber. bemu's change starts BASIC at once. `plus_system_*.cpr` are the originals, in this repository only | Amstrad and Locomotive Software, as above; Burnin' Rubber is Ocean Software's. |
+| `os464`, `os664`, `os6128`, `basic464`, `basic664`, `basic6128`, `amsdos`; French: `os464_fr`, `basic464_fr`, `os6128_azerty`, `basic6128_azerty`; Spanish: `os464_es`, `os6128_es`, `basic6128_es`; Danish: `os464_dk`, `basic464_dk`, `os6128_dk` | The CPC's firmware, BASIC and AMSDOS, of every country, in one file (`cpc_classic.cro`: `CPC_CLASSIC_ROMS.cro` of <https://github.com/Logon-System/CRO-Format>) | Amstrad and Locomotive Software. Amstrad has allowed their distribution with emulators that are not charged for, keeping its copyright. |
+| `plus_basic_uk`, `plus_basic_fr`, `plus_basic_es` | The system cartridge of the 464+ and 6128+ (English, French, Spanish) that only starts BASIC: firmware, BASIC, AMSDOS. The `CPC_PLUS_6128_BASIC ONLY` files of <https://github.com/Logon-System/CRO-Format>; they do not start the game of Amstrad's cartridge, Burnin' Rubber, of which one page of data is left | Amstrad and Locomotive Software, as above; Burnin' Rubber is Ocean Software's |
 | `m4rom` | The M4 board's ROM, v2.0.8 | Duke (M4Duke); its source is published at <https://github.com/M4Duke/m4rom>. |
 | `parados` | ParaDOS 1.2+, a DOS in place of AMSDOS. No licence is stated. | Quantum Solutions; version 1.2+ by Richard Wilson (BitWise Systems, 2015) |
 | `unidos`, `unidos-nova`, `unidos-albireo`, `unidos-m4`, `unitools` | UniDOS 1.51, its nodes, UniTools | Futurs' |
@@ -62,6 +62,9 @@ CPC+ system cartridges, five bytes of which start BASIC without their menu.
 | `sp0256-al2` | The 2K of allophones inside the SP0256-AL2, the speech chip of the SSA-1 and of dk'tronics' synthesiser. No permission was found. | General Instrument (now Microchip Technology) |
 | `rulezcharge` | RulezCharge 0.9b3m4 for the M4 | CPCrulez (<https://cpcrulez.fr>); its licence is unknown. |
 | `symbos-a`, `symbos-b`, `symbos-c`, `symbos-d`, `symbos-plus.cpr` | SymbOS 4.0 for the CPC: its four ROMs, from the preview "4.0 (improved)" of 4 March 2025 (<https://www.symbos.org/store/get.php?file=14>, `symbos-d` padded to 16K with zeros), and its CPC Plus cartridge, from `SymbOS-CPC40-ROM.zip` of <http://www.symbos.de/download/20250131-V40/symbos-cpc40.zip>. Its applications for a mass storage are not here: bemu downloads them from the same site when they are asked for. | Prodatron / SymbiosiS (<http://www.symbos.org>) |
+
+The executable has them packed, those of one system or program in one CRO file, which `crates/bemu-roms/build.rs` makes
+of these files as they are.
 
 Anyone who owns one of these and does not want it here can ask for its removal. Each sits behind
 a Cargo feature (`os-unidos`, `os-parados`, `os-symbos`, `app-orgams`, `app-hxc`, `app-catrun`, `ext-m4`, `ext-m4-wifi`, `ext-multiface`, `ext-speech`, `ext-ulifac`, `ext-vortex`), so a build can also leave it out.

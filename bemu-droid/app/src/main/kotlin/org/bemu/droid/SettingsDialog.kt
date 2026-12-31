@@ -95,11 +95,14 @@ fun SettingsDialog(initial: Settings, onApply: (Settings) -> Unit, onLicences: (
                 }
                 androidx.compose.foundation.layout.FlowRow {
                     val phone = Settings.languageFor(Settings.phoneLocale())
-                    listOf(
-                        Settings.AUTO to "Follow the phone (${if (phone == "fr") "French" else "English"})",
+                    val languages = listOf(
                         "en" to "English (QWERTY)",
                         "fr" to "French (AZERTY)",
-                    ).forEach { (choice, label) ->
+                        "es" to "Spanish (ñ)",
+                        "dk" to "Danish (æ, ø, å)",
+                    )
+                    val its = languages.first { it.first == phone }.second.substringBefore(" (")
+                    (listOf(Settings.AUTO to "Follow the phone ($its)") + languages).forEach { (choice, label) ->
                         FilterChip(
                             selected = s.languageChoice == choice,
                             onClick = { s = s.copy(languageChoice = choice) },

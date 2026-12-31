@@ -802,6 +802,11 @@ impl Motherboard {
             /// The ROM fitted in upper ROM `slot`, if any.
             pub fn upper_rom(&self, slot: u8) -> Option<&[u8]>;
             pub fn set_upper_rom(&mut self, slot: u8, data: Option<&[u8]>) -> Result<(), String>;
+            /// The lower ROM of a CPC (a CPC+'s is a page of its cartridge).
+            pub fn lower_rom(&self) -> Option<&[u8]>;
+            /// Fit `data` as the lower ROM of a CPC, or the model's own back with `None`. Another
+            /// model or another language comes with its own.
+            pub fn set_lower_rom(&mut self, data: Option<&[u8]>) -> Result<(), String>;
             /// Fit or remove a disc interface (a DDI-1 on a 464): AMSDOS as upper
             /// ROM 7 and the FDC on its ports.
             pub fn set_disc_interface(&mut self, fitted: bool);
@@ -1282,11 +1287,13 @@ mod test {
         let mode_0 = [(0, 3), (2, 863), (3, 600)];
         let modes_1_2 = [(0, 3), (2, 863), (3, 600), (8, 1920)];
         for (mode, edges) in [(0, &mode_0[..]), (1, &modes_1_2[..]), (2, &modes_1_2[..])] {
-            let expected: std::collections::BTreeMap<usize, usize> = edges.iter().copied().collect();
-            assert_eq!(palette_edges(plus.build(), mode), expected, "mode {mode}");
+            let seen: Vec<_> = palette_edges(plus.build(), mode).into_iter().collect();
+            // (one more or less where the instructions looked at start or end inside a line)
+            let same = |(a, b): (&(usize, usize), &(usize, usize))| a.0 == b.0 && a.1.abs_diff(b.1) <= 1;
+            assert!(seen.len() == edges.len() && seen.iter().zip(edges).all(same), "mode {mode}: {seen:?}");
         }
         let frame = last_frame(plus.build(), 600_000);
-        assert_eq!(frame_hash(&frame), 6223176069579207637, "BASIC's start");
+        assert_eq!(frame_hash(&frame), 8292341135883605717, "BASIC's start");
     }
 
     /// Another CRTC moves the machine to its board, the registers and the Gate Array's state

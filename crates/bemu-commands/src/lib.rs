@@ -18,6 +18,7 @@ pub mod webp;
 pub mod sound_export;
 pub mod shakerland;
 pub mod session_store;
+mod background;
 #[cfg(any(feature = "os-symbos", feature = "os-futureos", feature = "os-impdos", feature = "drive-sounds"))]
 mod downloads;
 #[cfg(feature = "drive-sounds")]

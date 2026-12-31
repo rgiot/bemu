@@ -83,7 +83,7 @@ pub fn classify(name: &str, bytes: &[u8]) -> Result<Kind, Unknown> {
     if starts(b"MV - SNA") {
         return Ok(Kind::Snapshot);
     }
-    if starts(b"RIFF") && matches!(bytes.get(8..12), Some(b"AMS!" | b"CXME")) {
+    if starts(b"RIFF") && matches!(bytes.get(8..12), Some(b"AMS!" | b"CXME" | b"CRO ")) {
         return Ok(Kind::Cartridge);
     }
     if is_web_page(bytes) {
@@ -93,7 +93,7 @@ pub fn classify(name: &str, bytes: &[u8]) -> Result<Kind, Unknown> {
     match lower.rsplit_once('.').map_or("", |(_, ext)| ext) {
         "dsk" | "hfe" => return Ok(Kind::Disc),
         "cdt" | "tzx" | "wav" | "voc" => return Ok(Kind::Tape),
-        "cpr" | "xpr" => return Ok(Kind::Cartridge),
+        "cpr" | "xpr" | "cro" => return Ok(Kind::Cartridge),
         "sna" => return Ok(Kind::Snapshot),
         "csl" => return Ok(Kind::Script),
         _ => {}

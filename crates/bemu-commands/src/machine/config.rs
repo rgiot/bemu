@@ -20,8 +20,8 @@ pub struct Config {
     /// the Gate Array) or "nop" (by short cuts, the picture made a character of the CRTC at a
     /// time).
     pub precision: String,
-    /// The language of the ROMs and of their keyboard: "en", "fr" (AZERTY; 464, 6128, Plus), "es"
-    /// (6128, Plus) or "dk" (6128). One the model has no ROMs of is left as English.
+    /// The language of the ROMs and of their keyboard: "en", "fr" (AZERTY) or "es" (464, 6128,
+    /// Plus), or "dk" (464, 6128). One the model has no ROMs of is left as English.
     pub language: String,
     /// "ctm" (the CTM644 colour monitor, on a CPC+ its CM14), "krusty" (one CTM644 as measured), "cm14"
     /// (the colour monitor of the Plus, as measured), "gt65" (green), "mm12" (grey), "trinitron", "atari" or

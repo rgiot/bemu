@@ -2,7 +2,7 @@
 
 use bemu::frame::FRAME_T_STATES;
 use bemu::keyboard::{CpcKey, KeyboardLayout};
-use bemu::machine::{Config, Input, Machine, JOY_DOWN, JOY_FIRE1, JOY_FIRE2, JOY_LEFT, JOY_RIGHT, JOY_UP};
+use bemu::machine::{groups_to_choose, Config, Input, Machine, JOY_DOWN, JOY_FIRE1, JOY_FIRE2, JOY_LEFT, JOY_RIGHT, JOY_UP};
 use bemu::psg::AudioConfig;
 use libretro_sys::*;
 use std::cell::RefCell;
@@ -20,6 +20,8 @@ struct Core {
     poll: Option<InputPollFn>,
     input: Option<InputStateFn>,
     machine: Option<Machine>,
+    /// The CRO loaded (its name and bytes) and the group in the machine, when it has several.
+    cro: Option<(String, Vec<u8>, usize)>,
     keys: Input,
     /// The CPC keys each key of the frontend's keyboard holds, by its code: the character it comes
     /// up with may be another (Shift released first).
@@ -93,23 +95,45 @@ static DESCRIPTORS: Declared<[InputDescriptor; 8]> = {
 };
 
 /// The core options: (key, description and values) of ENVIRONMENT_SET_VARIABLES.
-const OPTIONS: [(&CStr, &CStr); 6] = [
+const OPTIONS: [(&CStr, &CStr); 7] = [
     (c"bemu_model", c"Model; 6128|464|664|6128plus|464plus|gx4000"),
     (c"bemu_crtc", c"CRTC (1 is a 1A); auto|0|1|1B|2|3|4"),
     (c"bemu_language", c"Language (ROMs and keyboard); en|fr"),
     (c"bemu_autorun", c"Autorun the disc or tape; enabled|disabled"),
     (c"bemu_mouse", c"Mouse (Kempston: expansion port; AMX, Gunstick: joystick port); none|kempston|amx|gunstick"),
     (c"bemu_precision", c"Precision (auto: what ga gives, faster; ga: every tick of the Gate Array; nop: the picture a character at a time); auto|ga|nop"),
+    (c"bemu_cro_group", c"Group of a CRO (one of its cartridges or sets of ROMs, in its order); 1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16|17|18|19|20|21|22|23|24"),
 ];
+
+/// The value of the option `key`, as the frontend holds it.
+fn option(env: Option<EnvironmentFn>, key: &CStr) -> Option<String> {
+    let mut var = Variable { key: key.as_ptr(), value: std::ptr::null() };
+    let found = env.is_some_and(|env| unsafe { env(ENVIRONMENT_GET_VARIABLE, &mut var as *mut _ as *mut c_void) });
+    (found && !var.value.is_null()).then(|| unsafe { CStr::from_ptr(var.value) }.to_string_lossy().into_owned())
+}
+
+/// The rank, in a CRO, of the group the option asks.
+fn group_asked(env: Option<EnvironmentFn>) -> usize {
+    option(env, OPTIONS[6].0).and_then(|rank| rank.parse::<usize>().ok()).unwrap_or(1).saturating_sub(1)
+}
+
+/// The group `rank` of the CRO `name` (`bytes`) in `machine`, told on the frontend's screen with the
+/// number of the others (the last one when there are not as many). False: it does not start.
+fn load_group(env: Option<EnvironmentFn>, machine: &mut Machine, name: &str, bytes: &[u8], rank: usize) -> bool {
+    let groups = groups_to_choose(name, bytes);
+    let Some((told, what)) = groups.get(rank).or(groups.last()) else { return false };
+    let text = format!("Group {} of {}: {what} (core option)", (rank + 1).min(groups.len()), groups.len());
+    if let (Some(env), Ok(text)) = (env, std::ffi::CString::new(text)) {
+        let mut message = Message { msg: text.as_ptr(), frames: 250 };
+        unsafe { env(ENVIRONMENT_SET_MESSAGE, &mut message as *mut _ as *mut c_void) };
+    }
+    machine.load(&format!("{name}#{told}"), bytes.to_vec()).is_ok()
+}
 
 /// The settings the frontend holds, over the defaults; a mouse or the light gun plugged in port 1
 /// (`device`) over the mouse option.
 fn settings(env: Option<EnvironmentFn>, device: c_uint) -> Config {
-    let get = |key: &CStr| {
-        let mut var = Variable { key: key.as_ptr(), value: std::ptr::null() };
-        let found = env.is_some_and(|env| unsafe { env(ENVIRONMENT_GET_VARIABLE, &mut var as *mut _ as *mut c_void) });
-        (found && !var.value.is_null()).then(|| unsafe { CStr::from_ptr(var.value) }.to_string_lossy().into_owned())
-    };
+    let get = |key: &CStr| option(env, key);
     let mut config = Config::default();
     config.display = "raw".into(); // the frontend's shaders draw the monitor
     config.model = get(OPTIONS[0].0).unwrap_or(config.model);
@@ -198,7 +222,7 @@ pub unsafe extern "C" fn retro_get_system_info(info: *mut SystemInfo) {
     *info = SystemInfo {
         library_name: c"bemu".as_ptr(),
         library_version: concat!(env!("CARGO_PKG_VERSION"), "\0").as_ptr().cast(),
-        valid_extensions: c"dsk|hfe|cdt|tzx|wav|voc|cpr|xpr|sna|zip|7z|bin|bas".as_ptr(),
+        valid_extensions: c"dsk|hfe|cdt|tzx|wav|voc|cpr|xpr|cro|sna|zip|7z|bin|bas".as_ptr(),
         need_fullpath: false,
         block_extract: false,
     };
@@ -250,7 +274,15 @@ pub unsafe extern "C" fn retro_load_game(game: *const GameInfo) -> bool {
         }
         let Ok(mut machine) = Machine::new(settings(c.env, c.device), std::env::temp_dir()) else { return false };
         machine.set_audio(Some(AudioConfig { sample_rate: RATE, stereo: true, dc_filter: true }));
-        let loaded = machine.load(&name, bytes).is_ok();
+        let loaded = if groups_to_choose(&name, &bytes).is_empty() {
+            c.cro = None;
+            machine.load(&name, bytes).is_ok()
+        } else {
+            let rank = group_asked(c.env);
+            let loaded = load_group(c.env, &mut machine, &name, &bytes, rank);
+            c.cro = Some((name, bytes, rank));
+            loaded
+        };
         c.machine = Some(machine);
         loaded
     })
@@ -277,6 +309,11 @@ pub extern "C" fn retro_run() {
         let mut changed = false;
         if c.env.is_some_and(|env| unsafe { env(ENVIRONMENT_GET_VARIABLE_UPDATE, &mut changed as *mut _ as *mut c_void) }) && changed {
             let _ = machine.configure(settings(c.env, c.device)); // a new machine when the hardware changes
+            let asked = group_asked(c.env);
+            if let Some((name, bytes, rank)) = c.cro.as_mut().filter(|(_, _, rank)| *rank != asked) {
+                *rank = asked;
+                load_group(c.env, machine, name, bytes, asked);
+            }
         }
         // B, the main button, is Fire 2 (bit 4): the one of a one-button joystick (pin 6)
         let held = |id| unsafe { input(0, DEVICE_JOYPAD, 0, id) != 0 };
@@ -365,6 +402,30 @@ mod tests {
         assert!(unsafe { retro_unserialize(saved.as_ptr() as *const c_void, saved.len()) });
         unsafe { key_event(true, 0, 'a' as u32, 0) };
         retro_run();
+    }
+}
+
+#[cfg(test)]
+mod cro_tests {
+    use super::*;
+    use bemu::roms::cro::{Cro, Group, Rom, RomKind};
+
+    #[test]
+    fn the_group_asked_is_in_the_machine() {
+        super::tests::with_stack(|| {
+            let group = |number: u32| {
+                let mut group = Group::new(number, "Game");
+                group.roms = vec![Rom::new(RomKind::Bankable, 0, 0, "page 0", vec![0; 0x4000])];
+                group
+            };
+            let cro = Cro::from(vec![group(2), group(5)]).to_bytes();
+            let mut machine = Machine::new(Config::default(), std::env::temp_dir()).unwrap();
+            for (rank, number) in [(0, 2), (1, 5), (23, 5)] {
+                assert!(load_group(None, &mut machine, "games.cro", &cro, rank));
+                let there = machine.motherboard.cartridge().and_then(|cartridge| cartridge.group());
+                assert_eq!(there.map(|group| group.number), Some(number));
+            }
+        });
     }
 }
 

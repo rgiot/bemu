@@ -6,6 +6,7 @@
 extern crate swc_malloc;
 
 pub use bemu_chips::asic;
+pub use bemu_chips::cartridge;
 pub use bemu_firmware::amsdos_file;
 pub use bemu_firmware::open_media;
 pub use bemu_basic::autorun;
@@ -77,6 +78,7 @@ pub use bemu_core::state;
 pub use bemu_base::symbols;
 pub use bemu_media::tape;
 pub use bemu_media::volume;
+pub use bemu_core::cro;
 pub use bemu_basic::typist;
 #[cfg(not(target_arch = "wasm32"))]
 pub use bemu_commands::webp;

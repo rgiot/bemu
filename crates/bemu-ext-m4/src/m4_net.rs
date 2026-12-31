@@ -155,7 +155,11 @@ impl Network {
     /// The time zone set (`tz`, hours), or else the computer's.
     pub(crate) fn time_zone(&self) -> i64 {
         self.setting("tz")
-            .and_then(|tz| tz.trim().trim_start_matches('+').parse().ok())
+            .and_then(|tz| {
+                let tz = tz.trim();
+                let (sign, hours) = tz.strip_prefix('-').map_or((1, tz.strip_prefix('+').unwrap_or(tz)), |west| (-1, west));
+                bemu_base::numbers::parse(hours).map(|hours| sign * i64::from(hours))
+            })
             .unwrap_or_else(|| bemu_base::calendar::local_offset_seconds() / 3600)
     }
 
@@ -996,6 +1000,19 @@ mod test {
             5,
             "connected"
         );
+    }
+
+    #[test]
+    fn the_time_zone_is_a_number_as_everywhere() {
+        let mut net = network();
+        for (tz, hours) in [("2", 2), ("+2", 2), (" -5 ", -5), ("&A", 10)] {
+            net.settings = vec![("tz".into(), tz.into())];
+            assert_eq!(net.time_zone(), hours, "{tz}");
+        }
+        net.settings.clear();
+        let own = net.time_zone();
+        net.settings = vec![("tz".into(), "--2".into())];
+        assert_eq!(net.time_zone(), own, "not a number: the computer's");
     }
 
     #[test]

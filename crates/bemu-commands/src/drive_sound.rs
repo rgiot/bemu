@@ -83,8 +83,17 @@ impl Recording {
 
     /// From bemu's folder.
     pub fn kept() -> Result<Self, String> {
-        let folder = crate::session_store::config_dir().ok_or("no folder for the disc drive's sounds")?;
-        Self::load(&folder.join("sounds"))
+        let folder = Self::folder().ok_or("no folder for the disc drive's sounds")?;
+        crate::background::prepared("the disc drive's sounds", move || Self::load(&folder))
+    }
+
+    /// Whether [`Self::kept`] has nothing to download.
+    pub fn downloaded() -> bool {
+        Self::folder().is_some_and(|folder| folder.join("drive.raw").is_file())
+    }
+
+    fn folder() -> Option<std::path::PathBuf> {
+        crate::session_store::config_dir().map(|dir| dir.join("sounds"))
     }
 }
 

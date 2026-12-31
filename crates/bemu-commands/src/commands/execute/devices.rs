@@ -183,7 +183,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                         files.m4_sd = Some(arg.path()?);
                     }
                     id!("m4-select-rom") => {
-                        let arg = arg!(command, "The M4's ROM", ArgKind::OpenFile(&["rom", "bin"]));
+                        let arg = arg!(command, "The M4's ROM", ArgKind::OpenFile(ROMS));
+                        if let Err(answer) = cro::rom_file(id, &arg) {
+                            return answer;
+                        }
                         files.m4_rom = Some(arg.text());
                     }
                     id!("m4-set-slot") => {
@@ -411,9 +414,12 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let arg = arg!(
                 command,
                 "The printer's 16K EPROM",
-                ArgKind::OpenFile(&["rom", "bin"])
+                ArgKind::OpenFile(ROMS)
             );
-            let (_, bytes) = arg.bytes()?;
+            let bytes = match cro::rom_file(id, &arg) {
+                Ok((_, bytes)) => bytes,
+                Err(answer) => return answer,
+            };
             dmp2000_mut(target.motherboard_mut())?
                 .load_font_rom(&bytes)
                 .map_err(failed)?;
@@ -650,8 +656,11 @@ fn stop_card<T: bemu_ext_multiface::StopCard>(
     }
     let mut files = devices(target)?;
     if command.id.as_str().ends_with("-select-rom") {
-        let arg = arg!(command, "Its ROM (8K)", ArgKind::OpenFile(&["rom", "bin"]));
-        let (file, data) = arg.bytes()?;
+        let arg = arg!(command, "Its ROM (8K)", ArgKind::OpenFile(ROMS));
+        let (file, data) = match cro::rom_file(command.id, &arg) {
+            Ok(rom) => rom,
+            Err(answer) => return answer,
+        };
         *rom_of(&mut files) = Some((file, data.into()));
     }
     // the ROM chosen, else the one bemu comes with
@@ -759,8 +768,11 @@ fn hackit(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     }
     let mut files = devices(target)?;
     if command.id == id!("hackit-select-rom") || files.hackit.is_none() {
-        let arg = arg!(command, "Hackit's ROM (16K)", ArgKind::OpenFile(&["rom", "bin"]));
-        let (file, data) = arg.bytes()?;
+        let arg = arg!(command, "Hackit's ROM (16K)", ArgKind::OpenFile(ROMS));
+        let (file, data) = match cro::rom_file(command.id, &arg) {
+            Ok(rom) => rom,
+            Err(answer) => return answer,
+        };
         files.hackit = Some((file, data.into()));
     }
     // (the switch of a card already there stays where it is)
@@ -798,8 +810,11 @@ fn vortex(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     let kept = match id {
         id!("expansion-vortex-toggle") => None,
         id!("vortex-select-rom") => {
-            let arg = arg!(command, "The ROM of the Vortex RAM card (16K)", ArgKind::OpenFile(&["rom", "bin"]));
-            let (file, data) = arg.bytes()?;
+            let arg = arg!(command, "The ROM of the Vortex RAM card (16K)", ArgKind::OpenFile(ROMS));
+            let (file, data) = match cro::rom_file(command.id, &arg) {
+                Ok(rom) => rom,
+                Err(answer) => return answer,
+            };
             files.vortex_rom = Some((file, data.into()));
             None
         }
@@ -1020,12 +1035,15 @@ fn ulifac(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             let name = match file.trim() {
                 "" => {
                     settings(target)?.devices.ulifac_slot = Some(slot);
-                    return ask(id, "ROM file", ArgKind::OpenFile(&["rom", "bin"]));
+                    return ask(id, "ROM file", ArgKind::OpenFile(ROMS));
                 }
                 "none" => None,
                 file => Some(rom_name(target, file)),
             };
-            let rom = name.as_deref().map(bemu_base::roms::load_rom).transpose().map_err(failed)?;
+            let rom = match name.as_deref().map(|name| cro::rom_or_question(id, &format!("{slot}="), name)).transpose() {
+                Ok(rom) => rom,
+                Err(answer) => return answer,
+            };
             // (a file that is no ROM is kept out of the settings too)
             match card(target) {
                 Some(card) => card.set_rom(slot, rom.as_deref()),
@@ -1064,10 +1082,19 @@ fn play2cpc(command: &Command, target: &mut dyn CommandTarget) -> CommandResult 
             if target.motherboard().model().is_plus() {
                 return Err(CommandError::Unavailable("a CPC+ has its own cartridge port: File > Cartridge".into()));
             }
-            let arg = arg!(command, "The cartridge in the Play2CPC", ArgKind::OpenFile(&["cpr", "xpr", "zip"]));
-            let (name, data) = arg.bytes()?;
-            let message = format!("the Play2CPC: {name}");
-            (Some(Play2Cpc::from_bytes(&data, &name, None).map_err(failed)?), Some(name), message)
+            let arg = arg!(command, "The cartridge in the Play2CPC", ArgKind::OpenFile(CARTRIDGES));
+            let (name, data, group) = media::cartridge_file(&arg)?;
+            // (a page, whose file is given as bytes, has the first group)
+            let groups = match arg.path().is_ok() && group.is_none() {
+                true => cro::cartridges(&name, &data),
+                false => Vec::new(),
+            };
+            if groups.len() > 1 {
+                return ask(command.id, "The group of the CRO to put in the Play2CPC", ArgKind::Pick(groups));
+            }
+            let card = Play2Cpc::from_bytes(&data, &name, group.as_deref()).map_err(failed)?;
+            let name = group.map_or(name.clone(), |group| format!("{name}#{group}"));
+            (Some(card), Some(name.clone()), format!("the Play2CPC: {name}"))
         }
         id!("play2cpc-eject") => (Some(Play2Cpc::default()), None, "the Play2CPC has no cartridge".to_owned()),
         _ if target.motherboard().has_expansion::<Play2Cpc>() => (None, None, "the Play2CPC is unplugged".to_owned()),
@@ -1541,6 +1568,24 @@ fn c4cpc_holds(mb: &Motherboard) -> String {
     }
 }
 
+/// The firmware downloaded to a PicoGX's card that has none; an error when that is left to the
+/// background.
+#[cfg(feature = "ext-picogx")]
+fn picogx_firmware(card: std::path::PathBuf) -> Result<Result<Option<&'static str>, String>, CommandError> {
+    use bemu_ext_picogx::picogx::PicoGx;
+    let fetched = crate::background::prepared("the PicoGX's firmware", move || {
+        let picogx = PicoGx::open(&card)?;
+        if !picogx.has_firmware() {
+            crate::background::may_download()?;
+        }
+        picogx.fetch_firmware()
+    });
+    match fetched {
+        Err(e) if crate::background::awaited() => Err(CommandError::Unavailable(e)),
+        fetched => Ok(fetched),
+    }
+}
+
 /// The PicoGX, in the cartridge slot: put in with its card, taken out, its menu, a cartridge.
 #[cfg(feature = "ext-picogx")]
 fn picogx(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
@@ -1552,7 +1597,8 @@ fn picogx(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
         id!("picogx-remove") | id!("picogx-menu") | id!("picogx-start") if !plugged => Err(absent()),
         id!("picogx-menu") => {
             let mb = target.motherboard_mut();
-            let fetched = mb.cartridge_device::<PicoGx>().ok_or_else(absent)?.fetch_firmware();
+            let card = mb.cartridge_device::<PicoGx>().ok_or_else(absent)?.card().to_owned();
+            let fetched = picogx_firmware(card)?;
             mb.power_on_cartridge_device().map_err(failed)?;
             mb.restart();
             said(picogx_holds(mb, fetched))
@@ -1580,7 +1626,7 @@ fn picogx(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
                 _ => arg!(command, "The PicoGX's micro SD card, a folder", ArgKind::Folder).path()?,
             };
             let picogx = PicoGx::open(&card).map_err(failed)?;
-            let fetched = picogx.fetch_firmware();
+            let fetched = picogx_firmware(card.clone())?;
             let mb = target.motherboard_mut();
             if !mb.model().is_plus() {
                 mb.change_model(CpcModel::Cpc6128Plus);
@@ -1633,10 +1679,13 @@ fn xmem(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
             let rom = match file.trim() {
                 "" => {
                     settings(target)?.devices.xmem_place = Some(place);
-                    return ask(id, "ROM file", ArgKind::OpenFile(&["rom", "bin"]));
+                    return ask(id, "ROM file", ArgKind::OpenFile(ROMS));
                 }
                 "none" => None,
-                file => Some(bemu_base::roms::load_rom(file).map_err(failed)?),
+                file => match cro::rom_or_question(id, &format!("{place}="), file) {
+                    Ok(rom) => Some(rom),
+                    Err(answer) => return answer,
+                },
             };
             let mut rom = rom.as_deref();
             // the card's firmware is one file with its BASIC

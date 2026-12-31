@@ -8,18 +8,18 @@ use bemu_chips::expansion_port::DeviceState;
 
 /// The encoding of [`Motherboard::save_state`]: a state of another version is refused (the
 /// snapshot then loads from its standard chunks only).
-pub const STATE_VERSION: u32 = 33;
+pub const STATE_VERSION: u32 = 34;
 
 /// The tape deck's head, as saved: index, remaining, level, PLAY down, the motor's spin-up and
 /// coasting.
 pub(crate) type SavedHead = Option<(u64, i64, bool, bool, u32, u32)>;
 
-/// What a state keeps of the media: the tape's head, the slot of a large cartridge.
+/// What a state keeps of the media: the tape's head, where the port of a large cartridge is.
 pub(crate) type SavedMedia = (SavedHead, Option<u32>);
 
 impl<V: VideoChips> Board<V> {
     /// The state of the chips and of the board, without the RAM, the media (discs, tape: but
-    /// where the tape's head and a large cartridge's slot are), the cards' own state and the host's
+    /// where the tape's head and a large cartridge's port are), the cards' own state and the host's
     /// side (logs, watches, hooks).
     pub fn save_state(&self) -> Vec<u8> {
         let head: SavedHead = self.tape.as_ref().map(|deck| {
@@ -29,7 +29,7 @@ impl<V: VideoChips> Board<V> {
         postcard::to_extend(&STATE_VERSION, Vec::new())
             .and_then(|bytes| postcard::to_extend(self, bytes))
             .and_then(|bytes| postcard::to_extend(&head, bytes))
-            .and_then(|bytes| postcard::to_extend(&self.memory.cartridge().map(|c| c.slot() as u32), bytes))
+            .and_then(|bytes| postcard::to_extend(&self.memory.cartridge().map(|c| c.position()), bytes))
             .expect("the machine's state encodes")
     }
 
@@ -143,7 +143,7 @@ impl<V: VideoChips> Board<V> {
             });
         }
         if let (Some(cartridge), Some(slot)) = (self.memory.cartridge_mut(), cartridge_slot) {
-            cartridge.set_slot(slot as usize);
+            cartridge.set_position(slot);
         }
         self.cpu = cpu;
         self.video_read = video_read;

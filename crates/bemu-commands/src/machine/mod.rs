@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use bemu_firmware::amsdos_file;
 use bemu_basic::autorun::{self, MediaKind};
 use bemu_display::display::{CrtProfile, DisplayMode, Warp};
+use bemu_base::roms::cro::Cro;
 use bemu_chips::fdc::FdcDrive;
 use crate::frame::FRAME_T_STATES;
 use bemu_input::joystick::JoystickState;
@@ -266,6 +267,20 @@ fn kind_of(name: &str) -> Option<MediaKind> {
     })
 }
 
+/// The groups to choose from when `name`, whose best file ([`Machine::load`]) is a CRO of several of
+/// them, is loaded: what follows a `#` after `name` to load each, and what it is. Else none.
+pub fn groups_to_choose(name: &str, bytes: &[u8]) -> Vec<(String, String)> {
+    match open_media::archive_entries(bytes, &["ym"]).into_iter().next() {
+        Some(entry) if entry.kind == Kind::Cartridge => {
+            let data = open_media::archive_file(bytes, &entry.path).unwrap_or_default();
+            let groups = bemu_core::cro::to_choose(&entry.path, &data).into_iter();
+            groups.map(|(number, what)| (format!("{}#{number}", entry.path), what)).collect()
+        }
+        Some(_) => Vec::new(),
+        None => bemu_core::cro::to_choose(name, bytes),
+    }
+}
+
 /// Whether `bytes` are an archive (zip, 7z, gzip), which `archive_entries` found nothing in.
 fn is_archive(bytes: &[u8]) -> bool {
     bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"7z\xbc\xaf\x27\x1c") || bytes.starts_with(b"Rar!\x1a\x07") || bytes.starts_with(&[0x1f, 0x8b])
@@ -358,7 +373,15 @@ impl Machine {
     ///
     /// The other discs of an archive whose first disc is started are at hand for drive A
     /// ([`Self::discs`]): the next discs of a game.
+    ///
+    /// `games.cro#3`, or `archive.zip#games.cro#3`, is the group 3 of a CRO ([`groups_to_choose`]).
     pub fn load(&mut self, name: &str, bytes: Vec<u8>) -> Result<Option<String>, String> {
+        if let (file, Some(group)) = bemu_base::roms::split_cro(name) {
+            if let (_, Some(entry)) = bemu_media::disc_image::split_disc_spec(file) {
+                let data = open_media::archive_file(&bytes, entry).map_err(|e| format!("{name}: {e}"))?;
+                return self.load(&format!("{}#{group}", file_name(entry)), data);
+            }
+        }
         let entries = open_media::archive_entries(&bytes, &["ym"]);
         let (name, bytes, others) = match entries.first() {
             Some(entry) => {
@@ -617,7 +640,8 @@ impl Machine {
         let cartridge = medium.as_ref().filter(|m| m.kind == MediaKind::Cartridge);
         // a cartridge needs a CPC+
         let model = match (cartridge, self.config.model()?) {
-            (Some(_), model) if !model.is_plus() => Some(CpcModel::Cpc6128Plus),
+            // (a CRO chooses its machine)
+            (Some(medium), model) if !model.is_plus() && !Cro::is_cro(&medium.bytes) => Some(CpcModel::Cpc6128Plus),
             _ => None,
         };
         let mut motherboard = self.config.build(model, &self.sd)?;
@@ -646,9 +670,15 @@ impl Machine {
                     typed = Some(autorun::tape_command(motherboard.has_disc_interface()));
                 }
                 MediaKind::Cartridge => {
-                    let cartridge = bemu_chips::asic::Cartridge::from_bytes(&medium.bytes, name, None)?;
-                    motherboard.insert_cartridge(Some(cartridge));
-                    motherboard.restart();
+                    if Cro::is_cro(&medium.bytes) {
+                        let cro = Cro::from_buffer(&medium.bytes).map_err(|e| format!("{name}: {e}"))?;
+                        let group = bemu_base::roms::split_cro(name).1;
+                        bemu_core::cro::put(&mut motherboard, &cro, group, bemu_core::cro::Machine::Best)?;
+                    } else {
+                        let cartridge = bemu_chips::asic::Cartridge::from_bytes(&medium.bytes, name, None)?;
+                        motherboard.insert_cartridge(Some(cartridge));
+                        motherboard.restart();
+                    }
                 }
                 MediaKind::Snapshot => {}
             }
@@ -1290,6 +1320,29 @@ mod tests {
         machine.load("pack.zip", zip(&[("a/GAME.BIN", &file)])).unwrap();
         run_seconds(&mut machine, 10);
         assert_eq!(machine.motherboard.read_bank_byte(2, 0x1000), Some(0x42));
+    }
+
+    /// A CRO of several groups gives them to choose from, in an archive too, and loads the one told.
+    #[test]
+    fn a_group_of_a_cro_is_chosen() {
+        use bemu_base::roms::cro::{Group, Rom, RomKind};
+        let group = |number: u32| {
+            let mut group = Group::new(number, format!("Game {number}"));
+            group.roms = vec![Rom::new(RomKind::Bankable, 0, 0, "page 0", vec![number as u8; 0x4000])];
+            group
+        };
+        let cro = Cro::from(vec![group(1), group(4)]).to_bytes();
+        let archive = zip(&[("deep/games.cro", &cro), ("readme.txt", b"hi")]);
+        for (name, bytes, second) in [("games.cro", &cro, "4"), ("pack.zip", &archive, "deep/games.cro#4")] {
+            let groups = groups_to_choose(name, bytes);
+            assert_eq!(groups.iter().map(|(spec, _)| spec.as_str()).nth(1), Some(second));
+            let mut machine = Machine::new(Config::default(), sd()).unwrap();
+            machine.load(&format!("{name}#{second}"), bytes.clone()).unwrap();
+            let there = machine.motherboard.cartridge().and_then(|cartridge| cartridge.group());
+            assert_eq!(there.map(|group| group.number), Some(4), "{name}");
+            assert!(machine.motherboard.model().is_plus());
+        }
+        assert!(groups_to_choose("game.dsk", &game_disc()).is_empty());
     }
 
     #[test]

@@ -347,6 +347,13 @@ fn area_of(key: WindowKey) -> egui::Id {
 
 fn new_context() -> egui::Context {
     let ctx = egui::Context::default();
+    // the arrows and the like the interface's font has not: those of the font of the code
+    let mut fonts = egui::FontDefinitions::default();
+    let code = fonts.families.get(&egui::FontFamily::Monospace).cloned().unwrap_or_default();
+    let its = fonts.families.entry(egui::FontFamily::Proportional).or_default();
+    let more: Vec<_> = code.into_iter().filter(|font| !its.contains(font)).collect();
+    its.extend(more);
+    ctx.set_fonts(fonts);
     ctx.set_theme(egui::Theme::Dark);
     ctx.global_style_mut(|style| {
         style.interaction.tooltip_delay = 0.4;
@@ -1707,6 +1714,10 @@ mod tests {
             !egui::FontDefinitions::default().font_data.is_empty(),
             "egui is built without its fonts: enable its `default_fonts` feature"
         );
+        let ctx = Gui::new().ctx;
+        ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        let font = egui::FontId::proportional(13.0);
+        assert!(ctx.fonts_mut(|fonts| fonts.has_glyphs(&font, "◀▶→⬆−…é")));
     }
 
     pub(super) struct Target(

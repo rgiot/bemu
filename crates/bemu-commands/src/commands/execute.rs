@@ -593,43 +593,37 @@ fn has_dmp2000(mb: &Mb) -> bool {
 }
 
 /// The ROMs of a set, in their slots.
-fn rom_set(id: Id, mb: &Mb) -> Vec<(u8, &'static str)> {
+fn rom_set(id: Id, mb: &Mb) -> Vec<(u8, String)> {
+    use bemu_base::roms;
     match id {
-        id!("rom-set-orgams") => vec![
-            (10, "inner://orgams"),
-            (11, "inner://orgext"),
-            (12, "inner://monogams"),
-            (13, "inner://bricbrac"),
-            (14, "inner://orgass"),
-        ],
-        id!("rom-set-parados") => vec![(7, "inner://parados")],
+        #[cfg(feature = "app-orgams")]
+        id!("rom-set-orgams") => roms::ORGAMS_CRO.upper_roms(0),
+        #[cfg(feature = "os-parados")]
+        id!("rom-set-parados") => roms::PARADOS_CRO.upper_roms(0),
+        #[cfg(feature = "os-unidos")]
         id!("rom-set-unidos") => {
+            let mut set = roms::UNIDOS_CRO.upper_roms(0);
+            set.push((15, "inner://amsdos".to_owned()));
             #[allow(unused_mut)]
-            let mut set = vec![
-                (7, "inner://unidos"),
-                (14, "inner://unitools"),
-                (15, "inner://amsdos"),
-            ];
+            let mut nodes: Vec<u32> = Vec::new();
             #[cfg(feature = "ext-nova")]
-            if mb.has_expansion::<bemu_ext_nova::nova::Nova>() {
-                set.push((1, "inner://unidos-nova"));
-            }
+            nodes.extend(mb.has_expansion::<bemu_ext_nova::nova::Nova>().then_some(1));
             #[cfg(feature = "ext-albireo")]
-            if mb.has_expansion::<bemu_ext_albireo::ch376::Albireo>() {
-                set.push((27, "inner://unidos-albireo"));
-            }
+            nodes.extend(mb.has_expansion::<bemu_ext_albireo::ch376::Albireo>().then_some(2));
             #[cfg(feature = "ext-m4")]
-            if mb.has_expansion::<bemu_ext_m4::m4::M4Board>() {
-                set.push((1, "inner://unidos-m4"));
-            }
+            nodes.extend(mb.has_expansion::<bemu_ext_m4::m4::M4Board>().then_some(3));
+            set.extend(nodes.into_iter().flat_map(|node| roms::UNIDOS_CRO.upper_roms(node)));
             let _ = mb;
             set
         }
-        id!("rom-set-rulezcharge") => vec![(5, "inner://rulezcharge")],
-        id!("rom-set-hxc") => vec![(bemu_base::roms::hxc_slot(mb.model()), bemu_base::roms::HXC_ROM)],
-        id!("rom-set-catrun") => vec![(bemu_base::roms::CATRUN_SLOT, bemu_base::roms::CATRUN_ROM)],
+        #[cfg(feature = "ext-m4-wifi")]
+        id!("rom-set-rulezcharge") => roms::RULEZCHARGE_CRO.upper_roms(0),
+        // (its slot depends on the machine)
+        id!("rom-set-hxc") => vec![(roms::hxc_slot(mb.model()), roms::HXC_ROM.to_owned())],
+        #[cfg(feature = "app-catrun")]
+        id!("rom-set-catrun") => roms::CATRUN_CRO.upper_roms(0),
         #[cfg(feature = "os-symbos")]
-        id!("rom-set-symbos") => crate::symbos::ROMS.to_vec(),
+        id!("rom-set-symbos") => crate::symbos::roms(),
         _ => Vec::new(),
     }
 }
@@ -637,24 +631,19 @@ fn rom_set(id: Id, mb: &Mb) -> Vec<(u8, &'static str)> {
 /// Every ROM a set may have put in a slot, whatever the expansions are now (the variants of
 /// UniDOS follow the expansion that was plugged when the set was fitted): what removing the set
 /// takes out.
-fn rom_set_everything(id: Id) -> Vec<(u8, &'static str)> {
-    let mut all = match id {
-        id!("rom-set-unidos") => vec![
-            (7, "inner://unidos"),
-            (14, "inner://unitools"),
-            (15, "inner://amsdos"),
-            (1, "inner://unidos-nova"),
-            (1, "inner://unidos-m4"),
-            (27, "inner://unidos-albireo"),
-        ],
-        id!("rom-set-hxc") => [CpcModel::Cpc464, CpcModel::Cpc6128].map(|model| (bemu_base::roms::hxc_slot(model), bemu_base::roms::HXC_ROM)).to_vec(),
+fn rom_set_everything(id: Id) -> Vec<(u8, String)> {
+    use bemu_base::roms;
+    match id {
+        #[cfg(feature = "os-unidos")]
+        id!("rom-set-unidos") => {
+            let mut all = rom_set(id, &Mb::default());
+            all.extend((1..=3).flat_map(|node| roms::UNIDOS_CRO.upper_roms(node)));
+            all
+        }
+        id!("rom-set-hxc") => [CpcModel::Cpc464, CpcModel::Cpc6128].map(|model| (roms::hxc_slot(model), roms::HXC_ROM.to_owned())).to_vec(),
         // the others have no variants
-        _ => Vec::new(),
-    };
-    if all.is_empty() {
-        all = rom_set(id, &Mb::default());
+        _ => rom_set(id, &Mb::default()),
     }
-    all
 }
 
 /// SymbOS's cartridge for the CPC Plus, and whether it is the one in the slot (its first page).
@@ -680,6 +669,14 @@ pub(super) fn slot_holds(mb: &Mb, slot: u8, name: &str) -> bool {
     }
 }
 
+/// Whether the lower ROM is the ROM `name`.
+pub(super) fn lower_rom_is(mb: &Mb, name: &str) -> bool {
+    match (mb.lower_rom(), bemu_base::roms::load_rom(name)) {
+        (Some(fitted), Ok(rom)) => fitted.starts_with(&rom[..rom.len().min(0x4000)]),
+        _ => false,
+    }
+}
+
 /// Note the ROM fitted by name in `slot` (`None`: the slot emptied, or its ROM given as bytes),
 /// for the session to keep it.
 fn note_rom(target: &mut dyn CommandTarget, slot: u8, name: Option<String>) {
@@ -688,6 +685,13 @@ fn note_rom(target: &mut dyn CommandTarget, slot: u8, name: Option<String>) {
             Some(name) => settings.devices.roms.insert(slot, name),
             None => settings.devices.roms.remove(&slot),
         };
+    }
+}
+
+/// Note the lower ROM fitted by name (`None`: the model's own, or one given as bytes), as [`note_rom`].
+fn note_lower_rom(target: &mut dyn CommandTarget, name: Option<String>) {
+    if let Some(settings) = target.settings_mut() {
+        settings.devices.lower_rom = name;
     }
 }
 
@@ -779,6 +783,10 @@ pub(crate) use choices::crtc_choice;
 #[cfg(feature = "debug")]
 mod debug;
 mod devices;
+/// The files that hold ROMs, and those that hold cartridges.
+pub(crate) const ROMS: &[&str] = &["rom", "bin", "cro"];
+pub(crate) const CARTRIDGES: &[&str] = &["cpr", "xpr", "cro", "zip"];
+pub(crate) mod cro;
 pub mod disc_editor;
 mod machine;
 mod media;
@@ -809,6 +817,7 @@ const AREA_RUNS: &[AreaRun] = &[
     tools::run,
     demozoo::run,
     open::run,
+    cro::run,
     play::run,
 ];
 
@@ -824,6 +833,7 @@ const AREA_STATES: &[AreaState] = &[
     tools::state,
     demozoo::state,
     open::state,
+    cro::state,
     play::state,
 ];
 
@@ -1234,6 +1244,30 @@ mod archive_test {
         change(&mut host.0, 5);
         host.0.save_modified_discs();
         assert_eq!(host.0.take_disc_errors().len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The sounds of the disc drive come in the background, then its command goes on.
+    #[cfg(feature = "drive-sounds")]
+    #[test]
+    #[ignore = "downloads the disc drive's sounds"]
+    fn a_window_goes_on_while_a_command_downloads() {
+        let dir = std::env::temp_dir().join(format!("bemu_background_{}", std::process::id()));
+        std::env::set_var("BEMU_CONFIG_DIR", &dir);
+        let mut host = Host(Mb::default(), HostSettings::default());
+        let mut bus = CommandBus::default();
+        bus.in_background();
+        bus.push_id("audio-drive-toggle");
+        let started = std::time::Instant::now();
+        bus.run(&mut host);
+        assert!(started.elapsed().as_millis() < 100 && !host.1.drive_sounds);
+        assert!(bus.take_reports().next().is_some_and(|report| report.result.unwrap().unwrap().contains("being downloaded")));
+        while !host.1.drive_sounds {
+            assert!(started.elapsed().as_secs() < 60);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            bus.run(&mut host);
+            assert!(bus.take_reports().all(|report| report.result.is_ok()));
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

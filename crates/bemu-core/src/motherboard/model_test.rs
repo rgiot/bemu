@@ -443,10 +443,10 @@ fn a_plus_maps_its_cartridge_and_its_register_page() {
     assert_eq!(mb.crtc().crtc_type(), CrtcType::Crtc3, "the ASIC's CRTC");
     assert!(mb.has_disc_interface() && mb.has_ram_banking());
     let lower_rom: Vec<u8> = (0..0x4000).map(|address| mb.read_byte(address)).collect();
-    assert_ne!(
-        &lower_rom[..],
-        &bemu_base::roms::OS6128[..],
-        "the lower ROM is the cartridge's (Plus) firmware"
+    assert!(mb.lower_rom().is_none(), "a CPC+ has no ROM of its own");
+    assert!(
+        bemu_base::roms::PLUS_SYSTEM_UK[12 + 8..].starts_with(&lower_rom),
+        "the lower ROM is the cartridge's firmware"
     );
 
     // RMR2 does not exist while the lock is closed

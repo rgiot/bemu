@@ -55,6 +55,9 @@ CPCLIB = re.compile(
 # a crate of cpclib in a lockfile: its version, and where it comes from (nothing: a folder)
 LOCKED = re.compile(r'^name = "(cpclib(?:-[a-z0-9-]+)?)"\nversion = "([^"]+)"\n(source = "([^"]*)"\n)?', re.MULTILINE)
 
+# a crate of cpclib asked for at a commit, in a Cargo.toml: `cpclib-cro = { ..., git = "URL", rev = "SHA" }`
+AT_COMMIT = re.compile(r'^cpclib-[a-z0-9-]+ = \{[^}\n]*\bgit = "([^"]+)", rev = "([0-9a-f]{40})"', re.MULTILINE)
+
 
 def version_code(version):
     """Android's number for `version`: a release candidate comes before its release."""
@@ -125,15 +128,20 @@ def cpclib_asked():
     return asked, []
 
 
-def cpclib_locked():
-    """(the version of cpclib in the lockfiles, what is wrong with them)."""
+def cpclib_locked(for_a_tag=False):
+    """(the version of cpclib in the lockfiles, what is wrong with them).
+
+    A commit of cpclib that Cargo.toml asks for by its `rev` (a crate that is not on crates.io yet) is
+    let through, but not `for_a_tag`: a release is made of what crates.io has."""
+    asked = [] if for_a_tag else AT_COMMIT.findall((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+    known = ("registry+", *(f"git+{url}?rev={rev}#" for url, rev in asked))
     versions, wrong = set(), []
     for folder in LOCKS:
         lock = folder / "Cargo.lock"
         local = []
         for name, version, _, source in LOCKED.findall(lock.read_text(encoding="utf-8")):
             versions.add(version)
-            if not source.startswith("registry+"):
+            if not source.startswith(known):
                 local.append(name)
         if local:
             wrong.append(f"{lock.relative_to(ROOT)}: {len(local)} crates of cpclib do not come from crates.io ({local[0]}...)")
@@ -174,7 +182,7 @@ def check(tag):
         others = {found[1] for found in OWN.findall(path.read_text(encoding="utf-8"))} - {version}
         if others:
             wrong.append(f"{path.relative_to(ROOT)}: asks for bemu's crates at {', '.join(sorted(others))}, not {version}")
-    wrong += not_inherited() + cpclib_asked()[1] + cpclib_locked()[1]
+    wrong += not_inherited() + cpclib_asked()[1] + cpclib_locked(tag is not None)[1]
     if wrong:
         sys.exit("\n".join(wrong))
     print(version)

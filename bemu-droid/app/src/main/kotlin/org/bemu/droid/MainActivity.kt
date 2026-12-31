@@ -298,6 +298,7 @@ class MainActivity : ComponentActivity(), Controls {
     }
 
     override fun onDestroy() {
+        groupQuestion?.dismiss()
         if (handle != 0L) {
             Native.destroy(handle)
             handle = 0L
@@ -321,6 +322,39 @@ class MainActivity : ComponentActivity(), Controls {
         uri?.let(::load)
     }
 
+    /** The question of [loadGroup], while it is there. */
+    @Volatile
+    private var groupQuestion: android.app.AlertDialog? = null
+
+    /**
+     * [Native.load] (off the UI thread); of a CRO that holds several cartridges or sets of ROMs, the
+     * one the user chooses.
+     */
+    private fun loadGroup(name: String, bytes: ByteArray): String {
+        val answer = Native.load(handle, name, bytes)
+        if (!answer.startsWith("groups:")) return answer
+        val groups = answer.removePrefix("groups:").lines().map { it.split('\t', limit = 2) }
+        val answered = java.util.concurrent.CountDownLatch(1)
+        var chosen: String? = null
+        runOnUiThread {
+            if (isFinishing || isDestroyed) {
+                answered.countDown()
+                return@runOnUiThread
+            }
+            groupQuestion = android.app.AlertDialog.Builder(this)
+                .setTitle(name)
+                .setItems(groups.map { it.last() }.toTypedArray()) { _, index -> chosen = groups[index].first() }
+                .setOnDismissListener {
+                    groupQuestion = null
+                    answered.countDown()
+                }
+                .show()
+        }
+        answered.await()
+        val told = chosen ?: return "error:$name: none of its groups chosen"
+        return if (handle == 0L) "error:$name: closed" else Native.load(handle, "$name#$told", bytes)
+    }
+
     /** The file at [uri] read and given to the emulator, off the UI thread. */
     private fun load(uri: Uri) {
         loading = uri
@@ -334,7 +368,7 @@ class MainActivity : ComponentActivity(), Controls {
                     "error:$name: unreadable or too big"
                 } else {
                     rememberRecent(name, bytes)
-                    Native.load(handle, name, bytes)
+                    loadGroup(name, bytes)
                 }
             } catch (e: Exception) {
                 "error:$name: ${e.message}"
@@ -407,12 +441,12 @@ class MainActivity : ComponentActivity(), Controls {
         return uri.lastPathSegment?.substringAfterLast('/') ?: "file"
     }
 
-    private fun isCartridge(name: String) = name.lowercase().let { it.endsWith(".cpr") || it.endsWith(".xpr") }
+    private fun isCartridge(name: String) = name.lowercase().let { it.endsWith(".cpr") || it.endsWith(".xpr") || it.endsWith(".cro") }
 
     /** The compatible extensions the Open dialog offers. */
     private fun isCompatible(name: String): Boolean {
         val l = name.lowercase()
-        return l.endsWith(".dsk") || l.endsWith(".zip") || l.endsWith(".sna") || l.endsWith(".cpr") || l.endsWith(".xpr") ||
+        return l.endsWith(".dsk") || l.endsWith(".zip") || l.endsWith(".sna") || l.endsWith(".cpr") || l.endsWith(".xpr") || l.endsWith(".cro") ||
             l.endsWith(".cdt") || l.endsWith(".tzx") || l.endsWith(".wav") || l.endsWith(".voc") || l.endsWith(".hfe") || l.endsWith(".7z") ||
             l.endsWith(".rar") || l.endsWith(".gz") || l.endsWith(".tgz") || l.endsWith(".ym")
     }
@@ -615,7 +649,7 @@ class MainActivity : ComponentActivity(), Controls {
      * [Native.load] ("ok:" and what autorun types, or "error:" and why).
      */
     private fun loadDownloaded(name: String, bytes: ByteArray): String {
-        val answer = Native.load(handle, name, bytes)
+        val answer = loadGroup(name, bytes)
         Log.i("bemu", "load $name: $answer")
         if (answer.startsWith("ok:") && isCartridge(name)) cartridgeLoaded = true
         return answer

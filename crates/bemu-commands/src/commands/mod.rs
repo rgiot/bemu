@@ -151,7 +151,7 @@ impl CommandSpec {
 /// (toggles, a cartridge on a CPC without one) are not here.
 pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
     const DISCS: &[&str] = &["dsk", "hfe", "zip", "7z", "rar", "gz"];
-    const ROMS: &[&str] = &["rom", "bin"];
+    const ROMS: &[&str] = execute::ROMS;
     const SOURCES: &[&str] = execute::SOURCES;
     const PROJECTS: &[&str] = execute::PROJECTS;
     Some(match id {
@@ -173,12 +173,12 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "source-map-load" => &["json", "map"],
         "pokes-load" => execute::POKES,
         "input-replay" => execute::INPUTS,
-        "printer-select-rom" | "m4-select-rom" | "multiface-select-rom" | "imager-select-rom" | "hackit-select-rom"
+        "rom-lower-load" | "printer-select-rom" | "m4-select-rom" | "multiface-select-rom" | "imager-select-rom" | "hackit-select-rom"
         | "vortex-select-rom" => ROMS,
         "ulifac-select-firmware" => &["hex"],
         "willy-s2p-select-soundfont" => &["sf2"],
         "autotype-file" | "basic-load" | "basic-put" => &["txt", "bas", "asc"],
-        "cartridge-insert" | "play2cpc-select-cartridge" => &["cpr", "xpr", "zip"],
+        "cartridge-insert" | "play2cpc-select-cartridge" => execute::CARTRIDGES,
         _ => return None,
     })
 }
@@ -301,6 +301,8 @@ pub enum ArgKind {
     Decimal { min: f64, max: f64, default: f64 },
     /// One of a list of values (`(value, label)`).
     Choice(&'static [(&'static str, &'static str)]),
+    /// One of the values a file holds (`(value, label)`).
+    Pick(Vec<(String, String)>),
     /// A line of the BASIC program in memory: its number, one of the program's (completed
     /// from them as it is typed).
     BasicLine,
@@ -608,7 +610,13 @@ impl Report {
 #[derive(Default)]
 pub struct CommandBus {
     /// The commands to run, with the drives whose disc each may lose.
-    queue: VecDeque<(Command, [bool; 2])>,
+    queue: VecDeque<Queued>,
+    /// The threads of what the commands download, if the host does not wait for it.
+    background: Option<crate::background::Background>,
+    /// The commands that wait for what they asked it, and that.
+    waiting: Vec<(String, Queued)>,
+    /// What else goes on there, and the command it is of.
+    jobs: Vec<(String, Id)>,
     losing: Option<Losing>,
     prompt: Option<ArgPrompt>,
     recent: VecDeque<&'static str>,
@@ -617,6 +625,22 @@ pub struct CommandBus {
     basic_assignments: bool,
     /// A window shows what the program does: it is followed (see [`Self::follow_activity`]).
     activity: bool,
+}
+
+/// A command to run.
+#[derive(Clone, Debug)]
+struct Queued {
+    command: Command,
+    /// The drives whose disc it may lose.
+    agreed: [bool; 2],
+    /// What it asked the background for in its runs before.
+    ended: Vec<crate::background::Ended>,
+}
+
+impl Queued {
+    fn new(command: Command, agreed: [bool; 2]) -> Self {
+        Self { command, agreed, ended: Vec::new() }
+    }
 }
 
 /// A command that did not run: the disc of `drive` would have gone with changes that no file has.
@@ -634,18 +658,71 @@ const RECENT: usize = 16;
 
 impl CommandBus {
     pub fn push(&mut self, command: Command) {
-        self.queue.push_back((command, [false; 2]));
+        self.queue.push_back(Queued::new(command, [false; 2]));
     }
 
     /// Queue again what [`Self::take_losing`] gave, once its disc is saved, or may be lost
     /// (`agreed`).
     pub fn push_losing(&mut self, losing: Losing) {
-        self.queue.push_back((losing.command, losing.agreed));
+        self.queue.push_back(Queued::new(losing.command, losing.agreed));
     }
 
     /// The last command that would have lost the changes of a disc, to be asked about.
     pub fn take_losing(&mut self) -> Option<Losing> {
         self.losing.take()
+    }
+
+    /// What the commands download is got in the background from now on; the host calls
+    /// [`Self::run`] again and again.
+    pub fn in_background(&mut self) {
+        self.background.get_or_insert_default();
+    }
+
+    /// What ended in the background: the commands that waited for it run again.
+    fn follow_background(&mut self) {
+        use crate::background::End;
+        for end in self.background.as_ref().map(|background| background.ended()).unwrap_or_default() {
+            match end {
+                End::Prepared(ended) => {
+                    let (ready, waiting) = std::mem::take(&mut self.waiting).into_iter().partition(|(what, _)| *what == ended.0);
+                    self.waiting = waiting;
+                    for (_, mut queued) in ready {
+                        queued.ended.push(ended.clone());
+                        self.queue.push_back(queued);
+                    }
+                }
+                End::Job(what, result) => {
+                    let id = self.jobs.iter().position(|(job, _)| *job == what).map(|job| self.jobs.remove(job).1);
+                    self.reports.push_back(Report { id, result: result.map(Some).map_err(CommandError::Failed) });
+                }
+            }
+        }
+    }
+
+    /// `queued` run by `execute`; `None` when it waits for what is had in the background.
+    fn execute(&mut self, queued: &Queued, execute: impl FnOnce(Command) -> CommandResult) -> Option<CommandResult> {
+        let command = queued.command.clone();
+        let Some(background) = &self.background else { return Some(execute(command)) };
+        let id = command.id;
+        let (result, run) = crate::background::during(queued.ended.clone(), || execute(command));
+        for (what, work) in run.jobs {
+            if self.jobs.iter().all(|(job, _)| *job != what) {
+                background.work(what.clone(), work);
+                self.jobs.push((what, id));
+            }
+        }
+        let Some((what, work)) = run.awaited else { return Some(result) };
+        self.reports.push_back(Report {
+            id: Some(id),
+            result: Ok(Some(format!("{what}: being downloaded, {} goes on after it", queued.command.spec().label()))),
+        });
+        if self.waiting.iter().all(|(waited, _)| *waited != what) {
+            background.prepare(what.clone(), work);
+        }
+        if self.waiting.iter().all(|(_, waiting)| waiting.command != queued.command) {
+            self.waiting.push((what, queued.clone()));
+        }
+        None
     }
 
     /// How many commands wait.
@@ -711,8 +788,9 @@ impl CommandBus {
             };
             self.reports.push_back(Report { id: Some(id), result: result.map(Some).map_err(CommandError::Failed) });
         }
-        while let Some((command, agreed)) = self.queue.pop_front() {
-            let command_id = command.id;
+        self.follow_background();
+        while let Some(queued) = self.queue.pop_front() {
+            let (command_id, agreed) = (queued.command.id, queued.agreed);
             let id = command_id.as_str();
             let allow = |target: &mut dyn CommandTarget, drives| {
                 if let Some(settings) = target.settings_mut() {
@@ -721,8 +799,8 @@ impl CommandBus {
             };
             allow(target, agreed);
             // (for the question, if it is not run)
-            let kept = target.asks_before_losing().then(|| command.clone());
-            let result = command.execute(target);
+            let kept = target.asks_before_losing().then(|| queued.command.clone());
+            let result = self.execute(&queued, |command| command.execute(target));
             allow(target, [false; 2]);
             // (a window gives the program at each letter typed: nobody asked for it)
             if id != "basic-put" {
@@ -730,6 +808,7 @@ impl CommandBus {
                 self.recent.push_front(id);
                 self.recent.truncate(RECENT);
             }
+            let Some(result) = result else { continue };
             match result {
                 Ok(Outcome::NeedsArg(prompt)) => self.prompt = Some(prompt),
                 Err(CommandError::UnsavedDisc(drive)) if kept.is_some() => {
@@ -896,6 +975,83 @@ impl CommandTarget for ServerTarget<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A command whose file has to be downloaded stops, the bus goes on, and it runs again when the
+    /// file is there, or could not be had.
+    #[test]
+    fn a_command_that_downloads_does_not_stop_the_bus() {
+        use crate::background::{awaited, job, may_download, prepared};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{mpsc, Arc};
+        let queued = |id: &str| Queued::new(Command::new(id).unwrap(), [false; 2]);
+        let next = |bus: &mut CommandBus| {
+            for _ in 0..500 {
+                bus.follow_background();
+                if let Some(queued) = bus.queue.pop_front() {
+                    return queued;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("it does not come back");
+        };
+        for fails in [false, true] {
+            let mut bus = CommandBus::default();
+            bus.in_background();
+            let (go, wait) = mpsc::channel::<()>();
+            let wait = Arc::new(std::sync::Mutex::new(wait));
+            let there = Arc::new(AtomicBool::new(false));
+            let file = || {
+                let (wait, there) = (wait.clone(), there.clone());
+                move || {
+                    if there.load(Ordering::Relaxed) {
+                        return Ok("the file");
+                    }
+                    may_download()?;
+                    wait.lock().unwrap().recv().unwrap();
+                    there.store(!fails, Ordering::Relaxed);
+                    if fails { Err("no network".to_owned()) } else { Ok("the file") }
+                }
+            };
+            let command = |_: Command| {
+                let got = prepared("a file", file()).map_err(CommandError::Failed);
+                assert_eq!(awaited(), got == Err(CommandError::Failed("a file: being downloaded".into())));
+                Ok(Outcome::Done(Some(got?.to_owned())))
+            };
+            // asked twice: got once
+            for _ in 0..2 {
+                assert_eq!(bus.execute(&queued("tools-disc-catalog"), command), None);
+            }
+            assert_eq!((bus.waiting.len(), bus.take_reports().count()), (1, 2));
+            bus.follow_background();
+            assert_eq!(bus.queued(), 0);
+            go.send(()).unwrap();
+            let again = next(&mut bus);
+            let end = bus.execute(&again, command);
+            if fails {
+                assert_eq!(end, Some(Err(CommandError::Failed("no network".into()))));
+            } else {
+                assert_eq!(end, Some(Ok(Outcome::Done(Some("the file".into())))));
+            }
+            assert!(bus.waiting.is_empty() && !awaited());
+        }
+
+        // what goes on after its command is told at its end; where nothing goes on, it is done at once
+        let mut bus = CommandBus::default();
+        bus.in_background();
+        let command = |_: Command| {
+            assert!(job("a job", || Ok("done".into())).is_none());
+            Ok(Outcome::Done(None))
+        };
+        assert_eq!(bus.execute(&queued("tools-disc-catalog"), command), Some(Ok(Outcome::Done(None))));
+        while bus.reports.is_empty() {
+            bus.follow_background();
+            std::thread::yield_now();
+        }
+        let report = bus.take_reports().next().unwrap();
+        assert_eq!((report.name(), report.result), ("tools-disc-catalog", Ok(Some("done".into()))));
+        assert_eq!(job("a job", || Ok("done".into())), Some(Ok("done".into())));
+        assert_eq!(prepared("a file", || may_download().map(|()| 1)), Ok(1));
+    }
 
     /// The monitor's `a` has the assembler of the desktop program, with the labels of the
     /// debugger; a line run from the menus (`monitor-run`) is one of its lines.

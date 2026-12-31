@@ -61,6 +61,8 @@ pub struct MediaPaths {
     pub archive_discs: [Vec<String>; 2],
     /// The archive `file-open` opened last, with what it holds (File > Archive entry).
     pub archive: Option<bemu_firmware::open_media::ArchiveHold>,
+    /// The CRO opened last, whose groups File > CRO group lists.
+    pub cro: Option<super::execute::cro::CroHold>,
     /// The snapshot last loaded or saved.
     pub snapshot: Option<PathBuf>,
     /// The tape's file.
@@ -452,6 +454,8 @@ pub struct DeviceFiles {
     /// The upper ROMs fitted by name (Machine > ROMs: a file, or `inner://NAME`), by slot: what
     /// a session keeps of the slots, as long as each still holds its ROM.
     pub roms: std::collections::BTreeMap<u8, String>,
+    /// The lower ROM fitted by name, kept the same way.
+    pub lower_rom: Option<String>,
 }
 
 impl DeviceFiles {
@@ -535,6 +539,7 @@ impl Default for DeviceFiles {
             ulifac_eeprom: String::new(),
             play2cpc: None,
             roms: Default::default(),
+            lower_rom: None,
         }
     }
 }

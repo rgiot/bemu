@@ -273,6 +273,19 @@ fn disc_image_dump() {
     dump(dir.as_ref(), "disc-image", &mut gui, View::Disc, &target, [900.0, 560.0]);
 }
 
+/// The bars in a phone's window.
+#[test]
+#[ignore]
+fn narrow_dump() {
+    let Ok(dir) = std::env::var("BEMU_UI_DUMP") else { return };
+    let draw = move || {
+        let target = Target(Motherboard::default(), bemu_commands::commands::debugger(), HostSettings::default());
+        let mut gui = Gui::new();
+        dump_window(dir.as_ref(), "narrow", &mut gui, None, &target, [360.0, 640.0], std::time::Duration::ZERO);
+    };
+    std::thread::Builder::new().stack_size(64 << 20).spawn(draw).unwrap().join().unwrap();
+}
+
 #[test]
 #[ignore]
 fn render_dump() {

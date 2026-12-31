@@ -1574,6 +1574,13 @@ pub fn run_window(
     // (the window is a whole host: any command the debugger cannot run itself)
     core.debugger.host_takes_commands(|_| true);
     let mut bus = CommandBus::default();
+    bus.in_background();
+    // (its command downloads them, and turns them on then)
+    #[cfg(feature = "drive-sounds")]
+    if core.settings.drive_sounds && !DriveRecording::downloaded() {
+        core.settings.drive_sounds = false;
+        bus.push_id("audio-drive-toggle");
+    }
     // at full speed, the frames shown (at most 50 a second)
     let mut last_present = std::time::Instant::now();
     // frame skip: the frames in a row made without a picture, and when the loop last turned

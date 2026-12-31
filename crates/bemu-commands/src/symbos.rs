@@ -10,14 +10,11 @@ use std::path::{Path, PathBuf};
 /// The ROMs are those of the preview of 4 March 2025 ("4.0 (improved)"), the first that reads a disc
 /// on an Albireo; the release's, of 31 January, only looks for a mouse there.
 ///
-/// The slots of the ROMs: A (a background ROM) where the firmware initialises it (1-15), B, C and D
-/// where it finds them by their names.
-pub const ROMS: [(u8, &str); 4] = [
-    (2, "inner://symbos-a"),
-    (3, "inner://symbos-b"),
-    (4, "inner://symbos-c"),
-    (8, "inner://symbos-d"),
-];
+/// Their slots: A (a background ROM) where the firmware initialises it (1-15), B, C and D where it
+/// finds them by their names.
+pub fn roms() -> Vec<(u8, String)> {
+    bemu_base::roms::SYMBOS_CRO.upper_roms(0)
+}
 
 /// The name of the embedded cartridge for the CPC Plus: no file has it.
 pub const CARTRIDGE: &str = "symbos-plus.cpr";

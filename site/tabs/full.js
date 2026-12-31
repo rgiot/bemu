@@ -47,17 +47,27 @@ function dropZone(zone, emu, say) {
   };
 }
 
+/** A cartridge; of a .cro that holds several of them, the group asked. */
+async function insertCartridge(emu, file) {
+  const groups = await emu.cartridgeGroups(file);
+  if (!groups.length) return emu.insertCartridge(file);
+  const answer = prompt(`Which of them?\n${groups.map(({ title }, rank) => `${rank + 1}: ${title}`).join('\n')}`, '1');
+  const chosen = answer && groups[Number(answer) - 1];
+  if (!chosen) throw new Error('no group chosen');
+  return emu.insertCartridge(file, chosen.entry);
+}
+
 /** A disc, tape, snapshot or cartridge in the emulator, by its name; a zip holds a disc or a cartridge. */
 export async function insertFile(emu, file, drive = 'A') {
   const name = file.name.toLowerCase();
   if (name.endsWith('.sna')) return emu.loadSnapshot(file);
   if (/\.(cdt|tzx|wav|voc)$/.test(name)) return emu.insertTape(file);
-  if (name.endsWith('.cpr') || name.endsWith('.xpr')) return emu.insertCartridge(file);
+  if (name.endsWith('.cpr') || name.endsWith('.xpr') || name.endsWith('.cro')) return insertCartridge(emu, file);
   try {
     return await emu.insertDisc(drive, file);
   } catch (error) {
     // a zip without a disc may hold a cartridge
     if (!name.endsWith('.zip')) throw error;
-    return emu.insertCartridge(file);
+    return insertCartridge(emu, file);
   }
 }
