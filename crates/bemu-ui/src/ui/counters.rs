@@ -1,7 +1,7 @@
 //! The counters and the variables of the debugger: their window, and the form that defines a
 //! counter (the window's, and what Debug > Counters > New counter asks).
 
-use bemu_commands::commands::{Arg, CommandTarget};
+use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
 use bemu_debug::counters::is_system;
 
 use super::expressions::{self, explain};
@@ -44,6 +44,8 @@ impl TriggerField {
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt(id)
                 .width(230.0)
+                // every choice at once: the last ones are not to be scrolled to
+                .height(300.0)
                 .selected_text(told(&self.word))
                 .show_ui(ui, |ui| {
                     if let Some(none) = none {
@@ -92,6 +94,98 @@ impl TriggerField {
             (word, ..) => Some(word.to_owned()),
         }
     }
+}
+
+/// The addresses of the labels `text` names (a line of a program, an expression).
+pub(super) fn labels_in(target: &dyn CommandTarget, text: &str) -> Vec<u16> {
+    let Some(debugger) = target.debugger() else {
+        return Vec::new();
+    };
+    let symbols = debugger.symbols();
+    let mut found = Vec::new();
+    for word in text.split(|c: char| !(c.is_ascii_alphanumeric() || "_.@$".contains(c))) {
+        let name = word.trim_end_matches('.');
+        let name = name
+            .strip_prefix('.')
+            .filter(|_| symbols.address_of(name).is_none())
+            .unwrap_or(name);
+        if name.is_empty() {
+            continue;
+        }
+        // (`ld a,1` does not name the label `A`)
+        let exact = |at: &u16| {
+            symbols.name_at(*at) == Some(name) || symbols.iter().any(|(label, _)| label == name)
+        };
+        if let Some(at) = symbols.address_of(name).filter(exact) {
+            if !found.contains(&at) {
+                found.push(at);
+            }
+        }
+    }
+    found
+}
+
+/// The entry of a menu that counts the runs of the instruction at `address`, or what was counted.
+pub(super) fn count_entry(
+    ui: &mut egui::Ui,
+    target: &dyn CommandTarget,
+    bus: &mut CommandBus,
+    address: u16,
+) {
+    let Some(debugger) = target.debugger() else {
+        return;
+    };
+    let bank = debugger.counter_bank();
+    let counting = bank.counting(address);
+    if let Some(id) = counting.counter {
+        let runs = widgets::fmt::plural(bank.value(id).unwrap_or(0) as usize, "time");
+        ui.weak(format!(
+            "{} was run {runs} ({})",
+            counting.place,
+            bank.name(id)
+        ));
+        return;
+    }
+    if ui
+        .button(format!("Count the runs of {}", counting.place))
+        .on_hover_text(format!(
+            "A counter on PC = {}, in Debug > Counters",
+            counting.place
+        ))
+        .clicked()
+    {
+        bus.push_with(id!("counter-new"), Some(Arg::Text(counting.definition)));
+        ui.close();
+    }
+}
+
+/// `response` shows the labels at `addresses`: its menu (right click) counts their runs.
+pub(super) fn countable(
+    response: egui::Response,
+    target: &dyn CommandTarget,
+    bus: &mut CommandBus,
+    addresses: impl FnOnce() -> Vec<u16>,
+) -> egui::Response {
+    let response = response.interact(egui::Sense::click());
+    // (those of the click: what is shown there may be something else since)
+    let id = response.id.with("countable");
+    if response.secondary_clicked() {
+        let addresses = addresses();
+        response
+            .ctx
+            .data_mut(|data| data.insert_temp(id, addresses));
+    }
+    response.context_menu(|ui| {
+        let addresses = ui.ctx().data(|data| data.get_temp::<Vec<u16>>(id));
+        let addresses = addresses.unwrap_or_default();
+        if addresses.is_empty() {
+            ui.weak("No label known here");
+        }
+        for address in addresses {
+            count_entry(ui, target, bus, address);
+        }
+    });
+    response
 }
 
 /// The definition of a counter, being filled.
@@ -264,7 +358,8 @@ impl ViewWindow for Counters {
                 let reset = definition.reset.as_ref().map_or("—".to_owned(), |reset| bank.told(reset));
                 let backup = definition.backup.map_or("—", |backup| bank.variable_name(backup));
                 for text in [&*bank.told(&definition.counts), &*reset, backup] {
-                    explain(ui.weak(text), target, text);
+                    let told = explain(ui.weak(text), target, text);
+                    countable(told, target, bus, || labels_in(target, text));
                 }
                 let (label, hover) = match (bank.is_asked(id), bank.is_running(id)) {
                     (true, _) => ("Stop", ""),
@@ -371,6 +466,83 @@ fn history(
 mod test {
     use super::*;
     use bemu_core::motherboard::BoardEvent;
+
+    /// A right click on what names a label, then a click on the entry of its menu: a counter.
+    #[test]
+    fn a_label_shown_is_counted_from_its_menu() {
+        let mut target = super::super::tests::Target(
+            Default::default(),
+            bemu_commands::commands::debugger(),
+            Default::default(),
+        );
+        let mut symbols = bemu_base::symbols::SymbolTable::default();
+        for (name, address) in [("routine", 0x4000), ("A", 0x5000), ("main.loop", 0x6000)] {
+            symbols.insert(name, address);
+        }
+        target.1.add_symbols(&symbols);
+        // the labels a text names: not the register, in small letters, nor a part of a name
+        for (text, labels) in [
+            ("CALL routine", &[0x4000][..]),
+            ("routine+3: ld a,(main.loop) ; .routine", &[0x4000, 0x6000]),
+            ("jr routines", &[]),
+        ] {
+            assert_eq!(labels_in(&target, text), labels, "{text}");
+        }
+
+        let ctx = egui::Context::default();
+        let mut bus = CommandBus::default();
+        let mut time = 0.0;
+        let mut frame = |target: &mut super::super::tests::Target, events| {
+            time += 0.1;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(400.0, 300.0),
+                )),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut rect = egui::Rect::NOTHING;
+            ctx.run_ui(input, |ui| {
+                let shown = ui.label("CALL routine");
+                rect = shown.rect;
+                countable(shown, target, &mut bus, || {
+                    labels_in(target, "CALL routine")
+                });
+            })
+            .textures_delta
+            .clear();
+            bus.run(target);
+            rect
+        };
+        let shown = frame(&mut target, Vec::new());
+        let click = |pos, button| {
+            [true, false].map(|pressed| {
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]
+            })
+        };
+        for events in click(shown.center(), egui::PointerButton::Secondary) {
+            frame(&mut target, events);
+        }
+        frame(&mut target, Vec::new());
+        // (the menu opens under the pointer)
+        let entry = shown.center() + egui::vec2(20.0, 14.0);
+        for events in click(entry, egui::PointerButton::Primary) {
+            frame(&mut target, events);
+        }
+        let bank = target.1.counter_bank();
+        let id = bank.counter("routine_runs").expect("a counter");
+        assert_eq!(bank.defined_as(id), "routine_runs on if PC = routine");
+    }
 
     /// Each choice of the form is one the definitions know, and says the event it names.
     #[test]

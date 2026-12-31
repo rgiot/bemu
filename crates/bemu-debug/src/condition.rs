@@ -685,7 +685,7 @@ fn folded(mut code: Code, op: Unary) -> Code {
 }
 
 /// What an operator on known values reads: nothing.
-struct Nowhere;
+pub(crate) struct Nowhere;
 
 impl ConditionContext for Nowhere {
     fn constant(&self, _: Constant) -> Option<i64> {

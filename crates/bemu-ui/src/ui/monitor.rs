@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use bemu_commands::commands::{Arg, CommandBus};
+use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
 use bemu_core::motherboard::{Motherboard, MotherboardBuilder};
 use bemu_debug_server::debug_server::{
     expression_in, DebugServer, MonitorLine, MonitorLineKind, MonitorShown,
@@ -121,7 +121,7 @@ impl MonitorWindow {
     }
 
     /// The console. The numbers of the lines in sight are returned.
-    fn console(&mut self, ui: &mut egui::Ui, debugger: &DebugServer, links: &mut Vec<Link>) -> Vec<u64> {
+    fn console(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus, debugger: &DebugServer, links: &mut Vec<Link>) -> Vec<u64> {
         let lines: Vec<&MonitorLine> = debugger
             .monitor_console()
             .filter(|line| line.number >= self.cleared)
@@ -164,7 +164,7 @@ impl MonitorWindow {
                         }
                     }
                     seen.push(line.number);
-                    let drawn = ui.push_id(line.number, |ui| self.line(ui, debugger, line, links)).response;
+                    let drawn = ui.push_id(line.number, |ui| self.line(ui, target, bus, debugger, line, links)).response;
                     self.heights.insert(line.number, drawn.rect.height());
                 }
                 seen
@@ -173,10 +173,10 @@ impl MonitorWindow {
     }
 
     /// One line of the console: its text, or what is drawn in its place.
-    fn line(&mut self, ui: &mut egui::Ui, debugger: &DebugServer, line: &MonitorLine, links: &mut Vec<Link>) {
+    fn line(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus, debugger: &DebugServer, line: &MonitorLine, links: &mut Vec<Link>) {
         match line.shown.as_deref() {
             Some(MonitorShown::Listing { rows, pc, f }) => {
-                super::code_views::frozen_listing(ui, debugger, rows, *pc, *f);
+                super::code_views::frozen_listing(ui, target, bus, debugger, rows, *pc, *f);
             }
             Some(MonitorShown::Chip { chip, model, ram_banks, state, beam }) => {
                 let machine = self.machines.entry(line.number).or_insert_with(|| frozen(*model, *ram_banks, state));
@@ -218,7 +218,8 @@ impl MonitorWindow {
                     MonitorLineKind::Said => text,
                     MonitorLineKind::Wrong => text.color(ui.visuals().error_fg_color),
                 };
-                ui.add(egui::Label::new(text).extend());
+                let shown = ui.add(egui::Label::new(text).extend());
+                super::counters::countable(shown, target, bus, || super::counters::labels_in(target, &line.text));
             }
         }
     }
@@ -318,12 +319,12 @@ impl ViewWindow for MonitorWindow {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        let (target, _, links) = cx.parts();
+        let (target, bus, links) = cx.parts();
         let Some(debugger) = target.debugger() else {
             ui.label("No debugger");
             return;
         };
-        self.console(ui, debugger, links);
+        self.console(ui, target, bus, debugger, links);
         widgets::rule(ui);
         self.prompt(ui, cx, debugger);
     }
@@ -387,27 +388,26 @@ mod test {
 
     #[test]
     fn a_command_brings_the_console_to_its_end() {
-        let mut debugger = bemu_commands::commands::debugger();
-        let mut mb = bemu_core::motherboard::Motherboard::default();
+        let mut target = super::super::tests::Target(Default::default(), bemu_commands::commands::debugger(), Default::default());
         let mut window = MonitorWindow::default();
         let ctx = egui::Context::default();
-        let show = |window: &mut MonitorWindow, debugger: &DebugServer, events| {
+        let show = |window: &mut MonitorWindow, target: &super::super::tests::Target, events| {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 300.0))),
                 events,
                 ..Default::default()
             };
             let mut seen = 0;
-            let mut output = ctx.run_ui(input, |ui| seen = window.console(ui, debugger, &mut Vec::new()).last().map_or(0, |number| *number as usize + 1));
+            let mut output = ctx.run_ui(input, |ui| seen = window.console(ui, target, &mut CommandBus::default(), &target.1, &mut Vec::new()).last().map_or(0, |number| *number as usize + 1));
             output.textures_delta.clear();
             seen
         };
         for _ in 0..3 {
-            debugger.monitor_typed("help", &mut mb);
+            target.1.monitor_typed("help", &mut target.0);
         }
-        show(&mut window, &debugger, Vec::new());
-        let end = show(&mut window, &debugger, Vec::new());
-        assert_eq!(end, debugger.monitor_console().len(), "its end");
+        show(&mut window, &target, Vec::new());
+        let end = show(&mut window, &target, Vec::new());
+        assert_eq!(end, target.1.monitor_console().len(), "its end");
         // scrolled back up with the wheel: it stays there
         let at = egui::pos2(100.0, 100.0);
         let wheel = vec![
@@ -420,16 +420,16 @@ mod test {
                 modifiers: egui::Modifiers::default(),
             },
         ];
-        show(&mut window, &debugger, wheel);
+        show(&mut window, &target, wheel);
         for _ in 0..30 {
-            show(&mut window, &debugger, Vec::new());
+            show(&mut window, &target, Vec::new());
         }
-        let up = show(&mut window, &debugger, Vec::new());
+        let up = show(&mut window, &target, Vec::new());
         assert!(up < end, "{up} {end}");
         // until a command is run
-        debugger.monitor_typed("registers", &mut mb);
-        let after = show(&mut window, &debugger, Vec::new());
-        assert_eq!(after, debugger.monitor_console().len(), "its end again");
+        target.1.monitor_typed("registers", &mut target.0);
+        let after = show(&mut window, &target, Vec::new());
+        assert_eq!(after, target.1.monitor_console().len(), "its end again");
         assert!(after > end);
     }
 

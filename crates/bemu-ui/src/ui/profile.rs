@@ -162,6 +162,8 @@ impl ProfileWindow {
             }
             response.clone().on_hover_text(text);
         }
+        let pointed = response.hover_pos().map(at);
+        super::counters::countable(response.clone(), cx.target, cx.bus, || pointed.into_iter().collect());
         if let Some(at) = response.interact_pointer_pos().filter(|_| response.clicked()).map(at) {
             let view = if activity.executed(at) > 0 { View::Disassembly } else { View::Memory };
             cx.links.push(Link { view, address: at, new: false });
@@ -181,7 +183,7 @@ impl ProfileWindow {
         ));
         let order = &mut self.order;
         let chosen = &mut self.chosen;
-        let links = &mut *cx.links;
+        let (target, bus, links) = (cx.target, &mut *cx.bus, &mut *cx.links);
         egui::ScrollArea::both().id_salt("routines").auto_shrink([false, false]).show(ui, |ui| {
             widgets::table("profile-routines").show(ui, |ui| {
                 for (key, title, help) in [
@@ -206,7 +208,8 @@ impl ProfileWindow {
                     any = true;
                     let open = *chosen == Some(at);
                     let entry = ui.selectable_label(open, egui::RichText::new(label.trim()).monospace());
-                    if entry.on_hover_text("Its callers").clicked() {
+                    let entry = entry.on_hover_text("Its callers");
+                    if super::counters::countable(entry, target, bus, || vec![at]).clicked() {
                         *chosen = (!open).then_some(at);
                     }
                     ui.monospace(routine.calls.to_string());
@@ -225,7 +228,8 @@ impl ProfileWindow {
                         match caller {
                             Some(caller) => {
                                 let text = format!("  from {} {}", fmt::address(*caller), name(*caller));
-                                if ui.link(egui::RichText::new(text).monospace()).clicked() {
+                                let link = ui.link(egui::RichText::new(text).monospace());
+                                if super::counters::countable(link, target, bus, || vec![*caller]).clicked() {
                                     links.push(Link { view: View::Disassembly, address: *caller, new: false });
                                 }
                             }
@@ -252,7 +256,7 @@ impl ProfileWindow {
         costs.sort_unstable_by(|a, b| b.cmp(a));
         let mb = cx.target.motherboard();
         let symbols = cx.target.debugger().map(|debugger| debugger.symbols());
-        let links = &mut *cx.links;
+        let (target, bus, links) = (cx.target, &mut *cx.bus, &mut *cx.links);
         egui::ScrollArea::both().id_salt("instructions").auto_shrink([false, false]).show(ui, |ui| {
             widgets::table("profile-instructions").show(ui, |ui| {
                 widgets::table_header(ui, &["Address", "Instruction now", "NOPs", "Time", "Times run", ""]);
@@ -264,7 +268,8 @@ impl ProfileWindow {
                     ui.monospace(cost.to_string());
                     ui.monospace(percent(cost.into(), activity.nops()));
                     ui.monospace(activity.executed(at).to_string());
-                    ui.weak(symbols.and_then(|symbols| symbols.describe(at)).unwrap_or_default());
+                    let named = ui.weak(symbols.and_then(|symbols| symbols.describe(at)).unwrap_or_default());
+                    super::counters::countable(named, target, bus, || vec![at]);
                     ui.end_row();
                 }
             });

@@ -361,6 +361,7 @@ impl ViewWindow for BuildWindow {
             .chain(failed)
             .collect();
         ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| self.source.show(ui, &lit));
+        self.source.count_menu(target, bus);
         widgets::rule(ui);
         self.output(ui, target, bus);
     }

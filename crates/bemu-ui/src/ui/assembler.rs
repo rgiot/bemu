@@ -294,6 +294,7 @@ impl ViewWindow for AssemblerWindow {
         let lit = self.said.iter().filter(|_| failed).filter_map(|said| said.line).collect();
         self.source.checked = self.flavour == "basm";
         ui.allocate_ui(egui::vec2(ui.available_width(), source), |ui| self.source.show(ui, &lit));
+        self.source.count_menu(target, bus);
         self.output(ui);
     }
 

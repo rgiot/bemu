@@ -267,10 +267,13 @@ impl ViewWindow for WatchWindow {
         super::widgets::table("watches").show(ui, |ui| {
             super::widgets::table_header(ui, &["Watch", "Value", "Size", "Stop on change", ""]);
             for (index, watch) in self.watches.iter_mut().enumerate() {
-                let text = ui.monospace(&watch.text);
+                let mut text = ui.monospace(&watch.text);
                 if matches!(subjects[index], Ok(Subject::Expression(_))) {
-                    super::expressions::explain(text, target, &watch.text);
+                    text = super::expressions::explain(text, target, &watch.text);
                 }
+                super::counters::countable(text, target, bus, || {
+                    super::counters::labels_in(target, &watch.text)
+                });
                 let heat = self.heat.heat(index);
                 let value = shown[index];
                 let shown = match (&subjects[index], watch.size) {

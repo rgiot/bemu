@@ -13,7 +13,7 @@ use std::sync::Arc;
 use bemu_base::symbols::SymbolTable;
 use bemu_core::motherboard::{BoardEvent, BoardEvents, Motherboard};
 
-use crate::condition::{label_address, Condition, ConditionContext, Constant};
+use crate::condition::{label_address, Condition, ConditionContext, Constant, Nowhere};
 
 const T_STATES_PER_NOP: usize = 4;
 
@@ -965,6 +965,47 @@ impl CounterBank {
         Ok(Trigger::Expression(expression))
     }
 
+    /// How the runs of the instruction at `address` are counted: on `PC = label`.
+    pub fn counting(&self, address: u16) -> Counting {
+        let is_it = |place: &String| {
+            Condition::parse_with(place, self)
+                .is_ok_and(|read| read.is_constant() && read.value(&Nowhere) == i64::from(address))
+        };
+        let place = self
+            .labels
+            .describe(address)
+            // (a label a register or a counter has the name of: `.a`)
+            .and_then(|label| [label.clone(), format!(".{label}")].into_iter().find(is_it))
+            .unwrap_or_else(|| format!("0x{address:04X}"));
+        let expression = format!("PC = {place}");
+        let counter = self.counters().into_iter().find(|id| {
+            let counts = self.definition(*id).map(|definition| &definition.counts);
+            matches!(counts, Some(Trigger::Expression(counted)) if counted.source() == expression)
+        });
+        let mut name = place.replace(|c: char| !is_name_char(c), "_");
+        name = format!("{}_runs", name.trim_matches('_'));
+        if name.starts_with(|c: char| c.is_ascii_digit()) {
+            name.insert_str(0, "at_");
+        }
+        let taken = |name: &str| {
+            check_name(name).is_err()
+                || self.counter(name).is_some()
+                || self.variable(name).is_some()
+                || label_address(name, &self.labels).is_some()
+        };
+        let mut free = name.clone();
+        let mut number = 2;
+        while taken(&free) {
+            free = format!("{name}_{number}");
+            number += 1;
+        }
+        Counting {
+            definition: format!("{free} on if {expression}"),
+            place,
+            counter,
+        }
+    }
+
     /// What [`Self::define_as`] would read: `lines on line reset vsync backup LENGTH`.
     pub fn defined_as(&self, id: CounterId) -> String {
         let mut text = self.name(id).to_owned();
@@ -979,6 +1020,17 @@ impl CounterBank {
         }
         text
     }
+}
+
+/// A counter of the runs of the instruction at an address ([`CounterBank::counting`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Counting {
+    /// The address as an expression writes it: a label, a label and an offset, a number.
+    pub place: String,
+    /// The one there is already.
+    pub counter: Option<CounterId>,
+    /// What defines another one ([`CounterBank::define_as`]), under a name nothing has.
+    pub definition: String,
 }
 
 /// What an expression of a counter reads: the machine, and the bank it is in.
@@ -1266,6 +1318,37 @@ mod test {
         assert_eq!(at(0x0010, 1), (0, Some(2)));
         bank.stop(calls);
         assert!(!bank.waits_for_expressions());
+    }
+
+    #[test]
+    fn the_runs_at_a_label_are_counted() {
+        let mut labels = SymbolTable::default();
+        for (name, address) in [("routine", 0x4000), ("a", 0x5000), ("main.loop", 0x6000)] {
+            labels.insert(name, address);
+        }
+        let mut bank = CounterBank::default();
+        bank.set_labels(Arc::new(labels));
+        for (address, definition) in [
+            (0x4000, "routine_runs on if PC = routine"),
+            (0x4003, "routine_3_runs on if PC = routine+3"),
+            (0x5000, "a_runs on if PC = .a"),
+            (0x6000, "main_loop_runs on if PC = main.loop"),
+            (0x9000, "at_0x9000_runs on if PC = 0x9000"),
+        ] {
+            let counting = bank.counting(address);
+            assert_eq!(
+                (&*counting.definition, counting.counter),
+                (definition, None)
+            );
+            let id = bank.define_as(&counting.definition).unwrap();
+            assert_eq!(bank.defined_as(id), definition);
+            assert_eq!(bank.counting(address).counter, Some(id));
+        }
+        // the name is taken: another
+        assert!(bank
+            .counting(0x4000)
+            .definition
+            .starts_with("routine_runs_2 on"));
     }
 
     #[test]

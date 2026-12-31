@@ -1205,6 +1205,11 @@ proposed as you type (the labels once a letter is), or with Ctrl+Space, each wit
 Escape closes the list. After a value the operators are proposed. In the monitor, Tab completes them. The pointer on a
 name, in the field, tells where it comes from, its role and its value now.
 
+Wherever a window shows a label (the disassembly and its operands, the memory, the stack, the history, the symbols,
+the breakpoints, the watches, the profile, what the monitor printed, a source...), a right click has "Count the runs of
+...": a counter on `PC = label`, named after it (`my_routine_runs`), up each time the instruction there is reached.
+Once it is there, the menu tells what it counted.
+
 Two counters are the system's, defined the same way: `VSYNC_NOPS_ELAPSED` (`nop`) and `VSYNC_LINES_ELAPSED`
 (`line`), reset at the VSYNC, with their backups in `VSYNC_NOPS_LAST` and `VSYNC_LINES_LAST`: the length of the
 frame that just ended. They run while a breakpoint needs them, or once started. A breakpoint may be on an
