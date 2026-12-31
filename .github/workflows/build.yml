@@ -697,7 +697,25 @@ jobs:
     if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
     permissions:
       contents: write
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
     steps:
+      # two merges in a row: the build of the first may end after the other's, and must not put the
+      # older files back
+      - id: newest
+        name: Is the development build published older than this one?
+        if: github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          published=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.tag_name == "latest") | .target_commitish')
+          if [[ "$published" =~ ^[0-9a-f]{40}$ ]] &&
+            [ "$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$published" --jq .status)" = ahead ]; then
+            echo "::notice::Not published: the development build is of $published, which is newer."
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Download desktop distributions
         uses: actions/download-artifact@v4
         with:
@@ -726,7 +744,7 @@ jobs:
       - name: List release files
         run: ls -l release
       - name: Publish development build
-        if: github.ref == 'refs/heads/master'
+        if: steps.newest.outputs.publish == 'true'
         uses: ncipollo/release-action@v1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
