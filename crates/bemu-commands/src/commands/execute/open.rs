@@ -18,6 +18,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
     match command.id {
         id!("file-open") => {
             let arg = arg!(command, "Open a file", ArgKind::OpenFile(&[]));
+            // `file.cro#3`, its group, in an archive or not
+            if bemu_base::roms::split_cro(&arg.text()).1.is_some() {
+                let (name, data, group) = media::cartridge_file(&arg)?;
+                return media::insert_cartridge(target, &name, &data, group.as_deref(), cro::Machine::Best);
+            }
             // `archive.zip#file`, as the discs of an archive are named
             if let (true, Ok(path)) = (target.has_file_system(), arg.path()) {
                 let spec = path.display().to_string();
@@ -296,7 +301,11 @@ fn open_one(target: &mut dyn CommandTarget, name: &str, bytes: Vec<u8>, file: Op
                 None => Arg::Bytes { name: name.to_owned(), data: bytes },
             },
         ),
-        Kind::Cartridge => media::insert_cartridge(target, name, &bytes, true),
+        // (with its file, the next session finds it)
+        Kind::Cartridge => {
+            let file = file.unwrap_or_else(|| name.to_owned());
+            media::insert_cartridge(target, &file, &bytes, None, cro::Machine::Best)
+        }
         Kind::Snapshot => match file.filter(|file| file == name) {
             Some(file) => execute(Command::with_arg(id!("snapshot-load"), Arg::Path(file.into()))?, target),
             None => execute(with(id!("snapshot-load"), bytes)?, target),

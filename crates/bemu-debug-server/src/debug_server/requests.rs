@@ -1,6 +1,7 @@
 //! The requests of the API that change the machine or the debugger, and what they answer.
 
 use super::*;
+use bemu_base::roms::cro::Cro;
 
 impl DebugServer {
     // ------------------------------------------------------------- beam
@@ -896,24 +897,39 @@ impl DebugServer {
             if !breakpoints.ignored.is_empty() {
                 loaded.warnings = Some(breakpoints.ignored.iter().map(ToString::to_string).collect());
             }
-        } else if matches!(bytes.get(8..12), Some(b"AMS!" | b"CXME"))
+        } else if matches!(bytes.get(8..12), Some(b"AMS!" | b"CXME" | b"CRO "))
             || {
                 // (its name, or its entry's in an archive)
-                let (file, entry) = bemu_media::disc_image::split_disc_spec(name);
+                let (file, entry) = bemu_media::disc_image::split_disc_spec(bemu_base::roms::split_cro(name).0);
                 [Some(file), entry]
                     .into_iter()
                     .flatten()
-                    .any(|name| bemu_media::card_folder::has_extension(name, &["cpr", "xpr"]))
+                    .any(|name| bemu_media::card_folder::has_extension(name, &["cpr", "xpr", "cro"]))
             }
         {
             // a CPC+ cartridge (a .cpr or an .xpr, recognised by its RIFF header, or named by ?name=; a zip
             // holding one by `games.zip#game.cpr`): the machine restarts to boot it
             // (the same rule as the `cartridge-insert` command of the menus)
+            let (file, group) = bemu_base::roms::split_cro(name);
+            let (path, entry) = bemu_media::disc_image::split_disc_spec(file);
+            let (file, image) = bemu_chips::cartridge::unpacked(bytes, path, entry).map_err(ApiError::new)?;
+            if Cro::is_cro(&image) {
+                // the group `?name=games.cro#3` says: a cartridge or a set of ROMs, with its machine
+                let groups = bemu_core::cro::to_choose(name, &image);
+                if !groups.is_empty() {
+                    let groups: String = groups.iter().map(|(number, what)| format!("\n#{number} {what}")).collect();
+                    return Err(ApiError::new(format!("{file}: which of its groups (?name=set.cro#3)?{groups}")));
+                }
+                let cro = Cro::from_buffer(&image).map_err(ApiError::new)?;
+                let put = bemu_core::cro::put(motherboard, &cro, group, bemu_core::cro::Machine::Best);
+                put.map_err(ApiError::new)?;
+                loaded.media = "cro".to_owned();
+                return Ok(reply(&loaded));
+            }
             if !motherboard.model().is_plus() {
                 return Err(ApiError::new("a cartridge goes in a CPC+"));
             }
-            let (file, entry) = bemu_media::disc_image::split_disc_spec(name);
-            let cartridge = bemu_chips::asic::Cartridge::from_bytes(bytes, file, entry)
+            let cartridge = bemu_chips::asic::Cartridge::from_bytes(&image, &file, None)
                 .map_err(ApiError::new)?;
             // its labels and breakpoints (REMU, BRKC... chunks), as a snapshot's
             let breakpoints = bemu_snapshot::snapshot::breakpoints_of_cartridge(&cartridge);
@@ -969,7 +985,7 @@ impl DebugServer {
             loaded.entry = binary.entry;
         } else {
             return Err(ApiError::new(
-                "unsupported media: a .sna, .dsk, .cdt, .wav, .voc, .cpr or .xpr (recognised by its content), or a .bin/.amsdos named by ?name="
+                "unsupported media: a .sna, .dsk, .cdt, .wav, .voc, .cpr, .xpr or .cro (recognised by its content), or a .bin/.amsdos named by ?name="
             ));
         }
         loaded.cmd_seq = self.command();

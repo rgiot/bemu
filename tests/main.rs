@@ -22,6 +22,7 @@ mod catrun;
 mod checksum;
 mod claudestrad;
 mod commands;
+mod cro;
 mod crtc_bus;
 mod crtc_detection;
 mod crtc_variants;

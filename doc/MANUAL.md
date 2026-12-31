@@ -17,7 +17,7 @@ On Linux, bemu in the desktop's menu, with its icon (Wayland's taskbars have it 
 The builds take cpclib (`cpcsdk/rust.cpclib`) from crates.io, at the version of the lock files.
 See [NOTICE.md](../NOTICE.md) for the bundled ROMs and library licences.
 The web demo must be served over HTTP, as described in [bemu-web/README.md](../bemu-web/README.md). The Android
-app, bemu-droid, is described in [bemu-droid/README.md](../bemu-droid/README.md). `bemu-libretro` is a libretro core (RetroArch...): `cd crates/bemu-libretro && cargo build --release`, then `retroarch -L target/release/libbemu_libretro.dylib game.dsk`; its options are the model, the CRTC, the language and the autorun.
+app, bemu-droid, is described in [bemu-droid/README.md](../bemu-droid/README.md). `bemu-libretro` is a libretro core (RetroArch...): `cd crates/bemu-libretro && cargo build --release`, then `retroarch -L target/release/libbemu_libretro.dylib game.dsk`; its options are the model, the CRTC, the language, the autorun and the group of a CRO.
 
 ### On a Mac
 
@@ -194,7 +194,7 @@ under another. In the library: `MotherboardBuilder::set_precision`, `Motherboard
 (always type 3), the Gate Array, the PAL and the PPI, and a cartridge replaces the ROMs. The
 6128+ has 128K and a disc interface, the 464+ and the GX4000 64K (Arnold V specification).
 The system cartridge (firmware, BASIC, AMSDOS, Burnin' Rubber; French with `--french`) is built
-in; `--cart game.cpr` (or a `.xpr`, or a zip archive, `archive.zip#game.cpr`) puts another one in the slot
+in; `--cart game.cpr` (or a `.xpr`, a `.cro`, or a zip archive, `archive.zip#game.cpr`) puts another one in the slot
 and makes the machine a 6128+ unless `--model` names another CPC+. In a CSL script:
 `cpc_model 4|5|6` and `rom_config C 0 'game.cpr'` (or `'game.xpr'`; `rom_dir`), at the next `reset`.
 
@@ -208,7 +208,7 @@ A cartridge of more than 512K, which no Amstrad machine knows, works as in ACE-D
 512K, and reading one of the last bytes of page 0 (`&3FFF` for the first slot, `&3FFE` for the
 second, and so on) puts another slot there, with its own page 0. A reset goes back to the first slot.
 
-Two formats of cartridge files are read, wherever a cartridge goes in (`--cart`, the File menu, a file
+Three formats of cartridge files are read, wherever a cartridge goes in (`--cart`, the File menu, a file
 dropped on the window, a zip archive, a CSL script, the debug server, the Play2CPC and the PicoGX), and
 told apart by what they hold, not by their names:
 
@@ -216,7 +216,37 @@ told apart by what they hold, not by their names:
 - `.xpr`, ACE-DL's extended format, for larger cartridges: bemu takes up to 1024 pages (16 MB). The file
   can say that its slots are of fewer than 32 pages.
 
-In the machine's own slot both are read only. The C4CPC takes no `.xpr`.
+- `.cro`, a container of ROMs (<https://github.com/Logon-System/CRO-Format>): see below.
+
+In the machine's own slot they are read only. The C4CPC takes no `.xpr`.
+
+#### CRO files
+
+A CRO holds groups. Each is a cartridge, or a set of ROMs: a lower one, upper ones with their slots, the
+one of a Multiface II. bemu asks which group to put in the machine when there are several, and lists
+them in File > CRO group to change; `games.cro#3`, wherever a file is named, is the group number 3:
+
+```sh
+bemu --cart games.cro#3
+bemu --rom 6=tools.cro#0:2                    # the ROM 2 (from 0) of the group 0
+bemu --rom 6=tools.cro#0:UTOPIA               # the same, by its name
+```
+
+- A cartridge makes the machine a CPC+, a set of ROMs with a lower one makes it a CPC: the one the group
+  is for, when the file says so, and the machine there already when it is one of them. The message says it.
+- The ROMs of a set take their slots, and leave them when another group is put in their place. AMSDOS
+  comes with a disc interface.
+- Where one ROM is asked (Machine > ROMs, the cards), a CRO gives one of its ROMs; bemu lists them.
+- The Android app and the web page's demo ask too; the libretro core has a core option for it (Group of a
+  CRO), and says which one it started.
+- A program can read which groups there are and start another one, by the reads of page 0 the format
+  describes.
+- A CSL script has them too: `rom_config C 0 'games.cro#3'`, `rom_config U 6 'tools.cro#0:2'`,
+  `rom_config L 0 'os.cro#0:0'` and `rom_config M 0 'mf2.rom'`. It has to say the group when there are
+  several.
+
+`crocli`, of [cpclib](https://github.com/cpcsdk/rust.cpclib), makes, shows and takes apart these files.
+The ROMs bemu comes with are in CRO files too, made when it is built (`crates/bemu-roms/build.rs`).
 
 What the ASIC adds is emulated: the lock (the sequence on `&BCxx`), RMR2 (`&7Fxx`, `&A0-&BF`:
 the cartridge page of the lower ROM, where it is, the register page at `&4000`), the cartridge

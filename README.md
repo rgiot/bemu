@@ -29,7 +29,7 @@
 
 - **Discs**: DSK, extended DSK and HFE (including protections and weak bits).
 - **Drives**: 3", 3.5" and Gotek (a USB key of disc images, a folder), for A and for B.
-- **Cartridges** (CPR, and XPR; over 512K too, with the slots of ACE-DL) and **snapshots** (SNA).
+- **Cartridges** (CPR, and XPR; over 512K too, with the slots of ACE-DL), **containers of ROMs** (CRO) and **snapshots** (SNA).
 - **Tapes** (CDT/TZX, or the sound of a cassette: WAV, VOC).
 - **The keyboard heard**, if you like: each key as it goes down and comes up.
 - **The disc drive heard**, if you like: its motor and its head (a recording by Thomas Bressel, from TuxAPE, downloaded the first time).
@@ -299,7 +299,7 @@ The ROMs are built in: one file is all you need.
 ```sh
 bemu                                       # a CPC 6128
 bemu --dsk demo.dsk --autorun              # start a disc
-bemu --cart game.cpr                       # a CPC+ cartridge (or an .xpr)
+bemu --cart game.cpr                       # a CPC+ cartridge (or an .xpr, a .cro)
 bemu --model 464 --ram 128 --ddi           # an expanded 464
 bemu --crtc 1 --dsk demo.dsk --autorun     # choose the CRTC
 bemu --debug-server --sna prog.sna --watch # while you code

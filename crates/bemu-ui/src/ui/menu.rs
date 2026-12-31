@@ -295,10 +295,17 @@ fn of_archive(spec: &CommandSpec) -> bool {
     spec.id.ends_with("insert-from-archive") || spec.id == name!("open-archive-entry")
 }
 
+/// Whether one of the entries of the submenu of `spec` is the one in the machine.
+fn has_current(spec: &CommandSpec) -> bool {
+    of_archive(spec) || spec.id == name!("cro-group")
+}
+
 /// What the submenu of `spec` says when it has nothing.
 fn none_of(spec: &CommandSpec) -> &'static str {
     if of_archive(spec) {
         "No disc image in the archive"
+    } else if spec.id == name!("cro-group") {
+        "No CRO opened"
     } else {
         "No recent disc"
     }
@@ -309,7 +316,10 @@ fn none_of(spec: &CommandSpec) -> &'static str {
 fn choices(spec: &CommandSpec, target: &dyn CommandTarget) -> Vec<(String, String, bool)> {
     let Some(s) = target.settings() else { return Vec::new() };
     let drive = usize::from(spec.id.starts_with("drive-b"));
-    if spec.id == name!("open-archive-entry") {
+    if spec.id == name!("cro-group") {
+        let groups = s.media.cro.as_ref().map(|cro| cro.groups(target.motherboard()));
+        groups.unwrap_or_default().into_iter().map(|(number, what, current)| (what, number, current)).collect()
+    } else if spec.id == name!("open-archive-entry") {
         // the files of the archive `file-open` opened last, and the one open now
         let Some(archive) = &s.media.archive else { return Vec::new() };
         let entries = archive.entries.iter().enumerate();
@@ -379,7 +389,7 @@ fn item(
     let text = menu_keys::label(ui, depth, &label);
     let why_not = format!("Not available now\n\n{}", spec.note);
     if spec.kind == Kind::Submenu {
-        let (entries, of_archive) = (choices(spec, target), of_archive(spec));
+        let (entries, has_current) = (choices(spec, target), has_current(spec));
         let response = ui.add_enabled_ui(state.enabled, |ui| {
             ui.menu_button((indent(ui), text), |ui| {
                 if entries.is_empty() {
@@ -387,7 +397,7 @@ fn item(
                 }
                 for (shown, arg, current) in entries {
                     // a long path scrolls under the pointer instead of widening the menu
-                    let shown = if of_archive {
+                    let shown = if has_current {
                         format!("{} {shown}", if current { "[x]" } else { "[ ]" })
                     } else {
                         shown

@@ -31,7 +31,11 @@ object Native {
 
     external fun pause(handle: Long, paused: Boolean)
 
-    /** A disc, tape, cartridge or snapshot: "ok:" and what autorun types, or "error:" and why. */
+    /**
+     * A disc, tape, cartridge or snapshot: "ok:" and what autorun types, or "error:" and why. Or
+     * "groups:", nothing loaded, and the groups of a CRO, a line each: what tells it, a tab and
+     * what it is; `name#told` loads one.
+     */
     external fun load(handle: Long, name: String, bytes: ByteArray): String
 
     /**

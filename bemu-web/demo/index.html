@@ -60,8 +60,8 @@
 </div>
 
 <div id="drop">
-  Drop .dsk (drive A, or B with Shift), .cdt, .sna, .cpr or .xpr (a CPC+ cartridge), .csl and the files a script names here, or pick them:
-  <input id="files" type="file" multiple accept=".dsk,.cdt,.sna,.cpr,.xpr,.csl">
+  Drop .dsk (drive A, or B with Shift), .cdt, .sna, .cpr, .xpr or .cro (a CPC+ cartridge), .csl and the files a script names here, or pick them:
+  <input id="files" type="file" multiple accept=".dsk,.cdt,.sna,.cpr,.xpr,.cro,.csl">
 </div>
 <p id="status"></p>
 <div id="shots"></div>
@@ -174,7 +174,17 @@ async function insertCartridge(source) {
     model.value = '6128plus';
     await emu.configure(config());
   }
-  await emu.insertCartridge(source);
+  await emu.insertCartridge(source, await chosenGroup(source));
+}
+
+/** The group of a .cro that holds several, asked; undefined for any other cartridge. */
+async function chosenGroup(source) {
+  const groups = await emu.cartridgeGroups(source);
+  if (!groups.length) return undefined;
+  const answer = prompt(`Which of them?\n${groups.map(({ title }, rank) => `${rank + 1}: ${title}`).join('\n')}`, '1');
+  const chosen = answer && groups[Number(answer) - 1];
+  if (!chosen) throw new Error('no group chosen');
+  return chosen.entry;
 }
 
 // files: discs and snapshots go in at once, a script plays with all the files given so far
@@ -186,7 +196,7 @@ async function take(files, driveB) {
     if (name.endsWith('.dsk')) await emu.insertDisc(driveB ? 'B' : 'A', file);
     else if (name.endsWith('.sna')) await emu.loadSnapshot(file);
     else if (name.endsWith('.cdt')) await emu.insertTape(file);
-    else if (name.endsWith('.cpr') || name.endsWith('.xpr')) await insertCartridge(file);
+    else if (name.endsWith('.cpr') || name.endsWith('.xpr') || name.endsWith('.cro')) await insertCartridge(file);
     else if (name.endsWith('.csl')) script = file;
   }
   if (script) {

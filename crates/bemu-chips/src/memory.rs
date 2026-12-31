@@ -693,11 +693,11 @@ impl Memory {
         self.cartridge.as_mut()
     }
 
-    /// Whether a read of the cartridge at `addr` may put another of its slots there (see
-    /// [`crate::cartridge`]).
+    /// Whether a read of the cartridge at `addr` may put another of its slots, or of its groups,
+    /// there (see [`crate::cartridge`]).
     #[inline(always)]
-    pub fn reads_choose_slot(&self, addr: u16) -> bool {
-        addr & 0x3fe0 == 0x3fe0 && self.cartridge.as_ref().is_some_and(|cartridge| cartridge.slot_count() > 1)
+    pub fn cartridge_looks_at(&self, addr: u16) -> bool {
+        self.cartridge.as_ref().is_some_and(|cartridge| cartridge.looks_at(addr & 0x3fff))
     }
 
     /// The cartridge in the slot, not the system one.
@@ -725,6 +725,29 @@ impl Memory {
             self.upper_roms.resize_with(slot + 1, || None);
         }
         self.upper_roms[slot] = rom;
+        Ok(())
+    }
+
+    /// The lower ROM of a CPC (a CPC+'s is a page of its cartridge).
+    pub fn lower_rom(&self) -> Option<&[u8]> {
+        self.cartridge.is_none().then_some(&self.lower_rom.0 .0[..])
+    }
+
+    /// Fit `data` as the lower ROM of a CPC (as [`Self::set_upper_rom`] takes it), or the one of
+    /// `model` back with `None`.
+    pub fn set_lower_rom(
+        &mut self,
+        data: Option<&[u8]>,
+        model: bemu_base::model::CpcModel,
+        layout: bemu_input::keyboard::KeyboardLayout,
+    ) -> Result<(), String> {
+        let Some([os, _]) = Self::firmware(model, layout) else {
+            return Err("a CPC+ has its lower ROM in its cartridge".to_owned());
+        };
+        self.lower_rom = match data {
+            Some(data) => Rom(Bank(rom_image(data)?)),
+            None => Rom::of(os),
+        };
         Ok(())
     }
 

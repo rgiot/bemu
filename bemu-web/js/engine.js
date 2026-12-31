@@ -162,6 +162,8 @@ export class Engine {
     removeRom(slot) { this.#core.remove_rom(slot); }
     // a CPC+ cartridge (a CPR or an XPR, or a zip holding one) in; the machine restarts to boot it. Throws on a CPC.
     insertCartridge(bytes, entry) { this.#core.insert_cartridge(bytes, entry); }
+    // the groups of a CRO to choose from: ['3\tWHAT', ...]; none for another cartridge, or a CRO of one group
+    cartridgeGroups(bytes) { return this.#core.cartridge_groups(bytes); }
     // the cartridge out; the machine restarts
     ejectCartridge() { this.#core.eject_cartridge(); }
     loadSnapshot(bytes) { this.#core.load_snapshot(bytes); }

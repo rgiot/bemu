@@ -6,13 +6,36 @@
 //! and so on; the read gets the byte of the slot it leaves. What ACE-DL does was asked with
 //! `validation/hardware_tests/bigcart`: the page 0 read as an upper ROM (&FFFE with ROM &80) counts
 //! too, no other page does, and a slot the file does not have changes nothing.
+//!
+//! A CRO is a cartridge whose groups take each other's place (see [`groups`]).
 
 use crate::memory::{Bank, Readable, Writeable};
+use bemu_base::roms::cro::Cro;
+use std::borrow::Cow;
+
+pub mod groups;
 
 /// The pages the cartridge port's address lines reach.
 pub const SLOT_PAGES: usize = 32;
+/// The files that are cartridges, by their extensions.
+pub const CARTRIDGES: &[&str] = &["cpr", "xpr", "cro"];
 /// The most pages read of a file (16M): each slot has its byte in the page 0's last 32.
 const MAX_PAGES: usize = 32 * SLOT_PAGES;
+
+fn is_zip(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"PK\x03\x04")
+}
+
+/// The cartridge's image `bytes` are, or the first one (or `entry`) of a zip archive; with its
+/// name, `name` or `name#entry`.
+pub fn unpacked<'a>(bytes: &'a [u8], name: &str, entry: Option<&str>) -> Result<(String, Cow<'a, [u8]>), String> {
+    if !is_zip(bytes) {
+        return Ok((name.to_owned(), bytes.into()));
+    }
+    let (entry, image) = bemu_media::disc_image::zip_entry_with(bytes, entry, CARTRIDGES, "cartridge (.cpr, .xpr, .cro)")
+        .map_err(|e| format!("{name}: {e}"))?;
+    Ok((format!("{name}#{entry}"), image.into()))
+}
 
 /// A ROM cartridge: up to 32 pages of 16K (a 512K EPROM), or slots of 32 (see the module). A
 /// smaller EPROM leaves its upper address lines unconnected: its pages repeat.
@@ -21,8 +44,11 @@ pub struct Cartridge {
     pages: Vec<Box<Bank>>,
     /// The pages of a slot after which they repeat: a power of two, at most [`SLOT_PAGES`].
     fold: usize,
-    /// The slot the port reaches.
-    slot: usize,
+    /// The page of the memory the port's page 0 is, and what is kept of the number of a page.
+    first: usize,
+    mask: usize,
+    /// The groups, when it is a CRO's.
+    groups: groups::Groups,
     /// The file's chunks other than its pages, `(code, data)`: the debug information an assembler
     /// wrote (REMU, BRKC...), as in a snapshot.
     chunks: Vec<(String, Vec<u8>)>,
@@ -142,45 +168,60 @@ impl Cartridge {
     fn of(pages: Vec<Box<Bank>>, fold: Option<usize>, chunks: Vec<(String, Vec<u8>)>) -> Self {
         let most = pages.len().min(SLOT_PAGES);
         let fold = fold.map_or(most, |fold| fold.next_power_of_two().min(most));
-        Self { pages, fold, slot: 0, chunks, expanded: false }
+        Self { pages, fold, first: 0, mask: fold - 1, groups: Default::default(), chunks, expanded: false }
     }
 
     /// The cartridge copied to a cartridge of 512K of RAM: what it leaves of it is erased, where
-    /// a smaller EPROM would show its pages again; what it has beyond is left out.
+    /// a smaller EPROM would show its pages again; what it has beyond is left out, as the groups
+    /// of a CRO but the one that is there.
     pub fn in_ram(mut self) -> Self {
+        if self.group().is_some() {
+            self.pages = self.pages.drain(self.first..=self.first + self.mask).collect();
+        }
         self.pages.resize_with(SLOT_PAGES, || Box::new(Bank::from_bytes(&[])));
-        self.fold = SLOT_PAGES;
-        self.slot = 0;
-        self
+        Self::of(self.pages, None, self.chunks)
     }
 
-    /// `bytes` written from `address` (page * &4000 + offset) of a cartridge whose memory is RAM;
-    /// what goes past its end is lost.
+    /// `bytes` written from `address` (page * &4000 + offset) of a cartridge whose memory is RAM (of
+    /// the group of a CRO that is there); what goes past its end is lost.
     pub fn write(&mut self, address: u32, bytes: &[u8]) {
-        for (address, &byte) in (address as usize..).zip(bytes) {
+        let address = address as usize + self.first * 0x4000;
+        for (address, &byte) in (address..).zip(bytes) {
             if let Some(page) = self.pages.get_mut(address >> 14) {
                 page.write((address & 0x3fff) as u16, byte);
             }
         }
     }
 
-    /// A cartridge image, or the first one (or `entry`) of a zip archive.
+    /// A cartridge image, or the first one (or `entry`) of a zip archive. Of a CRO, what is after a
+    /// last `#` in `entry` is the number of the group: `3`, `game.cro#3`.
     pub fn from_bytes(bytes: &[u8], name: &str, entry: Option<&str>) -> Result<Self, String> {
-        if bytes.starts_with(b"PK\x03\x04") {
-            let (entry_name, data) =
-                bemu_media::disc_image::zip_entry_with(bytes, entry, &["cpr", "xpr"], "cartridge (.cpr, .xpr)")
-                    .map_err(|e| format!("{name}: {e}"))?;
-            return Self::from_cpr(&data).map_err(|e| format!("{name}#{entry_name}: {e}"));
-        }
-        Self::from_cpr(bytes).map_err(|e| format!("{name}: {e}"))
+        let (entry, group) = match entry.map(bemu_base::roms::split_cro) {
+            Some((entry, None)) if !is_zip(bytes) => (None, Some(entry)),
+            Some((entry, group)) => (Some(entry), group),
+            None => (None, None),
+        };
+        let (name, image) = unpacked(bytes, name, entry)?;
+        Self::from_image(&image, group).map_err(|e| format!("{name}: {e}"))
     }
 
-    /// A cartridge file: `game.cpr`, `games.zip` (its first cartridge) or `games.zip#game.cpr`.
+    /// A cartridge image: `group` is the one of a CRO.
+    fn from_image(bytes: &[u8], group: Option<&str>) -> Result<Self, String> {
+        match Cro::is_cro(bytes) {
+            true => Self::from_cro(&Cro::from_buffer(bytes)?, group),
+            false => Self::from_cpr(bytes),
+        }
+    }
+
+    /// A cartridge file: `game.cpr`, `games.zip` (its first cartridge), `games.zip#game.cpr`, or
+    /// `games.cro#3`, its group 3 (its first one when none is told).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load_file(spec: &str) -> Result<Self, String> {
-        let (path, entry) = bemu_media::disc_image::split_disc_spec(spec);
+        let (file, group) = bemu_base::roms::split_cro(spec);
+        let (path, entry) = bemu_media::disc_image::split_disc_spec(file);
         let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-        Self::from_bytes(&bytes, path, entry)
+        let (name, image) = unpacked(&bytes, path, entry)?;
+        Self::from_image(&image, group).map_err(|e| format!("{name}: {e}"))
     }
 
     /// The system cartridge of the 6128+ and 464+ (firmware, BASIC, AMSDOS, Burnin' Rubber),
@@ -207,10 +248,10 @@ impl Cartridge {
         self.expanded
     }
 
-    /// Page `number` as the cartridge's address lines see it: of the slot that is there.
+    /// Page `number` as the cartridge's address lines see it: of the slot, or of the group, that is there.
     #[inline]
     pub fn page(&self, number: u8) -> &Bank {
-        &self.pages[self.slot * SLOT_PAGES + (usize::from(number) & (self.fold - 1))]
+        &self.pages[self.first + (usize::from(number) & self.mask)]
     }
 
     /// Whether its parts agree with one another: a cartridge read by serde may be anything.
@@ -218,8 +259,10 @@ impl Cartridge {
         let slots = self.pages.len().div_ceil(SLOT_PAGES);
         self.fold.is_power_of_two()
             && self.fold <= SLOT_PAGES
-            && self.slot < slots
-            && self.pages.len() >= (slots - 1) * SLOT_PAGES + self.fold
+            && (!self.groups().is_empty() || self.pages.len() >= (slots - 1) * SLOT_PAGES + self.fold)
+            && self.mask < SLOT_PAGES
+            && self.first.checked_add(self.mask).is_some_and(|last| last < self.pages.len())
+            && self.groups_are_whole()
     }
 
     /// The pages of the whole cartridge.
@@ -227,30 +270,40 @@ impl Cartridge {
         self.pages.len()
     }
 
-    /// The slots of a cartridge of more than 512K; 1 for any other.
+    /// The slots of a cartridge of more than 512K; 1 for any other, a CRO's too: it has groups.
     #[inline]
     pub fn slot_count(&self) -> usize {
-        self.pages.len().div_ceil(SLOT_PAGES)
+        if self.groups().is_empty() { self.pages.len().div_ceil(SLOT_PAGES) } else { 1 }
     }
 
     /// The slot the port reaches.
     pub fn slot(&self) -> usize {
-        self.slot
+        if self.groups().is_empty() { self.first / SLOT_PAGES } else { 0 }
     }
 
     /// Slot `slot` put there; one the cartridge does not have changes nothing.
     pub fn set_slot(&mut self, slot: usize) {
-        if slot < self.slot_count() {
-            self.slot = slot;
+        if self.groups().is_empty() && slot < self.slot_count() {
+            self.first = slot * SLOT_PAGES;
         }
     }
 
-    /// The Z80 has read `offset` (0-&3FFF) of page `page`: another slot may be there from the next
-    /// read on.
-    pub fn was_read(&mut self, page: u8, offset: u16) {
+    /// Whether a read of the cartridge at `offset` (0-&3FFF) of a page is for [`Self::was_read`].
+    #[inline]
+    pub fn looks_at(&self, offset: u16) -> bool {
+        (offset & 0x3fe0 == 0x3fe0 && self.slot_count() > 1) || self.groups_look_at(offset & 0x3fff)
+    }
+
+    /// The Z80 has read `offset` (0-&3FFF) of page `page`: another slot, or another group, may be
+    /// there from the next read on. What the cartridge answers when it is not its memory's byte.
+    pub fn was_read(&mut self, page: u8, offset: u16) -> Option<u8> {
+        if !self.groups().is_empty() {
+            return self.group_was_read(page, offset);
+        }
         if usize::from(page) % self.fold == 0 {
             self.set_slot(usize::from(0x3fff - (offset & 0x3fff)));
         }
+        None
     }
 
     /// The byte at `offset` of page `page`.

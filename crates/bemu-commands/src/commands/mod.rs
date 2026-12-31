@@ -151,7 +151,7 @@ impl CommandSpec {
 /// (toggles, a cartridge on a CPC without one) are not here.
 pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
     const DISCS: &[&str] = &["dsk", "hfe", "zip", "7z", "rar", "gz"];
-    const ROMS: &[&str] = &["rom", "bin"];
+    const ROMS: &[&str] = execute::ROMS;
     const SOURCES: &[&str] = execute::SOURCES;
     const PROJECTS: &[&str] = execute::PROJECTS;
     Some(match id {
@@ -173,12 +173,12 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
         "source-map-load" => &["json", "map"],
         "pokes-load" => execute::POKES,
         "input-replay" => execute::INPUTS,
-        "printer-select-rom" | "m4-select-rom" | "multiface-select-rom" | "imager-select-rom" | "hackit-select-rom"
+        "rom-lower-load" | "printer-select-rom" | "m4-select-rom" | "multiface-select-rom" | "imager-select-rom" | "hackit-select-rom"
         | "vortex-select-rom" => ROMS,
         "ulifac-select-firmware" => &["hex"],
         "willy-s2p-select-soundfont" => &["sf2"],
         "autotype-file" | "basic-load" | "basic-put" => &["txt", "bas", "asc"],
-        "cartridge-insert" | "play2cpc-select-cartridge" => &["cpr", "xpr", "zip"],
+        "cartridge-insert" | "play2cpc-select-cartridge" => execute::CARTRIDGES,
         _ => return None,
     })
 }
@@ -301,6 +301,8 @@ pub enum ArgKind {
     Decimal { min: f64, max: f64, default: f64 },
     /// One of a list of values (`(value, label)`).
     Choice(&'static [(&'static str, &'static str)]),
+    /// One of the values a file holds (`(value, label)`).
+    Pick(Vec<(String, String)>),
     /// A line of the BASIC program in memory: its number, one of the program's (completed
     /// from them as it is typed).
     BasicLine,

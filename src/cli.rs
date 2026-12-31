@@ -77,7 +77,8 @@ pub struct Args {
     pub gate_array: Option<bemu::ga::GateArrayType>,
 
     /// A 16K upper ROM in a slot (0-255; repeatable). FILE is a file or inner://NAME, one
-    /// embedded in the executable (--list-roms).
+    /// embedded in the executable (--list-roms), or a ROM of a CRO, tools.cro#0:2 (its group, then its
+    /// rank in it, from 0, or its name).
     ///
     /// UniDOS as its manual advises: --rom 1=inner://unidos-nova --rom 7=inner://unidos
     /// --rom 14=inner://unitools --rom 15=inner://amsdos --rom 27=inner://unidos-albireo (with
@@ -112,9 +113,10 @@ pub struct Args {
     #[arg(long = "dsk", value_name = "PATH", help_heading = MEDIA)]
     pub dsk_a: Option<String>,
 
-    /// A CPC+ cartridge: a .cpr or an .xpr, a zip archive (its first one) or `archive.zip#name.cpr`,
+    /// A CPC+ cartridge: a .cpr, an .xpr or a .cro, a zip archive (its first one) or `archive.zip#name.cpr`,
     /// instead of the system cartridge (firmware, BASIC, AMSDOS). The machine is a 6128+ unless
-    /// --model names another CPC+.
+    /// --model names another CPC+. `games.cro#3` is the group 3 of a CRO, to tell when it has several;
+    /// a group that is a set of ROMs is put in a CPC.
     #[arg(long, value_name = "PATH", help_heading = MEDIA)]
     pub cart: Option<String>,
 
@@ -1112,7 +1114,9 @@ pub fn parse_args() -> Args {
     if args.crtc == CrtcType::Crtc3 {
         args.model = args.model.for_crtc(3);
     }
-    if (args.cart.is_some() || args.c4cpc.is_some() || args.picogx.is_some()) && !args.model.is_plus() {
+    // (a CRO says its own machine: it may be a set of ROMs)
+    let cart = args.cart.as_ref().is_some_and(|spec| !bemu::roms::is_cro(spec));
+    if (cart || args.c4cpc.is_some() || args.picogx.is_some()) && !args.model.is_plus() {
         // a cartridge needs a CPC+
         args.model = CpcModel::Cpc6128Plus;
     }

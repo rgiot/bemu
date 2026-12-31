@@ -19,7 +19,7 @@ DOCUMENTS = {
     "Amstrad CPC disc": ["dsk", "hfe"],
     "Amstrad CPC tape": ["cdt"],
     "Amstrad CPC snapshot": ["sna"],
-    "Amstrad CPC+ cartridge": ["cpr", "xpr"],
+    "Amstrad CPC+ cartridge": ["cpr", "xpr", "cro"],
 }
 
 

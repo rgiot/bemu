@@ -402,16 +402,16 @@ fn rom_set_run(id: &str, _: &str, target: &mut dyn CommandTarget) -> CommandResu
         // every ROM of the set that is in a slot goes, whatever the expansions are now: the set
         // was fitted for the ones that were plugged then
         for (slot, name) in rom_set_everything(id) {
-            if slot_holds(mb, slot, name) {
+            if slot_holds(mb, slot, &name) {
                 mb.set_upper_rom(slot, None).map_err(failed)?;
                 slots.push((slot, None));
             }
         }
     } else {
         for (slot, name) in rom_set(id, mb) {
-            let rom = bemu_base::roms::load_rom(name).map_err(failed)?;
+            let rom = bemu_base::roms::load_rom(&name).map_err(failed)?;
             mb.set_upper_rom(slot, Some(&rom)).map_err(failed)?;
-            slots.push((slot, Some(name.to_owned())));
+            slots.push((slot, Some(name)));
         }
     }
     // slot 7 was UniDOS or ParaDOS: AMSDOS again (when the machine has a disc interface)
@@ -475,7 +475,8 @@ fn symbos_run(target: &mut dyn CommandTarget) -> CommandResult {
             target,
             crate::symbos::CARTRIDGE,
             bemu_base::roms::SYMBOS_PLUS.get(),
-            false,
+            None,
+            cro::Machine::Kept,
         );
     }
     let id = id!("rom-set-symbos");
@@ -502,10 +503,10 @@ fn symbos_run(target: &mut dyn CommandTarget) -> CommandResult {
 /// SymbOS's ROMs in their slots.
 #[cfg(feature = "os-symbos")]
 fn symbos_roms(target: &mut dyn CommandTarget) -> Result<(), CommandError> {
-    for (slot, name) in crate::symbos::ROMS {
-        let rom = bemu_base::roms::load_rom(name).map_err(failed)?;
+    for (slot, name) in crate::symbos::roms() {
+        let rom = bemu_base::roms::load_rom(&name).map_err(failed)?;
         target.motherboard_mut().set_upper_rom(slot, Some(&rom)).map_err(failed)?;
-        note_rom(target, slot, Some(name.to_owned()));
+        note_rom(target, slot, Some(name));
     }
     Ok(())
 }

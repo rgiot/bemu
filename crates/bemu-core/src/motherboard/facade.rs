@@ -802,6 +802,11 @@ impl Motherboard {
             /// The ROM fitted in upper ROM `slot`, if any.
             pub fn upper_rom(&self, slot: u8) -> Option<&[u8]>;
             pub fn set_upper_rom(&mut self, slot: u8, data: Option<&[u8]>) -> Result<(), String>;
+            /// The lower ROM of a CPC (a CPC+'s is a page of its cartridge).
+            pub fn lower_rom(&self) -> Option<&[u8]>;
+            /// Fit `data` as the lower ROM of a CPC, or the model's own back with `None`. Another
+            /// model or another language comes with its own.
+            pub fn set_lower_rom(&mut self, data: Option<&[u8]>) -> Result<(), String>;
             /// Fit or remove a disc interface (a DDI-1 on a 464): AMSDOS as upper
             /// ROM 7 and the FDC on its ports.
             pub fn set_disc_interface(&mut self, fitted: bool);

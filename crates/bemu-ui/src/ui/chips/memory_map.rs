@@ -148,7 +148,14 @@ pub(crate) fn memory_map(ui: &mut egui::Ui, mb: &Motherboard) {
                     }
                 }
             });
-        if cartridge.slot_count() > 1 {
+        if let Some(group) = cartridge.group() {
+            ui.weak(format!(
+                "A CRO: its group {}, {}, of {}. The program may put another there; File > CRO group too",
+                group.number,
+                group.title,
+                cartridge.groups().len()
+            ));
+        } else if cartridge.slot_count() > 1 {
             ui.weak(format!(
                 "Slot {} of {}, 32 pages each: a read of the last bytes of its page 0 (&3FFF the first, &3FFE the second...) \
                  puts another there",

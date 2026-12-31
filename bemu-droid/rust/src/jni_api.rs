@@ -327,7 +327,9 @@ pub extern "system" fn Java_org_bemu_droid_Native_pause(_env: JNIEnv, _this: JOb
     }
 }
 
-/// `load(handle, name, bytes): String` — `"ok:"` and what autorun types, or `"error:"` and why.
+/// `load(handle, name, bytes): String` — `"ok:"` and what autorun types, or `"error:"` and why; or
+/// `"groups:"`, nothing loaded, and the groups of a CRO, a line each, what tells it, a
+/// tab and what it is: `name#told` loads one.
 #[no_mangle]
 pub extern "system" fn Java_org_bemu_droid_Native_load(
     mut env: JNIEnv,
@@ -341,6 +343,11 @@ pub extern "system" fn Java_org_bemu_droid_Native_load(
     };
     let name = string(&mut env, &name);
     let bytes = env.convert_byte_array(&bytes).unwrap_or_default();
+    let groups = bemu::machine::groups_to_choose(&name, &bytes);
+    if !groups.is_empty() {
+        let groups: Vec<_> = groups.iter().map(|(told, what)| format!("{told}\t{what}")).collect();
+        return jstring(&mut env, &format!("groups:{}", groups.join("\n")));
+    }
     let (reply, answer) = channel();
     handle.send(Command::Load(name, bytes, reply));
     let answer = match answer.recv() {
