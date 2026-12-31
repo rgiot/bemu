@@ -47,6 +47,28 @@ fn partial_name(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// `spec` (a file, or `archive.zip#entry`) with the file's whole path, when the file is there: it is
+/// found again whatever the folder bemu runs in. As it is else.
+pub fn full(spec: &str) -> String {
+    let ends = std::iter::once(spec.len()).chain(spec.rmatch_indices('#').map(|(at, _)| at));
+    for end in ends {
+        let (file, entry) = spec.split_at(end);
+        if !file.is_empty() && std::path::Path::new(file).exists() {
+            return match std::path::absolute(file) {
+                Ok(file) => format!("{}{entry}", file.display()),
+                Err(_) => spec.to_owned(),
+            };
+        }
+    }
+    spec.to_owned()
+}
+
+/// Whether `spec`, as [`full`] gives it, says where its file is: a bare name is a file that was
+/// never on the disk, or one of a folder nobody knows.
+pub fn is_placed(spec: &str) -> bool {
+    std::path::Path::new(spec).is_absolute()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,5 +104,22 @@ mod tests {
             !entry.unwrap().file_name().to_string_lossy().ends_with(".partial")
         }));
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod full_test {
+    /// A relative name is made whole when its file is there, an archive's entry kept.
+    #[test]
+    fn a_file_that_is_there_has_its_whole_path() {
+        // (the tests run in the crate's folder)
+        let here = std::env::current_dir().unwrap();
+        let toml = here.join("Cargo.toml").display().to_string();
+        assert_eq!(super::full("Cargo.toml"), toml);
+        assert_eq!(super::full("Cargo.toml#3/demo.dsk"), format!("{toml}#3/demo.dsk"));
+        assert_eq!(super::full("Cargo.toml#a#b"), format!("{toml}#a#b"));
+        assert_eq!(super::full(&toml), toml);
+        assert_eq!(super::full("no such.dsk"), "no such.dsk");
+        assert!(super::is_placed(&toml) && !super::is_placed("no such.dsk"));
     }
 }

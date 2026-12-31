@@ -348,8 +348,10 @@ fn main() {
         insert_disc(path, FdcDrive::B, &mut motherboard);
     }
     if args.save_discs {
-        motherboard.set_disc_file(FdcDrive::A, args.dsk_a.clone());
-        motherboard.set_disc_file(FdcDrive::B, args.dsk_b.clone());
+        // (the paths the session keeps and watches)
+        let full = |disc: &Option<String>| disc.as_deref().map(bemu_base::file::full);
+        motherboard.set_disc_file(FdcDrive::A, full(&args.dsk_a));
+        motherboard.set_disc_file(FdcDrive::B, full(&args.dsk_b));
     }
     for (drive, key) in [(FdcDrive::A, &args.gotek), (FdcDrive::B, &args.gotek_b)] {
         let Some(key) = key else { continue };

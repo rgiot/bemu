@@ -227,7 +227,7 @@ fn load_disc(arg: &Arg) -> Result<(bemu_media::disc_image::DiscImage, String), C
         other => {
             let spec = other.text();
             load_disc_file(&spec)
-                .map(|image| (image, spec))
+                .map(|image| (image, bemu_base::file::full(&spec)))
                 .map_err(failed)
         }
     }

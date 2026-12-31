@@ -391,9 +391,17 @@ impl CatalogueView {
             Action::Save => None,
         };
         let outcome = match command {
-            Some(id) => Command::with_arg(id, Arg::Bytes { name, data })
-                .map(|command| cx.bus.push(command))
-                .map_err(|error| error.to_string()),
+            // (from a file, it is among the recent ones, comes back with the session, and what is
+            // written to a disc is kept)
+            Some(id) => Command::with_arg(
+                id,
+                match keep(&name, &data) {
+                    Some(path) => Arg::Path(path),
+                    None => Arg::Bytes { name, data },
+                },
+            )
+            .map(|command| cx.bus.push(command))
+            .map_err(|error| error.to_string()),
             None => save_in_downloads(&name, &data).map(|path| {
                 self.lock().run = Run::Saved(path.display().to_string());
             }),
@@ -779,11 +787,30 @@ fn list_row(ui: &mut egui::Ui, height: f32, selected: bool, entry: &Entry) -> eg
     response
 }
 
+/// Keep a file opened from a catalogue in bemu's folder. `None`: it cannot be.
+fn keep(name: &str, data: &[u8]) -> Option<std::path::PathBuf> {
+    let dir = bemu_commands::session_store::config_dir()?.join("online");
+    save_in(&dir, name, data, true)
+        .inspect_err(|error| eprintln!("{error}"))
+        .ok()
+}
+
 /// Save `data` as `name` in the user's Downloads folder (a name that does not exist yet).
 fn save_in_downloads(name: &str, data: &[u8]) -> Result<std::path::PathBuf, String> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
     let dir = std::path::PathBuf::from(home.ok_or("no home folder to save in")?).join("Downloads");
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    save_in(&dir, name, data, false)
+}
+
+/// Save `data` in `dir` as `name`, or another name where that file exists (`name (2)`); with
+/// `same`, a file that has these bytes already is the one.
+fn save_in(
+    dir: &std::path::Path,
+    name: &str,
+    data: &[u8],
+    same: bool,
+) -> Result<std::path::PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let name = cpclib_amstrad_database::net::safe_file_name(name);
     let (stem, extension) = match name.rsplit_once('.') {
         Some((stem, extension)) => (stem.to_owned(), format!(".{extension}")),
@@ -792,6 +819,9 @@ fn save_in_downloads(name: &str, data: &[u8]) -> Result<std::path::PathBuf, Stri
     let mut path = dir.join(&name);
     let mut copy = 1;
     while path.exists() {
+        if same && std::fs::read(&path).is_ok_and(|there| there == data) {
+            return Ok(path);
+        }
         copy += 1;
         path = dir.join(format!("{stem} ({copy}){extension}"));
     }
@@ -1107,5 +1137,27 @@ mod tests {
         assert_eq!((name.as_str(), bytes.as_slice()), ("game.dsk", &b"MV - CPC"[..]));
         view.run(&ctx, Link { label: "page".into(), url: "https://example.org/page".into() }, Action::Run);
         wait("the page", || matches!(view.lock().run, Run::Page(_)));
+    }
+}
+
+#[cfg(test)]
+mod keep_test {
+    /// A file opened twice is kept once; one that changed since (a game saved on its disc) stays.
+    #[test]
+    fn a_file_opened_is_kept_once_and_never_replaced() {
+        let dir = std::env::temp_dir().join(format!("bemu-online-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let save = |data: &[u8]| super::save_in(&dir, "demo.dsk", data, true).unwrap();
+        let first = save(b"disc");
+        assert_eq!(
+            (save(b"disc"), first.file_name().unwrap().to_str()),
+            (first.clone(), Some("demo.dsk"))
+        );
+        std::fs::write(&first, b"saved").unwrap();
+        let second = save(b"disc");
+        assert_eq!(second.file_name().unwrap().to_str(), Some("demo (2).dsk"));
+        assert_eq!(save(b"disc"), second);
+        assert_eq!(std::fs::read(&first).unwrap(), b"saved");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
