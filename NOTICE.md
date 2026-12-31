@@ -63,6 +63,9 @@ CPC+ system cartridges, five bytes of which start BASIC without their menu.
 | `rulezcharge` | RulezCharge 0.9b3m4 for the M4 | CPCrulez (<https://cpcrulez.fr>); its licence is unknown. |
 | `symbos-a`, `symbos-b`, `symbos-c`, `symbos-d`, `symbos-plus.cpr` | SymbOS 4.0 for the CPC: its four ROMs, from the preview "4.0 (improved)" of 4 March 2025 (<https://www.symbos.org/store/get.php?file=14>, `symbos-d` padded to 16K with zeros), and its CPC Plus cartridge, from `SymbOS-CPC40-ROM.zip` of <http://www.symbos.de/download/20250131-V40/symbos-cpc40.zip>. Its applications for a mass storage are not here: bemu downloads them from the same site when they are asked for. | Prodatron / SymbiosiS (<http://www.symbos.org>) |
 
+The executable has them packed, those of one system or program in one CRO file, which `crates/bemu-roms/build.rs` makes
+of these files as they are.
+
 Anyone who owns one of these and does not want it here can ask for its removal. Each sits behind
 a Cargo feature (`os-unidos`, `os-parados`, `os-symbos`, `app-orgams`, `app-hxc`, `app-catrun`, `ext-m4`, `ext-m4-wifi`, `ext-multiface`, `ext-speech`, `ext-ulifac`, `ext-vortex`), so a build can also leave it out.
 

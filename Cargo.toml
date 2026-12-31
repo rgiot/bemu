@@ -78,6 +78,10 @@ cpclib-asm = { version = "0.13.2", default-features = false }
 cpclib-bndbuild = { version = "0.13.2", default-features = false }
 cpclib-chunks = "0.13.2"
 cpclib-common = { version = "0.13.2", default-features = false }
+# (these three are not on crates.io yet, or not as they are there: their version alone once cpclib is released)
+cpclib-cpr = { version = "0.13.2", git = "https://github.com/cpcsdk/rust.cpclib", rev = "3c8e0cbc5e33f5e987721c1de482fa5c1a0d70fb" }
+cpclib-cro = { version = "0.13.2", git = "https://github.com/cpcsdk/rust.cpclib", rev = "3c8e0cbc5e33f5e987721c1de482fa5c1a0d70fb" }
+cpclib-crunchers = { version = "0.13.2", git = "https://github.com/cpcsdk/rust.cpclib", rev = "3c8e0cbc5e33f5e987721c1de482fa5c1a0d70fb", default-features = false }
 cpclib-csl = "0.13.2"
 cpclib-dap = { version = "0.13.2", default-features = false }
 cpclib-amsdos = { version = "0.13.2", default-features = false }
