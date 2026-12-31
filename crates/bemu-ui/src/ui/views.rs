@@ -107,17 +107,19 @@ pub(crate) fn breakpoint_dot(ui: &mut egui::Ui, marked: bool) -> egui::Response 
 /// breakpoint on it).
 fn address_link(
     ui: &mut egui::Ui,
+    target: &dyn CommandTarget,
     text: String,
     address: u16,
     links: &mut Vec<Link>,
     bus: &mut CommandBus,
 ) {
-    address_link_to(ui, text, address, links, bus, false);
+    address_link_to(ui, target, text, address, links, bus, false);
 }
 
 /// [`address_link`], its click disassembling in a new window (`new`) or the first one.
 fn address_link_to(
     ui: &mut egui::Ui,
+    target: &dyn CommandTarget,
     text: String,
     address: u16,
     links: &mut Vec<Link>,
@@ -174,6 +176,7 @@ fn address_link_to(
             bus.push_with(id!("debug-run-to-address"), Some(Arg::Number(i64::from(address))));
             ui.close();
         }
+        super::counters::count_entry(ui, target, bus, address);
     });
 }
 
@@ -1061,11 +1064,12 @@ pub(super) fn stack(ui: &mut egui::Ui, cx: &mut Cx) {
     }
     widgets::table("calls").show(ui, |ui| {
         for frame in &frames {
-            address_link(ui, name(frame.called), frame.called, links, bus);
+            address_link(ui, target, name(frame.called), frame.called, links, bus);
             ui.horizontal(|ui| {
                 ui.weak("called at");
                 address_link(
                     ui,
+                    target,
                     widgets::fmt::address(frame.call_site),
                     frame.call_site,
                     links,
@@ -1074,6 +1078,7 @@ pub(super) fn stack(ui: &mut egui::Ui, cx: &mut Cx) {
                 ui.weak("returns to");
                 address_link(
                     ui,
+                    target,
                     widgets::fmt::address(frame.return_address),
                     frame.return_address,
                     links,
@@ -1099,8 +1104,9 @@ pub(super) fn stack(ui: &mut egui::Ui, cx: &mut Cx) {
                 egui::RichText::new(widgets::fmt::address(at)).monospace(),
                 heat.heat(usize::from(i)),
             ));
-            address_link(ui, widgets::fmt::address(word), word, links, bus);
-            ui.weak(symbols.and_then(|s| s.describe(word)).unwrap_or_default());
+            address_link(ui, target, widgets::fmt::address(word), word, links, bus);
+            let named = ui.weak(symbols.and_then(|s| s.describe(word)).unwrap_or_default());
+            super::counters::countable(named, target, bus, || vec![word]);
             ui.end_row();
         }
     });
@@ -1299,11 +1305,12 @@ fn history(
     ));
     let row = |ui: &mut egui::Ui, entry: &bemu_commands::debugger::RanInstruction, ahead: bool, links: &mut Vec<_>, bus: &mut CommandBus| {
         if let Some(label) = name_at(entry.pc) {
-            ui.label(
+            let named = ui.label(
                 egui::RichText::new(format!("{label}:"))
                     .monospace()
                     .color(ui.visuals().warn_fg_color),
             );
+            super::counters::countable(named, target, bus, || vec![entry.pc]);
             ui.end_row();
         }
         let decoded = cpclib_dap::disassemble::decode(entry.pc, &entry.bytes, 1);
@@ -1329,14 +1336,15 @@ fn history(
             bus.push_with(id!("debug-back-to"), Some(Arg::Number(entry.start as i64)));
         }
         // each address in a disassembly window of its own
-        address_link_to(ui, format!("{:04X}", entry.pc), entry.pc, links, bus, true);
-        if ahead {
-            ui.label(egui::RichText::new(code).monospace().weak());
+        address_link_to(ui, target, format!("{:04X}", entry.pc), entry.pc, links, bus, true);
+        let told = if ahead {
+            ui.label(egui::RichText::new(&code).monospace().weak())
         } else {
             let font = egui::TextStyle::Monospace.resolve(ui.style());
             let pieces = super::listing::instruction(ui.visuals(), &code);
-            ui.label(super::listing::job(&code, font, ui.visuals().text_color(), &pieces));
-        }
+            ui.label(super::listing::job(&code, font, ui.visuals().text_color(), &pieces))
+        };
+        super::counters::countable(told, target, bus, || super::counters::labels_in(target, &code));
         ui.weak(egui::RichText::new(cost).monospace())
             .on_hover_text("NOPs");
         if let Some(accesses) = traced.get(&entry.start) {
@@ -1483,8 +1491,8 @@ impl ViewWindow for Symbols {
                 .take(500)
             {
                 any = true;
-                address_link(ui, widgets::fmt::address(address), address, links, bus);
-                ui.label(name);
+                address_link(ui, target, widgets::fmt::address(address), address, links, bus);
+                super::counters::countable(ui.label(name), target, bus, || vec![address]);
                 ui.end_row();
             }
         });
@@ -1552,7 +1560,6 @@ impl ViewWindow for Breakpoints {
                 about: "Empty: every one. The registers, the CRTC, the beam, the counters and the variables, by their names",
                 width: 200.0,
                 access: false,
-                labels: None,
             }
             .show(ui, "event-condition", &mut self.event_condition);
             for (command, label, hover) in [
@@ -1591,7 +1598,8 @@ impl ViewWindow for Breakpoints {
             widgets::table("exec-bp").show(ui, |ui| {
                 for address in &mapped {
                     ui.monospace(widgets::fmt::address(*address));
-                    ui.weak(symbols.describe(*address).unwrap_or_default());
+                    let named = ui.weak(symbols.describe(*address).unwrap_or_default());
+                    super::counters::countable(named, target, bus, || vec![*address]);
                     if ui.small_button("Remove").clicked() {
                         bus.push_with(id!("breakpoint-remove"), Some(Arg::Number(i64::from(*address))));
                     }
@@ -1614,8 +1622,9 @@ impl ViewWindow for Breakpoints {
                         ui.monospace(format!("#{index}"));
                         let line = ui.monospace(super::breakpoints::summary(breakpoint));
                         let condition = breakpoint["condition"].as_str().unwrap_or_default();
-                        super::expressions::explain(line, target, condition)
+                        let line = super::expressions::explain(line, target, condition)
                             .on_hover_text(breakpoint.to_string());
+                        super::counters::countable(line, target, bus, || super::counters::labels_in(target, condition));
                         if ui.small_button("Remove").clicked() {
                             bus.push_with(id!("breakpoint-remove"), Some(Arg::Text(format!("#{index}"))));
                         }

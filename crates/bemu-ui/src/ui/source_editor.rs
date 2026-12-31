@@ -52,6 +52,9 @@ pub struct SourceEditor {
     completed_at: usize,
     /// Another tab is asked for, for a source with no file yet.
     pub another: bool,
+    /// The text drawn, for its menu, and the word its menu was opened on.
+    sheet: Option<egui::Response>,
+    pointed: String,
     /// Its "Save as…" was clicked: the file being asked is for it.
     pub saving: bool,
     /// The other sources are to be written.
@@ -73,6 +76,14 @@ enum Colours {
     Missing,
     /// The source is plain text, and why.
     None(String),
+}
+
+/// The word of `text` its byte `at` is in, or ends.
+fn word_at(text: &str, at: usize) -> &str {
+    let is_not = |c: char| !(c.is_ascii_alphanumeric() || "_.@$".contains(c));
+    let start = text[..at].rfind(is_not).map_or(0, |before| before + text[before..].chars().next().map_or(1, char::len_utf8));
+    let end = text[at..].find(is_not).map_or(text.len(), |after| at + after);
+    &text[start..end]
 }
 
 /// Where line `line` of the text `was`, from 1, is in `now`, edited since. `None`: it was changed.
@@ -112,6 +123,8 @@ impl SourceEditor {
             ask: None,
             completed_at: 0,
             another: false,
+            sheet: None,
+            pointed: String::new(),
             saving: false,
             save_others: false,
             waiting: None,
@@ -455,6 +468,16 @@ impl SourceEditor {
                         .desired_rows(8)
                         .show(ui);
                     self.focused = output.response.response.has_focus();
+                    if output.response.response.secondary_clicked() {
+                        let at = super::expressions::byte_under_pointer(
+                            &output.response.response,
+                            &output.galley,
+                            output.galley_pos,
+                            &self.text,
+                        );
+                        self.pointed = at.map(|at| word_at(&self.text, at).to_owned()).unwrap_or_default();
+                    }
+                    self.sheet = Some(output.response.response.clone());
                     let changed = output.response.response.changed();
                     if changed {
                         self.changed = true;
@@ -521,6 +544,13 @@ impl SourceEditor {
         self.colours = colours;
         if let Some((candidate, over)) = accepted {
             self.accept(ui.ctx(), id, &candidate, over);
+        }
+    }
+
+    /// The menu of the source drawn: the runs of the label under the pointer are counted.
+    pub(super) fn count_menu(&mut self, target: &dyn CommandTarget, bus: &mut CommandBus) {
+        if let Some(sheet) = self.sheet.take() {
+            super::counters::countable(sheet, target, bus, || super::counters::labels_in(target, &self.pointed));
         }
     }
 
@@ -820,6 +850,16 @@ fn seen(line: &str, problem: &Problem) -> (usize, usize) {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn the_word_pointed_is_the_whole_label() {
+        let text = "é main.loop: call .two";
+        for at in [3, 7, 12] {
+            assert_eq!(word_at(text, at), "main.loop", "{at}");
+        }
+        assert_eq!(word_at(text, text.len()), ".two");
+        assert_eq!(word_at("", 0), "");
+    }
 
     #[test]
     fn a_line_is_found_after_an_edit() {

@@ -145,6 +145,8 @@ pub(crate) fn follow_registers(
     ui: &mut egui::Ui,
     mb: &Motherboard,
     describe: impl Fn(u16) -> Option<String>,
+    // what shows a name of that address
+    mut named: impl FnMut(egui::Response, u16),
     read: impl Fn(u16) -> u8,
 ) {
     let registers = [
@@ -162,7 +164,7 @@ pub(crate) fn follow_registers(
             ui.strong(name);
             ui.monospace(crate::ui::widgets::fmt::address(value));
             if let Some(symbol) = describe(value) {
-                ui.weak(symbol);
+                named(ui.weak(symbol), value);
             }
         });
         let start = value & 0xfff0;

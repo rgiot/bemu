@@ -108,7 +108,9 @@ impl FindWindow {
                             self.start = fmt::address(*at);
                         }
                         if let Some(name) = symbols.and_then(|symbols| symbols.describe(*at)) {
-                            ui.weak(name);
+                            super::counters::countable(ui.weak(name), cx.target, cx.bus, || {
+                                vec![*at]
+                            });
                         }
                     });
                 }

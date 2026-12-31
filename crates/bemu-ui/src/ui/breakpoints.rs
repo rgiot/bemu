@@ -441,7 +441,6 @@ pub fn show(
                     about: "Empty: always. The registers, the CRTC, the beam, the counters and the variables, by their names",
                     width: 150.0,
                     access: manager.tab != Tab::Exec,
-                    labels: None,
                 }
                 .show(ui, "condition", &mut manager.condition);
                 entered |= super::widgets::submitted(&condition);

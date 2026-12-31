@@ -251,6 +251,9 @@ pub fn memory(
             ui,
             mb,
             |address| symbols.and_then(|s| s.describe(address)),
+            |named, address| {
+                super::counters::countable(named, target, bus, || vec![address]);
+            },
             |address| paging.read(mb, address),
         );
         return;
@@ -318,12 +321,14 @@ pub fn memory(
                         Some(pc) => format!("{tooltip}\nlast written by the instruction at 0x{pc:04X}"),
                         None => tooltip,
                     };
-                    // a click: that address in the poke field
-                    if ui
+                    let mut shown = ui
                         .add(egui::Label::new(text).sense(egui::Sense::click()))
-                        .on_hover_text(tooltip)
-                        .clicked()
-                    {
+                        .on_hover_text(tooltip);
+                    if label.is_some() {
+                        shown = super::counters::countable(shown, target, bus, || vec![address]);
+                    }
+                    // a click: that address in the poke field
+                    if shown.clicked() {
                         window.poke = format!("0x{address:04X} ");
                         window.selected = Some(address);
                     }
@@ -491,6 +496,8 @@ pub(crate) fn row_labels(at: u16, length: usize, name_at: impl Fn(u16) -> Option
 /// flags `f`.
 pub(super) fn frozen_listing(
     ui: &mut egui::Ui,
+    target: &dyn CommandTarget,
+    bus: &mut CommandBus,
     debugger: &bemu_debug_server::debug_server::DebugServer,
     rows: &[(u16, Vec<u8>)],
     pc: u16,
@@ -542,11 +549,12 @@ pub(super) fn frozen_listing(
         let weak = |text: String| egui::RichText::new(text).monospace().color(visuals.weak_text_color());
         cell(&mut list_ui, 1).label(egui::RichText::new(format!("0x{at:04X}")).monospace());
         if !labels.is_empty() {
-            super::marquee::Marquee::new(format!("{labels}:"))
+            let named = super::marquee::Marquee::new(format!("{labels}:"))
                 .monospace()
                 .color(super::theme::symbol(&visuals))
                 .width(LABEL)
                 .show(&mut cell(&mut list_ui, 2));
+            super::counters::countable(named, target, bus, || vec![at]);
         }
         let hex: Vec<String> = bytes.iter().map(|b| format!("{b:02X}")).collect();
         cell(&mut list_ui, 3).label(weak(hex.join(" ")));
@@ -568,12 +576,14 @@ pub(super) fn frozen_listing(
             text.push_str(&format!("  ; {comment}"));
             pieces.push((start..text.len(), visuals.weak_text_color()));
         }
-        super::marquee::Marquee::new(text)
+        let code = text.clone();
+        let shown = super::marquee::Marquee::new(text)
             .pieces(pieces)
             .monospace()
             .color(visuals.text_color())
             .width(TEXT)
             .show(&mut cell(&mut list_ui, 4));
+        super::counters::countable(shown, target, bus, || super::counters::labels_in(target, &code));
         if let Some(nops) = instruction.cost {
             cell(&mut list_ui, 5).label(weak(fmt::plural(nops as usize, "NOP")));
         }
@@ -932,6 +942,7 @@ pub fn disassembly(
                 });
                 ui.close();
             }
+            super::counters::count_entry(ui, target, bus, at);
             ui.separator();
             if ui.button("Label…").on_hover_text("Name this address (Debug > Code and memory > Label)").clicked() {
                 *note_asked = Some((true, at));
@@ -992,7 +1003,8 @@ pub fn disassembly(
         .always(here && !paused)
         .show(&mut cell(ui_list, 3));
         if !labels.is_empty() {
-            let label = label.on_hover_text(format!(
+            // (what scrolls senses no click by itself)
+            let label = label.interact(egui::Sense::click()).on_hover_text(format!(
                 "{labels}\n(label-N: a label N bytes inside the instruction)"
             ));
             if label.secondary_clicked() {
@@ -1033,7 +1045,8 @@ pub fn disassembly(
                 pieces.push((start..text.len(), visuals.weak_text_color()));
             }
         }
-        super::marquee::Marquee::new(text)
+        let code = text.clone();
+        let shown = super::marquee::Marquee::new(text)
             .pieces(pieces)
             .monospace()
             .color(if here {
@@ -1043,6 +1056,7 @@ pub fn disassembly(
             })
             .width(text_width)
             .show(&mut cell(ui_list, 5));
+        super::counters::countable(shown, target, bus, || super::counters::labels_in(target, &code));
         cell(ui_list, 6).add(
             egui::Label::new(
                 egui::RichText::new(match instruction.cost {
@@ -1058,11 +1072,10 @@ pub fn disassembly(
         });
         // ACE's "» &1F25": the disassembly from where it goes
         if let Some(destination) = branch.and_then(|(target, _)| target) {
-            if cell(ui_list, 7)
+            let there = cell(ui_list, 7)
                 .small_button(format!("» 0x{destination:04X}"))
-                .on_hover_text("Disassemble from there")
-                .clicked()
-            {
+                .on_hover_text("Disassemble from there");
+            if super::counters::countable(there, target, bus, || vec![destination]).clicked() {
                 new_address = Some(destination);
             }
         }

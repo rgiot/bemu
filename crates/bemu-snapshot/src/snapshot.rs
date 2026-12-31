@@ -21,6 +21,7 @@ use bemu_base::source_lines::{self, SourceLines};
 use cpclib::sna::{Snapshot, SnapshotFlag, SnapshotVersion};
 
 use bemu_debug::breakpoints::AdvancedBreakpoint;
+use bemu_debug::counters::CounterBank;
 use bemu_chips::crtc::CrtcCounters;
 use bemu_core::motherboard::{CpcModel, Motherboard};
 
@@ -614,8 +615,15 @@ pub fn breakpoints_of_cartridge(cartridge: &bemu_chips::asic::Cartridge) -> Snap
 /// The breakpoints and symbols of chunks `(code, data)`.
 fn breakpoints_of_chunks<'a>(chunks: impl IntoIterator<Item = (&'a str, &'a [u8])>) -> SnapshotBreakpoints {
     let mut breakpoints = SnapshotBreakpoints::default();
+    let chunks: Vec<_> = chunks.into_iter().collect();
+    // the labels first: the conditions may name them
+    for (code, data) in &chunks {
+        breakpoints.symbols.add_snapshot_chunk(code, data);
+    }
+    let mut names = CounterBank::default();
+    names.set_labels(std::sync::Arc::new(breakpoints.symbols.clone()));
     for (code, data) in chunks {
-        breakpoints_of_chunk(code, data, &mut breakpoints);
+        breakpoints_of_chunk(code, data, &names, &mut breakpoints);
     }
     // Assemblers write the same breakpoint to several chunks (REMU, BRKS
     // and BRKC for basm and rasm): one each.
@@ -624,8 +632,12 @@ fn breakpoints_of_chunks<'a>(chunks: impl IntoIterator<Item = (&'a str, &'a [u8]
     breakpoints
 }
 
-fn breakpoints_of_chunk(code: &str, data: &[u8], breakpoints: &mut SnapshotBreakpoints) {
-    breakpoints.symbols.add_snapshot_chunk(code, data);
+fn breakpoints_of_chunk(
+    code: &str,
+    data: &[u8],
+    names: &CounterBank,
+    breakpoints: &mut SnapshotBreakpoints,
+) {
     let SnapshotBreakpoints {
         exec,
         advanced,
@@ -634,7 +646,7 @@ fn breakpoints_of_chunk(code: &str, data: &[u8], breakpoints: &mut SnapshotBreak
         ..
     } = breakpoints;
     match code {
-        "REMU" => remu_breakpoints(data, exec, advanced, ignored),
+        "REMU" => remu_breakpoints(data, names, exec, advanced, ignored),
         "BRKC" => ace_breakpoints(data, exec, ignored),
         "BRKS" => brks_breakpoints(data, exec),
         "WABP" => winape_breakpoints(data, exec, ignored),
@@ -656,6 +668,7 @@ fn parse_number(text: &str) -> Option<u16> {
 /// "comz ...", "romcomz ...", "alias ...", and tags to come, skipped.
 fn remu_breakpoints(
     data: &[u8],
+    names: &CounterBank,
     breakpoints: &mut Vec<SnapshotBreakpoint>,
     advanced: &mut Vec<AdvancedBreakpoint>,
     ignored: &mut Vec<String>,
@@ -663,7 +676,7 @@ fn remu_breakpoints(
     for entry in String::from_utf8_lossy(data).split(';') {
         let entry = entry.trim();
         if let Some(description) = entry.strip_prefix("acebreak ") {
-            match AdvancedBreakpoint::parse_remu(description) {
+            match AdvancedBreakpoint::parse_remu_with(description, names) {
                 Ok(brk) => advanced.push(brk),
                 Err(e) => ignored.push(format!("REMU: {entry}: {e}")),
             }
@@ -769,8 +782,7 @@ mod breakpoint_test {
     use cpclib::sna::*;
 
     fn parse(code: &str, data: &[u8]) -> (Vec<u16>, usize) {
-        let mut breakpoints = SnapshotBreakpoints::default();
-        breakpoints_of_chunk(code, data, &mut breakpoints);
+        let breakpoints = breakpoints_of_chunks([(code, data)]);
         (
             breakpoints.exec.iter().map(|b| b.address).collect(),
             breakpoints.ignored.len(),
@@ -967,8 +979,7 @@ mod breakpoint_test {
             ..Default::default()
         };
         chunk.add_entry(&RemuEntry::new_remu_breakpoint(brk));
-        let mut breakpoints = SnapshotBreakpoints::default();
-        breakpoints_of_chunk("REMU", chunk.data(), &mut breakpoints);
+        let breakpoints = breakpoints_of_chunks([("REMU", chunk.data())]);
         assert_eq!(breakpoints.ignored, Vec::<String>::new());
         let advanced = &breakpoints.advanced[0];
         assert_eq!(advanced.kind, bemu_debug::breakpoints::BreakpointKind::Memory);
@@ -1062,9 +1073,7 @@ mod breakpoint_test {
             AceMemMapType::Undefined,
             AceSymbolType::Absolute,
         ));
-        let mut breakpoints = SnapshotBreakpoints::default();
-        breakpoints_of_chunk("REMU", remu.data(), &mut breakpoints);
-        breakpoints_of_chunk("SYMB", symb.data(), &mut breakpoints);
+        let breakpoints = breakpoints_of_chunks([("REMU", remu.data()), ("SYMB", symb.data())]);
         let symbols = &breakpoints.symbols;
         assert_eq!(symbols.address_of("start"), Some(0x4000));
         assert_eq!(symbols.address_of("SCREEN"), Some(0xc000));
@@ -1107,6 +1116,16 @@ mod breakpoint_test {
         // Another name: high byte first.
         chunk[144..155].copy_from_slice(b"breakpoint7");
         assert_eq!(parse("BRKC", &chunk), (vec![0x0040, 0x1234], 0));
+    }
+
+    /// Its labels are known by its conditions, wherever they are.
+    #[test]
+    fn a_condition_names_a_label_of_the_snapshot() {
+        let remu: &[u8] =
+            b"acebreak EXEC,RW,STOP,addr=1,condition=\"HL = table\";label table 0x4100 0;";
+        let read = breakpoints_of_chunks([("REMU", remu)]);
+        assert!(read.ignored.is_empty(), "{:?}", read.ignored);
+        assert_eq!(read.advanced.len(), 1);
     }
 
     #[test]
