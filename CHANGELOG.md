@@ -7,7 +7,8 @@ The release's page shows the section of its version.
 The first release. Until now there were only development builds.
 
 - **The machines**: CPC 464, 664, 6128, 464+, 6128+ and GX4000, every CRTC (0 to 4), three Gate
-  Arrays, the CPC+ ASIC, up to 576K of RAM.
+  Arrays, the CPC+ ASIC, up to 576K of RAM; the ROMs and the keyboard of each country Amstrad made them
+  for (English, French, Spanish, Danish).
 - **Media**: discs (DSK, HFE), cartridges (CPR, XPR), containers of ROMs (CRO), snapshots, tapes (CDT, WAV, VOC), BASIC and
   binary files, straight from an archive.
 - **Expansions**: Albireo, C4CPC, CPC Booster+, Dandanator, Digiblaster, DMP2000, Gotek, Hackit, M4,

@@ -149,7 +149,7 @@ macro_rules! file {
 }
 
 /// The firmware, the BASIC and the AMSDOS of each CPC: 6128 (English, French, Spanish, Danish),
-/// 664, 464 (English, French).
+/// 664, 464 (English, French, Spanish, Danish).
 pub static CPC: Archive = archive!("cpc.cro");
 /// The system cartridges of the CPC+: English, French, Spanish.
 pub static CPC_PLUS: Archive = archive!("cpcplus.cro");
@@ -192,6 +192,9 @@ pub static OS6128_ES: PackedRom = Packed::of(&CPC, 2, "os6128_es");
 pub static OS6128_DK: PackedRom = Packed::of(&CPC, 3, "os6128_dk");
 /// The French 464's firmware (AZERTY).
 pub static OS464_FR: PackedRom = Packed::of(&CPC, 6, "os464_fr");
+/// The Spanish 464's (its BASIC is the English one) and the Danish one's.
+pub static OS464_ES: PackedRom = Packed::of(&CPC, 7, "os464_es");
+pub static OS464_DK: PackedRom = Packed::of(&CPC, 8, "os464_dk");
 pub static BASIC464: PackedRom = Packed::of(&CPC, 5, "basic464");
 pub static BASIC664: PackedRom = Packed::of(&CPC, 4, "basic664");
 pub static BASIC6128: PackedRom = Packed::of(&CPC, 0, "basic6128");
@@ -200,14 +203,14 @@ pub static BASIC6128_AZERTY: PackedRom = Packed::of(&CPC, 1, "basic6128_azerty")
 /// BASIC itself) and the French 464's.
 pub static BASIC6128_ES: PackedRom = Packed::of(&CPC, 2, "basic6128_es");
 pub static BASIC464_FR: PackedRom = Packed::of(&CPC, 6, "basic464_fr");
+/// The Danish 464's BASIC (its version and its sum differ from the English one's).
+pub static BASIC464_DK: PackedRom = Packed::of(&CPC, 8, "basic464_dk");
 pub static AMSDOS: PackedRom = Packed::of(&CPC, 0, "amsdos");
-/// The system cartridge of the 6128+ and 464+ (firmware, BASIC, AMSDOS), with the English firmware,
-/// and with the French one (AZERTY). Its f1/f2 menu (Amstrad BASIC / Burnin' Rubber) is skipped:
-/// the routine at &CDD7 of its page 3 starts BASIC directly (`ld hl,0 : jp &BD16`, what f1 does).
-/// `roms/plus_system_*.cpr` are the original cartridges, with the menu.
+/// The system cartridge of the 6128+ and 464+, that only starts BASIC (Logon System's "BASIC ONLY"
+/// cartridges: the ROMs of the 6128 of the country and AMSDOS, without the original's menu and
+/// Burnin' Rubber): the English one, the French one (AZERTY) and the Spanish one.
 pub static PLUS_SYSTEM_UK: PackedFile = Packed::cartridge(&CPC_PLUS, 0);
 pub static PLUS_SYSTEM_FR: PackedFile = Packed::cartridge(&CPC_PLUS, 1);
-/// The Spanish one (`Amstrad_s4`), its menu skipped by the same five bytes.
 pub static PLUS_SYSTEM_ES: PackedFile = Packed::cartridge(&CPC_PLUS, 2);
 /// The EPROM of the Amstrad DMP2000 printer (the Spanish one, from CPCWiki): its characters.
 pub static DMP2000: PackedRom = rom!("dmp2000.rom");
@@ -327,6 +330,9 @@ pub fn embedded_roms() -> Vec<Embedded> {
         ("os6128_dk", &OS6128_DK, "CPC 6128 Danish firmware (lower ROM; its BASIC is basic6128)"),
         ("os464_fr", &OS464_FR, "CPC 464 French firmware (lower ROM)"),
         ("basic464_fr", &BASIC464_FR, "BASIC 1.0, French"),
+        ("os464_es", &OS464_ES, "CPC 464 Spanish firmware (lower ROM; its BASIC is basic464)"),
+        ("os464_dk", &OS464_DK, "CPC 464 Danish firmware (lower ROM)"),
+        ("basic464_dk", &BASIC464_DK, "BASIC 1.0, Danish"),
         ("amsdos", &AMSDOS, "AMSDOS"),
         (
             "dmp2000",
@@ -468,10 +474,14 @@ mod test {
                 }
             }
         }
-        for cartridge in [&PLUS_SYSTEM_UK, &PLUS_SYSTEM_FR, &PLUS_SYSTEM_ES] {
-            assert_eq!(cartridge.len(), 12 + 8 * (8 + 0x4000));
-            // (what skips the menu)
-            assert_eq!(cartridge[12 + 3 * 0x4008 + 8 + 0xdd7..][..6], [0x21, 0, 0, 0xc3, 0x16, 0xbd]);
+        for (cartridge, os, basic) in [
+            (&PLUS_SYSTEM_UK, &OS6128, &BASIC6128),
+            (&PLUS_SYSTEM_FR, &OS6128_AZERTY, &BASIC6128_AZERTY),
+            (&PLUS_SYSTEM_ES, &OS6128_ES, &BASIC6128_ES),
+        ] {
+            assert_eq!(cartridge.len(), 12 + 4 * (8 + 0x4000));
+            assert!(cartridge[12 + 8..].starts_with(&os[..]));
+            assert!(cartridge[12 + 0x4008 + 8..].starts_with(&basic[..]));
         }
         assert_eq!((MULTIFACE2.len(), MIRAGE_IMAGER.len(), SP0256_AL2.len()), (0x2000, 0x2000, 0x800));
     }

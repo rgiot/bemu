@@ -663,7 +663,10 @@ impl Memory {
         use bemu_input::keyboard::KeyboardLayout;
         Some(match (model, layout) {
             (CpcModel::Cpc464, KeyboardLayout::French) => [&roms::OS464_FR, &roms::BASIC464_FR],
-            (CpcModel::Cpc464, _) => [&roms::OS464, &roms::BASIC464],
+            // the Spanish 464's BASIC is the English one
+            (CpcModel::Cpc464, KeyboardLayout::Spanish) => [&roms::OS464_ES, &roms::BASIC464],
+            (CpcModel::Cpc464, KeyboardLayout::Danish) => [&roms::OS464_DK, &roms::BASIC464_DK],
+            (CpcModel::Cpc464, KeyboardLayout::Uk) => [&roms::OS464, &roms::BASIC464],
             (CpcModel::Cpc664, _) => [&roms::OS664, &roms::BASIC664],
             (CpcModel::Cpc6128, KeyboardLayout::Uk) => [&roms::OS6128, &roms::BASIC6128],
             (CpcModel::Cpc6128, KeyboardLayout::French) => [&roms::OS6128_AZERTY, &roms::BASIC6128_AZERTY],

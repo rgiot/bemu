@@ -135,7 +135,7 @@ pub fn show(ui: &mut egui::Ui, id: &str, mb: &Motherboard, paging: &mut Paging) 
 /// A cartridge page by its number: `Cart 3`, and for the system cartridge what it holds
 /// (`Cart 1 BASIC`).
 pub(crate) fn cartridge_page_name(mb: &Motherboard, page: u8) -> String {
-    // the system cartridge: the firmware, BASIC, Burnin' Rubber's pages, AMSDOS
+    // the system cartridge: the firmware, BASIC, a page of data nothing reads, AMSDOS
     let system = mb.cartridge().is_none();
     match (system, page) {
         (true, 0) => "Cart 0 OS".to_owned(),

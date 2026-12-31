@@ -117,12 +117,15 @@ impl Config {
         use bemu::machine_spec::{self, Mouse, Printer};
         let language = match self.language.as_deref() {
             None | Some("en") => None,
-            Some(id @ ("fr" | "es" | "dk")) if self.model.as_deref().is_none_or(|model| model == "6128") => {
-                bemu::keyboard::KeyboardLayout::from_id(id)
-            },
-            Some("fr") => return Err("language fr: there are French ROMs for the 6128 only".to_owned()),
-            Some("es" | "dk") => return Err("language es, dk: for the 6128 only here".to_owned()),
-            Some(other) => return Err(format!("language must be en, fr, es or dk, not {other:?}"))
+            Some(id) => {
+                let layout = bemu::keyboard::KeyboardLayout::from_id(id)
+                    .ok_or_else(|| format!("language must be en, fr, es or dk, not {id:?}"))?;
+                let model = self.model.as_deref().map(str::parse::<CpcModel>).transpose()?.unwrap_or_default();
+                if !layout.fits(model) {
+                    return Err(format!("there are no {} ROMs for the {}", layout.language(), model.name()));
+                }
+                Some(layout)
+            }
         };
         let printer = match (self.dmp2000 == Some(true), &self.dmp2000_charset) {
             (true, country) => {
@@ -266,7 +269,9 @@ mod test {
         assert!(config(r#"{"colour": true}"#).is_err(), "unknown fields are refused");
         let french = config(r#"{"language": "fr"}"#).unwrap().machine().unwrap().build();
         assert_eq!(french.keyboard_layout(), bemu::keyboard::KeyboardLayout::French);
-        assert!(config(r#"{"language": "fr", "model": "464"}"#).unwrap().machine().is_err());
+        let danish = config(r#"{"language": "dk", "model": "464"}"#).unwrap().machine().unwrap().build();
+        assert_eq!(danish.keyboard_layout(), bemu::keyboard::KeyboardLayout::Danish);
+        assert!(config(r#"{"language": "fr", "model": "664"}"#).unwrap().machine().is_err());
         assert!(config(r#"{"language": "de"}"#).unwrap().machine().is_err());
     }
 

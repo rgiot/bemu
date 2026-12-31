@@ -43,18 +43,25 @@ fn every_language_starts_on_the_models_it_has_roms_for() {
             let lines = screen(model, layout, "print 6*7\n");
             let text = lines.join("\n");
             assert!(text.contains(" 42"), "{model:?} {layout:?}:\n{text}");
-            // the 6128's ROMs say which country they are of
+            // the 6128's and the 464's ROMs say which country they are of
             let tag = match (model, layout) {
                 (CpcModel::Cpc6128, KeyboardLayout::French) => "(f3)",
                 (CpcModel::Cpc6128, KeyboardLayout::Spanish) => "(s3)",
                 (CpcModel::Cpc6128, _) => "(v3)",
-                _ => "BASIC",
+                (CpcModel::Cpc6128Plus, KeyboardLayout::French) => "(f3)",
+                (CpcModel::Cpc6128Plus, KeyboardLayout::Spanish) => "(s3)",
+                (CpcModel::Cpc6128Plus, _) => "(v3)",
+                (CpcModel::Cpc464, KeyboardLayout::French) => "(f1)",
+                (CpcModel::Cpc464, KeyboardLayout::Spanish) => "(s1)",
+                (CpcModel::Cpc464, KeyboardLayout::Danish) => "(d1)",
+                (CpcModel::Cpc464, _) => "(v1)",
+                _ => "(v2)",
             };
             assert!(text.contains(tag), "{model:?} {layout:?}:\n{text}");
             started += 1;
         }
     }
-    assert_eq!(started, 10);
+    assert_eq!(started, 12);
 }
 
 #[test]

@@ -788,17 +788,34 @@ impl KeyboardLayout {
     }
 
     /// Whether there are ROMs of this language for `model`, among those embedded: English for
-    /// all; French for the 464, the 6128 and the Plus; Spanish for the 6128 and the Plus; Danish
-    /// for the 6128. (Amstrad also made a Spanish and a Danish 464, whose ROMs are not here; the
-    /// 664 was sold in English only.)
+    /// all; French and Spanish for the 464, the 6128 and the Plus; Danish for the 464 and the 6128.
+    /// (The 664 was sold in English only.)
     pub fn fits(self, model: bemu_base::model::CpcModel) -> bool {
         use bemu_base::model::CpcModel;
         match self {
             Self::Uk => true,
-            Self::French => model != CpcModel::Cpc664,
-            Self::Spanish => model == CpcModel::Cpc6128 || model.is_plus(),
-            Self::Danish => model == CpcModel::Cpc6128,
+            Self::French | Self::Spanish => model != CpcModel::Cpc664,
+            Self::Danish => matches!(model, CpcModel::Cpc464 | CpcModel::Cpc6128),
         }
+    }
+
+    /// The language of the firmware (the OS, 16K) `rom`, if it is one of those embedded.
+    pub fn of_firmware(rom: &[u8]) -> Option<Self> {
+        use bemu_base::roms;
+        [
+            (Self::Uk, &roms::OS464),
+            (Self::Uk, &roms::OS664),
+            (Self::Uk, &roms::OS6128),
+            (Self::French, &roms::OS464_FR),
+            (Self::French, &roms::OS6128_AZERTY),
+            (Self::Spanish, &roms::OS464_ES),
+            (Self::Spanish, &roms::OS6128_ES),
+            (Self::Danish, &roms::OS464_DK),
+            (Self::Danish, &roms::OS6128_DK),
+        ]
+        .into_iter()
+        .find(|(_, os)| os[..] == *rom)
+        .map(|(layout, _)| layout)
     }
 
     /// The firmware's tables: normal, then Shift. Those of the 6128's ROM of the language (the

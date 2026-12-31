@@ -193,15 +193,15 @@ under another. In the library: `MotherboardBuilder::set_precision`, `Motherboard
 `--model 6128plus|464plus|gx4000` is a CPC+: its ASIC (`crates/bemu-chips/src/asic.rs`) replaces the CRTC
 (always type 3), the Gate Array, the PAL and the PPI, and a cartridge replaces the ROMs. The
 6128+ has 128K and a disc interface, the 464+ and the GX4000 64K (Arnold V specification).
-The system cartridge (firmware, BASIC, AMSDOS, Burnin' Rubber; French with `--french`) is built
-in; `--cart game.cpr` (or a `.xpr`, a `.cro`, or a zip archive, `archive.zip#game.cpr`) puts another one in the slot
+The system cartridge (firmware, BASIC, AMSDOS, without the menu and the game of Amstrad's; `--language fr` or `es` for
+another country's) is built in; `--cart game.cpr` (or a `.xpr`, a `.cro`, or a zip archive, `archive.zip#game.cpr`) puts another one in the slot
 and makes the machine a 6128+ unless `--model` names another CPC+. In a CSL script:
 `cpc_model 4|5|6` and `rom_config C 0 'game.cpr'` (or `'game.xpr'`; `rom_dir`), at the next `reset`.
 
 ```sh
 cargo run --release -- --cart sonic.cpr
 cargo run --release -- --cart validation/demos/tactical_transmissions/tactical_tracker.xpr
-cargo run --release -- --model 6128plus --dsk demo.dsk   # f1 for BASIC, then RUN"
+cargo run --release -- --model 6128plus --dsk demo.dsk   # RUN"
 ```
 
 A cartridge of more than 512K, which no Amstrad machine knows, works as in ACE-DL: it is in slots of
@@ -247,6 +247,11 @@ bemu --rom 6=tools.cro#0:UTOPIA               # the same, by its name
 
 `crocli`, of [cpclib](https://github.com/cpcsdk/rust.cpclib), makes, shows and takes apart these files.
 The ROMs bemu comes with are in CRO files too, made when it is built (`crates/bemu-roms/build.rs`).
+Those of the CPC are those Logon System published with the format (`CPC_CLASSIC_ROMS.cro` and the
+`CPC_PLUS_6128_BASIC ONLY` cartridges): every country Amstrad made ROMs for, which
+Machine > ROM language or `--language` choose. The 464 and the 6128 have English, French, Spanish and Danish ones, the
+CPC+ English, French and Spanish ones, the 664 English ones. A firmware loaded from a file (`CPC_CLASSIC_464_DAN.cro`)
+sets the language too: typed text and keys follow it.
 
 What the ASIC adds is emulated: the lock (the sequence on `&BCxx`), RMR2 (`&7Fxx`, `&A0-&BF`:
 the cartridge page of the lower ROM, where it is, the register page at `&4000`), the cartridge
@@ -1895,7 +1900,7 @@ COPY (left Alt) and the cursor keys; the keypad's digits and dot are the CPC's f
 F1 to F10 are f1 to f9 and f0. Right Alt is none of them: it is the shortcuts' (below).
 `--keyboard` picks how (right Alt+K switches it in the window), as VICE's mappings:
 - **symbolic** (the default): a key types the character it types on your keyboard, whatever
-  its language and the CPC's (`--french`: the French 6128, AZERTY);
+  its language and the CPC's (`--language fr`, `es` or `dk`: the ROMs of that country, French ones being AZERTY);
 - **positional**: a key presses the CPC key at its place, for games (on Linux, in the default
   window, give `--host-keyboard-layout azerty` or `qwertz` if yours isn't QWERTY).
 

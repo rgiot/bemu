@@ -224,7 +224,7 @@ impl Cartridge {
         Self::from_image(&image, group).map_err(|e| format!("{name}: {e}"))
     }
 
-    /// The system cartridge of the 6128+ and 464+ (firmware, BASIC, AMSDOS, Burnin' Rubber),
+    /// The system cartridge of the 6128+ and 464+ (firmware, BASIC, AMSDOS),
     /// in the language of `layout`: English, French (AZERTY firmware) or Spanish (English for a
     /// language Amstrad made no cartridge in).
     pub fn system(layout: bemu_input::keyboard::KeyboardLayout) -> Self {

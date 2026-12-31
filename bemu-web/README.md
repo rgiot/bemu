@@ -84,7 +84,7 @@ slower.
   | `digiblaster` | `true` plugs a Digiblaster: an 8-bit DAC on the printer port | `false` |
   | `amdrum` | `true` plugs an AmDrum: an 8-bit DAC on the expansion port, at &FFxx | `false` |
   | `mouse` | what the page's mouse moves: `'kempston'` (a Kempston mouse on the expansion port), `'amx'` (an AMX mouse on the joystick port, in place of joystick 1) or `'gunstick'` (MHT's light gun, on the joystick port: aim at the picture, click to fire). A click on the picture locks the pointer for a mouse (Pointer Lock), Escape gives it back | none |
-  | `language` | `'en'`, or `'fr'`: the French 6128's ROMs and its AZERTY keyboard (typed text follows it) | `'en'` |
+  | `language` | `'en'`, `'fr'` (AZERTY), `'es'` or `'dk'`: the ROMs of that country and their keyboard (typed text follows it); not on a 664, nor `'dk'` on a CPC+ | `'en'` |
   | `brand` | `'amstrad'`, `'schneider'`, `'awa'`, `'orion'`, `'saisho'`, `'solavox'`, `'triumph'`, `'isp'` | `'amstrad'` |
   | `display` | `'raw'` (or the raw picture of one monitor: `'raw-ctm'`, `'raw-cm14'`, `'raw-gt65'`, `'raw-mm12'`, `'raw-trinitron'`, `'raw-atari'`), `'ctm'`, `'cm14'` (the CPC+'s), `'trinitron'`, `'gt65'` (or `'gt64'`, green), `'mm12'` (grey), `'atari'` | `'ctm'`; with the menus, `'cm14'` once the machine is a CPC+. The lines bend as on the machine's own monitor, whichever is shown |
   | `curvature` | `0` (flat) to `4`: how curved a CRT's glass is, times its profile's bulge (WebGPU) | `1` |

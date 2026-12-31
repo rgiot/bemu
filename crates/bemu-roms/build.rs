@@ -1,7 +1,8 @@
 //! Makes the files `src/lib.rs` embeds, `$OUT_DIR/NAME.lz4`, from those of `roms/`: a CRO for each
 //! system and each application (`archives`, below), which holds its variants and its ROMs with the slot
-//! of each, and the other files (a device's ROM, a card's firmware and its programs) as they are. All
-//! are crunched by cpclib, the size before them: the executable unpacks one when it is first used.
+//! of each, and the other files (a device's ROM, a card's firmware and its programs) as they are. The
+//! CPC's own ROMs, of every country, are those of Logon System's CRO files: `cpc_classic.cro`, and
+//! `plus_basic_*.cro` for the CPC+. All are crunched by cpclib, the size before them: the executable unpacks one when it is first used.
 
 use std::path::{Path, PathBuf};
 
@@ -35,23 +36,30 @@ fn main() {
 fn archives() -> Vec<(&'static str, Vec<Group>)> {
     let any = Machines::default();
     let plus = Machines::CPC6128_PLUS | Machines::CPC464_PLUS;
-    let cpc6128 = |label, os, basic| set(label, Machines::CPC6128, &[(None, os), (Some(0), basic), (Some(7), "amsdos")]);
+    let amsdos = (Some(7), "amsdos=AMSDOS/AMSDOS");
+    let cpc6128 = |label, os, basic| set(label, Machines::CPC6128, &[(None, os), (Some(0), basic), amsdos]);
     let cpc464 = |label, os, basic| set(label, Machines::CPC464, &[(None, os), (Some(0), basic)]);
     vec![
         ("cpc.cro", vec![
-            cpc6128("CPC 6128", "os6128", "basic6128"),
-            cpc6128("CPC 6128, French", "os6128_azerty", "basic6128_azerty"),
-            cpc6128("CPC 6128, Spanish", "os6128_es", "basic6128_es"),
-            // (its BASIC is the English one)
-            cpc6128("CPC 6128, Danish", "os6128_dk", "basic6128"),
-            set("CPC 664", Machines::CPC664, &[(None, "os664"), (Some(0), "basic664"), (Some(7), "amsdos")]),
-            cpc464("CPC 464", "os464", "basic464"),
-            cpc464("CPC 464, French", "os464_fr", "basic464_fr"),
+            cpc6128("CPC 6128", "os6128=OSB6128/OSENG", "basic6128=OSB6128/BENG"),
+            cpc6128("CPC 6128, French", "os6128_azerty=OSB6128/OSFRA", "basic6128_azerty=OSB6128/BFRA"),
+            cpc6128("CPC 6128, Spanish", "os6128_es=OSB6128/OSESP", "basic6128_es=OSB6128/BESP"),
+            // (its BASIC is the English one, as the Spanish 464's)
+            cpc6128("CPC 6128, Danish", "os6128_dk=OSB6128/OSDAN", "basic6128=OSB6128/BDAN"),
+            set("CPC 664", Machines::CPC664, &[
+                (None, "os664=OS664/OSENG"),
+                (Some(0), "basic664=OS664/BENG"),
+                amsdos,
+            ]),
+            cpc464("CPC 464", "os464=OSB464/OSENG", "basic464=OSB464/BENG"),
+            cpc464("CPC 464, French", "os464_fr=OSB464/OSFRA", "basic464_fr=OSB464/BFRA"),
+            cpc464("CPC 464, Spanish", "os464_es=OSB464/OSESP", "basic464=OSB464/BESP"),
+            cpc464("CPC 464, Danish", "os464_dk=OSB464/OSDAN", "basic464_dk=OSB464/BDAN"),
         ]),
         ("cpcplus.cro", vec![
-            cartridge("CPC+ system cartridge, English", plus, "plus_basic_uk.cpr"),
-            cartridge("CPC+ system cartridge, French", plus, "plus_basic_fr.cpr"),
-            cartridge("CPC+ system cartridge, Spanish", plus, "plus_basic_es.cpr"),
+            cartridge("CPC+ system cartridge, English", plus, "plus_basic_uk.cro"),
+            cartridge("CPC+ system cartridge, French", plus, "plus_basic_fr.cro"),
+            cartridge("CPC+ system cartridge, Spanish", plus, "plus_basic_es.cro"),
         ]),
         ("m4.cro", vec![set("M4 board, ROM v2.0.8", any, &[(Some(6), "m4=m4rom")])]),
         ("rulezcharge.cro", vec![set("RulezCharge 0.9b3m4", any, &[(Some(5), "rulezcharge")])]),
@@ -89,12 +97,15 @@ fn archives() -> Vec<(&'static str, Vec<Group>)> {
 }
 
 /// A set of ROMs: the slot of each (`None`: the lower ROM) and its name, its file's but for the
-/// `.rom` (`name=file`: another).
+/// `.rom` (`name=file`: another; `name=GROUP/ROM`: one of `cpc_classic.cro`).
 fn set(label: &str, machines: Machines, roms: &[(Option<u32>, &str)]) -> Group {
     let rom = |(page, &(slot, name)): (u32, &(Option<u32>, &str))| {
         let (name, file) = name.split_once('=').unwrap_or((name, name));
         let kind = if slot.is_some() { RomKind::High } else { RomKind::Low };
-        let mut data = read(&format!("{file}.rom"));
+        let mut data = match file.split_once('/') {
+            Some((group, rom)) => classic(group, rom),
+            None => read(&format!("{file}.rom")),
+        };
         // a ROM is 16K: a file a little short (RulezCharge's 16383 bytes) is filled with zeros
         data.resize(0x4000, 0);
         Rom::new(kind, slot.unwrap_or(0), page, name, data)
@@ -102,8 +113,21 @@ fn set(label: &str, machines: Machines, roms: &[(Option<u32>, &str)]) -> Group {
     Group { machines, roms: (0..).zip(roms).map(rom).collect(), ..Group::new(0, label) }
 }
 
-/// A cartridge: the CPR `file`.
+/// The ROM `name` of the group `label` of `cpc_classic.cro`.
+fn classic(label: &str, name: &str) -> Vec<u8> {
+    let cro = Cro::from_buffer(&read("cpc_classic.cro")).unwrap_or_else(|e| panic!("roms/cpc_classic.cro: {e}"));
+    let group = cro.groups.iter().find(|group| group.label == label);
+    let rom = group.and_then(|group| group.roms.iter().find(|rom| rom.name == name));
+    rom.unwrap_or_else(|| panic!("roms/cpc_classic.cro: no {label}/{name}")).data.clone()
+}
+
+/// A cartridge: the CPR `file`, or the only group of the CRO.
 fn cartridge(label: &str, machines: Machines, file: &str) -> Group {
+    if file.ends_with(".cro") {
+        let cro = Cro::from_buffer(&read(file)).unwrap_or_else(|e| panic!("roms/{file}: {e}"));
+        let group = cro.groups.into_iter().next().unwrap_or_else(|| panic!("roms/{file}: no group"));
+        return Group { label: label.to_owned(), machines, ..group };
+    }
     let cpr = Cpr::from_buffer(read(file)).unwrap_or_else(|e| panic!("roms/{file}: {e}"));
     Group { machines, ..Group::from_cpr(0, label, &cpr) }
 }

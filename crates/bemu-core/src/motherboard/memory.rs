@@ -141,7 +141,12 @@ impl<V: VideoChips> Board<V> {
     /// another language comes with its own.
     pub fn set_lower_rom(&mut self, data: Option<&[u8]>) -> Result<(), String> {
         self.host_changed();
-        self.memory.set_lower_rom(data, self.model, self.keyboard_layout)
+        self.memory.set_lower_rom(data, self.model, self.keyboard_layout)?;
+        // the firmware of a country comes with its keyboard
+        let fitted = data.and(self.memory.lower_rom());
+        let layout = fitted.and_then(bemu_input::keyboard::KeyboardLayout::of_firmware);
+        self.keyboard_layout = layout.filter(|layout| layout.fits(self.model)).unwrap_or(self.keyboard_layout);
+        Ok(())
     }
 
     pub fn disable_lower_rom(&mut self) {

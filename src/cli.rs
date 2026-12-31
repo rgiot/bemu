@@ -50,8 +50,8 @@ pub struct Args {
     #[arg(long, help_heading = MACHINE)]
     pub french: bool,
 
-    /// The language of the ROMs and of their keyboard: en, fr (464, 6128, Plus), es (6128, Plus)
-    /// or dk (6128). Typed text and keys follow it.
+    /// The language of the ROMs and of their keyboard: en, fr or es (464, 6128, Plus),
+    /// or dk (464, 6128). Typed text and keys follow it.
     #[arg(long, value_name = "en|fr|es|dk", help_heading = MACHINE)]
     pub language: Option<String>,
 
