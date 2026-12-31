@@ -367,7 +367,8 @@ emulator, from `crates/bemu-commands/menu-ui.csv` (the menu specification, compi
 `build.rs`): media, debugger, machine, sound, video, tools. Right Alt+P opens the command
 palette: type a few letters of a command (`crtc 1`, `flip b`, `snapshot`), Enter runs it. A
 command that needs something asks it (an address, a value, a file in the system's own file dialog: a system without one, or a build without the `native-dialogs` feature, has a small file browser instead). Files dropped on the window open as File > Open file does. A source opens in its window of the Code menu: `.asm`, `.z80`, `.a80`, `.s` and `.i` in Assembler, `.yml`, `.yaml`, `.bnd` and `.build` in Build, `.csl` in CSL script (File > Load CSL plays it at once), `.bas` and `.asc` listings in BASIC program, put in memory in place of the program there. Each file has a tab of its own in its window, as many as wanted (the BASIC program has none: the CPC's memory has one program). A `.txt` is typed on the CPC keyboard. A file with an AMSDOS header is a CPC's, whatever its extension: a tokenised `.bas` is loaded, and run if File > Autorun says so. A source with changes not saved is never replaced without a question.
-`--no-menu` hides the menu bar (Tools > Show menu bar, or the palette, shows it again).
+In a window too narrow for them all (a phone's) the menus slide, under a finger, the wheel or the arrows at the
+ends of the bar. `--no-menu` hides the menu bar (Tools > Show menu bar, or the palette, shows it again).
 
 `--update` replaces bemu by a newer one of its releases on GitHub, then exits: the archive of
 this system is downloaded, checked against the digest the release announces, and its program
