@@ -648,7 +648,7 @@ the `bemu` program needs `debug`. The Android app is built without either: its l
 neither the debug server nor the timeline.
 
 The Watch window (Debug > Code and memory > Watch) shows what is typed in it, live: an address
-(`&BE00`), a symbol, or an expression of the breakpoint language (`HL`, `peek(&BE00)+1`, `deek(SP)`), a byte
+(`&BE00`), a symbol, or an expression of the breakpoint language (`HL`, `peek(&BE00)+1`, `deek(SP)`, `deek(table+2)`), a byte
 or a word, lit when it changed lately. "Stop" on an address stops the machine when its value
 changes: a write breakpoint whose condition is `VALUE <> OLDVALUE` (`OLDVALUE`, the byte a write
 replaced, is bemu's addition to ACE's language). The watches come back at the next session.
@@ -1133,7 +1133,7 @@ resolved to the RAM bank or ROM mapped at that time) and, as an extension,
 advanced breakpoints as rasm/basm/ACE describe them (`/api/breakpoints`:
 memory/IO, read/write, stop or watch, masks, sizes, values, and conditions
 in [ACE's language](https://roudoudou.com/ACE-DL/breakpoints.html), as basm,
-rasm and ACE write them - `A = &12 AND NOT FlagZ`, `LineCount > 100 AND
+rasm and ACE write them - `A = &12 AND NOT FlagZ`, `PC = my_label`, `LineCount > 100 AND
 CrtcR12 = &30`, with the registers, flags, CRTC counters and registers, the
 beam and the memory mapping - or with C's operators (`A == #12 &&
 peek(HL) <> 0`, `value & %1000`); see `bemu::breakpoints::Condition`). A snapshot's
@@ -1193,12 +1193,15 @@ lines` tells what one had at its last resets, those alike in a row on one line, 
 first count begun in the middle is not kept. `variable` lists the variables, and `variable LIMIT = SIZE + 8`
 writes one.
 
-The conditions read three kinds of names: constants, which the emulator gives (the registers, the CRTC, the
-beam...), counters and variables. A name is looked for when the condition is given: an unknown one is refused.
+The conditions read four kinds of names: constants, which the emulator gives (the registers, the CRTC, the
+beam...), counters, variables and labels. A label is its address: `PC = my_routine`, `HL >= table + 16`, the
+firmware's names too (`PC = TXT_OUTPUT`). The others go first: a dot before a name makes it a label whatever else has it (`.a`,
+where `A` is the register). A name is looked for when the condition is given: an unknown one is refused. When a label
+moves (the program is assembled again), the conditions follow it; one that is forgotten keeps its last address there.
 A condition that reads a variable nothing was written in yet does not hold.
 
 Where an expression is typed (a breakpoint's condition, a counter's trigger, a watch), the names that fit are
-proposed as you type, or with Ctrl+Space, each with what it is: the arrows choose, Tab or Enter types the one chosen,
+proposed as you type (the labels once a letter is), or with Ctrl+Space, each with what it is: the arrows choose, Tab or Enter types the one chosen,
 Escape closes the list. After a value the operators are proposed. In the monitor, Tab completes them. The pointer on a
 name, in the field, tells where it comes from, its role and its value now.
 

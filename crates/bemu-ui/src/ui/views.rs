@@ -1552,7 +1552,6 @@ impl ViewWindow for Breakpoints {
                 about: "Empty: every one. The registers, the CRTC, the beam, the counters and the variables, by their names",
                 width: 200.0,
                 access: false,
-                labels: None,
             }
             .show(ui, "event-condition", &mut self.event_condition);
             for (command, label, hover) in [

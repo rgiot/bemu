@@ -456,7 +456,7 @@ pub struct DebugServer {
     basic_target: Option<BasicTarget>,
     pending_basic: Option<PendingBasic>,
     /// Names of addresses, for the breakpoints and the history.
-    symbols: bemu_base::symbols::SymbolTable,
+    symbols: std::sync::Arc<bemu_base::symbols::SymbolTable>,
     /// The comments on addresses and the operands kept as numbers.
     notes: bemu_base::notes::Notes,
     /// The project file: the names and the notes are written there each time they change.
@@ -886,7 +886,7 @@ impl DebugServer {
         let names = bemu_base::symbols::firmware_names(motherboard.model())
             .filter(|_| self.names_firmware && motherboard.read_bank_byte(2, 0x3b00) == Some(RST_1));
         if self.symbols.firmware().map(std::ptr::from_ref) != names.map(std::ptr::from_ref) {
-            self.symbols.set_firmware(names);
+            self.change_symbols(|symbols| symbols.set_firmware(names));
         }
     }
 
@@ -1120,6 +1120,16 @@ impl DebugServer {
         &self.symbols
     }
 
+    /// Change the names: the expressions that hold some follow them.
+    fn change_symbols<T>(&mut self, change: impl FnOnce(&mut bemu_base::symbols::SymbolTable) -> T) -> T {
+        let changed = change(std::sync::Arc::make_mut(&mut self.symbols));
+        self.counters.set_labels(self.symbols.clone());
+        for condition in self.advanced.iter_mut().filter_map(|brk| brk.condition.as_mut()) {
+            condition.relabel(&self.symbols);
+        }
+        changed
+    }
+
     /// The comments on addresses and the operands kept as numbers.
     pub fn notes(&self) -> &bemu_base::notes::Notes {
         &self.notes
@@ -1136,10 +1146,12 @@ impl DebugServer {
         if !name.is_empty() && !bemu_base::symbols::is_name(name) {
             return Err(format!("{name}: a name is made of letters, digits, _ . @ and does not start with a digit"));
         }
-        if let Some(old) = self.symbols.own_name_at(address).map(str::to_owned) {
-            self.symbols.remove(&old);
-        }
-        self.symbols.insert(name, address);
+        self.change_symbols(|symbols| {
+            if let Some(old) = symbols.own_name_at(address).map(str::to_owned) {
+                symbols.remove(&old);
+            }
+            symbols.insert(name, address);
+        });
         self.keep_project()
     }
 
@@ -1168,7 +1180,7 @@ impl DebugServer {
     pub fn add_project_text(&mut self, text: &str) -> (usize, usize) {
         let (symbols, _) = bemu_base::symbols::SymbolTable::parse_file(text);
         let notes = bemu_base::notes::Notes::parse_file(text);
-        self.symbols.extend(&symbols);
+        self.change_symbols(|known| known.extend(&symbols));
         self.notes.extend(&notes);
         (symbols.len(), notes.comments().count() + notes.numbers().count())
     }

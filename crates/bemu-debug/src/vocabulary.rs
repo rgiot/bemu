@@ -3,7 +3,9 @@
 
 use std::ops::Range;
 
-use crate::condition::{Constant, OPERATORS};
+use bemu_base::symbols::SymbolTable;
+
+use crate::condition::{is_label_char, is_taken, label_address, Constant, OPERATORS};
 use crate::counters::{is_system, CounterBank, CounterId, VariableId};
 
 /// What may be typed at a place.
@@ -23,6 +25,9 @@ pub struct Proposals {
     /// A value ends before that word: an operator is expected, or the end.
     pub after_value: bool,
 }
+
+/// The most labels proposed at once.
+const LABELS: usize = 200;
 
 const FUNCTIONS: [(&str, &str); 2] = [
     (
@@ -71,8 +76,10 @@ fn tokens(text: &str) -> (Vec<Token>, bool) {
             '0'..='9' => (Kind::Number, run(at)),
             // (after a value, `&` and `%` are operators)
             '&' | '#' | '$' | '%' if !after_value => (Kind::Number, run(next)),
-            _ if c.is_ascii_alphabetic() || c == '_' => {
-                let mut end = run(at);
+            _ if c.is_ascii_alphabetic() || matches!(c, '_' | '.' | '@') => {
+                let mut end = text[at..]
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || is_label_char(c)))
+                    .map_or(text.len(), |end| at + end);
                 // the other set: AF'
                 if text[end..].starts_with('\'') && Constant::role_of(&text[at..=end]).is_some() {
                     end += 1;
@@ -96,7 +103,8 @@ fn tokens(text: &str) -> (Vec<Token>, bool) {
 }
 
 /// What may be typed after `before`, the start of an expression: the operators after a value, the
-/// names else, the counters and the variables first. Nothing in a number. The names of an `access`
+/// names else, the counters and the variables first, and the labels that start as the word does.
+/// Nothing in a number. The names of an `access`
 /// (`VALUE`...) are only those of a memory or I/O breakpoint.
 pub fn proposals(before: &str, bank: &CounterBank, access: bool) -> Proposals {
     let (tokens, ended) = tokens(before);
@@ -141,6 +149,7 @@ pub fn proposals(before: &str, bank: &CounterBank, access: bool) -> Proposals {
                     .filter(|(name, _)| access || !is_of_access(name))
                     .map(word),
             )
+            .chain(labels(&before[start..], bank))
             .collect()
     };
     Proposals {
@@ -150,12 +159,53 @@ pub fn proposals(before: &str, bank: &CounterBank, access: bool) -> Proposals {
     }
 }
 
+/// The labels that start as `typed` does, whatever the case; none before a letter is typed.
+fn labels(typed: &str, bank: &CounterBank) -> Vec<Word> {
+    let (dot, typed) = match typed.strip_prefix('.') {
+        Some(typed) => (".", typed),
+        None => ("", typed),
+    };
+    if typed.is_empty() {
+        return Vec::new();
+    }
+    let labels = bank.labels();
+    let of = |table: &SymbolTable| {
+        let mut words: Vec<_> = table
+            .iter()
+            .filter(|(name, _)| {
+                name.get(..typed.len())
+                    .is_some_and(|start| start.eq_ignore_ascii_case(typed))
+            })
+            .filter_map(|(name, _)| {
+                let other =
+                    is_taken(name) || bank.counter(name).is_some() || bank.variable(name).is_some();
+                let text = format!("{}{name}", if other { "." } else { dot });
+                let role = label_role(&text, labels)?;
+                Some(Word { text, role })
+            })
+            .collect();
+        words.sort_by(|a, b| a.text.cmp(&b.text));
+        words
+    };
+    let mut words = of(labels);
+    words.extend(labels.firmware().map(of).unwrap_or_default());
+    words.truncate(LABELS);
+    words
+}
+
+fn label_role(name: &str, labels: &SymbolTable) -> Option<String> {
+    let address = label_address(name, labels)?;
+    let own = labels.own_name_at(address).is_some();
+    let what = if own { "Label" } else { "Firmware" };
+    Some(format!("{what}: the address 0x{address:04X}"))
+}
+
 fn is_of_access(name: &str) -> bool {
     matches!(name, "ADDRESS" | "VALUE" | "OLDVALUE")
 }
 
 /// What `name` is, `None` when nothing has it: a value of the machine, a counter, a variable, a
-/// function, an operator.
+/// function, an operator, a label.
 pub fn role(name: &str, bank: &CounterBank) -> Option<String> {
     if let Some(id) = bank.counter(name) {
         return Some(counter_role(bank, id));
@@ -170,6 +220,7 @@ pub fn role(name: &str, bank: &CounterBank) -> Option<String> {
     word.map(|(_, role)| role)
         .or_else(|| Constant::role_of(name))
         .map(str::to_owned)
+        .or_else(|| label_role(name, bank.labels()))
 }
 
 fn counter_role(bank: &CounterBank, id: CounterId) -> String {
@@ -313,6 +364,43 @@ mod test {
         for word in proposals("A ", &bank, true).words {
             Condition::parse_with(&format!("A {} 1", word.text), &bank).unwrap();
         }
+    }
+
+    #[test]
+    fn labels_are_proposed_and_told() {
+        let mut table = SymbolTable::default();
+        for (name, address) in [("routine", 0x4000), ("Main.loop", 0x4010), ("a", 1)] {
+            table.insert(name, address);
+        }
+        table.set_firmware(bemu_base::symbols::firmware_names(
+            bemu_base::model::CpcModel::Cpc6128,
+        ));
+        let mut bank = CounterBank::default();
+        bank.set_labels(std::sync::Arc::new(table));
+        let named = |before: &str, name: &str| {
+            let found = proposals(before, &bank, false);
+            found
+                .words
+                .iter()
+                .any(|word| word.text == name)
+                .then_some(found.start)
+        };
+        assert_eq!(named("PC = ro", "routine"), Some(5));
+        assert_eq!(named("PC = .ro", ".routine"), Some(5));
+        assert_eq!(named("PC = main.l", "Main.loop"), Some(5));
+        assert_eq!(named("PC = txt_o", "TXT_OUTPUT"), Some(5));
+        assert_eq!(named("HL = a", ".a"), Some(5), "A is the register");
+        assert_eq!(named("PC = ", "routine"), None, "a letter is typed first");
+        assert_eq!(named("PC ", "routine"), None);
+        for word in proposals("PC = t", &bank, false).words {
+            let name = word.text.trim_end_matches('(');
+            assert_eq!(role(name, &bank).as_deref(), Some(&*word.role), "{name}");
+        }
+        let role = |name| role(name, &bank).unwrap();
+        assert_eq!(role("ROUTINE"), "Label: the address 0x4000");
+        assert_eq!(role("txt_output"), "Firmware: the address 0xBB5A");
+        assert!(role("a").starts_with("Z80") && role(".a").starts_with("Label"));
+        assert_eq!(name_at("PC = main.loop + 1", 7), Some("main.loop"));
     }
 
     #[test]

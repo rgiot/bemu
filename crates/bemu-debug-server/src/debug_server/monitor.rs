@@ -1984,12 +1984,12 @@ impl DebugServer {
                     return Err(wrong());
                 };
                 let address = self.monitor_address(address, motherboard)?;
-                self.symbols.insert(name.trim_start_matches('.'), address);
+                self.change_symbols(|symbols| symbols.insert(name.trim_start_matches('.'), address));
                 self.keep_project()?;
             }
             "delete_label" => {
                 let name = args.first().ok_or_else(wrong)?.trim_start_matches('.');
-                if !self.symbols.remove(name) {
+                if !self.change_symbols(|symbols| symbols.remove(name)) {
                     return Err(format!("{name}: no such label"));
                 }
                 self.keep_project()?;
@@ -2054,7 +2054,7 @@ impl DebugServer {
                 }
             }
             "clear_labels" => {
-                self.symbols.clear();
+                self.change_symbols(|symbols| symbols.clear());
                 self.keep_project()?;
             }
             "warp" => {
@@ -3046,7 +3046,7 @@ mod test {
         assert_eq!(complete("bk l"), (3, texts(&["line ", "load "])));
         assert_eq!(complete("watch s"), (6, texts(&["start", "stop", "store "])));
         // an expression: its names, then what goes on
-        assert_eq!(complete("bk 4000 if s"), (11, texts(&["SP"])));
+        assert_eq!(complete("bk 4000 if s"), (11, texts(&["SP", "start", "stop"])));
         assert_eq!(complete("bk 4000 if SP = &C"), (18, Vec::new()));
         assert_eq!(complete("watch store 4000 if va"), (20, texts(&["VALUE"])));
         assert_eq!(complete("bk vsync if (A=1) o"), (18, texts(&["OR"])));
@@ -3101,6 +3101,44 @@ mod test {
         assert!(with_firmware.firmware.is_some());
         assert_eq!(with_firmware.complete("bk txt_outp").candidates, texts(&["TXT_OUTPUT"]));
         assert_eq!(with_firmware.complete("d ").candidates, texts(&["mine"]));
+    }
+
+    /// Labels in every expression: a checkpoint's, a counter's, one printed; they follow a label
+    /// that moves, and Tab types them.
+    #[test]
+    fn an_expression_names_labels() {
+        let (mut server, mut mb) = machine();
+        typed(
+            &mut server,
+            &mut mb,
+            "al 4000 routine\nal 4100 table\n\
+             counter new calls on PC = routine reset if PC = routine + 6 AND calls = 9\n\
+             break 4001 if HL = table",
+        );
+        assert!(typed(&mut server, &mut mb, "print table + 1").contains("0x4101"));
+        let completer = server.monitor_completer();
+        for line in ["print rou", "break 1 if PC = rou", "counter new x on if PC = rou"] {
+            assert_eq!(completer.complete(line).candidates, ["routine"], "{line}");
+        }
+        // (what a variable of that name would be is not what is meant)
+        let refused = server.monitor("counter new x on routine", &mut mb).error;
+        assert!(refused.is_some_and(|error| error.contains("is a label")));
+
+        // both move: what was set goes with them
+        typed(&mut server, &mut mb, "al 5000 routine\nal 5100 table");
+        for (byte, at) in [0x00, 0xc3, 0x00, 0x50].into_iter().zip(0x5000..) {
+            mb.write_byte(at, byte);
+        }
+        typed(&mut server, &mut mb, "r pc = 5001\nstep 6");
+        run(&mut server, &mut mb);
+        let calls = server.counter_bank().counter("calls").unwrap();
+        assert_eq!(server.counter_bank().value(calls), Some(3));
+        let condition = server.advanced[0].condition.clone().unwrap();
+        assert_eq!(condition.source(), "HL = table");
+        for (hl, holds) in [("4100", 0), ("5100", -1)] {
+            typed(&mut server, &mut mb, &format!("r hl = {hl}"));
+            assert_eq!(server.expression_value(&mb, &condition), holds, "{hl}");
+        }
     }
 
     #[test]

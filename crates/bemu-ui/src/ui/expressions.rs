@@ -4,16 +4,12 @@
 
 use std::sync::{Arc, Mutex};
 
-use bemu_base::symbols::SymbolTable;
 use bemu_commands::candidate::Candidate;
 use bemu_commands::commands::CommandTarget;
 use bemu_debug::condition::Condition;
 use bemu_debug::vocabulary;
 
 use super::completion::{Completion, Key};
-
-/// The most labels proposed at once.
-const LABELS: usize = 200;
 
 /// An expression to type.
 pub(super) struct Field<'a> {
@@ -24,8 +20,6 @@ pub(super) struct Field<'a> {
     pub width: f32,
     /// `VALUE`, `ADDRESS` and `OLDVALUE` are known there.
     pub access: bool,
-    /// A label alone is taken too.
-    pub labels: Option<&'a SymbolTable>,
 }
 
 #[derive(Default)]
@@ -145,24 +139,8 @@ impl Field<'_> {
             detail,
         };
         let proposals = vocabulary::proposals(before, bank, self.access);
-        let typed = before[proposals.start..].to_ascii_lowercase();
-        let alone = before[..proposals.start].trim().is_empty() && !typed.is_empty();
         let words = proposals.words.into_iter();
-        let mut candidates: Vec<_> = words.map(|word| candidate(word.text, word.role)).collect();
-        if let Some(labels) = self.labels.filter(|_| alone) {
-            let labels = labels.iter().filter(|(label, _)| {
-                label
-                    .get(..typed.len())
-                    .is_some_and(|start| start.eq_ignore_ascii_case(&typed))
-            });
-            candidates.extend(labels.take(LABELS).map(|(label, address)| {
-                candidate(
-                    label.to_owned(),
-                    format!("Label: the byte at 0x{address:04X}"),
-                )
-            }));
-        }
-        candidates
+        words.map(|word| candidate(word.text, word.role)).collect()
     }
 }
 
@@ -230,7 +208,8 @@ pub(super) fn told(target: &dyn CommandTarget, name: &str) -> Option<String> {
         .is_none_or(|id| bank.variable_value(id).is_some());
     // (what only an access has is nothing now, an operator is not a value)
     let read = Condition::parse_with(name, bank).ok();
-    let read = read.filter(|read| written && !read.reads_access());
+    // (a label is told with its address)
+    let read = read.filter(|read| written && !read.is_constant() && !read.reads_access());
     if let (Some(debugger), Some(read)) = (debugger, read) {
         let value = debugger.expression_value(target.motherboard(), &read);
         told.push_str(&format!("\nNow {value}"));
@@ -353,7 +332,6 @@ mod test {
                     about: "",
                     width: 300.0,
                     access: false,
-                    labels: None,
                 };
                 let response = field.show(ui, "field", text);
                 *rect = response.rect;
@@ -410,6 +388,21 @@ mod test {
         // typed whole: Enter is the field's
         typist.key(egui::Key::Enter);
         assert_eq!(typist.submitted, 1);
+    }
+
+    #[test]
+    fn a_label_is_completed_and_told() {
+        let mut typist = Typist::new();
+        let mut symbols = bemu_base::symbols::SymbolTable::default();
+        symbols.insert("my_routine", 0x4000);
+        typist.target.1.add_symbols(&symbols);
+        typist.write("PC = my_r");
+        typist.key(egui::Key::Tab);
+        assert_eq!(typist.text, "PC = my_routine");
+        assert_eq!(
+            told(&typist.target, "my_routine").unwrap(),
+            "my_routine\nLabel: the address 0x4000"
+        );
     }
 
     #[test]

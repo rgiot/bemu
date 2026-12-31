@@ -2,6 +2,7 @@
 //! that a stack runs, with no name nor text left in it.
 
 use crate::counters::{CounterBank, CounterId, VariableId, SYSTEM_COUNTERS, SYSTEM_VARIABLES};
+use bemu_base::symbols::SymbolTable;
 use cpclib_common::winnow::ascii::multispace0;
 use cpclib_common::winnow::combinator::{alt, delimited, expression, opt, preceded, Infix, Prefix};
 use cpclib_common::winnow::error::{ContextError, ErrMode};
@@ -200,6 +201,8 @@ impl Constant {
 /// - for memory/IO breakpoints the access's `ADDRESS` (`ADDR`) and `VALUE`, and, for a memory
 ///   write, `OLDVALUE` (the byte of RAM it replaced: `VALUE <> OLDVALUE` is a change; bemu's
 ///   extension);
+/// - a label: its address (`PC = my_routine`), the firmware's names too (`PC = TXT_OUTPUT`). What
+///   is above goes first; a dot before makes it a label whatever else has its name (`.a`);
 /// - `peek(x)` / `deek(x)`: the byte / little-endian word at `x`, as the CPU
 ///   sees memory.
 ///
@@ -233,6 +236,12 @@ enum Op {
     Constant(Constant),
     Counter(CounterId),
     Variable(VariableId),
+    /// The address of a label, written at these bytes of the source.
+    Label {
+        from: u32,
+        to: u32,
+        address: u16,
+    },
     Unary(Unary),
     Binary(Binary),
 }
@@ -292,8 +301,9 @@ impl Condition {
         Self::read(source, None)
     }
 
-    /// A condition that may read the counters and variables of `bank` too. They are looked for
-    /// here, once: one deleted later, then defined again under its name, is found again.
+    /// A condition that may read the counters and variables of `bank` too, and name its labels.
+    /// They are looked for here, once: a counter deleted later, then defined again under its name,
+    /// is found again; [`Self::relabel`] looks for the labels again.
     pub fn parse_with(source: &str, bank: &CounterBank) -> Result<Self, String> {
         Self::read(source, Some(bank))
     }
@@ -305,6 +315,7 @@ impl Condition {
             nested: 0,
             outside: 0,
             words: 0,
+            length: source.len(),
             left: source.len(),
             wrong: None,
         };
@@ -341,6 +352,17 @@ impl Condition {
         &self.source
     }
 
+    /// The labels are now those of `labels` (the program was assembled again): the condition
+    /// follows them. One that is not there any more keeps its address.
+    pub fn relabel(&mut self, labels: &SymbolTable) {
+        for op in &mut self.code {
+            if let Op::Label { from, to, address } = op {
+                let name = &self.source[*from as usize..*to as usize];
+                *address = label_address(name, labels).unwrap_or(*address);
+            }
+        }
+    }
+
     /// Whether the condition holds.
     pub fn holds(&self, context: &(impl ConditionContext + ?Sized)) -> bool {
         self.run(context, false).is_some_and(|value| value != 0)
@@ -357,6 +379,20 @@ impl Condition {
             matches!(
                 constant,
                 Constant::Address | Constant::Value | Constant::OldValue
+            )
+        })
+    }
+
+    /// Whether it reads nothing: a number, a label.
+    pub fn is_constant(&self) -> bool {
+        let mut code = self.code.iter();
+        !code.any(|op| {
+            matches!(
+                op,
+                Op::Constant(_)
+                    | Op::Counter(_)
+                    | Op::Variable(_)
+                    | Op::Unary(Unary::Peek | Unary::Deek)
             )
         })
     }
@@ -425,6 +461,7 @@ fn run<const N: usize>(
     for op in code {
         let value = match *op {
             Op::Number(value) => value,
+            Op::Label { address, .. } => i64::from(address),
             Op::Constant(constant) => context.constant(constant).unwrap_or(0),
             Op::Counter(id) => context.counter(id).unwrap_or(0),
             Op::Variable(id) => match context.variable(id) {
@@ -523,6 +560,19 @@ pub(crate) const OPERATORS: [(&str, &str); 5] = [
     ("MOD", "Operator: what is left of a division"),
 ];
 
+/// The address of the label `name`, which a dot may precede: it is then a label whatever else has
+/// its name (`.a`).
+pub(crate) fn label_address(name: &str, labels: &SymbolTable) -> Option<u16> {
+    labels
+        .address_of(name)
+        .or_else(|| labels.address_of(name.strip_prefix('.')?))
+}
+
+/// What only a label has in its name (`main.loop`, `@again`).
+pub(crate) fn is_label_char(c: char) -> bool {
+    matches!(c, '.' | '@' | '$')
+}
+
 // ------------------------------------------------------------ the parser
 
 /// The most a condition is made of, and the most it is nested (each level is on the stack).
@@ -538,6 +588,8 @@ struct Reading<'a> {
     nested: usize,
     outside: usize,
     words: usize,
+    /// The length of the source.
+    length: usize,
     /// How much is left where a value was last looked for.
     left: usize,
     /// What is wrong, when it is better said than by where the reading stopped.
@@ -782,8 +834,32 @@ fn number<'a>(input: &mut Input<'a>) -> Read<Code> {
     }
 }
 
+/// The label `name`, whose reading left `input`.
+fn label<'a>(input: &Input<'a>, name: &str) -> Option<Op> {
+    let address = label_address(name, input.state.bank?.labels())?;
+    let to = input.state.length - input.input.len();
+    Some(Op::Label {
+        from: (to - name.len()) as u32,
+        to: to as u32,
+        address,
+    })
+}
+
 fn named<'a>(input: &mut Input<'a>) -> Read<Code> {
     let start = input.checkpoint();
+    let spelled = (
+        one_of(|c: char| c.is_ascii_alphabetic() || matches!(c, '_' | '.' | '@')),
+        take_while(0.., |c: char| is_name_char(c) || is_label_char(c)),
+    )
+        .take()
+        .parse_next(input)?;
+    if spelled.contains(is_label_char) {
+        return match label(input, spelled) {
+            Some(op) => Ok(vec![op]),
+            None => input.state.stop(format!("unknown label {spelled}")),
+        };
+    }
+    input.reset(&start);
     let mut name = word.parse_next(input)?;
     if OPERATORS.iter().any(|(word, _)| *word == name) {
         input.reset(&start);
@@ -826,10 +902,10 @@ fn named<'a>(input: &mut Input<'a>) -> Read<Code> {
             })
         }
     };
-    match op {
+    match op.or_else(|| label(input, spelled)) {
         Some(op) => Ok(vec![op]),
         None => input.state.stop(format!(
-            "unknown name {name} (registers, flags, CRTC, LineCount, MemPage..., ADDRESS, VALUE, peek, deek, the counters and variables)"
+            "unknown name {name} (registers, flags, CRTC, LineCount, MemPage..., ADDRESS, VALUE, peek, deek, the counters, the variables and the labels)"
         )),
     }
 }
@@ -984,6 +1060,64 @@ mod test {
             condition.variables().collect::<Vec<_>>(),
             [left, VSYNC_NOPS_LAST]
         );
+    }
+
+    fn with_labels(labels: &[(&str, u16)]) -> CounterBank {
+        let mut table = SymbolTable::default();
+        for (name, address) in labels {
+            table.insert(name, *address);
+        }
+        table.set_firmware(bemu_base::symbols::firmware_names(
+            bemu_base::model::CpcModel::Cpc6128,
+        ));
+        let mut bank = CounterBank::default();
+        bank.set_labels(std::sync::Arc::new(table));
+        bank
+    }
+
+    /// A label is its address; the machine's values, the counters and the variables go first.
+    #[test]
+    fn labels() {
+        let mut bank = with_labels(&[
+            ("table", 0xc000),
+            ("Main.loop", 0x4010),
+            (".local", 7),
+            ("a", 0x1234),
+            ("mine", 0x5000),
+        ]);
+        bank.set("mine", 3).unwrap();
+        let value = |source: &str| {
+            Condition::parse_with(source, &bank)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .value(&Fake)
+        };
+        assert_eq!(value("HL = table"), -1);
+        assert_eq!(value("(TABLE+2) - 1"), 0xc001);
+        assert_eq!(value("peek(table + 5)"), 5);
+        assert_eq!(value("main.loop"), 0x4010);
+        assert_eq!((value(".local"), value(".table")), (7, 0xc000));
+        assert_eq!((value("a"), value(".a")), (0x12, 0x1234));
+        // (nothing is written in the variable, here)
+        assert_eq!((value("mine"), value(".mine")), (0, 0x5000));
+        assert_eq!(value("txt_output"), 0xbb5a);
+        for wrong in ["tabl", ".nothing", "main.", "table table", "table.x = 1"] {
+            assert!(Condition::parse_with(wrong, &bank).is_err(), "{wrong}");
+        }
+        assert!(Condition::parse("table").is_err());
+    }
+
+    /// A program assembled again: its labels moved.
+    #[test]
+    fn a_condition_follows_its_labels() {
+        let source = " HL = table + 1 AND .other = table";
+        let read = |labels| Condition::parse_with(source, &with_labels(labels)).unwrap();
+        let mut condition = read(&[("table", 1), ("other", 2)]);
+        let bank = with_labels(&[("other", 0x3000), ("table", 0x2000)]);
+        condition.relabel(bank.labels());
+        assert_eq!(condition, read(&[("table", 0x2000), ("other", 0x3000)]));
+        // gone: it stays where it was
+        condition.relabel(with_labels(&[("other", 5)]).labels());
+        assert_eq!(condition, read(&[("table", 0x2000), ("other", 5)]));
     }
 
     /// What does not depend on the machine is worked out once, when it is read.

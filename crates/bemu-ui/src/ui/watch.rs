@@ -204,7 +204,6 @@ impl ViewWindow for WatchWindow {
                 about: "",
                 width: 240.0,
                 access: false,
-                labels: target.debugger().map(|d| d.symbols()),
             }
             .show(ui, "watch-entry", &mut self.entry);
             if std::mem::take(&mut self.focus_entry) {

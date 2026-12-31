@@ -76,7 +76,6 @@ impl TriggerField {
                             PC = &4000 counts the calls of the routine at &4000",
                     width: 210.0,
                     access: false,
-                    labels: None,
                 };
                 field.show(ui, &format!("{id}-if"), &mut self.expression);
             }

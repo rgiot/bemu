@@ -275,9 +275,12 @@ impl DebugServer {
     /// Breakpoints read from elsewhere (e.g. a snapshot's chunks).
     pub fn add_advanced_breakpoint(
         &mut self,
-        brk: AdvancedBreakpoint,
+        mut brk: AdvancedBreakpoint,
         motherboard: &mut Motherboard,
     ) {
+        if let Some(condition) = &mut brk.condition {
+            condition.relabel(&self.symbols);
+        }
         self.advanced.push(brk);
         self.watch_what_is_needed(motherboard);
     }
@@ -294,7 +297,7 @@ impl DebugServer {
 
     /// Names for addresses (a snapshot's labels, symbol files), added to those known.
     pub fn add_symbols(&mut self, symbols: &bemu_base::symbols::SymbolTable) {
-        self.symbols.extend(symbols);
+        self.change_symbols(|known| known.extend(symbols));
     }
 
     /// `GET /api/symbols` (extension): `[{name, address}]`, by address.

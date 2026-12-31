@@ -8,10 +8,12 @@
 //! ([`CounterBank::instruction`]).
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
+use bemu_base::symbols::SymbolTable;
 use bemu_core::motherboard::{BoardEvent, BoardEvents, Motherboard};
 
-use crate::condition::{Condition, ConditionContext, Constant};
+use crate::condition::{label_address, Condition, ConditionContext, Constant};
 
 const T_STATES_PER_NOP: usize = 4;
 
@@ -204,6 +206,8 @@ pub struct CounterBank {
     interrupted: Vec<Interrupted>,
     /// The T-state the NOPs are counted up to.
     at: usize,
+    /// The labels the expressions may name.
+    labels: Arc<SymbolTable>,
 }
 
 impl Default for CounterBank {
@@ -215,6 +219,7 @@ impl Default for CounterBank {
             expressions: false,
             interrupted: Vec::new(),
             at: 0,
+            labels: Default::default(),
         };
         let counted = [Trigger::Nop, Trigger::Event(BoardEvent::Line)];
         for (((_, name), (_, backup)), counts) in SYSTEM_COUNTERS
@@ -558,6 +563,24 @@ impl CounterBank {
         self.get(id).is_some_and(|counter| counter.running)
     }
 
+    /// The labels the expressions may name.
+    pub fn labels(&self) -> &SymbolTable {
+        &self.labels
+    }
+
+    /// The expressions name these labels from now on: those of the counters follow them.
+    pub fn set_labels(&mut self, labels: Arc<SymbolTable>) {
+        self.labels = labels;
+        for counter in self.counters.iter_mut().flat_map(|c| &mut c.held) {
+            let definition = &mut counter.definition;
+            for trigger in [Some(&mut definition.counts), definition.reset.as_mut()] {
+                if let Some(Trigger::Expression(expression)) = trigger {
+                    expression.relabel(&self.labels);
+                }
+            }
+        }
+    }
+
     pub fn definition(&self, id: CounterId) -> Option<&CounterDefinition> {
         self.get(id).map(|counter| &counter.definition)
     }
@@ -896,6 +919,20 @@ impl CounterBank {
         }
         if text.eq_ignore_ascii_case("nop") {
             return Ok(Trigger::Nop);
+        }
+        // (a variable of that name would never be written: better said than waited for)
+        let written = text.split('=').next().unwrap_or(text).trim();
+        if !crate::condition::is_taken(written)
+            && self.variable(written).is_none()
+            && self.counter(written).is_none()
+            && label_address(written, &self.labels).is_some()
+            && text
+                .split_once('=')
+                .is_none_or(|(_, value)| bemu_base::numbers::parse(value.trim()).is_some())
+        {
+            return Err(format!(
+                "{written} is a label, not a variable: PC = {written} is when it is run"
+            ));
         }
         if text.chars().all(is_name_char) {
             return Ok(Trigger::Variable(self.variable_called(text)?, None));
