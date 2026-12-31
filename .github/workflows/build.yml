@@ -434,6 +434,8 @@ jobs:
       - name: The crates, in the order to publish them
         run: python3 tools/publish.py
       - name: Build each crate from its package
+        # (bash named: with it, the failure of cargo is not hidden by tee)
+        shell: bash
         run: |
           cargo package --workspace 2>&1 | tee package.log
           # a program whose source is not in the package's `include`
