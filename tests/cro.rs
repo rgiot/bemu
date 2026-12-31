@@ -207,7 +207,7 @@ fn a_rom_of_a_cro_goes_in_a_slot() {
     load(&mut host, format!("13={}#0:1", path.display())).unwrap();
     assert_eq!(host.upper(13), Some(3));
     let error = load(&mut host, format!("13={}#0:9", path.display())).unwrap_err();
-    assert!(error.to_string().contains("#0:9") || error.to_string().contains("9"), "{error}");
+    assert!(error.to_string().contains("no ROM 9 in this group"), "{error}");
 }
 
 /// The command line's and the hosts' way in: the choices to give, none when told or alone.

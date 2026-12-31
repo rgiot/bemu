@@ -1714,7 +1714,7 @@ mod tests {
             "egui is built without its fonts: enable its `default_fonts` feature"
         );
         let ctx = Gui::new().ctx;
-        let _ = ctx.run_ui(Default::default(), |_| {});
+        ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
         let font = egui::FontId::proportional(13.0);
         assert!(ctx.fonts_mut(|fonts| fonts.has_glyphs(&font, "◀▶→⬆−…é")));
     }

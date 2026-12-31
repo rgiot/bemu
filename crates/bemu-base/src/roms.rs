@@ -87,7 +87,10 @@ fn chosen_rom<'a>(file: &str, cro: &'a Cro, chosen: Option<&str>) -> Result<&'a 
     rom.ok_or_else(|| {
         let roms = roms_of(file, cro);
         let roms: String = roms.iter().map(|(spec, what)| format!("{spec} {what}\n")).collect();
-        format!("{file}: which of its ROMs? There are:\n{roms}")
+        match chosen.and_then(|chosen| chosen.split_once(':')) {
+            Some((_, rom)) => format!("{file}: no ROM {rom} in this group; there are:\n{roms}"),
+            None => format!("{file}: which of its ROMs? There are:\n{roms}"),
+        }
     })
 }
 
