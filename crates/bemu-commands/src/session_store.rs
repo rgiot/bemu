@@ -153,8 +153,10 @@ pub fn restore_recent(target: &mut dyn CommandTarget, dir: &Path) {
     let merge = |list: &mut Vec<String>, key: &str| {
         let saved = session["recent"][key].as_array().into_iter().flatten().filter_map(Value::as_str);
         for file in saved {
-            if !list.iter().any(|f| f == file) {
-                list.push(file.to_owned());
+            // (an older bemu kept names alone, of files it was given or of the folder it ran in)
+            let file = bemu_base::file::full(file);
+            if bemu_base::file::is_placed(&file) && !list.contains(&file) {
+                list.push(file);
             }
         }
         list.truncate(crate::commands::RECENT_DISCS);
@@ -398,14 +400,18 @@ mod tests {
         before.1.media.disc_inserted(0, Some("session.dsk".into()));
         save(&mut before, &dir).unwrap();
         let mut with_arguments = target();
-        with_arguments.1.media.disc_inserted(0, Some("argument.dsk".into()));
+        let argument = dir.join("argument.dsk").display().to_string();
+        with_arguments
+            .1
+            .media
+            .disc_inserted(0, Some(argument.clone()));
         run(&mut with_arguments, "video-rendering-raw");
         Keeper::new(&mut with_arguments, &dir, false, &[]).finish(&mut with_arguments).unwrap();
         let kept = read(&dir).unwrap();
         assert_eq!(kept["config"]["platform"], "machine-platform-cpc464");
         assert_eq!(kept["media"]["driveA"], "session.dsk");
         assert_eq!(kept["preferences"]["rendering"], "video-rendering-raw");
-        assert_eq!(kept["recent"]["driveA"][0], "argument.dsk");
+        assert_eq!(kept["recent"]["driveA"][0], argument);
     }
 
     /// `bemu --mute game.dsk` is silent for that run: the next start is not, unless the run
@@ -468,18 +474,27 @@ mod tests {
     fn the_recent_files_come_back_under_those_of_the_new_session() {
         let dir = folder("recent");
         let mut before = target();
-        before.1.media.disc_inserted(0, Some("old.dsk".into()));
-        before.1.media.disc_inserted(0, Some("last.dsk".into()));
-        before.1.media.tape_inserted("game.cdt", true);
-        before.1.media.cartridge_inserted("game.cpr", true);
+        let at = |name: &str| dir.join(name).display().to_string();
+        before.1.media.disc_inserted(0, Some(at("old.dsk")));
+        before.1.media.disc_inserted(0, Some(at("last.dsk")));
+        // (given with its bytes: no file to open again)
+        before.1.media.disc_inserted(0, Some("online.dsk".into()));
+        assert_eq!(before.1.media.discs[0].as_deref(), Some("online.dsk"));
+        // as an older bemu kept it
+        before.1.media.recent_discs[0].insert(0, "nowhere.dsk".into());
+        before.1.media.tape_inserted(&at("game.cdt"), true);
+        before.1.media.cartridge_inserted(&at("game.cpr"), true);
         save(&mut before, &dir).unwrap();
         let mut after = target();
-        after.1.media.disc_inserted(0, Some("new.dsk".into()));
-        after.1.media.disc_inserted(0, Some("old.dsk".into()));
+        after.1.media.disc_inserted(0, Some(at("new.dsk")));
+        after.1.media.disc_inserted(0, Some(at("old.dsk")));
         restore_recent(&mut after, &dir);
-        assert_eq!(after.1.media.recent_discs[0], ["old.dsk", "new.dsk", "last.dsk"]);
-        assert_eq!(after.1.media.recent_tapes, ["game.cdt"]);
-        assert_eq!(after.1.media.recent_cartridges, ["game.cpr"]);
+        assert_eq!(
+            after.1.media.recent_discs[0],
+            ["old.dsk", "new.dsk", "last.dsk"].map(at)
+        );
+        assert_eq!(after.1.media.recent_tapes, [at("game.cdt")]);
+        assert_eq!(after.1.media.recent_cartridges, [at("game.cpr")]);
     }
 
     /// SymbOS's cartridge is embedded: it comes back with no file of its name.

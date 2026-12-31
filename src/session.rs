@@ -1382,7 +1382,7 @@ fn settings_of(args: &Args, sound: bool) -> HostSettings {
     settings.media.disc_inserted(0, args.dsk_a.clone());
     settings.media.disc_inserted(1, args.dsk_b.clone());
     settings.media.snapshot = args.sna.as_ref().map(PathBuf::from);
-    settings.media.tape = args.cdt.clone();
+    settings.media.tape = args.cdt.as_deref().map(bemu_base::file::full);
     // (main has refused what cannot be read)
     settings.devices = args.device_files().unwrap_or_else(|e| panic!("{e}"));
     settings

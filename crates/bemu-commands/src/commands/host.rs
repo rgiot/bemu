@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use super::Shortcuts;
+use bemu_base::file::{full, is_placed};
 use bemu_display::display::{CrtProfile, DisplayMode};
 use bemu_core::input::{HostLayout, KeyboardMapping};
 use bemu_input::joystick::{JoystickSource, Joysticks};
@@ -90,9 +91,11 @@ fn remember(recent: &mut Vec<String>, path: &str) {
 }
 
 impl MediaPaths {
-    /// Note `path` as drive `drive`'s disc, at the top of its recent list.
+    /// Note `path` as drive `drive`'s disc, at the top of its recent list if it is a file (one
+    /// that was given with its bytes has only a name, that opens nothing).
     pub fn disc_inserted(&mut self, drive: usize, path: Option<String>) {
-        if let Some(path) = &path {
+        let path = path.map(|path| full(&path));
+        if let Some(path) = path.as_ref().filter(|path| is_placed(path)) {
             remember(&mut self.recent_discs[drive], path);
         }
         self.archive_discs[drive] = path
@@ -105,19 +108,21 @@ impl MediaPaths {
     /// Note `path` as the tape's file; a file of the host (`recent`) at the top of the recent
     /// tapes.
     pub fn tape_inserted(&mut self, path: &str, recent: bool) {
+        let path = full(path);
         if recent {
-            remember(&mut self.recent_tapes, path);
+            remember(&mut self.recent_tapes, &path);
         }
-        self.tape = Some(path.to_owned());
+        self.tape = Some(path);
     }
 
     /// Note `path` as the cartridge's file; a file of the host (`recent`) at the top of the
     /// recent cartridges.
     pub fn cartridge_inserted(&mut self, path: &str, recent: bool) {
+        let path = full(path);
         if recent {
-            remember(&mut self.recent_cartridges, path);
+            remember(&mut self.recent_cartridges, &path);
         }
-        self.cartridge = Some(path.to_owned());
+        self.cartridge = Some(path);
     }
 
     /// Drive `drive`'s disc removed.
