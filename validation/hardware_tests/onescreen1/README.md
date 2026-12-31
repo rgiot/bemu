@@ -28,20 +28,20 @@ pulls: alone, it is followed more slowly (HSYNCPOS on a real CTM 644, Shaker D3)
 The same CPC (CRTC 0) and part are steady on the CTM 644, says the one who filmed it. On the GT65 no position of V-HOLD
 steadies it. What the second film (15 s, the knob being turned) shows:
 
-- every 1.295 s, 12 times out of 12, wherever the knob is: every 64 frames of the demo (314 lines each, 1.286 s);
+- every 1.295 s, 12 times out of 12, wherever the knob is: about 64 frames of the demo (1.278 s if they are of 312
+  lines, 1.286 s if of 314: neither fits well);
 - the picture then moves down by some 45 pixels of the film a frame, for about 4 frames;
 - within one sweep, the scroller stays where it was, the logo under it is lower by as much, and a band of garbage, the
   same few lines over and over, fills the gap: some 35 lines (32 is within what the film allows).
 
-The last point looks like a longer frame sent by the CPC, which the CTM would show as well. Both cannot be true of the
-same signal, so either the CPC does not send the same thing in the two cases (each monitor feeds it its 5 V), or the film
-is misread here. To tell: a film of the same part on the CTM, 5 s.
+Longer frames sent by the CPC do not explain it: the CTM would show them too, its logo going down for a moment, and it
+stays still (looked at for that).
 
-On bemu, CRTC 0, the syncs of 475 frames of this part are all the same, and no frame is longer (CRTC 1, 2 and 4 neither). The
-demo has code of its own for 4 frames out of 64: the routines at &16EE, &1AC7 and &20AA, picked at &13B6 when a table's
+A frame is supposed to be 312 lines. On bemu, this part's frames are all of 312 lines on CRTC 1 and all of 314 on CRTC 0,
+1300 in a row (`examples/trace_vsyncs.rs`). Whether a real CRTC 0 sends these 2 lines more is not measured. The demo has code
+of its own for 4 frames out of 64: the routines at &16EE, &1AC7 and &20AA, picked at &13B6 when a table's
 value is &3F. In those, between the scroller and the logo, R9 is set to 0 at C0=23 (3 to 5 in the
-other frames looked at) of a line where C9=7. A C9 that missed its R9 would count to 31, which would give such a band: a
-lead, not shown.
+other frames looked at) of a line where C9=7. What the GT65 makes of these frames, and the CTM does not, is not known.
 
 ## One file: `cosmo.py`
 

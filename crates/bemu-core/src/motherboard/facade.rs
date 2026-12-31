@@ -884,6 +884,13 @@ impl Motherboard {
             /// last call: a VSYNC not 312 lines (19968 NOPs) after the previous VSYNC, an HSYNC not 64
             /// NOPs after the previous HSYNC. Empty when not watching.
             pub fn take_irregular_syncs(&mut self) -> Vec<IrregularSync>;
+            /// Look for `events` on each tick, for [`Self::take_events`]; for none, look for nothing. It
+            /// does not change the timing, but the board is stepped on its ticks meanwhile.
+            pub fn watch_events(&mut self, events: BoardEvents);
+            /// The events looked for.
+            pub fn watched_events(&self) -> BoardEvents;
+            /// Those met since the last call, in their order, each with the T-state it came at.
+            pub fn take_events(&mut self) -> Vec<(BoardEvent, usize)>;
             /// The accesses recorded since the last call (empty when not watching).
             pub fn take_bus_accesses(&mut self) -> Vec<BusAccess>;
             /// Keep (`true`) or not the addresses the CPU uses, for

@@ -20,13 +20,14 @@ impl DebugServer {
 
     // --------------------------------------------------------- counters
 
+    /// (`nops`: what it counted, the API's name for it whatever its trigger)
     pub(super) fn list_counters(&self) -> Vec<Counter> {
-        self.counters
-            .iter()
-            .map(|(name, counter)| Counter {
-                name: name.clone(),
-                nops: counter.t_states / T_STATES_PER_NOP as u64,
-                running: counter.running,
+        let counters = self.counters().into_iter();
+        counters
+            .map(|(name, nops, running)| Counter {
+                name,
+                nops,
+                running,
             })
             .collect()
     }
@@ -34,54 +35,59 @@ impl DebugServer {
     /// `POST /api/counters {"name", "action": create|reset|start|stop}`:
     /// a counter counts the NOPs the emulation runs while it is running
     /// (from its creation unless created with `"running": false`).
-    pub(super) fn counter_command(&mut self, request: &ApiRequest, motherboard: &Motherboard) -> ApiResult {
+    pub(super) fn counter_command(
+        &mut self,
+        request: &ApiRequest,
+        motherboard: &mut Motherboard,
+    ) -> ApiResult {
         let command: CounterCommand = body_as(request)?;
         let name = command
             .name
             .filter(|name| !name.is_empty())
             .ok_or_else(|| ApiError::field("name", "missing field \"name\": the counter's name"))?;
         let running = command.running.unwrap_or(true);
-        // Count from the instruction about to run.
-        self.count_nops(motherboard);
-        match command.action.unwrap_or(api::CounterAction::Create) {
-            api::CounterAction::Create => {
-                if self.counters.contains_key(&name) {
-                    return Err(ApiError::field(
-                        "name",
-                        format!("counter \"{name}\" exists (reset or delete it)"),
-                    ));
-                }
-                self.counters.insert(name, NopCounter::new(running));
+        let done = self.change_counters(motherboard, |bank| {
+            let action = command.action.unwrap_or(api::CounterAction::Create);
+            if matches!(action, api::CounterAction::Create) {
+                return bank.define(&name, Default::default(), running).map(|_| ());
             }
-            action => {
-                let counter = self
-                    .counters
-                    .get_mut(&name)
-                    .ok_or_else(|| ApiError::field("name", format!("no counter \"{name}\"")))?;
-                match action {
-                    api::CounterAction::Reset => *counter = NopCounter::new(counter.running),
-                    api::CounterAction::Start => counter.start(),
-                    _ => counter.stop(),
-                }
+            let id = bank
+                .counter(&name)
+                .ok_or_else(|| format!("no counter \"{name}\""))?;
+            match action {
+                api::CounterAction::Reset => bank.forget(id),
+                api::CounterAction::Start => bank.start(id),
+                _ => bank.stop(id),
             }
-        }
+            Ok(())
+        });
+        done.map_err(|error: String| ApiError::field("name", error))?;
         Ok(reply(&CountersChanged {
             ok: true,
             counters: self.list_counters(),
         }))
     }
 
-    pub(super) fn delete_counters(&mut self, request: &ApiRequest) -> ApiResult {
+    pub(super) fn delete_counters(
+        &mut self,
+        request: &ApiRequest,
+        motherboard: &mut Motherboard,
+    ) -> ApiResult {
         refuse_empty(request, "name", "the counter to delete (none: all)")?;
         let query: RemoveCounter = query_as(request)?;
-        match query.name {
-            None => self.counters.clear(),
-            Some(name) => {
-                if self.counters.remove(&name).is_none() {
-                    return Err(ApiError::field("name", format!("no counter \"{name}\"")));
-                }
+        let done = self.change_counters(motherboard, |bank| match query.name {
+            None => {
+                bank.delete_all();
+                Ok(())
             }
-        }
+            Some(name) => {
+                let id = bank
+                    .counter(&name)
+                    .ok_or_else(|| format!("no counter \"{name}\""))?;
+                bank.delete(id)
+            }
+        });
+        done.map_err(|error| ApiError::field("name", error))?;
         Ok(reply(&CountersChanged {
             ok: true,
             counters: self.list_counters(),

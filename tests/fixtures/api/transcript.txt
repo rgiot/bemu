@@ -425,7 +425,7 @@
         "DELETE"
       ],
       "path": "/api/counters",
-      "summary": "named NOP counters: list, {name, action: create|reset|start|stop}, delete (?name=)"
+      "summary": "named counters: list, {name, action: create|reset|start|stop}, delete (?name=)"
     },
     {
       "doc": "/api/doc?endpoint=basic",

@@ -820,6 +820,175 @@ fn sync_breakpoints_stop_on_an_unusual_vsync_or_hsync() {
     assert!(!server.breaks_on_bad_hsync() && !mb.watches_syncs());
 }
 
+/// The calls of a routine counted by an expression are those it counts itself, with interrupts
+/// taken at its first instruction too, and an LDIR there.
+#[test]
+fn an_expression_counts_the_calls_of_a_routine() {
+    let (mut server, mut mb) = (server(), machine());
+    let mut monitor = crate::monitor::Monitor::default();
+    mb.write_buffer(0x0038, &[0xfb, 0xc9]);
+    crtc_program(&mut mb, 0x4000, STANDARD_CRTC);
+    mb.set_pc(0x4000);
+    for _ in 0..4 {
+        crate::frame::run_frame(&mut mb, &mut monitor, Some(&mut server), None, 4 * 40_000);
+    }
+    // IM 1; EI; loop: LD HL,&7000; LD DE,&7100; LD BC,3; CALL &5000; JR loop
+    mb.write_buffer(
+        0x4800,
+        &[
+            0xed, 0x56, 0xfb, 0x21, 0x00, 0x70, 0x11, 0x00, 0x71, 0x01, 0x03, 0x00, 0xcd, 0x00,
+            0x50, 0x18, 0xf2,
+        ],
+    );
+    // LDIR; LD HL,(&6000); INC HL; LD (&6000),HL; RET
+    mb.write_buffer(
+        0x5000,
+        &[0xed, 0xb0, 0x2a, 0x00, 0x60, 0x23, 0x22, 0x00, 0x60, 0xc9],
+    );
+    mb.write_buffer(0x6000, &[0, 0]);
+    mb.set_pc(0x4800);
+    let said = server.monitor(
+        "counter new calls on if PC = &5000\ncounter new ends on PC = &5009\n\
+         counter new ints on if PC = &0038\ncounter new per on PC = &5000 reset if PC = &0038 backup PER_INT",
+        &mut mb,
+    );
+    assert!(said.error.is_none(), "{:?}", said.error);
+    server.set_paused(false);
+    for _ in 0..50 {
+        crate::frame::run_frame(&mut mb, &mut monitor, Some(&mut server), None, 4 * 40_000);
+    }
+    let bank = server.counter_bank();
+    let value = |name: &str| bank.value(bank.counter(name).unwrap()).unwrap();
+    let calls = u64::from(mb.read_byte(0x6000)) + 256 * u64::from(mb.read_byte(0x6001));
+    assert!(
+        calls > 10_000 && value("ints") > 200,
+        "{calls} {}",
+        value("ints")
+    );
+    // (a call begun counts, before the routine counts it)
+    let begun = u64::from((0x5000..0x5009).contains(&mb.pc()));
+    assert_eq!(
+        (value("calls"), value("ends")),
+        (calls + begun, calls),
+        "PC {:04X}",
+        mb.pc()
+    );
+}
+
+/// The system's counters: a screen of 312 lines, then one of 304, their lengths traced; and a
+/// stop on the first frame of another length. A counter defined as they are has their values.
+#[test]
+fn the_counters_measure_each_frame() {
+    let (mut server, mut mb) = (server(), machine());
+    let mut monitor = crate::monitor::Monitor::default();
+    let mut run = |server: &mut DebugServer, mb: &mut Motherboard, count: usize| {
+        for _ in 0..count {
+            if server.paused() {
+                break;
+            }
+            crate::frame::run_frame(mb, &mut monitor, Some(server), None, 4 * 40_000);
+        }
+    };
+    let say = |server: &mut DebugServer, mb: &mut Motherboard, lines: &str| {
+        let said = server.monitor(lines, mb);
+        assert!(said.error.is_none(), "{lines}: {:?}", said.error);
+        said.output
+    };
+    // (interrupts taken: IM 1, EI, and the handler at &0038: EI, RET)
+    mb.write_buffer(0x0038, &[0xfb, 0xc9]);
+    mb.write_buffer(0x3ffd, &[0xed, 0x56, 0xfb]);
+    crtc_program(&mut mb, 0x4000, STANDARD_CRTC);
+    mb.set_pc(0x3ffd);
+    run(&mut server, &mut mb, 4);
+    assert!(
+        mb.watched_events().is_empty(),
+        "nothing asks for them: they cost nothing"
+    );
+    say(
+        &mut server,
+        &mut mb,
+        "trace vsync\nbreak vsync if VSYNC_LINES_LAST <> 312",
+    );
+    say(
+        &mut server,
+        &mut mb,
+        "counter new mine on line reset vsync backup size\ncounter new nops reset vsync backup time\n\
+         counter new fields on frame\ncounter new hsyncs on hsync reset vsync\ncounter new syncs on sync reset vsync\n\
+         counter new ints on interrupt reset frame\ncounter new good on size=312",
+    );
+    server.set_paused(false);
+    run(&mut server, &mut mb, 6);
+    assert!(!server.paused(), "{:?}", server.take_stop_note());
+    let history = |server: &DebugServer, name: &str| -> Vec<u64> {
+        let bank = server.counter_bank();
+        bank.resets(bank.counter(name).unwrap()).collect()
+    };
+    for (name, had) in [
+        ("VSYNC_LINES_ELAPSED", 312),
+        ("mine", 312),
+        ("VSYNC_NOPS_ELAPSED", 312 * 64),
+        ("nops", 312 * 64),
+        ("hsyncs", 312),
+        // (a pulse a line, and the VSYNC's own edge)
+        ("syncs", 313),
+        ("ints", 6),
+    ] {
+        let measured = history(&server, name);
+        assert!(
+            measured.len() >= 4 && measured.iter().all(|value| *value == had),
+            "{name}: {measured:?}"
+        );
+    }
+    let frames = history(&server, "mine").len() as u64;
+    let bank = server.counter_bank();
+    assert_eq!(bank.value(bank.counter("good").unwrap()), Some(frames));
+    assert!(bank.value(bank.counter("fields").unwrap()).unwrap() >= frames);
+    // 38 character rows
+    crtc_program(&mut mb, 0x4100, &[(4, 37)]);
+    run(&mut server, &mut mb, 4);
+    assert!(server.paused());
+    assert_eq!(history(&server, "mine").last(), Some(&304));
+    assert_eq!(
+        server.take_stop_note().unwrap(),
+        "vsync: hsyncs 304, mine 304, nops 19456, syncs 305, VSYNC_LINES_ELAPSED 304, VSYNC_NOPS_ELAPSED 19456"
+    );
+    let said = say(
+        &mut server,
+        &mut mb,
+        "p VSYNC_NOPS_LAST - time\np nops < 8\ncounter history mine\nvariable size",
+    );
+    assert!(
+        said.starts_with("0 (0x0)\n-1 ")
+            && said.contains("    1 x 304\n")
+            && said.contains("304 (0x130)"),
+        "{said}"
+    );
+    // a variable is written by hand too
+    assert!(say(&mut server, &mut mb, "variable limit = size + 8").contains("312 (0x138)"));
+    say(
+        &mut server,
+        &mut mb,
+        "condition 1 if size = limit AND mine < 2",
+    );
+    assert!(server
+        .monitor("condition 1 if nobody = 1", &mut mb)
+        .error
+        .unwrap()
+        .contains("nobody"));
+
+    // one breakpoint left still needs them, none does not
+    say(&mut server, &mut mb, "counter delete ints");
+    call(&mut server, &mut mb, "DELETE", "/api/counters", "");
+    say(&mut server, &mut mb, "delete 1");
+    assert!(!mb.watched_events().is_empty());
+    say(&mut server, &mut mb, "delete 0");
+    assert!(
+        mb.watched_events().is_empty()
+            && server.event_breakpoints().is_empty()
+            && !server.is_active()
+    );
+}
+
 /// The stop on an interrupt: on the handler's first instruction, in mode 1 and in mode 2, and not
 /// on an `RST &38` of the program's own.
 #[test]

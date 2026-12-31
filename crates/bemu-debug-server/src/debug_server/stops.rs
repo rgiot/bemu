@@ -8,7 +8,92 @@ impl DebugServer {
         self.assignments.is_some()
             || self.follows_activity
             || self.tracing_bus
-            || self.advanced.iter().any(|b| b.kind != BreakpointKind::Exec)
+            || self
+                .advanced
+                .iter()
+                .any(|b| matches!(b.kind, BreakpointKind::Memory | BreakpointKind::Io))
+    }
+
+    /// The motherboard logs its bus and follows its syncs only while something here asks for it.
+    pub(super) fn watch_what_is_needed(&mut self, motherboard: &mut Motherboard) {
+        motherboard.watch_bus(self.watches_bus());
+        self.watch_needed_syncs(motherboard);
+        self.watch_needed_events(motherboard);
+    }
+
+    /// (a watch begun again forgets the syncs it saw: only when it changes)
+    fn watch_needed_syncs(&self, motherboard: &mut Motherboard) {
+        let watch = self.break_on_bad_vsync || self.break_on_bad_hsync;
+        if watch != motherboard.watches_syncs() {
+            motherboard.watch_syncs(watch);
+        }
+    }
+
+    /// The counters that are read run, and the board looks for what the running ones and the
+    /// breakpoints wait for. To call when either changed.
+    fn watch_needed_events(&mut self, motherboard: &mut Motherboard) {
+        let conditions = || {
+            self.advanced
+                .iter()
+                .filter_map(|brk| brk.condition.as_ref())
+        };
+        let read: Vec<_> = conditions().flat_map(Condition::counters).collect();
+        let variables: Vec<_> = conditions().flat_map(Condition::variables).collect();
+        let events: Vec<_> = self
+            .advanced
+            .iter()
+            .filter_map(|brk| brk.kind.event())
+            .collect();
+        // (from now on: what nobody counted is not theirs)
+        self.counters.instruction(&[], motherboard);
+        self.counters.need(&read, &variables, &events);
+        self.counters.look_at_new_expressions(&MachineContext {
+            motherboard,
+            access: None,
+            beam: self.beam,
+            counters: None,
+        });
+        self.wanted_events = self.counters.wanted();
+        events
+            .into_iter()
+            .for_each(|event| self.wanted_events.add(event));
+        motherboard.watch_events(self.wanted_events);
+    }
+
+    /// Change the counters (or the variables): what `change` does applies from the instruction
+    /// about to run.
+    pub fn change_counters<T>(
+        &mut self,
+        motherboard: &mut Motherboard,
+        change: impl FnOnce(&mut CounterBank) -> T,
+    ) -> T {
+        self.counters.instruction(&[], motherboard);
+        let changed = change(&mut self.counters);
+        self.watch_needed_events(motherboard);
+        changed
+    }
+
+    /// The counters and the variables.
+    pub fn counter_bank(&self) -> &CounterBank {
+        &self.counters
+    }
+
+    /// The value of `expression` now, with what only the debugger knows (the beam, the counters).
+    pub fn expression_value(&self, motherboard: &Motherboard, expression: &Condition) -> i64 {
+        expression.value(&MachineContext {
+            motherboard,
+            access: None,
+            beam: self.beam,
+            counters: Some(&self.counters),
+        })
+    }
+
+    /// The breakpoints on an event of the board, `(index, as the monitor lists them)`.
+    pub fn event_breakpoints(&self) -> Vec<(usize, String)> {
+        (0..self.advanced.len())
+            .filter(|index| self.advanced[*index].kind.event().is_some())
+            .map(|index| (index, self.monitor_checkpoint_line(index)))
+            .collect()
     }
 
     /// Follow what the program does for a while: the next [`ASSIGNMENTS_LEASE`] T-states, as
@@ -46,7 +131,7 @@ impl DebugServer {
         let now = motherboard.t_state_counter().value();
         if !activity.followed(now, ASSIGNMENTS_LEASE) {
             self.follows_activity = false;
-            motherboard.watch_bus(self.watches_bus());
+            self.watch_what_is_needed(motherboard);
             return;
         }
         let sp = motherboard.sp();
@@ -103,7 +188,7 @@ impl DebugServer {
         // past its lease, or a reset (the clock restarted)
         if now > watch.until || watch.until - now > ASSIGNMENTS_LEASE {
             self.assignments = None;
-            motherboard.watch_bus(self.watches_bus());
+            self.watch_what_is_needed(motherboard);
             return;
         }
         for access in accesses {
@@ -142,7 +227,24 @@ impl DebugServer {
         }
         self.mark_applied();
         let stepped = std::mem::take(&mut self.stepping);
-        self.count_nops(motherboard);
+        // what happened meanwhile, first of all counted (a machine replaced, a snapshot or another
+        // model, comes without the watch)
+        motherboard.watch_events(self.wanted_events);
+        let events = motherboard.take_events();
+        self.counters.instruction(&events, motherboard);
+        if self.counters.waits_for_expressions() {
+            if motherboard.cpu().answered_interrupt() {
+                self.counters
+                    .interrupt_taken(motherboard.sp().wrapping_add(2));
+            }
+            // (the bank reads its own)
+            self.counters.look_at_expressions(&MachineContext {
+                motherboard,
+                access: None,
+                beam: self.beam,
+                counters: None,
+            });
+        }
         // The instruction just executed: what made the accesses below.
         let executed_pc = self.fetched.as_ref().map(|(pc, _)| *pc);
         let executed = self.fetched;
@@ -195,6 +297,15 @@ impl DebugServer {
         for index in 0..self.advanced.len() {
             if self.advanced[index].hit_by_execution(pc) {
                 self.hit(index, None, motherboard);
+            }
+        }
+        for (event, _) in events {
+            for index in 0..self.advanced.len() {
+                if self.advanced[index].kind == BreakpointKind::Event(event)
+                    && !self.advanced[index].disabled
+                {
+                    self.hit(index, None, motherboard);
+                }
             }
         }
         if (!self.basic_breakpoints.is_empty()
@@ -407,10 +518,7 @@ impl DebugServer {
 
     /// The motherboard follows the syncs only while one of those breakpoints is set.
     fn update_sync_watch(&mut self, motherboard: &mut Motherboard) {
-        let watch = self.break_on_bad_vsync || self.break_on_bad_hsync;
-        if watch != motherboard.watches_syncs() {
-            motherboard.watch_syncs(watch);
-        }
+        self.watch_needed_syncs(motherboard);
         self.command();
     }
 
@@ -428,7 +536,7 @@ impl DebugServer {
         &mut self,
         index: usize,
         access: Option<(BusAccess, Option<u16>)>,
-        motherboard: &Motherboard,
+        motherboard: &mut Motherboard,
     ) {
         let (access, by) = match access {
             Some((access, by)) => (Some(access), by),
@@ -440,6 +548,7 @@ impl DebugServer {
                 motherboard,
                 access,
                 beam: self.beam,
+                counters: Some(&self.counters),
             }) {
                 return;
             }
@@ -451,6 +560,10 @@ impl DebugServer {
         let brk = brk.clone();
         for (action, name) in &brk.counters {
             self.act_on_counter(*action, name);
+        }
+        if !brk.counters.is_empty() {
+            // (a counter started may wait for something nobody did)
+            self.watch_needed_events(motherboard);
         }
         let access = access.map(|access| EventAccess {
             access_type: match access.kind {
@@ -488,6 +601,9 @@ impl DebugServer {
             }
             RunMode::Count => {}
         }
+        if let (RunMode::Stop, Some(event)) = (brk.run, brk.kind.event()) {
+            self.stop_note = Some(self.event_told(event));
+        }
         // (the line the monitor gave it: run once this instruction is over)
         if let (Some(command), RunMode::Stop | RunMode::Watch) = (&brk.command, brk.run) {
             self.monitor_note_command(command);
@@ -497,16 +613,28 @@ impl DebugServer {
     /// A breakpoint's counter action (the instruction just executed is
     /// already counted).
     fn act_on_counter(&mut self, action: CounterAction, name: &str) {
-        let counter = match (action, self.counters.get_mut(name)) {
-            (_, Some(counter)) => counter,
+        let id = match (action, self.counters.counter(name)) {
+            (_, Some(id)) => id,
             (CounterAction::Stop, None) => return,
-            (_, None) => self.counters.entry(name.to_owned()).or_insert(NopCounter::new(false)),
+            (_, None) => match self.counters.define(name, Default::default(), false) {
+                Ok(id) => id,
+                Err(_) => return,
+            },
         };
         match action {
-            CounterAction::Start => counter.start(),
-            CounterAction::Stop => counter.stop(),
+            CounterAction::Start => self.counters.start(id),
+            CounterAction::Stop => self.counters.stop(id),
             // (what it measured before is kept: a breakpoint resets it at each lap)
-            CounterAction::Reset => (counter.t_states, counter.started_at) = (0, 0),
+            CounterAction::Reset => self.counters.reset(id),
+        }
+    }
+
+    /// `vsync: VSYNC_NOPS_ELAPSED 19968, VSYNC_LINES_ELAPSED 312`: an event, with what the
+    /// counters it resets had.
+    pub(super) fn event_told(&self, event: BoardEvent) -> String {
+        match self.counters.told_at(event).as_str() {
+            "" => event.name().to_owned(),
+            told => format!("{}: {told}", event.name()),
         }
     }
 
@@ -586,18 +714,6 @@ impl DebugServer {
                 counters: self.counters_map(),
             };
             self.events.publish("basic_bp", &event);
-        }
-    }
-
-    /// Add the T-states of the instruction just executed to the running
-    /// counters (a reset of the machine restarts its T-state counter).
-    pub(super) fn count_nops(&mut self, motherboard: &Motherboard) {
-        // (a microsecond begun is used: an instruction may end a few T-states before its own does)
-        let now = motherboard.t_state_counter().value().next_multiple_of(T_STATES_PER_NOP);
-        let elapsed = now.checked_sub(self.counted_t_states).unwrap_or(now) as u64;
-        self.counted_t_states = now;
-        for counter in self.counters.values_mut().filter(|c| c.running) {
-            counter.t_states += elapsed;
         }
     }
 }

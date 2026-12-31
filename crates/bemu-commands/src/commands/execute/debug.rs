@@ -376,43 +376,41 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             said(format!("{name}: timed from 0x{start:04X} to 0x{stop:04X}, in Debug > Counters"))
         }
-        id!("counter-new") | id!("counter-toggle") | id!("counter-reset") | id!("counter-delete") => {
+        id!("counter-new") => {
+            let arg = arg!(command, "New counter", ArgKind::Counter);
+            let text = arg.text();
+            let (debugger, mb) = debugger(target)?;
+            let defined = debugger.change_counters(mb, |bank| {
+                bank.define_as(&text).map(|id| bank.defined_as(id))
+            });
+            said(defined.map_err(CommandError::Invalid)?)
+        }
+        id!("counter-toggle") | id!("counter-reset") | id!("counter-delete") => {
             let arg = arg!(
                 command,
                 "Counter name (empty: all, to delete)",
                 ArgKind::Text
             );
             let name = arg.text();
+            let name = name.trim();
             let (debugger, mb) = debugger(target)?;
-            let running = debugger
-                .counters()
-                .iter()
-                .find(|(n, _, _)| *n == name)
-                .map(|(_, _, running)| *running);
-            let result = match id {
-                id!("counter-delete") if name.trim().is_empty() || name == "all" => {
-                    debugger.api("DELETE", "/api/counters", &[], "", mb)
+            let changed = debugger.change_counters(mb, |bank| {
+                if id == id!("counter-delete") && (name.is_empty() || name == "all") {
+                    bank.delete_all();
+                    return Ok(());
                 }
-                id!("counter-delete") => {
-                    debugger.api("DELETE", "/api/counters", &[("name", &name)], "", mb)
+                let counter = bank
+                    .counter(name)
+                    .ok_or_else(|| format!("no counter \"{name}\""))?;
+                match id {
+                    id!("counter-delete") => return bank.delete(counter),
+                    id!("counter-reset") => bank.forget(counter),
+                    _ if bank.is_asked(counter) => bank.stop(counter),
+                    _ => bank.start(counter),
                 }
-                _ => {
-                    let action = match id {
-                        id!("counter-new") => "create",
-                        id!("counter-reset") => "reset",
-                        _ if running == Some(true) => "stop",
-                        _ => "start",
-                    };
-                    debugger.api(
-                        "POST",
-                        "/api/counters",
-                        &[],
-                        &serde_json::json!({ "name": name, "action": action }).to_string(),
-                        mb,
-                    )
-                }
-            };
-            result.map_err(CommandError::Invalid)?;
+                Ok(())
+            });
+            changed.map_err(CommandError::Invalid)?;
             done()
         }
         id!("symbols-load") => {
@@ -1047,7 +1045,7 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
         }
         id!("breakpoints-clear") => CommandState::enabled(debugger.is_some_and(|d| d.has_breakpoints())),
         id!("counter-toggle") | id!("counter-reset") | id!("counter-delete") => {
-            CommandState::enabled(debugger.is_some_and(|d| !d.counters().is_empty()))
+            CommandState::enabled(debugger.is_some())
         }
         id!("breakpoint-bad-vsync-toggle") => CommandState {
             enabled: debugger.is_some(),

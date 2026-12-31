@@ -6,6 +6,7 @@
 
 use super::window::{Cx, ViewWindow};
 use bemu_debug::breakpoints::Condition;
+use bemu_debug::counters::CounterBank;
 use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
 use bemu_base::symbols::SymbolTable;
 
@@ -44,7 +45,11 @@ pub(crate) enum Subject {
 
 /// `text` as a number (`&BE00`, `#38`, `0x4000`, `49152`), a symbol of `symbols`, or else an
 /// expression.
-pub fn parse(text: &str, symbols: Option<&SymbolTable>) -> Result<Subject, String> {
+pub fn parse(
+    text: &str,
+    symbols: Option<&SymbolTable>,
+    counters: Option<&CounterBank>,
+) -> Result<Subject, String> {
     let text = text.trim();
     if text.is_empty() {
         return Err("nothing to watch".to_owned());
@@ -52,7 +57,11 @@ pub fn parse(text: &str, symbols: Option<&SymbolTable>) -> Result<Subject, Strin
     if let Some(address) = super::widgets::resolve_address(text, symbols) {
         return Ok(Subject::Address(address));
     }
-    Condition::parse(text).map(Subject::Expression)
+    match counters {
+        Some(counters) => Condition::parse_with(text, counters),
+        None => Condition::parse(text),
+    }
+    .map(Subject::Expression)
 }
 
 /// The value of `subject` on the machine now.
@@ -162,7 +171,11 @@ impl WatchWindow {
 
     fn add(&mut self, target: &dyn CommandTarget) {
         let symbols = target.debugger().map(|d| d.symbols());
-        match parse(&self.entry, symbols) {
+        match parse(
+            &self.entry,
+            symbols,
+            target.debugger().map(|d| d.counter_bank()),
+        ) {
             // one watch a text: its breakpoints go by its name
             Ok(_) if self.watches.iter().any(|w| w.text == self.entry.trim()) => {
                 self.error = Some(format!("{} is watched already", self.entry.trim()));
@@ -185,11 +198,15 @@ impl ViewWindow for WatchWindow {
         let (target, bus, _) = cx.parts();
         let mb = target.motherboard();
         ui.horizontal(|ui| {
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut self.entry)
-                    .hint_text("0xBE00, a symbol, HL, peek(HL), deek(0xBE00)+1")
-                    .desired_width(240.0),
-            );
+            let field = super::expressions::Field {
+                target,
+                hint: "0xBE00, a symbol, HL, peek(HL), deek(0xBE00)+1",
+                about: "",
+                width: 240.0,
+                access: false,
+                labels: target.debugger().map(|d| d.symbols()),
+            }
+            .show(ui, "watch-entry", &mut self.entry);
             if std::mem::take(&mut self.focus_entry) {
                 field.request_focus();
             }
@@ -212,14 +229,27 @@ impl ViewWindow for WatchWindow {
         let subjects: Vec<Result<Subject, String>> = self
             .watches
             .iter()
-            .map(|w| parse(&w.text, symbols))
+            .map(|w| {
+                parse(
+                    &w.text,
+                    symbols,
+                    target.debugger().map(|d| d.counter_bank()),
+                )
+            })
             .collect();
         // as they are (an expression's can be negative), and as the heat compares them
         let shown: Vec<i64> = self
             .watches
             .iter()
             .zip(&subjects)
-            .map(|(w, s)| s.as_ref().map_or(0, |s| value(s, w.size, mb)))
+            .map(|(w, s)| match (s, target.debugger()) {
+                (Err(_), _) => 0,
+                // (the debugger knows the beam and the counters of the frame too)
+                (Ok(Subject::Expression(expression)), Some(debugger)) => {
+                    debugger.expression_value(mb, expression)
+                }
+                (Ok(subject), _) => value(subject, w.size, mb),
+            })
             .collect();
         let values: Vec<u32> = shown.iter().map(|value| *value as u32).collect();
         // another list, other values: none lit
@@ -238,7 +268,10 @@ impl ViewWindow for WatchWindow {
         super::widgets::table("watches").show(ui, |ui| {
             super::widgets::table_header(ui, &["Watch", "Value", "Size", "Stop on change", ""]);
             for (index, watch) in self.watches.iter_mut().enumerate() {
-                ui.monospace(&watch.text);
+                let text = ui.monospace(&watch.text);
+                if matches!(subjects[index], Ok(Subject::Expression(_))) {
+                    super::expressions::explain(text, target, &watch.text);
+                }
                 let heat = self.heat.heat(index);
                 let value = shown[index];
                 let shown = match (&subjects[index], watch.size) {
@@ -367,15 +400,18 @@ mod tests {
     /// A number is an address, a symbol is its address, the rest an expression.
     #[test]
     fn a_text_is_an_address_a_symbol_or_an_expression() {
-        assert_eq!(parse("&BE00", None), Ok(Subject::Address(0xbe00)));
-        assert_eq!(parse("49152", None), Ok(Subject::Address(49152)));
-        assert!(matches!(parse("HL", None), Ok(Subject::Expression(_))));
+        assert_eq!(parse("&BE00", None, None), Ok(Subject::Address(0xbe00)));
+        assert_eq!(parse("49152", None, None), Ok(Subject::Address(49152)));
         assert!(matches!(
-            parse("peek(HL)+1", None),
+            parse("HL", None, None),
             Ok(Subject::Expression(_))
         ));
-        assert!(parse("", None).is_err());
-        assert!(parse("1 +", None).is_err());
+        assert!(matches!(
+            parse("peek(HL)+1", None, None),
+            Ok(Subject::Expression(_))
+        ));
+        assert!(parse("", None, None).is_err());
+        assert!(parse("1 +", None, None).is_err());
     }
 
     /// Bytes, words and expressions read the machine's memory and registers.
@@ -386,16 +422,18 @@ mod tests {
         mb.write_byte(0x8001, 0x12);
         assert_eq!(value(&Subject::Address(0x8000), Size::Byte, &mb), 0x34);
         assert_eq!(value(&Subject::Address(0x8000), Size::Word, &mb), 0x1234);
-        let expression = parse("peek(&8000)+1", None).unwrap();
+        let expression = parse("peek(&8000)+1", None, None).unwrap();
         assert_eq!(value(&expression, Size::Byte, &mb), 0x35);
-        let pc = parse("PC", None).unwrap();
+        let pc = parse("PC", None, None).unwrap();
         assert_eq!(value(&pc, Size::Byte, &mb), i64::from(mb.pc()));
     }
 
     /// The breakpoint a watch makes parses, stops on a write, and holds only for a change.
     #[test]
     fn stop_on_change_is_a_write_breakpoint_on_a_different_value() {
-        use bemu_debug::breakpoints::{AdvancedBreakpoint, BreakpointAccess, BreakpointKind};
+        use bemu_debug::breakpoints::{
+            AdvancedBreakpoint, BreakpointAccess, BreakpointKind, Constant,
+        };
         let watch = Watch {
             text: "&8000".to_owned(),
             size: Size::Byte,
@@ -413,10 +451,10 @@ mod tests {
         // the byte is 5: writing 5 does not hold, writing 6 does
         struct Bus(i64, i64);
         impl bemu_debug::breakpoints::ConditionContext for Bus {
-            fn variable(&self, name: &str) -> Option<i64> {
-                match name {
-                    "VALUE" => Some(self.1),
-                    "OLDVALUE" => Some(self.0),
+            fn constant(&self, constant: Constant) -> Option<i64> {
+                match constant {
+                    Constant::Value => Some(self.1),
+                    Constant::OldValue => Some(self.0),
                     _ => None,
                 }
             }

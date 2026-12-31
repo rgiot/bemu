@@ -494,6 +494,7 @@ dependencies = [
  "cpclib-asm",
  "cpclib-bemu-api",
  "cpclib-chunks",
+ "cpclib-common",
  "rustyline",
  "serde",
 ]

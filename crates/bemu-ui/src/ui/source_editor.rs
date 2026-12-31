@@ -599,7 +599,8 @@ impl SourceEditor {
         if let Some(candidates) = server.candidates() {
             self.completion.set(candidates);
         }
-        self.completion.fit(self.language, before);
+        self.completion
+            .fit(completion::commented(self.language, before), before);
         if self.completion.open() {
             // Escape is the list's: the source keeps the focus
             let keep = egui::EventFilter {

@@ -3,6 +3,13 @@
 use bemu_base::shortcut::Shortcuts;
 use bemu_chips::ga::{RgbLevels, Sync};
 
+/// The lines and the frames a beam started: its x, its y went back to 0.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BeamStarts {
+    pub line: bool,
+    pub frame: bool,
+}
+
 /// What takes the board's picture as an instruction runs: a monitor, or whatever a host does
 /// with each tick (any `FnMut((RgbLevels, Sync))` is one).
 ///
@@ -11,6 +18,12 @@ use bemu_chips::ga::{RgbLevels, Sync};
 pub trait VideoOut: sealed::Sealed {
     /// One tick of the Gate Array: what it shows, and the syncs it sends.
     fn tick(&mut self, shown: (RgbLevels, Sync));
+
+    /// What the beam started since the last call: nothing without a beam.
+    #[inline(always)]
+    fn take_beam_starts(&mut self) -> BeamStarts {
+        BeamStarts::default()
+    }
 
     /// The machine whose ticks come is a CPC+ (`plus`), or a CPC: said each time it starts to run.
     #[inline(always)]

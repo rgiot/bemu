@@ -253,11 +253,12 @@ impl<V: VideoChips> Board<V> {
     ///   ticks, and the printer port's device once a microsecond: they are not among them. A
     ///   card on the expansion port says itself when it needs whole ticks, see
     ///   `ExpansionDevice::shortcut_rests`);
-    /// - the syncs watched by a debugger ([`Motherboard::watch_syncs`]): each tick is noted.
+    /// - the syncs or the events watched by a debugger ([`Motherboard::watch_syncs`],
+    ///   [`Motherboard::watch_events`]): each tick is noted.
     pub fn ticks_forced_by(&self) -> Option<&'static str> {
         if self.joystick_port.is_some() {
             Some("device")
-        } else if self.probes.sync_watch.is_some() {
+        } else if self.probes.sync_watch.is_some() || self.probes.events.is_on() {
             Some("watch")
         } else {
             None

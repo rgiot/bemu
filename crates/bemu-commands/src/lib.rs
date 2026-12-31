@@ -43,6 +43,7 @@ pub mod builder;
 pub mod cpclib_tools;
 #[cfg(feature = "update")]
 pub mod update;
+pub mod candidate;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 pub mod language_server;
 #[cfg(all(feature = "bndbuild", not(target_arch = "wasm32")))]

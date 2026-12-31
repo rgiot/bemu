@@ -1494,96 +1494,23 @@ impl ViewWindow for Symbols {
     }
 }
 
-/// The NOP counters, and a name for a new one.
-#[derive(Default)]
-pub(super) struct Counters {
-    name: String,
-    /// The two places timed.
-    from: String,
-    to: String,
-}
-
-impl ViewWindow for Counters {
-    fn save(&self) -> serde_json::Value {
-        serde_json::json!([self.name, self.from, self.to])
-    }
-    fn load(&mut self, saved: &serde_json::Value) {
-        // (the name alone: as an older bemu kept it)
-        let text = |saved: &serde_json::Value| saved.as_str().unwrap_or_default().to_owned();
-        self.name = text(if saved.is_string() { saved } else { &saved[0] });
-        (self.from, self.to) = (text(&saved[1]), text(&saved[2]));
-    }
-    fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        let (target, bus, _) = cx.parts();
-        let Some(debugger) = target.debugger() else {
-            ui.label("No debugger");
-            return;
-        };
-        ui.horizontal(|ui| {
-            // Enter in the field, or the button
-            ui.label("Name");
-            let field = egui::TextEdit::singleline(&mut self.name).desired_width(120.0);
-            let entered = widgets::submitted(&ui.add(field));
-            let new = ui
-                .button("New")
-                .on_hover_text(widgets::command_hover(ui.ctx(), name!("counter-new")))
-                .clicked();
-            if (new || entered) && !self.name.is_empty() {
-                bus.push_with(id!("counter-new"), Some(Arg::Text(self.name.clone())));
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.label("Time from");
-            let place = |text| egui::TextEdit::singleline(text).hint_text("0x4000 or a label").desired_width(110.0);
-            let mut entered = widgets::submitted(&ui.add(place(&mut self.from)));
-            ui.label("to");
-            entered |= widgets::submitted(&ui.add(place(&mut self.to)));
-            let hover = widgets::command_hover(ui.ctx(), name!("counter-between"));
-            let add = ui.button("Add").on_hover_text(hover).clicked();
-            if (add || entered) && !self.from.trim().is_empty() && !self.to.trim().is_empty() {
-                let text = format!("{} {} {}", self.from.trim(), self.to.trim(), self.name.trim());
-                bus.push_with(id!("counter-between"), Some(Arg::Text(text)));
-            }
-        });
-        let counters = debugger.counters();
-        if counters.is_empty() {
-            ui.weak("none: name one, or give two places of the program to time the way from one to the other");
-            return;
-        }
-        widgets::table("counters").show(ui, |ui| {
-            for title in ["", "NOPs", "times", "last", "least", "most", "mean"] {
-                ui.weak(title);
-            }
-            ui.end_row();
-            for (name, nops, running) in counters {
-                ui.label(&name);
-                ui.monospace(nops.to_string());
-                let laps = debugger.laps(&name);
-                let shown = [laps.last.to_string(), laps.least.to_string(), laps.most.to_string(), format!("{:.1}", laps.mean())];
-                ui.monospace(laps.count.to_string()).on_hover_text("How many times it was started then stopped");
-                for text in shown {
-                    ui.monospace(if laps.count == 0 { "—".to_owned() } else { text })
-                        .on_hover_text("In NOPs: a microsecond each, 64 a line");
-                }
-                if ui.button(if running { "Stop" } else { "Start" }).clicked() {
-                    bus.push_with(id!("counter-toggle"), Some(Arg::Text(name.clone())));
-                }
-                if ui.button("Reset").clicked() {
-                    bus.push_with(id!("counter-reset"), Some(Arg::Text(name.clone())));
-                }
-                if ui.button("Remove").clicked() {
-                    bus.push_with(id!("counter-delete"), Some(Arg::Text(name)));
-                }
-                ui.end_row();
-            }
-        });
-    }
-}
-
 /// The breakpoints: cpclib's manager, then the list.
-#[derive(Default)]
 pub(super) struct Breakpoints {
     manager: super::breakpoints::Manager,
+    /// A breakpoint on an event: which one, and its condition.
+    event: usize,
+    event_condition: String,
+}
+
+impl Default for Breakpoints {
+    fn default() -> Self {
+        let vsync = bemu_core::motherboard::BoardEvent::Vsync as usize;
+        Self {
+            manager: Default::default(),
+            event: vsync,
+            event_condition: String::new(),
+        }
+    }
 }
 
 impl ViewWindow for Breakpoints {
@@ -1600,7 +1527,7 @@ impl ViewWindow for Breakpoints {
         // the manager (cpclib's VS Code one): its tabs, presets and form
         let symbols = target.debugger().map(|d| d.symbols());
         let resolve = |name: &str| symbols.and_then(|s| s.resolve(name));
-        super::breakpoints::show(ui, &mut self.manager, bus, &resolve);
+        super::breakpoints::show(ui, target, &mut self.manager, bus, &resolve);
         super::widgets::rule(ui);
         // ACE's BadVBL and BadHBL
         for (id, label) in [
@@ -1611,8 +1538,53 @@ impl ViewWindow for Breakpoints {
         ] {
             super::widgets::command_checkbox(ui, target, bus, id, label);
         }
+        // a breakpoint on each event of a kind, or those a condition chooses
+        ui.horizontal(|ui| {
+            use bemu_core::motherboard::BoardEvent;
+            ui.label("At each");
+            egui::ComboBox::from_id_salt("event-bp").width(90.0).show_index(ui, &mut self.event, BoardEvent::ALL.len(), |at| {
+                BoardEvent::ALL[at].name()
+            });
+            ui.label("if");
+            super::expressions::Field {
+                target,
+                hint: "VSYNC_LINES_LAST <> 312",
+                about: "Empty: every one. The registers, the CRTC, the beam, the counters and the variables, by their names",
+                width: 200.0,
+                access: false,
+                labels: None,
+            }
+            .show(ui, "event-condition", &mut self.event_condition);
+            for (command, label, hover) in [
+                ("break", "Stop", "Stop there"),
+                ("trace", "Trace", "Write each in the Monitor window, with what the counters it resets had, without stopping"),
+            ] {
+                if ui.button(label).on_hover_text(hover).clicked() {
+                    let event = BoardEvent::ALL[self.event].name();
+                    let line = match self.event_condition.trim() {
+                        "" => format!("{command} {event}"),
+                        condition => format!("{command} {event} if {condition}"),
+                    };
+                    bus.push_with(id!("monitor-run"), Some(Arg::Text(line)));
+                }
+            }
+        });
         super::widgets::rule(ui);
         if let Some(debugger) = target.debugger() {
+            for (index, line) in debugger.event_breakpoints() {
+                ui.horizontal(|ui| {
+                    let condition = line
+                        .split_once(" if ")
+                        .map_or("", |(_, condition)| condition);
+                    super::expressions::explain(ui.monospace(&line), target, condition);
+                    if ui.small_button("Remove").clicked() {
+                        bus.push_with(
+                            id!("breakpoint-remove"),
+                            Some(Arg::Text(format!("#{index}"))),
+                        );
+                    }
+                });
+            }
             let symbols = debugger.symbols();
             ui.strong("Execution");
             let mapped = debugger.exec_breakpoints_mapped(mb);
@@ -1637,9 +1609,12 @@ impl ViewWindow for Breakpoints {
             if let Some(list) = advanced["advanced"].as_array().filter(|l| !l.is_empty()) {
                 ui.strong("Memory / I/O");
                 widgets::table("advanced-bp").show(ui, |ui| {
-                    for (index, breakpoint) in list.iter().enumerate() {
+                    for breakpoint in list {
+                        let index = breakpoint["index"].as_u64().unwrap_or(0);
                         ui.monospace(format!("#{index}"));
-                        ui.monospace(super::breakpoints::summary(breakpoint))
+                        let line = ui.monospace(super::breakpoints::summary(breakpoint));
+                        let condition = breakpoint["condition"].as_str().unwrap_or_default();
+                        super::expressions::explain(line, target, condition)
                             .on_hover_text(breakpoint.to_string());
                         if ui.small_button("Remove").clicked() {
                             bus.push_with(id!("breakpoint-remove"), Some(Arg::Text(format!("#{index}"))));

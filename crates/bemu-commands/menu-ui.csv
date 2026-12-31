@@ -441,7 +441,7 @@ Debug,Breakpoints,Stop on an interrupt,,breakpoint-interrupt-toggle,,"Stop on th
 Debug,Breakpoints,,,,,,,sep,,
 Debug,Breakpoints,Show breakpoints,,view-breakpoints,,"Open the list of all breakpoints (remove one, enable, disable)",,act,Emu+4,
 Debug,Breakpoints,Remove all,,breakpoints-clear,,Remove every breakpoint,monitor 'clear ADDR' removes one,act,,
-Debug,Counters,New counter…,,counter-new,,Create a NOP counter,Asks the name,inp,,
+Debug,Counters,New counter…,,counter-new,,"Define a counter: what it counts (NOPs, lines or frames of the beam, VSYNCs, HSYNCs, syncs, interrupts, writes of a variable, an expression that becomes true), what resets it, the variable that keeps what it had","Opens a form; typed: NAME on line reset vsync backup LENGTH; the conditions of the breakpoints read counters and variables by their names",inp,,
 Debug,Counters,Time between two places…,,counter-between,,"Time the way from an address (or symbol) to another, each time the program takes it: last, least, most, mean, without stopping it","Asks FROM TO and a name; two breakpoints that only count, listed with the others",inp,,
 Debug,Counters,Start / stop counter…,,counter-toggle,,Start or stop a counter,,inp,,
 Debug,Counters,Reset counter…,,counter-reset,,Reset a counter to 0,,inp,,
