@@ -18,6 +18,10 @@ The first release. Until now there were only development builds.
 - **For developers**: debugger windows, a kept past to step back in, breakpoints with conditions,
   a profiler, a BASIC debugger, an HTTP debug API, an MCP server for assistants (`--mcp`), an
   assembler, `bndbuild` projects, CSL scripts.
+- **Counters and variables**: count NOPs, lines, frames, syncs, interrupts, or each time an
+  expression becomes true, reset by any of these; a right click on a label counts its runs.
+  Breakpoints, counters and watches share one expression language, with the registers, the
+  counters, the variables and the program's labels, completed as they are typed.
 - **Programs**: Linux x86-64, macOS ARM64, Windows x86-64 and ARM64, Android, a libretro core, and
   a WebAssembly library for web pages.
 - **Updates**: `--update` and Help > Update replace bemu by its last release.

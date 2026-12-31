@@ -272,7 +272,7 @@ Bemu targets demo emulation, not gaming pleasure. It is checked against test sui
 - [**Shaker**](https://shaker.logonsystem.eu), the CRTC test suite, on CRTC 0 to 4, compared with its reference pictures.
 - **ACID tests**, by Kevin Thacker (arnoldemu), who ran them on real machines: Gate Array, PPI, PSG, Z80, CRTC status registers and ROM selection ([the binaries and what they test](tests/fixtures/acid/README.md)). Eight of the nine programs are run. Their tests pass except one interrupt timing test (HSYNC width) and two ASIC CRTC tests that also fail on Kevin's real 6128+. The Gate Array I/O decode test gives no result, and the long CRTC program is not run.
 - **CLAUDESTRAD test discs**: 41 small discs, each isolating one behaviour (interrupt position, `HALT`, ink timing, FDC, PSG, CPC+ DMA...). bemu's screens are compared with CLAUDESTRAD's, another emulator, and with photos of real CPCs. Where the two disagree, the real machine wins.
-- **Demos**, pixel for pixel: Onescreen Colonies #0, #2 and #3 have an identical frame for each of the 40 AMSpiriT Lite reference shots ([details](validation/demos/README.md)).
+- **Demos**, pixel for pixel, against four AMSpiriT Lite shots of each: Onescreen Colonies #3 is identical. #0 (2 pixels) and #2 (757 to 1063, of 208,128) differ at the edges of some inks; #1 differs more, its logo wavy and its picture 6 pixels aside. AMSpiriT is not a real CPC either: [photos of a real screen are wanted](https://github.com/rgiot/bemu/issues/438) to tell which is right ([details](validation/demos/README.md)).
 
 It is not perfect: some tests and demos still differ from a real CPC. The [demo notes](validation/demos/README.md) record known differences, and bug reports with a disc image are welcome.
 
