@@ -12,7 +12,7 @@ use cpclib_common::winnow::{Parser, Stateful};
 /// What the emulator gives a condition to read: the machine's own values, which nothing else
 /// writes (constants, as the counters and the variables of a [`CounterBank`] are not).
 macro_rules! constants {
-    ($($constant:ident $name:literal,)*) => {
+    ($($constant:ident $name:literal $role:literal,)*) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub enum Constant {
             $($constant,)*
@@ -21,6 +21,8 @@ macro_rules! constants {
         }
 
         impl Constant {
+            const ROLES: &'static [(&'static str, &'static str)] = &[$(($name, $role),)*];
+
             /// The one named `name`, in upper case.
             fn named(name: &str) -> Option<Self> {
                 match name {
@@ -41,72 +43,131 @@ macro_rules! constants {
 }
 
 constants! {
-    A "A",
-    F "F",
-    B "B",
-    C "C",
-    D "D",
-    E "E",
-    H "H",
-    L "L",
-    I "I",
-    R "R",
-    Ixh "IXH",
-    Ixl "IXL",
-    Iyh "IYH",
-    Iyl "IYL",
-    Af "AF",
-    Bc "BC",
-    De "DE",
-    Hl "HL",
-    Ix "IX",
-    Iy "IY",
-    Sp "SP",
-    Pc "PC",
-    A2 "A'",
-    F2 "F'",
-    B2 "B'",
-    C2 "C'",
-    D2 "D'",
-    E2 "E'",
-    H2 "H'",
-    L2 "L'",
-    Af2 "AF'",
-    Bc2 "BC'",
-    De2 "DE'",
-    Hl2 "HL'",
-    Iff1 "IFF1",
-    Iff2 "IFF2",
-    Im "IM",
-    Address "ADDRESS",
-    Value "VALUE",
-    OldValue "OLDVALUE",
-    FlagZ "FLAGZ",
-    FlagNz "FLAGNZ",
-    FlagC "FLAGC",
-    FlagNc "FLAGNC",
-    FlagP "FLAGP",
-    FlagM "FLAGM",
-    FlagPo "FLAGPO",
-    FlagPe "FLAGPE",
-    C0 "C0",
-    C3h "C3H",
-    C3v "C3V",
-    C4 "C4",
-    C5 "C5",
-    C9 "C9",
-    CrtcSel "CRTCSEL",
-    LineCount "LINECOUNT",
-    LineCycle "LINECYCLE",
-    MemPage "MEMPAGE",
-    MemBankMode "MEMBANKMODE",
-    LowerRomOn "LOWERROMON",
-    UpperRomOn "UPPERROMON",
-    LowerRomNum "LOWERROMNUM",
-    UpperRomNum "UPPERROMNUM",
-    LowerRomAdr "LOWERROMADR",
-    AsicPageOn "ASICPAGEON",
-    AsicPageOff "ASICPAGEOFF",
+    A "A" "Z80: the accumulator, A",
+    F "F" "Z80: the flags, F",
+    B "B" "Z80: the register B",
+    C "C" "Z80: the register C",
+    D "D" "Z80: the register D",
+    E "E" "Z80: the register E",
+    H "H" "Z80: the register H",
+    L "L" "Z80: the register L",
+    I "I" "Z80: I, the high byte of the interrupt table's address (IM 2)",
+    R "R" "Z80: R, the refresh counter",
+    Ixh "IXH" "Z80: the high byte of IX",
+    Ixl "IXL" "Z80: the low byte of IX",
+    Iyh "IYH" "Z80: the high byte of IY",
+    Iyl "IYL" "Z80: the low byte of IY",
+    Af "AF" "Z80: A and the flags, a word",
+    Bc "BC" "Z80: B and C, a word",
+    De "DE" "Z80: D and E, a word",
+    Hl "HL" "Z80: H and L, a word",
+    Ix "IX" "Z80: the index register IX",
+    Iy "IY" "Z80: the index register IY",
+    Sp "SP" "Z80: the stack pointer",
+    Pc "PC" "Z80: the address of the instruction about to run",
+    A2 "A'" "Z80: the other set's A (EXX, EX AF,AF')",
+    F2 "F'" "Z80: the other set's F (EXX, EX AF,AF')",
+    B2 "B'" "Z80: the other set's B (EXX, EX AF,AF')",
+    C2 "C'" "Z80: the other set's C (EXX, EX AF,AF')",
+    D2 "D'" "Z80: the other set's D (EXX, EX AF,AF')",
+    E2 "E'" "Z80: the other set's E (EXX, EX AF,AF')",
+    H2 "H'" "Z80: the other set's H (EXX, EX AF,AF')",
+    L2 "L'" "Z80: the other set's L (EXX, EX AF,AF')",
+    Af2 "AF'" "Z80: the other set's AF (EXX, EX AF,AF')",
+    Bc2 "BC'" "Z80: the other set's BC (EXX, EX AF,AF')",
+    De2 "DE'" "Z80: the other set's DE (EXX, EX AF,AF')",
+    Hl2 "HL'" "Z80: the other set's HL (EXX, EX AF,AF')",
+    Iff1 "IFF1" "Z80: 1 when interrupts are enabled",
+    Iff2 "IFF2" "Z80: IFF1 as it was before an NMI",
+    Im "IM" "Z80: the interrupt mode, 0 to 2",
+    Address "ADDRESS" "Access of a memory or I/O breakpoint: the address read or written",
+    Value "VALUE" "Access of a memory or I/O breakpoint: the byte read or written",
+    OldValue "OLDVALUE" "Access of a memory or I/O breakpoint: the byte of RAM a write replaced",
+    FlagZ "FLAGZ" "Z80: 1 when the zero flag is set",
+    FlagNz "FLAGNZ" "Z80: 1 when the zero flag is not set",
+    FlagC "FLAGC" "Z80: 1 when the carry is set",
+    FlagNc "FLAGNC" "Z80: 1 when the carry is not set",
+    FlagP "FLAGP" "Z80: 1 when positive (the sign flag is not set)",
+    FlagM "FLAGM" "Z80: 1 when negative (the sign flag is set)",
+    FlagPo "FLAGPO" "Z80: 1 when the parity is odd, or without overflow",
+    FlagPe "FLAGPE" "Z80: 1 when the parity is even, or with overflow",
+    C0 "C0" "CRTC: C0, the character in the line",
+    C3h "C3H" "CRTC: C3h, how far the HSYNC is, in characters",
+    C3v "C3V" "CRTC: C3v, how far the VSYNC is, in lines",
+    C4 "C4" "CRTC: C4, the character row in the frame",
+    C5 "C5" "CRTC: C5, the line in the vertical adjustment",
+    C9 "C9" "CRTC: C9, the line in the character row",
+    CrtcSel "CRTCSEL" "CRTC: the register selected",
+    LineCount "LINECOUNT" "Beam: the line the monitor draws",
+    LineCycle "LINECYCLE" "Beam: the NOP in that line, 0 to 63",
+    MemPage "MEMPAGE" "Memory: the 64K page of the expansion chosen",
+    MemBankMode "MEMBANKMODE" "Memory: how the 16K banks are mapped, 0 to 7",
+    LowerRomOn "LOWERROMON" "Memory: 1 when the lower ROM is read",
+    UpperRomOn "UPPERROMON" "Memory: 1 when the upper ROM is read",
+    LowerRomNum "LOWERROMNUM" "Memory: the cartridge page the lower ROM is (CPC+)",
+    UpperRomNum "UPPERROMNUM" "Memory: the number of the upper ROM selected",
+    LowerRomAdr "LOWERROMADR" "Memory: where the lower ROM is read (CPC+)",
+    AsicPageOn "ASICPAGEON" "Memory: 1 when the ASIC's registers are at &4000 (CPC+)",
+    AsicPageOff "ASICPAGEOFF" "Memory: 1 when the ASIC's registers are not at &4000",
+}
+
+/// What each register of the CRTC is for.
+const CRTC_REGISTERS: [(&str, &str); 18] = [
+    ("CRTCR0", "CRTC: R0, the characters in a line, less 1"),
+    ("CRTCR1", "CRTC: R1, the characters shown in a line"),
+    ("CRTCR2", "CRTC: R2, the character where the HSYNC starts"),
+    (
+        "CRTCR3",
+        "CRTC: R3, how long the HSYNC (and the VSYNC on some) lasts",
+    ),
+    ("CRTCR4", "CRTC: R4, the character rows in a frame, less 1"),
+    ("CRTCR5", "CRTC: R5, the lines of the vertical adjustment"),
+    ("CRTCR6", "CRTC: R6, the character rows shown"),
+    (
+        "CRTCR7",
+        "CRTC: R7, the character row where the VSYNC starts",
+    ),
+    ("CRTCR8", "CRTC: R8, the interlace, and the skews on some"),
+    ("CRTCR9", "CRTC: R9, the lines in a character row, less 1"),
+    ("CRTCR10", "CRTC: R10, the line where the cursor starts"),
+    ("CRTCR11", "CRTC: R11, the line where the cursor ends"),
+    (
+        "CRTCR12",
+        "CRTC: R12, the high byte of the screen's address",
+    ),
+    ("CRTCR13", "CRTC: R13, the low byte of the screen's address"),
+    (
+        "CRTCR14",
+        "CRTC: R14, the high byte of the cursor's address",
+    ),
+    ("CRTCR15", "CRTC: R15, the low byte of the cursor's address"),
+    (
+        "CRTCR16",
+        "CRTC: R16, the high byte of the light pen's address",
+    ),
+    (
+        "CRTCR17",
+        "CRTC: R17, the low byte of the light pen's address",
+    ),
+];
+
+impl Constant {
+    /// The names, each with what it is: where it comes from, its role.
+    pub fn roles() -> impl Iterator<Item = (&'static str, &'static str)> {
+        Self::ROLES.iter().chain(&CRTC_REGISTERS).copied()
+    }
+
+    /// What `name` is (its case aside), if a constant has it.
+    pub fn role_of(name: &str) -> Option<&'static str> {
+        let name = match name.to_ascii_uppercase().as_str() {
+            "ADDR" => "ADDRESS".to_owned(),
+            "LOWERRROMON" => "LOWERROMON".to_owned(),
+            name => name.to_owned(),
+        };
+        Self::roles()
+            .find(|(known, _)| *known == name)
+            .map(|(_, role)| role)
+    }
 }
 
 /// A breakpoint condition: an expression on the machine state, true when
@@ -290,6 +351,16 @@ impl Condition {
         self.run(context, true).unwrap_or(0)
     }
 
+    /// Whether it reads what only a memory or I/O access has: 0 anywhere else.
+    pub fn reads_access(&self) -> bool {
+        self.constants().any(|constant| {
+            matches!(
+                constant,
+                Constant::Address | Constant::Value | Constant::OldValue
+            )
+        })
+    }
+
     /// The machine's values it reads.
     pub fn constants(&self) -> impl Iterator<Item = Constant> + '_ {
         self.code.iter().filter_map(|op| match op {
@@ -439,12 +510,18 @@ fn power(l: i64, r: i64) -> i64 {
 pub(crate) fn is_taken(name: &str) -> bool {
     let name = name.to_ascii_uppercase();
     Constant::named(&name).is_some()
-        || WORDS.contains(&name.as_str())
+        || OPERATORS.iter().any(|(word, _)| *word == name)
         || matches!(name.as_str(), "PEEK" | "DEEK")
 }
 
 /// The operators in letters.
-const WORDS: [&str; 5] = ["AND", "OR", "XOR", "NOT", "MOD"];
+pub(crate) const OPERATORS: [(&str, &str); 5] = [
+    ("AND", "Operator: both, bit by bit"),
+    ("OR", "Operator: either, bit by bit"),
+    ("XOR", "Operator: one or the other, bit by bit"),
+    ("NOT", "Operator: the opposite, bit by bit"),
+    ("MOD", "Operator: what is left of a division"),
+];
 
 // ------------------------------------------------------------ the parser
 
@@ -708,7 +785,7 @@ fn number<'a>(input: &mut Input<'a>) -> Read<Code> {
 fn named<'a>(input: &mut Input<'a>) -> Read<Code> {
     let start = input.checkpoint();
     let mut name = word.parse_next(input)?;
-    if WORDS.contains(&name.as_str()) {
+    if OPERATORS.iter().any(|(word, _)| *word == name) {
         input.reset(&start);
         return backtrack();
     }

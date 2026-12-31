@@ -65,7 +65,7 @@ pub use parse::*;
 use stops::*;
 pub use types::*;
 use views::*;
-pub use monitor::{Files, MonitorAnswer, MonitorCompleter, MonitorCompletion, MonitorLine, MonitorLineKind, MonitorShown};
+pub use monitor::{expression_in, ExpressionPlace, Files, MonitorAnswer, MonitorCompleter, MonitorCompletion, MonitorLine, MonitorLineKind, MonitorShown};
 pub use bemu_debug::counters::{CounterBank, Laps};
 #[cfg(not(target_arch = "wasm32"))]
 pub use http::Access;
@@ -89,6 +89,7 @@ use bemu_debug::breakpoints::{
     CounterAction, RunMode,
 };
 use bemu_debug::counters::{CounterId, VariableId};
+use bemu_debug::vocabulary;
 use bemu_input::keyboard::CpcKey;
 use bemu_chips::memory::PhysicalAddress;
 use bemu_core::monitor::AnyMonitor;

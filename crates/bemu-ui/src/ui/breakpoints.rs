@@ -4,7 +4,7 @@
 
 use serde_json::{json, Value};
 
-use bemu_commands::commands::{Arg, Command, CommandBus};
+use bemu_commands::commands::{Arg, Command, CommandBus, CommandTarget};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Tab {
@@ -371,6 +371,7 @@ fn field(ui: &mut egui::Ui, label: &str, text: &mut String, hint: &str) -> bool 
 /// The manager: the kind's tab, its predefined ones, the form, Add.
 pub fn show(
     ui: &mut egui::Ui,
+    target: &dyn CommandTarget,
     manager: &mut Manager,
     bus: &mut CommandBus,
     resolve: &dyn Fn(&str) -> Option<u16>,
@@ -433,7 +434,18 @@ pub fn show(
                     entered |= field(ui, "Value", &mut manager.value, "0x00");
                     entered |= field(ui, "Value mask", &mut manager.valmask, "0x00 (any)");
                 }
-                entered |= field(ui, "Condition", &mut manager.condition, "BC=7 AND FlagC");
+                ui.label("Condition");
+                let condition = super::expressions::Field {
+                    target,
+                    hint: "BC=7 AND FlagC",
+                    about: "Empty: always. The registers, the CRTC, the beam, the counters and the variables, by their names",
+                    width: 150.0,
+                    access: manager.tab != Tab::Exec,
+                    labels: None,
+                }
+                .show(ui, "condition", &mut manager.condition);
+                entered |= super::widgets::submitted(&condition);
+                ui.end_row();
                 ui.label("Mode");
                 ui.horizontal(|ui| {
                     ui.radio_value(&mut manager.watch, false, "Stop");

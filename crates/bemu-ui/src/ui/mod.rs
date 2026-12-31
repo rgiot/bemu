@@ -20,7 +20,6 @@ mod code_views;
 mod assembler;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 mod build;
-#[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 mod completion;
 mod counters;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
@@ -42,6 +41,7 @@ mod disc_viewer;
 mod dock;
 mod events;
 mod expansions;
+mod expressions;
 mod files;
 pub use files::{last_folder, set_last_folder};
 mod heat;

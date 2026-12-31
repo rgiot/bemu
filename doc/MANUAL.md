@@ -1197,6 +1197,11 @@ The conditions read three kinds of names: constants, which the emulator gives (t
 beam...), counters and variables. A name is looked for when the condition is given: an unknown one is refused.
 A condition that reads a variable nothing was written in yet does not hold.
 
+Where an expression is typed (a breakpoint's condition, a counter's trigger, a watch), the names that fit are
+proposed as you type, or with Ctrl+Space, each with what it is: the arrows choose, Tab or Enter types the one chosen,
+Escape closes the list. After a value the operators are proposed. In the monitor, Tab completes them. The pointer on a
+name, in the field, tells where it comes from, its role and its value now.
+
 Two counters are the system's, defined the same way: `VSYNC_NOPS_ELAPSED` (`nop`) and `VSYNC_LINES_ELAPSED`
 (`line`), reset at the VSYNC, with their backups in `VSYNC_NOPS_LAST` and `VSYNC_LINES_LAST`: the length of the
 frame that just ended. They run while a breakpoint needs them, or once started. A breakpoint may be on an

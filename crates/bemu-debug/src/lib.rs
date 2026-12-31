@@ -6,3 +6,4 @@ pub mod breakpoints;
 pub mod condition;
 pub mod counters;
 pub mod paging;
+pub mod vocabulary;

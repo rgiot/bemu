@@ -919,12 +919,7 @@ impl CounterBank {
     fn expression(&self, text: &str) -> Result<Trigger, String> {
         let expression = Condition::parse_with(text.trim(), self)?;
         // (0 here, always: better said than counted wrong)
-        if expression.constants().any(|constant| {
-            matches!(
-                constant,
-                Constant::Address | Constant::Value | Constant::OldValue
-            )
-        }) {
+        if expression.reads_access() {
             return Err(
                 "ADDRESS, VALUE and OLDVALUE are only known by a memory or I/O breakpoint"
                     .to_owned(),

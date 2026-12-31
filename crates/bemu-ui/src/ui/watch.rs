@@ -198,11 +198,15 @@ impl ViewWindow for WatchWindow {
         let (target, bus, _) = cx.parts();
         let mb = target.motherboard();
         ui.horizontal(|ui| {
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut self.entry)
-                    .hint_text("0xBE00, a symbol, HL, peek(HL), deek(0xBE00)+1")
-                    .desired_width(240.0),
-            );
+            let field = super::expressions::Field {
+                target,
+                hint: "0xBE00, a symbol, HL, peek(HL), deek(0xBE00)+1",
+                about: "",
+                width: 240.0,
+                access: false,
+                labels: target.debugger().map(|d| d.symbols()),
+            }
+            .show(ui, "watch-entry", &mut self.entry);
             if std::mem::take(&mut self.focus_entry) {
                 field.request_focus();
             }
@@ -264,7 +268,10 @@ impl ViewWindow for WatchWindow {
         super::widgets::table("watches").show(ui, |ui| {
             super::widgets::table_header(ui, &["Watch", "Value", "Size", "Stop on change", ""]);
             for (index, watch) in self.watches.iter_mut().enumerate() {
-                ui.monospace(&watch.text);
+                let text = ui.monospace(&watch.text);
+                if matches!(subjects[index], Ok(Subject::Expression(_))) {
+                    super::expressions::explain(text, target, &watch.text);
+                }
                 let heat = self.heat.heat(index);
                 let value = shown[index];
                 let shown = match (&subjects[index], watch.size) {

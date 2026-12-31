@@ -1527,7 +1527,7 @@ impl ViewWindow for Breakpoints {
         // the manager (cpclib's VS Code one): its tabs, presets and form
         let symbols = target.debugger().map(|d| d.symbols());
         let resolve = |name: &str| symbols.and_then(|s| s.resolve(name));
-        super::breakpoints::show(ui, &mut self.manager, bus, &resolve);
+        super::breakpoints::show(ui, target, &mut self.manager, bus, &resolve);
         super::widgets::rule(ui);
         // ACE's BadVBL and BadHBL
         for (id, label) in [
@@ -1546,8 +1546,15 @@ impl ViewWindow for Breakpoints {
                 BoardEvent::ALL[at].name()
             });
             ui.label("if");
-            ui.add(egui::TextEdit::singleline(&mut self.event_condition).hint_text("VSYNC_LINES_LAST <> 312").desired_width(200.0))
-                .on_hover_text("Empty: every one. The registers, the CRTC, the beam, the counters and the variables, by their names");
+            super::expressions::Field {
+                target,
+                hint: "VSYNC_LINES_LAST <> 312",
+                about: "Empty: every one. The registers, the CRTC, the beam, the counters and the variables, by their names",
+                width: 200.0,
+                access: false,
+                labels: None,
+            }
+            .show(ui, "event-condition", &mut self.event_condition);
             for (command, label, hover) in [
                 ("break", "Stop", "Stop there"),
                 ("trace", "Trace", "Write each in the Monitor window, with what the counters it resets had, without stopping"),
@@ -1566,7 +1573,10 @@ impl ViewWindow for Breakpoints {
         if let Some(debugger) = target.debugger() {
             for (index, line) in debugger.event_breakpoints() {
                 ui.horizontal(|ui| {
-                    ui.monospace(line);
+                    let condition = line
+                        .split_once(" if ")
+                        .map_or("", |(_, condition)| condition);
+                    super::expressions::explain(ui.monospace(&line), target, condition);
                     if ui.small_button("Remove").clicked() {
                         bus.push_with(
                             id!("breakpoint-remove"),
@@ -1602,7 +1612,9 @@ impl ViewWindow for Breakpoints {
                     for breakpoint in list {
                         let index = breakpoint["index"].as_u64().unwrap_or(0);
                         ui.monospace(format!("#{index}"));
-                        ui.monospace(super::breakpoints::summary(breakpoint))
+                        let line = ui.monospace(super::breakpoints::summary(breakpoint));
+                        let condition = breakpoint["condition"].as_str().unwrap_or_default();
+                        super::expressions::explain(line, target, condition)
                             .on_hover_text(breakpoint.to_string());
                         if ui.small_button("Remove").clicked() {
                             bus.push_with(id!("breakpoint-remove"), Some(Arg::Text(format!("#{index}"))));

@@ -4,6 +4,7 @@
 use bemu_commands::commands::{Arg, CommandTarget};
 use bemu_debug::counters::is_system;
 
+use super::expressions::{self, explain};
 use super::widgets;
 use super::window::{Cx, ViewWindow};
 
@@ -35,7 +36,7 @@ struct TriggerField {
 
 impl TriggerField {
     /// `none`: what is told when there may be none, whose word is `never`.
-    fn ui(&mut self, ui: &mut egui::Ui, id: &str, none: Option<&str>) {
+    fn ui(&mut self, ui: &mut egui::Ui, target: &dyn CommandTarget, id: &str, none: Option<&str>) {
         let told = |word: &str| match TRIGGERS.iter().find(|(known, _)| *known == word) {
             Some((_, told)) => *told,
             None => none.unwrap_or_default(),
@@ -67,14 +68,17 @@ impl TriggerField {
                     .on_hover_text("Empty: each time it is written");
             }
             if self.word == "if" {
-                let field = egui::TextEdit::singleline(&mut self.expression)
-                    .hint_text("PC = &4000")
-                    .desired_width(210.0);
-                ui.add(field).on_hover_text(
-                    "As a breakpoint's condition: registers, CRTC, beam, peek(address), counters, variables.\n\
-                     It is looked at after each instruction, and counts when it becomes true:\n\
-                     PC = &4000 counts the calls of the routine at &4000",
-                );
+                let field = expressions::Field {
+                    target,
+                    hint: "PC = &4000",
+                    about: "As a breakpoint's condition: registers, CRTC, beam, peek(address), counters, variables.\n\
+                            It is looked at after each instruction, and counts when it becomes true:\n\
+                            PC = &4000 counts the calls of the routine at &4000",
+                    width: 210.0,
+                    access: false,
+                    labels: None,
+                };
+                field.show(ui, &format!("{id}-if"), &mut self.expression);
             }
         });
     }
@@ -140,10 +144,11 @@ impl Form {
                 entered |= widgets::submitted(&field);
                 ui.end_row();
                 ui.label("Counts");
-                self.counts.ui(ui, "counter-counts", None);
+                self.counts.ui(ui, target, "counter-counts", None);
                 ui.end_row();
                 ui.label("Reset at");
-                self.reset.ui(ui, "counter-reset", Some("Never (by hand)"));
+                self.reset
+                    .ui(ui, target, "counter-reset", Some("Never (by hand)"));
                 ui.end_row();
                 ui.label("Backup in");
                 let resets = self.reset.word != "never";
@@ -255,11 +260,13 @@ impl ViewWindow for Counters {
             for id in bank.counters() {
                 let Some(definition) = bank.definition(id) else { continue };
                 let name = bank.name(id).to_owned();
-                ui.label(&name);
+                explain(ui.label(&name), target, &name);
                 ui.monospace(bank.value(id).unwrap_or(0).to_string());
-                ui.weak(bank.told(&definition.counts));
-                ui.weak(definition.reset.as_ref().map_or("—".to_owned(), |reset| bank.told(reset)));
-                ui.weak(definition.backup.map_or("—", |backup| bank.variable_name(backup)));
+                let reset = definition.reset.as_ref().map_or("—".to_owned(), |reset| bank.told(reset));
+                let backup = definition.backup.map_or("—", |backup| bank.variable_name(backup));
+                for text in [&*bank.told(&definition.counts), &*reset, backup] {
+                    explain(ui.weak(text), target, text);
+                }
                 let (label, hover) = match (bank.is_asked(id), bank.is_running(id)) {
                     (true, _) => ("Stop", ""),
                     (false, true) => ("Start", "It runs already, for a breakpoint that reads it: keep it running without one"),
@@ -323,7 +330,8 @@ impl ViewWindow for Counters {
         widgets::table("variables").show(ui, |ui| {
             widgets::table_header(ui, &["Variable", "Value"]);
             for id in bank.variables() {
-                ui.label(bank.variable_name(id));
+                let name = bank.variable_name(id);
+                explain(ui.label(name), target, name);
                 ui.monospace(
                     bank.variable_value(id)
                         .map_or("—".to_owned(), |value| value.to_string()),

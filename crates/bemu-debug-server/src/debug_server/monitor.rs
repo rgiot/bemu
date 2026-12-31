@@ -324,7 +324,100 @@ enum Taken {
     AddressOr(&'static [&'static str]),
     /// A label the user gave.
     Label,
+    /// A variable of the debugger.
+    Variable,
     File,
+}
+
+/// The words that start a part of a counter's definition.
+const COUNTER_PARTS: &[&str] = &["backup", "on", "reset"];
+const COUNTER_TRIGGERS: &[&str] = &[
+    "frame",
+    "hsync",
+    "if",
+    "interrupt",
+    "line",
+    "nop",
+    "sync",
+    "vsync",
+];
+
+fn is_counter_part(word: &str) -> bool {
+    COUNTER_PARTS
+        .iter()
+        .any(|part| word.eq_ignore_ascii_case(part))
+}
+
+/// The expression that a line of the monitor ends with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExpressionPlace {
+    /// Where it starts, in bytes.
+    pub at: usize,
+    /// It may name what a memory or I/O access has (`VALUE`).
+    pub access: bool,
+    /// It is a counter's: the other parts of its definition may follow.
+    counter: bool,
+}
+
+/// Where the expression at the end of `line` starts, when there is one: what `print` and
+/// `variable NAME =` take, a condition or a trigger after `if`.
+pub fn expression_in(line: &str) -> Option<ExpressionPlace> {
+    let indent = line.len() - line.trim_start().len();
+    let end = indent + line[indent..].find(char::is_whitespace)?;
+    let name = command_named(&line[indent..end].to_ascii_lowercase())?.name;
+    let rest = &line[end..];
+    let place = |at| {
+        Some(ExpressionPlace {
+            at,
+            access: false,
+            counter: false,
+        })
+    };
+    match name {
+        "print" => place(end),
+        "variable" => place(end + rest.find('=')? + 1),
+        "break" | "watch" | "trace" | "condition" => {
+            let (_, condition) = condition_of(rest)?;
+            Some(ExpressionPlace {
+                at: line.len() - condition.len(),
+                access: true,
+                counter: false,
+            })
+        }
+        "counter" => {
+            // after the last word that starts a part of the definition
+            let mut part = None;
+            let (mut word_at, mut number) = (None, 0);
+            for (at, c) in rest.char_indices() {
+                if !c.is_whitespace() {
+                    word_at.get_or_insert(at);
+                    continue;
+                }
+                let Some(from) = word_at.take() else { continue };
+                let word = &rest[from..at];
+                match number {
+                    0 if !word.eq_ignore_ascii_case("new") => return None,
+                    0 | 1 => {}
+                    _ if is_counter_part(word) => part = Some((at, None)),
+                    _ => {
+                        if let Some((_, first @ None)) = &mut part {
+                            *first = Some((word.eq_ignore_ascii_case("if"), at));
+                        }
+                    }
+                }
+                number += 1;
+            }
+            match part? {
+                (_, Some((true, at))) => Some(ExpressionPlace {
+                    at: end + at,
+                    access: false,
+                    counter: true,
+                }),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 /// The accesses `watch` stops at, and what starts its condition.
@@ -352,30 +445,19 @@ const REGISTERS: &[&str] = &[
 /// The registers that are addresses (`.pc`, `.hl`).
 const ADDRESS_REGISTERS: &[&str] = &["pc", "sp", "ix", "iy", "af", "bc", "de", "hl"];
 
-/// What the word after `before` words of `spec`'s line is (`conditioned`: an `if` is among
-/// them, the rest is its condition).
-fn taken(spec: &Spec, before: usize, conditioned: bool) -> Taken {
+/// What the word after `before` words of `spec`'s line is, an expression aside
+/// ([`expression_in`]).
+fn taken(spec: &Spec, before: usize) -> Taken {
     match (spec.name, before) {
         ("help", 0) => Taken::Commands,
         // `hl = 1234, a = 0`: a name, the sign, the value
         ("registers", at) if at % 3 == 0 => Taken::Registers,
-        ("watch", _) if !conditioned => Taken::AddressOr(WATCH_WORDS),
-        ("break" | "trace", _) if !conditioned => Taken::AddressOr(CHECKPOINT_WORDS),
+        ("watch", _) => Taken::AddressOr(WATCH_WORDS),
+        ("break" | "trace", _) => Taken::AddressOr(CHECKPOINT_WORDS),
         ("io", 0) => Taken::Words(&["asic", "crtc", "fdc", "ga", "psg"]),
         ("warp", 0) => Taken::Words(&["off", "on", "toggle"]),
         ("counter", 0) => Taken::Words(&["delete", "history", "new", "reset", "start", "stop"]),
-        ("counter", _) if conditioned => Taken::Nothing,
-        ("counter", at) if at >= 2 && at % 2 == 0 => Taken::Words(&["backup", "on", "reset"]),
-        ("counter", at) if at >= 3 => Taken::Words(&[
-            "frame",
-            "hsync",
-            "if",
-            "interrupt",
-            "line",
-            "nop",
-            "sync",
-            "vsync",
-        ]),
+        ("variable", 0) => Taken::Variable,
         ("stopwatch", 0) => Taken::Words(&["reset"]),
         ("radix", 0) => Taken::Words(&["b", "d", "h", "o"]),
         ("number", 1) => Taken::Words(&["off", "on"]),
@@ -438,6 +520,8 @@ pub struct MonitorCompleter {
     assembling: bool,
     /// The files proposed are those a request may name.
     files: Option<Files>,
+    /// The counters and the variables the expressions may name.
+    counters: CounterBank,
 }
 
 impl MonitorCompleter {
@@ -459,6 +543,9 @@ impl MonitorCompleter {
             let first = line[..start].rsplit(':').next().is_some_and(|before| before.trim().is_empty());
             return if first { none } else { self.candidates(Taken::Label, &line[start..], start) };
         }
+        if let Some(place) = expression_in(line) {
+            return self.in_expression(line, &place);
+        }
         let indent = line.len() - line.trim_start().len();
         let body = &line[indent..];
         // the command: a sign needs no space after it
@@ -474,7 +561,7 @@ impl MonitorCompleter {
         };
         // the words after it: how many are whole, and where the one being typed starts
         let rest_at = indent + command_end;
-        let (mut before, mut conditioned, mut quoted) = (0, false, false);
+        let (mut before, mut quoted) = (0, false);
         let mut word_at: Option<usize> = None;
         for (at, c) in line[rest_at..].char_indices() {
             let at = rest_at + at;
@@ -483,8 +570,7 @@ impl MonitorCompleter {
                     (quoted, word_at, before) = (false, None, before + 1);
                 }
             } else if c.is_whitespace() || c == ',' {
-                if let Some(start) = word_at.take() {
-                    conditioned |= line[start..at].eq_ignore_ascii_case("if");
+                if word_at.take().is_some() {
                     before += 1;
                 }
             } else if word_at.is_none() {
@@ -492,7 +578,40 @@ impl MonitorCompleter {
             }
         }
         let start = word_at.unwrap_or(line.len());
-        self.candidates(taken(spec, before, conditioned), &line[start..], start)
+        let taken = match (spec.name, line[rest_at..start].split_whitespace().last()) {
+            // a counter's definition: a trigger, a variable, or the word that starts another part
+            ("counter", Some(last)) if before >= 2 && !is_counter_part(last) => {
+                Taken::Words(COUNTER_PARTS)
+            }
+            ("counter", Some(last)) if before >= 2 && last.eq_ignore_ascii_case("backup") => {
+                Taken::Variable
+            }
+            ("counter", Some(_)) if before >= 2 => Taken::Words(COUNTER_TRIGGERS),
+            _ => taken(spec, before),
+        };
+        self.candidates(taken, &line[start..], start)
+    }
+
+    /// What the end of `line` may be, in the expression at `place`.
+    fn in_expression(&self, line: &str, place: &ExpressionPlace) -> MonitorCompletion {
+        let text = &line[place.at..];
+        let proposals = vocabulary::proposals(text, &self.counters, place.access);
+        let start = place.at + proposals.start;
+        let typed = line[start..].to_ascii_uppercase();
+        let is_start = |word: &str| word.to_ascii_uppercase().starts_with(&typed);
+        let mut candidates: Vec<String> = proposals
+            .words
+            .into_iter()
+            .map(|word| word.text)
+            .filter(|word| is_start(word))
+            .collect();
+        if place.counter && proposals.after_value {
+            let parts = COUNTER_PARTS.iter().filter(|word| is_start(word));
+            candidates.extend(parts.map(|word| format!("{word} ")));
+        }
+        candidates.sort();
+        candidates.dedup();
+        MonitorCompletion { start, candidates }
     }
 
     /// The candidates of a kind for the word `typed`, which starts at `start`.
@@ -529,6 +648,16 @@ impl MonitorCompleter {
                 found
             }
             Taken::Label => self.labels(typed, false),
+            Taken::Variable => {
+                let names = self
+                    .counters
+                    .variables()
+                    .into_iter()
+                    .map(|id| self.counters.variable_name(id).to_owned());
+                names
+                    .filter(|name| name.to_ascii_lowercase().starts_with(&lower))
+                    .collect()
+            }
             Taken::File => files(typed, self.files.as_ref()),
         };
         candidates.sort();
@@ -1096,6 +1225,7 @@ impl DebugServer {
             firmware: self.symbols.firmware(),
             assembling: self.monitor.assembling.is_some(),
             files: None,
+            counters: self.counters.clone(),
         }
     }
 
@@ -2915,8 +3045,43 @@ mod test {
         // a command's own words
         assert_eq!(complete("bk l"), (3, texts(&["line ", "load "])));
         assert_eq!(complete("watch s"), (6, texts(&["start", "stop", "store "])));
-        assert_eq!(complete("bk 4000 if s"), (11, Vec::new()));
-        assert_eq!(complete("io ").1, texts(&["asic ", "crtc ", "fdc ", "ga ", "psg "]));
+        // an expression: its names, then what goes on
+        assert_eq!(complete("bk 4000 if s"), (11, texts(&["SP"])));
+        assert_eq!(complete("bk 4000 if SP = &C"), (18, Vec::new()));
+        assert_eq!(complete("watch store 4000 if va"), (20, texts(&["VALUE"])));
+        assert_eq!(complete("bk vsync if (A=1) o"), (18, texts(&["OR"])));
+        assert_eq!(
+            complete("p vsync_l"),
+            (2, texts(&["VSYNC_LINES_ELAPSED", "VSYNC_LINES_LAST"]))
+        );
+        assert_eq!(complete("var x = pee"), (8, texts(&["PEEK("])));
+        assert_eq!(complete("var vsync_n"), (4, texts(&["VSYNC_NOPS_LAST"])));
+        assert_eq!(complete("cond 1 if ix"), (10, texts(&["IX", "IXH", "IXL"])));
+        assert_eq!(
+            complete("cnt new x on if asicpageo"),
+            (16, texts(&["ASICPAGEOFF", "ASICPAGEON"]))
+        );
+        assert_eq!(complete("cnt new x on if va"), (16, Vec::new()));
+        assert_eq!(
+            complete("cnt new x on if PC = 1 r"),
+            (23, texts(&["reset "]))
+        );
+        assert_eq!(
+            complete("cnt new x on if PC = 1 reset v"),
+            (29, texts(&["vsync "]))
+        );
+        assert_eq!(
+            complete("cnt new x on if PC = 1 reset vsync b"),
+            (35, texts(&["backup "]))
+        );
+        assert_eq!(
+            complete("cnt new x on line backup VSYNC_L"),
+            (25, texts(&["VSYNC_LINES_LAST"]))
+        );
+        assert_eq!(
+            complete("io ").1,
+            texts(&["asic ", "crtc ", "fdc ", "ga ", "psg "])
+        );
         assert_eq!(complete("warp t"), (5, texts(&["toggle "])));
         assert_eq!(complete("counter n"), (8, texts(&["new "])));
         assert_eq!(complete("cnt new mine o"), (13, texts(&["on "])));
@@ -2931,6 +3096,7 @@ mod test {
             firmware: bemu_base::symbols::firmware_names(mb.model()),
             assembling: false,
             files: None,
+            counters: CounterBank::default(),
         };
         assert!(with_firmware.firmware.is_some());
         assert_eq!(with_firmware.complete("bk txt_outp").candidates, texts(&["TXT_OUTPUT"]));
