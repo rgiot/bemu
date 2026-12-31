@@ -820,6 +820,70 @@ fn sync_breakpoints_stop_on_an_unusual_vsync_or_hsync() {
     assert!(!server.breaks_on_bad_hsync() && !mb.watches_syncs());
 }
 
+/// The counters of the frame: a screen of 312 lines, then one of 304, their lengths traced; and a
+/// stop on the first frame of another length.
+#[test]
+fn the_vsync_counters_measure_each_frame() {
+    let (mut server, mut mb) = (server(), machine());
+    let mut monitor = crate::monitor::Monitor::default();
+    let mut run = |server: &mut DebugServer, mb: &mut Motherboard, count: usize| {
+        for _ in 0..count {
+            if server.paused() {
+                break;
+            }
+            crate::frame::run_frame(mb, &mut monitor, Some(server), None, 4 * 40_000);
+        }
+    };
+    crtc_program(&mut mb, 0x4000, STANDARD_CRTC);
+    run(&mut server, &mut mb, 4);
+    assert!(
+        !mb.watches_syncs(),
+        "nothing asks for them: they cost nothing"
+    );
+    let said = server.monitor(
+        "trace vsync\nbreak vsync if VSYNC_LINES_LAST <> 0 AND VSYNC_LINES_LAST <> 312",
+        &mut mb,
+    );
+    assert!(said.error.is_none(), "{:?}", said.error);
+    server.set_paused(false);
+    run(&mut server, &mut mb, 6);
+    assert!(!server.paused());
+    let frame = |lines| VsyncFrame {
+        nops: lines * 64,
+        lines,
+    };
+    let measured: Vec<_> = server.vsync_frames().iter().copied().collect();
+    assert!(
+        measured.len() >= 4 && measured.iter().all(|measured| *measured == frame(312)),
+        "{measured:?}"
+    );
+
+    // 38 character rows
+    crtc_program(&mut mb, 0x4100, &[(4, 37)]);
+    run(&mut server, &mut mb, 4);
+    assert!(server.paused());
+    assert_eq!(server.vsync_frames().back(), Some(&frame(304)));
+    assert!(
+        server.vsync_elapsed().unwrap().nops < 8,
+        "stopped at the VSYNC: just reset"
+    );
+    assert_eq!(
+        server.take_stop_note().unwrap(),
+        "VSYNC after 19456 NOPs (304 x 64), 304 lines of the beam"
+    );
+    let said = server.monitor("p VSYNC_NOPS_LAST\nvsyncs", &mut mb).output;
+    assert!(
+        said.contains("19456 (0x4c00)") && said.contains("    1 x 19456 NOPs (304 x 64)"),
+        "{said}"
+    );
+
+    // one breakpoint left still needs them, none does not
+    server.monitor("delete 1", &mut mb);
+    assert!(mb.watches_syncs());
+    server.monitor("delete 0", &mut mb);
+    assert!(!mb.watches_syncs() && server.vsync_breakpoints().is_empty());
+}
+
 /// The stop on an interrupt: on the handler's first instruction, in mode 1 and in mode 2, and not
 /// on an `RST &38` of the program's own.
 #[test]

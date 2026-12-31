@@ -42,7 +42,9 @@ mod api_doc;
 mod http;
 mod mcp;
 mod monitor;
+mod vsync;
 pub use monitor::{Files, MonitorAnswer, MonitorCompleter, MonitorCompletion, MonitorLine, MonitorLineKind, MonitorShown};
+pub use vsync::VsyncFrame;
 #[cfg(not(target_arch = "wasm32"))]
 pub use http::Access;
 
@@ -594,6 +596,10 @@ pub struct DebugServer {
     previous_beam: Option<Beam>,
     raster_breakpoints: Vec<RasterBreakpoint>,
     counters: std::collections::BTreeMap<String, NopCounter>,
+    /// The debugger's own counters, reset at each VSYNC, and whether they were asked for with no
+    /// breakpoint that needs them.
+    vsync_counters: vsync::VsyncCounters,
+    vsync_counters_on: bool,
     /// T-state counter after the previous instruction, for the counters.
     counted_t_states: usize,
     basic_breakpoints: std::collections::BTreeSet<u16>,
@@ -903,6 +909,8 @@ impl DebugServer {
             beam_stale: false,
             step_out_sp: None,
             step_frame: false,
+            vsync_counters: Default::default(),
+            vsync_counters_on: false,
             break_on_bad_vsync: false,
             break_on_interrupt: false,
             break_on_bad_hsync: false,
@@ -1086,7 +1094,72 @@ impl DebugServer {
         self.assignments.is_some()
             || self.follows_activity
             || self.tracing_bus
-            || self.advanced.iter().any(|b| b.kind != BreakpointKind::Exec)
+            || self
+                .advanced
+                .iter()
+                .any(|b| matches!(b.kind, BreakpointKind::Memory | BreakpointKind::Io))
+    }
+
+    /// The motherboard logs its bus and follows its syncs only while something here asks for it.
+    fn watch_what_is_needed(&self, motherboard: &mut Motherboard) {
+        motherboard.watch_bus(self.watches_bus());
+        self.watch_needed_syncs(motherboard);
+    }
+
+    /// (a watch begun again forgets the syncs it saw: only when it changes)
+    fn watch_needed_syncs(&self, motherboard: &mut Motherboard) {
+        let watch = self.break_on_bad_vsync || self.break_on_bad_hsync || self.counts_vsyncs();
+        if watch != motherboard.watches_syncs() {
+            motherboard.watch_syncs(watch);
+        }
+    }
+
+    /// Whether the counters of the frame count: asked for, or needed by a breakpoint.
+    pub fn counts_vsyncs(&self) -> bool {
+        self.vsync_counters_on
+            || self.advanced.iter().any(|b| {
+                b.kind == BreakpointKind::Vsync
+                    || b.condition
+                        .as_ref()
+                        .is_some_and(Condition::reads_vsync_counters)
+            })
+    }
+
+    /// Count (`true`) the NOPs and the lines since each VSYNC, or (`false`) only while a
+    /// breakpoint needs it.
+    pub fn set_counting_vsyncs(&mut self, on: bool, motherboard: &mut Motherboard) {
+        self.vsync_counters_on = on;
+        self.watch_needed_syncs(motherboard);
+        self.command();
+    }
+
+    /// The NOPs and the lines since the last VSYNC (`None`: none seen since they are counted).
+    pub fn vsync_elapsed(&self) -> Option<VsyncFrame> {
+        self.vsync_counters.elapsed()
+    }
+
+    /// The frames measured, the oldest first.
+    pub fn vsync_frames(&self) -> &VecDeque<VsyncFrame> {
+        self.vsync_counters.frames()
+    }
+
+    /// The value of `expression` now, with what only the debugger knows (the beam, the counters
+    /// of the frame).
+    pub fn expression_value(&self, motherboard: &Motherboard, expression: &Condition) -> i64 {
+        expression.value(&MachineContext {
+            motherboard,
+            access: None,
+            beam: self.beam,
+            vsync: Some(&self.vsync_counters),
+        })
+    }
+
+    /// The breakpoints on the VSYNC, `(index, as the monitor lists them)`.
+    pub fn vsync_breakpoints(&self) -> Vec<(usize, String)> {
+        (0..self.advanced.len())
+            .filter(|index| self.advanced[*index].kind == BreakpointKind::Vsync)
+            .map(|index| (index, self.monitor_checkpoint_line(index)))
+            .collect()
     }
 
     /// Follow what the program does for a while: the next [`ASSIGNMENTS_LEASE`] T-states, as
@@ -1124,7 +1197,7 @@ impl DebugServer {
         let now = motherboard.t_state_counter().value();
         if !activity.followed(now, ASSIGNMENTS_LEASE) {
             self.follows_activity = false;
-            motherboard.watch_bus(self.watches_bus());
+            self.watch_what_is_needed(motherboard);
             return;
         }
         let sp = motherboard.sp();
@@ -1181,7 +1254,7 @@ impl DebugServer {
         // past its lease, or a reset (the clock restarted)
         if now > watch.until || watch.until - now > ASSIGNMENTS_LEASE {
             self.assignments = None;
-            motherboard.watch_bus(self.watches_bus());
+            self.watch_what_is_needed(motherboard);
             return;
         }
         for access in accesses {
@@ -1221,6 +1294,7 @@ impl DebugServer {
         self.mark_applied();
         let stepped = std::mem::take(&mut self.stepping);
         self.count_nops(motherboard);
+        let vsync = self.count_since_vsync(motherboard);
         // The instruction just executed: what made the accesses below.
         let executed_pc = self.fetched.as_ref().map(|(pc, _)| *pc);
         let executed = self.fetched;
@@ -1273,6 +1347,15 @@ impl DebugServer {
         for index in 0..self.advanced.len() {
             if self.advanced[index].hit_by_execution(pc) {
                 self.hit(index, None, motherboard);
+            }
+        }
+        if vsync {
+            for index in 0..self.advanced.len() {
+                if self.advanced[index].kind == BreakpointKind::Vsync
+                    && !self.advanced[index].disabled
+                {
+                    self.hit(index, None, motherboard);
+                }
             }
         }
         if (!self.basic_breakpoints.is_empty()
@@ -1370,6 +1453,25 @@ impl DebugServer {
                 self.before_running(motherboard);
             }
         }
+    }
+
+    /// Count the instruction just run in the counters of the frame, if they count. Whether a VSYNC
+    /// started in it.
+    fn count_since_vsync(&mut self, motherboard: &mut Motherboard) -> bool {
+        if !self.counts_vsyncs() {
+            return false;
+        }
+        // a machine replaced (a snapshot, another model) comes without the watch
+        if !motherboard.watches_syncs() {
+            motherboard.watch_syncs(true);
+            self.vsync_counters = Default::default();
+        }
+        if !(self.break_on_bad_vsync || self.break_on_bad_hsync) {
+            // (nobody else takes them)
+            motherboard.take_irregular_syncs();
+        }
+        self.vsync_counters
+            .instruction(motherboard, self.previous_beam, self.beam)
     }
 
     /// Stop on the first sync (of the kinds watched) that started an unusual time after the
@@ -1485,10 +1587,7 @@ impl DebugServer {
 
     /// The motherboard follows the syncs only while one of those breakpoints is set.
     fn update_sync_watch(&mut self, motherboard: &mut Motherboard) {
-        let watch = self.break_on_bad_vsync || self.break_on_bad_hsync;
-        if watch != motherboard.watches_syncs() {
-            motherboard.watch_syncs(watch);
-        }
+        self.watch_needed_syncs(motherboard);
         self.command();
     }
 
@@ -1518,6 +1617,7 @@ impl DebugServer {
                 motherboard,
                 access,
                 beam: self.beam,
+                vsync: Some(&self.vsync_counters),
             }) {
                 return;
             }
@@ -1540,6 +1640,10 @@ impl DebugServer {
             value: access.value,
             by: by.map(hex16),
         });
+        let ended = self
+            .vsync_counters
+            .last()
+            .filter(|_| brk.kind == BreakpointKind::Vsync);
         match brk.run {
             RunMode::Stop => self.stop(
                 motherboard,
@@ -1565,6 +1669,9 @@ impl DebugServer {
                 self.events.publish("watch", &event);
             }
             RunMode::Count => {}
+        }
+        if let (RunMode::Stop, Some(frame)) = (brk.run, ended) {
+            self.stop_note = Some(format!("VSYNC after {}", frame.told()));
         }
         // (the line the monitor gave it: run once this instruction is over)
         if let (Some(command), RunMode::Stop | RunMode::Watch) = (&brk.command, brk.run) {
@@ -1681,10 +1788,16 @@ impl DebugServer {
 
     /// The counters' NOPs, by name, for the events; `None` without counters.
     fn counters_map(&self) -> Option<std::collections::BTreeMap<String, u64>> {
-        (!self.counters.is_empty()).then(|| {
+        let own = self.counts_vsyncs().then(|| self.vsync_counters.named());
+        (!self.counters.is_empty() || own.is_some()).then(|| {
             self.counters
                 .iter()
                 .map(|(name, counter)| (name.clone(), counter.t_states / T_STATES_PER_NOP as u64))
+                .chain(
+                    own.into_iter()
+                        .flatten()
+                        .map(|(name, value)| (name.to_owned(), value)),
+                )
                 .collect()
         })
     }
@@ -1969,6 +2082,8 @@ impl DebugServer {
                     motherboard,
                     access,
                     beam,
+                    // (they are of the present: a run back does not know them)
+                    vsync: None,
                 })
             })
         };
@@ -2080,6 +2195,7 @@ impl DebugServer {
         for brk in self.advanced.iter().filter(|brk| brk.run == RunMode::Stop) {
             for address in (0..=u16::MAX).filter(|&address| brk.covers(address)) {
                 match brk.kind {
+                    BreakpointKind::Vsync => {}
                     BreakpointKind::Exec => wanted.executed.set(address),
                     BreakpointKind::Memory => {
                         if brk.access != BreakpointAccess::Write {
@@ -2226,7 +2342,7 @@ impl DebugServer {
     /// and runs with its accesses logged, which is slower.
     pub fn set_tracing_bus(&mut self, on: bool, motherboard: &mut Motherboard) {
         self.tracing_bus = on;
-        motherboard.watch_bus(self.watches_bus());
+        self.watch_what_is_needed(motherboard);
     }
 
     pub fn traces_bus(&self) -> bool {
@@ -2388,8 +2504,7 @@ impl DebugServer {
         self.break_on_bad_hsync = false;
         self.break_on_interrupt = false;
         // (the bus is still watched for what is not a breakpoint: the Access map, a trace)
-        motherboard.watch_bus(self.watches_bus());
-        motherboard.watch_syncs(false);
+        self.watch_what_is_needed(motherboard);
         self.command();
     }
 
@@ -2412,6 +2527,7 @@ impl DebugServer {
             || self.pending_basic.is_some()
             || self.basic_target.is_some()
             || !self.counters.is_empty()
+            || self.vsync_counters_on
             || self.recording_history
             // the accesses the board logs are taken after each instruction, or pile up unread
             || self.tracing_bus
@@ -3912,7 +4028,7 @@ impl DebugServer {
                 .advanced
                 .iter()
                 .enumerate()
-                .map(|(index, b)| breakpoint_typed(index, b))
+                .filter_map(|(index, b)| breakpoint_typed(index, b))
                 .collect(),
         }
     }
@@ -3930,7 +4046,7 @@ impl DebugServer {
             None => breakpoint_of(&new)?,
         };
         self.advanced.push(brk);
-        motherboard.watch_bus(self.watches_bus());
+        self.watch_what_is_needed(motherboard);
         Ok(reply(&BreakpointAdded {
             ok: true,
             index: self.advanced.len() as u64 - 1,
@@ -3960,7 +4076,7 @@ impl DebugServer {
             }
             None => self.advanced.clear(),
         }
-        motherboard.watch_bus(self.watches_bus());
+        self.watch_what_is_needed(motherboard);
         Ok(reply(&CommandAck::new(self.command())))
     }
 
@@ -3971,7 +4087,7 @@ impl DebugServer {
         motherboard: &mut Motherboard,
     ) {
         self.advanced.push(brk);
-        motherboard.watch_bus(self.watches_bus());
+        self.watch_what_is_needed(motherboard);
     }
 
     /// The source lines of the program in memory (none: it is not known); another `Arc`, another
@@ -4856,6 +4972,7 @@ pub fn expression_value(motherboard: &Motherboard, expression: &Condition) -> i6
         motherboard,
         access: None,
         beam: None,
+        vsync: None,
     })
 }
 
@@ -4865,6 +4982,8 @@ struct MachineContext<'m> {
     access: Option<BusAccess>,
     /// For `LineCount`/`LineCycle`: the beam, when a monitor drives it.
     beam: Option<Beam>,
+    /// For `VSYNC_NOPS_ELAPSED` and the others.
+    vsync: Option<&'m vsync::VsyncCounters>,
 }
 
 impl ConditionContext for MachineContext<'_> {
@@ -4959,6 +5078,7 @@ impl MachineContext<'_> {
             "C9" => Some(c.vlc as i64),
             "CRTCSEL" => Some(motherboard.crtc_selected_register() as i64),
             "LINECOUNT" => self.beam.map(|beam| beam.line as i64),
+            name if name.starts_with("VSYNC_") => self.vsync.and_then(|vsync| vsync.variable(name)),
             "LINECYCLE" => self.beam.map(|beam| beam.nop() as i64),
             "MEMPAGE" => Some((mmr >> 3 & 7) as i64),
             "MEMBANKMODE" => Some((mmr & 7) as i64),
@@ -5055,6 +5175,7 @@ fn kind_name(kind: BreakpointKind) -> &'static str {
         BreakpointKind::Exec => "exec",
         BreakpointKind::Memory => "mem",
         BreakpointKind::Io => "io",
+        BreakpointKind::Vsync => "vsync",
     }
 }
 
@@ -5067,13 +5188,16 @@ fn location_name(location: PhysicalAddress) -> String {
     }
 }
 
-fn breakpoint_typed(index: usize, brk: &AdvancedBreakpoint) -> api::AdvancedBreakpoint {
-    api::AdvancedBreakpoint {
+/// `None` for a breakpoint on the VSYNC: the API's types (cpclib's) have no such kind, the monitor
+/// lists and removes it.
+fn breakpoint_typed(index: usize, brk: &AdvancedBreakpoint) -> Option<api::AdvancedBreakpoint> {
+    Some(api::AdvancedBreakpoint {
         index: index as u64,
         kind: match brk.kind {
             BreakpointKind::Exec => api::BreakpointKind::Exec,
             BreakpointKind::Memory => api::BreakpointKind::Mem,
             BreakpointKind::Io => api::BreakpointKind::Io,
+            BreakpointKind::Vsync => return None,
         },
         access: match brk.access {
             BreakpointAccess::Read => api::BreakpointAccess::Read,
@@ -5106,7 +5230,7 @@ fn breakpoint_typed(index: usize, brk: &AdvancedBreakpoint) -> api::AdvancedBrea
             .collect(),
         after: brk.after,
         hits: brk.hits,
-    }
+    })
 }
 
 fn breakpoint_of(new: &NewBreakpoint) -> Result<AdvancedBreakpoint, ApiError> {

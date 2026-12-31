@@ -879,6 +879,9 @@ impl Motherboard {
             /// last call: a VSYNC not 312 lines (19968 NOPs) after the previous VSYNC, an HSYNC not 64
             /// NOPs after the previous HSYNC. Empty when not watching.
             pub fn take_irregular_syncs(&mut self) -> Vec<IrregularSync>;
+            /// The T-state the last VSYNC of the CRTC started at (`None`: none since the syncs are
+            /// followed, or they are not).
+            pub fn last_vsync(&self) -> Option<usize>;
             /// The accesses recorded since the last call (empty when not watching).
             pub fn take_bus_accesses(&mut self) -> Vec<BusAccess>;
             /// Keep (`true`) or not the addresses the CPU uses, for

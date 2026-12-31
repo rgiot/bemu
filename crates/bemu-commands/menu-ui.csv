@@ -443,6 +443,7 @@ Debug,Counters,Time between two places…,,counter-between,,"Time the way from a
 Debug,Counters,Start / stop counter…,,counter-toggle,,Start or stop a counter,,inp,,
 Debug,Counters,Reset counter…,,counter-reset,,Reset a counter to 0,,inp,,
 Debug,Counters,Delete counters,,counter-delete,,"Delete a counter, or all",,inp,,
+Debug,Counters,Count between VSYNCs,,vsync-counters-toggle,,"Count the NOPs and the beam's lines since each VSYNC, and keep the length of the last frames","Checkable; the counters VSYNC_NOPS_ELAPSED and VSYNC_LINES_ELAPSED of the conditions, and VSYNC_NOPS_LAST and VSYNC_LINES_LAST, the frame before; monitor vsyncs",tog,,
 Debug,Counters,,,,,,,sep,,
 Debug,Counters,Show counters,,view-counters,,"Open the counters: their NOPs, start / stop, reset, delete",,act,,
 Debug,History,Show history,,view-history,,Open the last instructions run,,act,Emu+9,

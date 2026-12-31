@@ -272,6 +272,7 @@ fn ace_condition_variables_read_the_machine() {
         motherboard: &mb,
         access: None,
         beam: Some(beam),
+        vsync: None,
     };
     let holds = |source: &str| Condition::parse(source).unwrap().holds(&context);
     assert!(holds("FlagZ AND FlagC AND NOT FlagNZ AND FlagNC = 0"));
@@ -294,6 +295,7 @@ fn ace_condition_variables_read_the_machine() {
         motherboard: &mb,
         access: None,
         beam: None,
+        vsync: None,
     };
     assert!(!Condition::parse("LineCount OR LineCycle")
         .unwrap()
@@ -312,6 +314,7 @@ fn ace_condition_variables_read_a_cpc_plus_rmr2() {
             motherboard: mb,
             access: None,
             beam: None,
+            vsync: None,
         })
     };
     assert!(holds(&mb, "LowerROMNum = 0 AND LowerROMAdr = 0 AND ASICPageOn = 0 AND ASICPageOff = 1"));

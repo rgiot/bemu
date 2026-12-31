@@ -219,7 +219,14 @@ impl ViewWindow for WatchWindow {
             .watches
             .iter()
             .zip(&subjects)
-            .map(|(w, s)| s.as_ref().map_or(0, |s| value(s, w.size, mb)))
+            .map(|(w, s)| match (s, target.debugger()) {
+                (Err(_), _) => 0,
+                // (the debugger knows the beam and the counters of the frame too)
+                (Ok(Subject::Expression(expression)), Some(debugger)) => {
+                    debugger.expression_value(mb, expression)
+                }
+                (Ok(subject), _) => value(subject, w.size, mb),
+            })
             .collect();
         let values: Vec<u32> = shown.iter().map(|value| *value as u32).collect();
         // another list, other values: none lit

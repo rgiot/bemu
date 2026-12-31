@@ -1129,6 +1129,17 @@ labels ("Time from … to …"), and shows how many times the program went from 
 last, least, most and mean time: a NOP is a microsecond, 64 make a line. `"after": N` ignores the first N hits, and each
 breakpoint reports its `hits`.
 
+Two counters are the debugger's own: `VSYNC_NOPS_ELAPSED` and `VSYNC_LINES_ELAPSED`, the NOPs run and the
+lines the monitor's beam started since the CRTC's last VSYNC. Each VSYNC resets them, and what they had is
+in `VSYNC_NOPS_LAST` and `VSYNC_LINES_LAST`: the length of the frame that just ended. Every condition can
+read the four. A breakpoint may be on the VSYNC itself: `break vsync` in the monitor stops at each one,
+`break vsync if VSYNC_LINES_LAST <> 312` at the end of a frame of another length, and `trace vsync`, with a
+condition or not, writes the length of each frame without stopping. The Breakpoints window has the same
+("At a VSYNC, if"). `vsyncs` lists the last frames, those alike in a row on one line (`vsyncs 256`: more of
+them), as the Counters window does with "Count between VSYNCs" (Debug > Counters). They count only while one
+of these asks for it: bemu is then stepped on the Gate Array's ticks. A breakpoint on the VSYNC is listed by
+the monitor and the Breakpoints window, not by `/api/breakpoints`; a run back does not stop at it.
+
 ```sh
 curl -s -X POST http://127.0.0.1:6128/api/breakpoints -d '{"addr":"0x4000","run":"count","reset":"t","start":"t"}'
 curl -s -X POST http://127.0.0.1:6128/api/breakpoints -d '{"addr":"0x4100","run":"count","stop":"t"}'
@@ -1294,6 +1305,7 @@ lines typed are kept from one session to the next.
 | `dump`, `undump`, `attach`, `autostart`, `screenshot` (`scrsh`) | snapshots, any file File > Open takes, a screenshot |
 | `add_label` (`al`), `delete_label` (`dl`), `load_labels` (`ll`), `save_labels` (`sl`), `show_labels` (`shl`), `clear_labels` (`cl`) | labels: name an address, forget one, read and write a symbol file (a project file, with the comments and the numbers), list, forget all |
 | `comment` (`com`) `<address> [text]`, `number` (`num`) `<address> [off]` | a comment on an address, told after its instruction (no text: forgotten); the operand of an instruction kept as a number, not named after a label (`off`: named again) |
+| `vsyncs` | the NOPs and lines since the last VSYNC, the length of the last frames |
 | `stopwatch` (`sw`), `cpuhistory` (`chis`), `io`, `bank` | the time run in NOPs, the last instructions, a chip's state, what each 16K reads and writes |
 | `reset`, `warp`, `keybuf`, `tapectrl`, `cartfreeze` | the reset button (`reset 1`: off and on), full speed, typing on the CPC, the cassette deck, the Multiface's button |
 | `print expression` (`p`), `convert number` (`~`) | a value; a number in every base |

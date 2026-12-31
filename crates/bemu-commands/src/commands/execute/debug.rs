@@ -670,6 +670,16 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             }
             .to_owned())
         }
+        id!("vsync-counters-toggle") => {
+            let (debugger, mb) = debugger(target)?;
+            debugger.set_counting_vsyncs(!debugger.counts_vsyncs(), mb);
+            said(if debugger.counts_vsyncs() {
+                "the NOPs and the lines between VSYNCs are counted"
+            } else {
+                "the VSYNCs are not counted"
+            }
+            .to_owned())
+        }
         id!("breakpoint-interrupt-toggle") => {
             let (debugger, _) = debugger(target)?;
             let on = !debugger.breaks_on_interrupt();
@@ -1052,6 +1062,10 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
         id!("breakpoint-bad-vsync-toggle") => CommandState {
             enabled: debugger.is_some(),
             checked: debugger.is_some_and(|d| d.breaks_on_bad_vsync()),
+        },
+        id!("vsync-counters-toggle") => CommandState {
+            enabled: debugger.is_some(),
+            checked: debugger.is_some_and(|d| d.counts_vsyncs()),
         },
         id!("breakpoint-interrupt-toggle") => CommandState {
             enabled: debugger.is_some(),

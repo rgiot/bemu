@@ -1545,6 +1545,17 @@ impl ViewWindow for Counters {
                 bus.push_with(id!("counter-between"), Some(Arg::Text(text)));
             }
         });
+        widgets::command_checkbox(
+            ui,
+            target,
+            bus,
+            name!("vsync-counters-toggle"),
+            "Count between VSYNCs",
+        );
+        if debugger.counts_vsyncs() {
+            vsync_counters(ui, debugger);
+            widgets::rule(ui);
+        }
         let counters = debugger.counters();
         if counters.is_empty() {
             ui.weak("none: name one, or give two places of the program to time the way from one to the other");
@@ -1580,10 +1591,51 @@ impl ViewWindow for Counters {
     }
 }
 
+/// The counters reset at each VSYNC, and the last frames, those alike in a row on one line.
+fn vsync_counters(ui: &mut egui::Ui, debugger: &bemu_commands::debugger::DebugServer) {
+    const FRAMES_SHOWN: usize = 256;
+    let (now, frames) = (
+        debugger.vsync_elapsed().unwrap_or_default(),
+        debugger.vsync_frames(),
+    );
+    widgets::table("vsync-counters").show(ui, |ui| {
+        for (name, value) in [
+            ("VSYNC_NOPS_ELAPSED", now.nops),
+            ("VSYNC_LINES_ELAPSED", now.lines),
+        ] {
+            ui.monospace(name);
+            ui.monospace(value.to_string());
+            ui.end_row();
+        }
+    });
+    if frames.is_empty() {
+        ui.weak("no whole frame yet");
+        return;
+    }
+    let mut runs: Vec<(usize, _)> = Vec::new();
+    for frame in frames.iter().rev().take(FRAMES_SHOWN) {
+        match runs.last_mut() {
+            Some((times, last)) if last == frame => *times += 1,
+            _ => runs.push((1, *frame)),
+        }
+    }
+    ui.weak("The last frames, the latest first");
+    egui::ScrollArea::vertical()
+        .id_salt("vsync-frames")
+        .max_height(160.0)
+        .show(ui, |ui| {
+            for (times, frame) in runs {
+                ui.monospace(format!("{times:>4} x {}", frame.told()));
+            }
+        });
+}
+
 /// The breakpoints: cpclib's manager, then the list.
 #[derive(Default)]
 pub(super) struct Breakpoints {
     manager: super::breakpoints::Manager,
+    /// The condition of a breakpoint on the VSYNC.
+    vsync: String,
 }
 
 impl ViewWindow for Breakpoints {
@@ -1611,8 +1663,39 @@ impl ViewWindow for Breakpoints {
         ] {
             super::widgets::command_checkbox(ui, target, bus, id, label);
         }
+        // a breakpoint on each VSYNC, or those a condition chooses
+        ui.horizontal(|ui| {
+            ui.label("At a VSYNC, if");
+            ui.add(egui::TextEdit::singleline(&mut self.vsync).hint_text("VSYNC_LINES_LAST <> 312").desired_width(200.0))
+                .on_hover_text("Empty: every VSYNC. VSYNC_NOPS_LAST and VSYNC_LINES_LAST: the length of the frame that ends");
+            for (command, label, hover) in [
+                ("break", "Stop", "Stop there"),
+                ("trace", "Trace", "Write each frame's length in the Monitor window, without stopping"),
+            ] {
+                if ui.button(label).on_hover_text(hover).clicked() {
+                    let condition = self.vsync.trim();
+                    let line = if condition.is_empty() {
+                        format!("{command} vsync")
+                    } else {
+                        format!("{command} vsync if {condition}")
+                    };
+                    bus.push_with(id!("monitor-run"), Some(Arg::Text(line)));
+                }
+            }
+        });
         super::widgets::rule(ui);
         if let Some(debugger) = target.debugger() {
+            for (index, line) in debugger.vsync_breakpoints() {
+                ui.horizontal(|ui| {
+                    ui.monospace(line);
+                    if ui.small_button("Remove").clicked() {
+                        bus.push_with(
+                            id!("breakpoint-remove"),
+                            Some(Arg::Text(format!("#{index}"))),
+                        );
+                    }
+                });
+            }
             let symbols = debugger.symbols();
             ui.strong("Execution");
             let mapped = debugger.exec_breakpoints_mapped(mb);
@@ -1637,7 +1720,8 @@ impl ViewWindow for Breakpoints {
             if let Some(list) = advanced["advanced"].as_array().filter(|l| !l.is_empty()) {
                 ui.strong("Memory / I/O");
                 widgets::table("advanced-bp").show(ui, |ui| {
-                    for (index, breakpoint) in list.iter().enumerate() {
+                    for breakpoint in list {
+                        let index = breakpoint["index"].as_u64().unwrap_or(0);
                         ui.monospace(format!("#{index}"));
                         ui.monospace(super::breakpoints::summary(breakpoint))
                             .on_hover_text(breakpoint.to_string());

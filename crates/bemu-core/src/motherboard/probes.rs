@@ -278,6 +278,12 @@ impl<V: VideoChips> Board<V> {
             .unwrap_or_default()
     }
 
+    /// The T-state the last VSYNC of the CRTC started at (`None`: none since the syncs are followed,
+    /// or they are not).
+    pub fn last_vsync(&self) -> Option<usize> {
+        self.probes.sync_watch.as_ref()?.vsync_start
+    }
+
     /// The accesses recorded since the last call (empty when not watching).
     pub fn take_bus_accesses(&mut self) -> Vec<BusAccess> {
         self.probes.bus_log

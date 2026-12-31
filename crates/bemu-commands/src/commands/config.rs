@@ -1335,6 +1335,7 @@ mod tests {
         (name!("vn96-switch-toggle"), "off when the device is plugged: on, a CPC at BASIC's prompt holds the wire"),
         (name!("drive-a-write-protect-toggle"), "the tab of the disc that is in: a disc comes in with it closed"),
         (name!("drive-b-write-protect-toggle"), "as drive A"),
+        (name!("vsync-counters-toggle"), "a measure under way: the machine is stepped on the ticks meanwhile"),
     ];
 
     /// Whether a configuration keeps the command `id` by a `Config` key.

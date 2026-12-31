@@ -23,6 +23,8 @@ pub enum BreakpointKind {
     Exec,
     Memory,
     Io,
+    /// The start of a VSYNC of the CRTC, wherever the program is: no address, no access.
+    Vsync,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -296,6 +298,9 @@ mod test {
 ///   in the row), its registers `CrtcR0`..`CrtcR17` and `CrtcSel`;
 /// - the beam: `LineCount` (the raster line) and `LineCycle` (the
 ///   microsecond in it, 0-63);
+/// - the frame (bemu's extension): `VSYNC_NOPS_ELAPSED` and `VSYNC_LINES_ELAPSED`, the NOPs run
+///   and the lines the beam started since the CRTC's last VSYNC, and `VSYNC_NOPS_LAST` and
+///   `VSYNC_LINES_LAST`, what they had when it reset them (the length of the frame before);
 /// - the memory: `MemPage` (the 64K expansion page), `MemBankMode` (the 16K
 ///   bank mapping mode, 0-7), `LowerROMOn`, `UpperROMOn`, `UpperROMNum`,
 ///   and for the Plus `LowerROMNum`, `LowerROMAdr`, `ASICPageOn` (0 here)
@@ -429,6 +434,10 @@ pub(crate) const VARIABLES: &[&str] = &[
     "LOWERROMADR",
     "ASICPAGEON",
     "ASICPAGEOFF",
+    "VSYNC_NOPS_ELAPSED",
+    "VSYNC_LINES_ELAPSED",
+    "VSYNC_NOPS_LAST",
+    "VSYNC_LINES_LAST",
 ];
 
 impl Condition {
@@ -456,6 +465,20 @@ impl Condition {
     /// Whether the condition holds (a variable without a value is 0).
     pub fn holds(&self, context: &dyn ConditionContext) -> bool {
         evaluate(&self.expr, context) != 0
+    }
+
+    /// Whether it reads one of the counters of the frame (`VSYNC_NOPS_ELAPSED`...), which only
+    /// count while something asks for them.
+    pub fn reads_vsync_counters(&self) -> bool {
+        fn reads(expr: &CondExpr) -> bool {
+            match expr {
+                CondExpr::Number(_) => false,
+                CondExpr::Variable(name) => name.starts_with("VSYNC_"),
+                CondExpr::Unary(_, operand) | CondExpr::Peek(operand, _) => reads(operand),
+                CondExpr::Binary(_, left, right) => reads(left) || reads(right),
+            }
+        }
+        reads(&self.expr)
     }
 
     /// Its value (a watch window shows an expression's): a variable without a value is 0.
@@ -699,7 +722,7 @@ impl Parser {
                     .find(|v| **v == name)
                     .map(|v| CondExpr::Variable(v))
                     .ok_or_else(|| {
-                        format!("unknown name {name} (registers, flags, CRTC, LineCount, MemPage..., ADDRESS, VALUE, peek, deek)")
+                        format!("unknown name {name} (registers, flags, CRTC, LineCount, VSYNC_NOPS_LAST..., MemPage..., ADDRESS, VALUE, peek, deek)")
                     })
             }
             other => Err(format!("expected a value, found {other:?}")),

@@ -238,9 +238,10 @@ const COMMANDS: &[Spec] = &[
     spec("compare", &["c"], "<address> <address> <address>", "Compare a range with the memory at another address."),
     spec("move", &["t"], "<address> <address> <address>", "Copy a range to another address (they may overlap)."),
     spec("disass", &["d"], "[<address> [<address>]]", "Disassemble."),
-    spec("break", &["bk"], "[load|store|exec|in|out] [<address> [<address>]] [if <condition>]", "Stop when an address is run (the default), read, written, or a port read or written; with nothing, list the checkpoints."),
+    spec("break", &["bk"], "[load|store|exec|in|out] [<address> [<address>]] | vsync [if <condition>]", "Stop when an address is run (the default), read, written, a port read or written, or a VSYNC starts; with nothing, list the checkpoints."),
     spec("watch", &["w"], "[load|store|in|out] [<address> [<address>]] [if <condition>]", "Stop when an address is read or written (both by default)."),
-    spec("trace", &["tr"], "[load|store|exec|in|out] [<address> [<address>]] [if <condition>]", "Tell when an address is run (the default), read or written, without stopping."),
+    spec("trace", &["tr"], "[load|store|exec|in|out] [<address> [<address>]] | vsync [if <condition>]", "Tell when an address is run (the default), read or written, or a VSYNC starts, without stopping."),
+    spec("vsyncs", &[], "[on|off|<count>]", "The NOPs and lines since the last VSYNC, and the length of the last frames (16 by default); the first look starts counting."),
     spec("delete", &["del"], "[<checknum>]", "Remove a checkpoint, or all of them."),
     spec("condition", &["cond"], "<checknum> if <condition>", "Give a checkpoint a condition."),
     spec("ignore", &[], "<checknum> [<count>]", "Have a checkpoint let its next crossings (1 by default) pass."),
@@ -326,7 +327,7 @@ enum Taken {
 }
 
 /// The accesses of a checkpoint, and what starts its condition.
-const CHECKPOINT_WORDS: &[&str] = &["load", "store", "exec", "in", "out", "if"];
+const CHECKPOINT_WORDS: &[&str] = &["load", "store", "exec", "in", "out", "vsync", "if"];
 /// The registers `registers` sets.
 const REGISTERS: &[&str] = &[
     "pc", "sp", "ix", "iy", "af", "bc", "de", "hl", "af'", "bc'", "de'", "hl'", "a", "f", "b", "c", "d", "e", "h", "l", "i", "r", "iff1",
@@ -345,6 +346,7 @@ fn taken(spec: &Spec, before: usize, conditioned: bool) -> Taken {
         ("break" | "watch" | "trace", _) if !conditioned => Taken::AddressOr(CHECKPOINT_WORDS),
         ("io", 0) => Taken::Words(&["asic", "crtc", "fdc", "ga", "psg"]),
         ("warp", 0) => Taken::Words(&["off", "on", "toggle"]),
+        ("vsyncs", 0) => Taken::Words(&["off", "on"]),
         ("stopwatch", 0) => Taken::Words(&["reset"]),
         ("radix", 0) => Taken::Words(&["b", "d", "h", "o"]),
         ("number", 1) => Taken::Words(&["off", "on"]),
@@ -809,12 +811,21 @@ impl DebugServer {
                 self.monitor.stopped = None;
                 return;
             }
+            ("vsync", None) => format!("{} at 0x{pc:04x}", self.monitor_vsync()),
             (kind, None) => format!("{kind} 0x{pc:04x}"),
         };
         self.monitor.stopped = Some(match info.index {
             Some(index) if info.kind != "raster" => format!("#{index} (Stop on {what})"),
             _ => format!("(Stop on {what})"),
         });
+    }
+
+    /// A VSYNC that just started, with the length of the frame it ends (the counters are reset).
+    fn monitor_vsync(&self) -> String {
+        match self.vsync_counters.last() {
+            Some(frame) => format!("vsync after {}", frame.told()),
+            None => "vsync".to_owned(),
+        }
     }
 
     /// A checkpoint that tells and does not stop was crossed: told as VICE does (`#2 (Trace
@@ -826,6 +837,7 @@ impl DebugServer {
         }
         let what = match access {
             Some(access) => accessed(kind, access),
+            None if kind == "vsync" => self.monitor_vsync(),
             None => format!("{kind} 0x{:04x}", motherboard.pc()),
         };
         let told = format!("#{index} (Trace {what})");
@@ -1296,7 +1308,7 @@ impl DebugServer {
             "help" => self.monitor_help(args.first().copied(), out)?,
             "print" => {
                 let expression = Condition::parse(rest)?;
-                let value = expression_value(motherboard, &expression);
+                let value = self.expression_value(motherboard, &expression);
                 let _ = writeln!(out, "{value} (0x{value:x})");
             }
             "~" => {
@@ -1425,6 +1437,28 @@ impl DebugServer {
                 }
                 let run = now.saturating_sub(self.monitor.stopwatch);
                 let _ = writeln!(out, "{} NOPs ({run} T-states)", run / T_STATES_PER_NOP);
+            }
+            "vsyncs" => {
+                let count = match args.first().copied() {
+                    Some("off") => {
+                        self.set_counting_vsyncs(false, motherboard);
+                        return Ok(Flow::Stay);
+                    }
+                    Some("on") | None => 16,
+                    Some(word) => self.monitor_number(word).ok_or_else(wrong)? as usize,
+                };
+                if !self.counts_vsyncs() {
+                    self.set_counting_vsyncs(true, motherboard);
+                }
+                match self.vsync_elapsed() {
+                    Some(elapsed) => {
+                        let _ = writeln!(out, "since the last VSYNC: {}", elapsed.told());
+                    }
+                    None => {
+                        let _ = writeln!(out, "counting from the next VSYNC on");
+                    }
+                }
+                out.push_str(&super::vsync::listed(self.vsync_frames(), count));
             }
             "cpuhistory" => {
                 let count = match args.first() {
@@ -1628,7 +1662,7 @@ impl DebugServer {
                     }
                     None => self.clear_breakpoints(motherboard),
                 }
-                motherboard.watch_bus(self.watches_bus());
+                self.watch_what_is_needed(motherboard);
                 self.command();
             }
             "enable" | "disable" => {
@@ -2036,12 +2070,42 @@ impl DebugServer {
         };
         let mut args = &words(places)[..];
         let operation = match args.first().map(|word| word.to_ascii_lowercase()) {
-            Some(word) if matches!(word.as_str(), "load" | "store" | "exec" | "in" | "out") => {
+            Some(word)
+                if matches!(
+                    word.as_str(),
+                    "load" | "store" | "exec" | "in" | "out" | "vsync"
+                ) =>
+            {
                 args = &args[1..];
                 Some(word)
             }
             _ => None,
         };
+        if operation.as_deref() == Some("vsync") {
+            if command == "watch" || !args.is_empty() {
+                return Err(format!(
+                    "{command}: break vsync, or trace vsync, and no address"
+                ));
+            }
+            let brk = AdvancedBreakpoint {
+                kind: BreakpointKind::Vsync,
+                run: if command == "trace" {
+                    RunMode::Watch
+                } else {
+                    RunMode::Stop
+                },
+                condition,
+                ..AdvancedBreakpoint::exec(0)
+            };
+            self.add_advanced_breakpoint(brk, motherboard);
+            self.command();
+            let _ = writeln!(
+                out,
+                "{}",
+                self.monitor_checkpoint_line(self.advanced.len() - 1)
+            );
+            return Ok(());
+        }
         if args.is_empty() {
             if operation.is_some() || condition.is_some() {
                 return Err(format!("{command}: no address given"));
@@ -2085,7 +2149,7 @@ impl DebugServer {
     }
 
     /// `#2: Stop on store c000-ffff if A = 0 (3 crossings)`.
-    fn monitor_checkpoint_line(&self, index: usize) -> String {
+    pub(super) fn monitor_checkpoint_line(&self, index: usize) -> String {
         let brk = &self.advanced[index];
         let what = match (brk.kind, brk.access) {
             (BreakpointKind::Exec, _) => "exec",
@@ -2095,13 +2159,17 @@ impl DebugServer {
             (BreakpointKind::Io, BreakpointAccess::Read) => "in",
             (BreakpointKind::Io, BreakpointAccess::Write) => "out",
             (BreakpointKind::Io, BreakpointAccess::ReadWrite) => "in out",
+            (BreakpointKind::Vsync, _) => "vsync",
         };
         let does = match brk.run {
             RunMode::Stop => "Stop on",
             RunMode::Watch => "Trace",
             RunMode::Count => "Count",
         };
-        let mut line = format!("#{index}: {does} {what} 0x{:04x}", brk.address);
+        let mut line = format!("#{index}: {does} {what}");
+        if brk.kind != BreakpointKind::Vsync {
+            let _ = write!(line, " 0x{:04x}", brk.address);
+        }
         if brk.size > 1 {
             let _ = write!(line, "-0x{:04x}", brk.address.wrapping_add(brk.size - 1));
         }
