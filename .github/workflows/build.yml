@@ -344,7 +344,8 @@ jobs:
           if-no-files-found: error
 
   # The web site (https://rgiot.github.io/bemu/): site/, the web library just built and the
-  # validation content of site/catalog.json, published on GitHub Pages after each push on master.
+  # validation content of site/catalog.json, published on GitHub Pages after each push on master,
+  # once the release of that push is there.
   # Pages must be set to "GitHub Actions" in the repository's settings (Settings > Pages > Source).
   site:
     name: Web site
@@ -365,11 +366,16 @@ jobs:
         with:
           path: _site
 
+  # after the release, whose files the site links to; not the site of a build the release job
+  # found older than what is published
   pages:
     name: Publish web site
-    needs: [site]
+    needs: [site, release]
     runs-on: ubuntu-24.04
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/master'
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/master' && needs.site.result == 'success' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (needs.release.result == 'success' && needs.release.outputs.publish == 'true'))
     permissions:
       contents: read
       pages: write
@@ -381,21 +387,7 @@ jobs:
       group: pages
       cancel-in-progress: false
     steps:
-      # two merges in a row: the build of the first may end after the other's, and must not put the
-      # older site back
-      - id: newest
-        name: Is this commit still the last of master?
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          last=$(gh api "repos/$GITHUB_REPOSITORY/commits/master" --jq .sha)
-          if [ "$last" = "$GITHUB_SHA" ]; then
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::Not published: master is at $last, whose own build publishes the site."
-          fi
       - id: deployment
-        if: steps.newest.outputs.publish == 'true'
         uses: actions/deploy-pages@v4
 
   # crates/bemu-ui/licenses.json (Help > Third-party licences, NOTICE.md) lists what the builds link:
@@ -700,6 +692,8 @@ jobs:
     concurrency:
       group: release-${{ github.ref }}
       cancel-in-progress: false
+    outputs:
+      publish: ${{ steps.newest.outputs.publish }}
     steps:
       # two merges in a row: the build of the first may end after the other's, and must not put the
       # older files back
