@@ -55,7 +55,7 @@ pub struct Args {
     #[arg(long, value_name = "en|fr|es|dk", help_heading = MACHINE)]
     pub language: Option<String>,
 
-    /// Total RAM in KB, the extension banked as a 6128's: 64, 128... 576.
+    /// Total RAM in KB, the extension banked as a 6128's: 64, 128... 576, or 4160 (a 4MB card).
     #[arg(long = "ram", value_name = "KB", value_parser = parse_ram, help_heading = MACHINE)]
     pub ram_kb: Option<usize>,
 
@@ -1154,10 +1154,10 @@ fn parse_slot(value: &str) -> Result<u8, String> {
 
 fn parse_ram(value: &str) -> Result<usize, String> {
     let kb = parse(value).ok_or("a size in KB")? as usize;
-    if kb >= 64 && kb.is_multiple_of(64) && kb <= 576 {
+    if (kb >= 64 && kb.is_multiple_of(64) && kb <= 576) || kb == 4160 {
         Ok(kb)
     } else {
-        Err("64, 128, ... 576 (KB)".to_owned())
+        Err("64, 128, ... 576, or 4160 for a 4MB card (KB)".to_owned())
     }
 }
 
