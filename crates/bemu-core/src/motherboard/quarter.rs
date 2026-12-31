@@ -862,11 +862,9 @@ impl<V: VideoChips> Board<V> {
         }
         let inside = !self.cpu.at_instruction_start();
         // (the CPC+: a write to its register page the ASIC just took from the Z80's pins waits
-        // for its clocks; those of the three ticks left)
+        // for its clocks; the one of the tick after the T-state, those of the last two below)
         if V::IS_PLUS {
-            for _ in 0..3 {
-                self.video.asic_clock();
-            }
+            self.video.asic_clock();
             // (and it counts a read of data on the period that comes, after the ticks of its
             // video left to make and that period's)
             const { assert!(bemu_chips::asic::DATA_READ_PERIOD == CRTC_QUARTER + 1) };
@@ -957,6 +955,13 @@ impl<V: VideoChips> Board<V> {
             *steady = self.video.shortcut_ga_is_steady(permit);
         } else if CRTC {
             self.shortcut_crtc_tick(permit, period + 2);
+        }
+
+        // (the ASIC's clocks of the two ticks left: a quarter that ends on the ticks has them
+        // there, see `shortcut_quarter_ends_whole`)
+        if V::IS_PLUS {
+            self.video.asic_clock();
+            self.video.asic_clock();
         }
 
         // (the picture of the first half of the quarter has gone out)
