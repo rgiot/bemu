@@ -84,17 +84,7 @@ pub struct Problem {
     pub message: String,
 }
 
-/// Something that may be typed at a place of the source.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Candidate {
-    pub label: String,
-    /// What it is, in a few words.
-    pub detail: String,
-    /// What is typed, its lines but the first to be indented as the line it goes in.
-    pub insert: String,
-    /// Where the cursor goes, in bytes of `insert`.
-    pub cursor: usize,
-}
+pub use crate::candidate::Candidate;
 
 /// A rule of a bndbuild project: a target, as its template names it once expanded, and its lines in
 /// the project as written, from 1.

@@ -221,7 +221,7 @@ impl DebugServer {
                 .advanced
                 .iter()
                 .enumerate()
-                .map(|(index, b)| breakpoint_typed(index, b))
+                .filter_map(|(index, b)| breakpoint_typed(index, b))
                 .collect(),
         }
     }
@@ -233,13 +233,12 @@ impl DebugServer {
     pub(super) fn add_breakpoint(&mut self, request: &ApiRequest, motherboard: &mut Motherboard) -> ApiResult {
         let new: NewBreakpoint = body_as(request)?;
         let brk = match &new.remu {
-            Some(text) => {
-                AdvancedBreakpoint::parse_remu(text).map_err(|e| ApiError::field("remu", e))?
-            }
-            None => breakpoint_of(&new)?,
+            Some(text) => AdvancedBreakpoint::parse_remu_with(text, &self.counters)
+                .map_err(|e| ApiError::field("remu", e))?,
+            None => breakpoint_of(&new, &mut self.counters)?,
         };
         self.advanced.push(brk);
-        motherboard.watch_bus(self.watches_bus());
+        self.watch_what_is_needed(motherboard);
         Ok(reply(&BreakpointAdded {
             ok: true,
             index: self.advanced.len() as u64 - 1,
@@ -269,7 +268,7 @@ impl DebugServer {
             }
             None => self.advanced.clear(),
         }
-        motherboard.watch_bus(self.watches_bus());
+        self.watch_what_is_needed(motherboard);
         Ok(reply(&CommandAck::new(self.command())))
     }
 
@@ -280,7 +279,7 @@ impl DebugServer {
         motherboard: &mut Motherboard,
     ) {
         self.advanced.push(brk);
-        motherboard.watch_bus(self.watches_bus());
+        self.watch_what_is_needed(motherboard);
     }
 
     /// The source lines of the program in memory (none: it is not known); another `Arc`, another
@@ -362,6 +361,7 @@ pub(super) fn kind_name(kind: BreakpointKind) -> &'static str {
         BreakpointKind::Exec => "exec",
         BreakpointKind::Memory => "mem",
         BreakpointKind::Io => "io",
+        BreakpointKind::Event(event) => event.name(),
     }
 }
 
@@ -374,13 +374,16 @@ pub(super) fn location_name(location: PhysicalAddress) -> String {
     }
 }
 
-pub(super) fn breakpoint_typed(index: usize, brk: &AdvancedBreakpoint) -> api::AdvancedBreakpoint {
-    api::AdvancedBreakpoint {
+/// `None` for a breakpoint on an event: the API's types (cpclib's) have no such kind, the monitor
+/// lists and removes it.
+fn breakpoint_typed(index: usize, brk: &AdvancedBreakpoint) -> Option<api::AdvancedBreakpoint> {
+    Some(api::AdvancedBreakpoint {
         index: index as u64,
         kind: match brk.kind {
             BreakpointKind::Exec => api::BreakpointKind::Exec,
             BreakpointKind::Memory => api::BreakpointKind::Mem,
             BreakpointKind::Io => api::BreakpointKind::Io,
+            BreakpointKind::Event(_) => return None,
         },
         access: match brk.access {
             BreakpointAccess::Read => api::BreakpointAccess::Read,
@@ -413,10 +416,14 @@ pub(super) fn breakpoint_typed(index: usize, brk: &AdvancedBreakpoint) -> api::A
             .collect(),
         after: brk.after,
         hits: brk.hits,
-    }
+    })
 }
 
-pub(super) fn breakpoint_of(new: &NewBreakpoint) -> Result<AdvancedBreakpoint, ApiError> {
+/// The counters it acts on are made if there are none: its condition may read them.
+fn breakpoint_of(
+    new: &NewBreakpoint,
+    bank: &mut CounterBank,
+) -> Result<AdvancedBreakpoint, ApiError> {
     let mut brk = AdvancedBreakpoint::exec(0);
     brk.kind = match new.kind.unwrap_or(api::BreakpointKind::Exec) {
         api::BreakpointKind::Exec => BreakpointKind::Exec,
@@ -440,10 +447,6 @@ pub(super) fn breakpoint_of(new: &NewBreakpoint) -> Result<AdvancedBreakpoint, A
     brk.value = ranged("value", new.value, 0, 0xff)?.unwrap_or(0) as u8;
     brk.value_mask = ranged("valmask", new.valmask, 0, 0xff)?.unwrap_or(0) as u8;
     brk.name = new.name.clone();
-    brk.condition = match new.condition.as_deref().map(str::trim) {
-        None | Some("") => None,
-        Some(text) => Some(Condition::parse(text).map_err(|e| ApiError::field("condition", e))?),
-    };
     // "start"/"stop"/"reset": a counter name or a list of them.
     for (action, names) in [
         (CounterAction::Reset, &new.reset),
@@ -463,6 +466,24 @@ pub(super) fn breakpoint_of(new: &NewBreakpoint) -> Result<AdvancedBreakpoint, A
             "run",
             "run \"count\" needs counters to act on: start, stop or reset",
         ));
+    }
+    if let Some(text) = new
+        .condition
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
+        let mut with_its_own = bank.clone();
+        for (_, name) in &brk.counters {
+            if with_its_own.counter(name).is_none() {
+                with_its_own
+                    .define(name, Default::default(), false)
+                    .map_err(ApiError::new)?;
+            }
+        }
+        let condition = Condition::parse_with(text, &with_its_own);
+        brk.condition = Some(condition.map_err(|e| ApiError::field("condition", e))?);
+        *bank = with_its_own;
     }
     Ok(brk)
 }

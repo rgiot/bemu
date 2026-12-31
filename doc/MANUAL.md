@@ -1166,6 +1166,50 @@ labels ("Time from … to …"), and shows how many times the program went from 
 last, least, most and mean time: a NOP is a microsecond, 64 make a line. `"after": N` ignores the first N hits, and each
 breakpoint reports its `hits`.
 
+A counter may count something else than NOPs. Its definition has a name, what it counts, what resets it and
+the variable that keeps what it had at that reset, the last two if wanted:
+
+| Trigger | Counts, or resets, each time |
+|---|---|
+| `nop` | the Z80 advances by a NOP |
+| `line` | the monitor's beam starts a line (its x goes back) |
+| `frame` | the monitor's beam starts a frame (its y goes back) |
+| `vsync`, `hsync` | the CRTC starts a VSYNC, an HSYNC |
+| `sync` | the Gate Array starts a pulse of the composite sync sent to the monitor |
+| `interrupt` | an interrupt is asked for |
+| a variable (`SIZE`, `SIZE=312`) | the variable is written (with this value) |
+| `if` an expression (`if PC = &4000`) | the expression, written as a breakpoint's condition, becomes true |
+
+An expression is looked at after each instruction, and counts when it holds and did not before: `counter new
+calls on if PC = &4000 reset vsync backup PER_FRAME` counts the calls of the routine at &4000 in each frame. It may
+read the other counters and the variables, and the counter itself: `counter new third on line reset if third = 3`.
+`if` may be left out where nothing else can be meant. `ADDRESS`, `VALUE` and `OLDVALUE` are refused: only a memory or
+I/O breakpoint knows them.
+
+It is filled in a form, Debug > Counters > New counter or the Counters window, or typed: `counter new lines on
+line reset vsync backup SIZE` in the monitor, `lines on line reset vsync backup SIZE` for the command
+`counter-new`. The monitor's `counter` lists them, starts, stops, resets and deletes them, and `counter history
+lines` tells what one had at its last resets, those alike in a row on one line, as "History" does in the window. A
+first count begun in the middle is not kept. `variable` lists the variables, and `variable LIMIT = SIZE + 8`
+writes one.
+
+The conditions read three kinds of names: constants, which the emulator gives (the registers, the CRTC, the
+beam...), counters and variables. A name is looked for when the condition is given: an unknown one is refused.
+A condition that reads a variable nothing was written in yet does not hold.
+
+Where an expression is typed (a breakpoint's condition, a counter's trigger, a watch), the names that fit are
+proposed as you type, or with Ctrl+Space, each with what it is: the arrows choose, Tab or Enter types the one chosen,
+Escape closes the list. After a value the operators are proposed. In the monitor, Tab completes them. The pointer on a
+name, in the field, tells where it comes from, its role and its value now.
+
+Two counters are the system's, defined the same way: `VSYNC_NOPS_ELAPSED` (`nop`) and `VSYNC_LINES_ELAPSED`
+(`line`), reset at the VSYNC, with their backups in `VSYNC_NOPS_LAST` and `VSYNC_LINES_LAST`: the length of the
+frame that just ended. They run while a breakpoint needs them, or once started. A breakpoint may be on an
+event: `break vsync if VSYNC_LINES_LAST <> 312` stops at the end of a frame of another length, and `trace vsync`
+writes what the counters it resets had, without stopping. The Breakpoints window has the same ("At each ... if").
+Such a breakpoint is not listed by `/api/breakpoints` (the monitor and the window do), and a run back does not
+stop at it. While something waits for an event, bemu is stepped on the Gate Array's ticks.
+
 ```sh
 curl -s -X POST http://127.0.0.1:6128/api/breakpoints -d '{"addr":"0x4000","run":"count","reset":"t","start":"t"}'
 curl -s -X POST http://127.0.0.1:6128/api/breakpoints -d '{"addr":"0x4100","run":"count","stop":"t"}'
@@ -1331,6 +1375,8 @@ lines typed are kept from one session to the next.
 | `dump`, `undump`, `attach`, `autostart`, `screenshot` (`scrsh`) | snapshots, any file File > Open takes, a screenshot |
 | `add_label` (`al`), `delete_label` (`dl`), `load_labels` (`ll`), `save_labels` (`sl`), `show_labels` (`shl`), `clear_labels` (`cl`) | labels: name an address, forget one, read and write a symbol file (a project file, with the comments and the numbers), list, forget all |
 | `comment` (`com`) `<address> [text]`, `number` (`num`) `<address> [off]` | a comment on an address, told after its instruction (no text: forgotten); the operand of an instruction kept as a number, not named after a label (`off`: named again) |
+| `counter`, `counter new lines on line reset vsync backup SIZE`, `counter history lines` | the counters, define one, what it had at its resets |
+| `variable`, `variable LIMIT = 312` | the variables, write one |
 | `stopwatch` (`sw`), `cpuhistory` (`chis`), `io`, `bank` | the time run in NOPs, the last instructions, a chip's state, what each 16K reads and writes |
 | `reset`, `warp`, `keybuf`, `tapectrl`, `cartfreeze` | the reset button (`reset 1`: off and on), full speed, typing on the CPC, the cassette deck, the Multiface's button |
 | `print expression` (`p`), `convert number` (`~`) | a value; a number in every base |

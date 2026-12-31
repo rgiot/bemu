@@ -238,9 +238,11 @@ const COMMANDS: &[Spec] = &[
     spec("compare", &["c"], "<address> <address> <address>", "Compare a range with the memory at another address."),
     spec("move", &["t"], "<address> <address> <address>", "Copy a range to another address (they may overlap)."),
     spec("disass", &["d"], "[<address> [<address>]]", "Disassemble."),
-    spec("break", &["bk"], "[load|store|exec|in|out] [<address> [<address>]] [if <condition>]", "Stop when an address is run (the default), read, written, or a port read or written; with nothing, list the checkpoints."),
+    spec("break", &["bk"], "[load|store|exec|in|out] [<address> [<address>]] | vsync|hsync|sync|line|frame|interrupt [if <condition>]", "Stop when an address is run (the default), read, written, a port read or written, or at an event of the board (sync: the Gate Array's, line and frame: the beam's); with nothing, list the checkpoints."),
     spec("watch", &["w"], "[load|store|in|out] [<address> [<address>]] [if <condition>]", "Stop when an address is read or written (both by default)."),
-    spec("trace", &["tr"], "[load|store|exec|in|out] [<address> [<address>]] [if <condition>]", "Tell when an address is run (the default), read or written, without stopping."),
+    spec("trace", &["tr"], "[load|store|exec|in|out] [<address> [<address>]] | vsync|hsync|sync|line|frame|interrupt [if <condition>]", "Tell when an address is run (the default), read or written, or an event comes, without stopping."),
+    spec("counter", &["cnt"], "[new <name> [on <trigger>] [reset <trigger>] [backup <variable>] | start|stop|reset|delete <name> | history <name> [<count>]]", "The counters; or define one: what it counts (nop, the default), what resets it, the variable that keeps what it had. A trigger: nop, line, frame, vsync, hsync, sync, interrupt, a variable (each time it is written), <variable>=<value>, or if <expression>, a breakpoint's condition: each time it begins to hold (counter new calls on if PC = &4000)."),
+    spec("variable", &["var"], "[<name> [= <expression>]]", "The variables, or one, or write it."),
     spec("delete", &["del"], "[<checknum>]", "Remove a checkpoint, or all of them."),
     spec("condition", &["cond"], "<checknum> if <condition>", "Give a checkpoint a condition."),
     spec("ignore", &[], "<checknum> [<count>]", "Have a checkpoint let its next crossings (1 by default) pass."),
@@ -322,11 +324,119 @@ enum Taken {
     AddressOr(&'static [&'static str]),
     /// A label the user gave.
     Label,
+    /// A variable of the debugger.
+    Variable,
     File,
 }
 
-/// The accesses of a checkpoint, and what starts its condition.
-const CHECKPOINT_WORDS: &[&str] = &["load", "store", "exec", "in", "out", "if"];
+/// The words that start a part of a counter's definition.
+const COUNTER_PARTS: &[&str] = &["backup", "on", "reset"];
+const COUNTER_TRIGGERS: &[&str] = &[
+    "frame",
+    "hsync",
+    "if",
+    "interrupt",
+    "line",
+    "nop",
+    "sync",
+    "vsync",
+];
+
+fn is_counter_part(word: &str) -> bool {
+    COUNTER_PARTS
+        .iter()
+        .any(|part| word.eq_ignore_ascii_case(part))
+}
+
+/// The expression that a line of the monitor ends with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExpressionPlace {
+    /// Where it starts, in bytes.
+    pub at: usize,
+    /// It may name what a memory or I/O access has (`VALUE`).
+    pub access: bool,
+    /// It is a counter's: the other parts of its definition may follow.
+    counter: bool,
+}
+
+/// Where the expression at the end of `line` starts, when there is one: what `print` and
+/// `variable NAME =` take, a condition or a trigger after `if`.
+pub fn expression_in(line: &str) -> Option<ExpressionPlace> {
+    let indent = line.len() - line.trim_start().len();
+    let end = indent + line[indent..].find(char::is_whitespace)?;
+    let name = command_named(&line[indent..end].to_ascii_lowercase())?.name;
+    let rest = &line[end..];
+    let place = |at| {
+        Some(ExpressionPlace {
+            at,
+            access: false,
+            counter: false,
+        })
+    };
+    match name {
+        "print" => place(end),
+        "variable" => place(end + rest.find('=')? + 1),
+        "break" | "watch" | "trace" | "condition" => {
+            let (_, condition) = condition_of(rest)?;
+            Some(ExpressionPlace {
+                at: line.len() - condition.len(),
+                access: true,
+                counter: false,
+            })
+        }
+        "counter" => {
+            // after the last word that starts a part of the definition
+            let mut part = None;
+            let (mut word_at, mut number) = (None, 0);
+            for (at, c) in rest.char_indices() {
+                if !c.is_whitespace() {
+                    word_at.get_or_insert(at);
+                    continue;
+                }
+                let Some(from) = word_at.take() else { continue };
+                let word = &rest[from..at];
+                match number {
+                    0 if !word.eq_ignore_ascii_case("new") => return None,
+                    0 | 1 => {}
+                    _ if is_counter_part(word) => part = Some((at, None)),
+                    _ => {
+                        if let Some((_, first @ None)) = &mut part {
+                            *first = Some((word.eq_ignore_ascii_case("if"), at));
+                        }
+                    }
+                }
+                number += 1;
+            }
+            match part? {
+                (_, Some((true, at))) => Some(ExpressionPlace {
+                    at: end + at,
+                    access: false,
+                    counter: true,
+                }),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The accesses `watch` stops at, and what starts its condition.
+const WATCH_WORDS: &[&str] = &["load", "store", "in", "out", "if"];
+/// The accesses and the events of a checkpoint, and what starts its condition.
+const CHECKPOINT_WORDS: &[&str] = &[
+    "load",
+    "store",
+    "exec",
+    "in",
+    "out",
+    "vsync",
+    "hsync",
+    "sync",
+    "line",
+    "frame",
+    "interrupt",
+    "if",
+];
 /// The registers `registers` sets.
 const REGISTERS: &[&str] = &[
     "pc", "sp", "ix", "iy", "af", "bc", "de", "hl", "af'", "bc'", "de'", "hl'", "a", "f", "b", "c", "d", "e", "h", "l", "i", "r", "iff1",
@@ -335,16 +445,19 @@ const REGISTERS: &[&str] = &[
 /// The registers that are addresses (`.pc`, `.hl`).
 const ADDRESS_REGISTERS: &[&str] = &["pc", "sp", "ix", "iy", "af", "bc", "de", "hl"];
 
-/// What the word after `before` words of `spec`'s line is (`conditioned`: an `if` is among
-/// them, the rest is its condition).
-fn taken(spec: &Spec, before: usize, conditioned: bool) -> Taken {
+/// What the word after `before` words of `spec`'s line is, an expression aside
+/// ([`expression_in`]).
+fn taken(spec: &Spec, before: usize) -> Taken {
     match (spec.name, before) {
         ("help", 0) => Taken::Commands,
         // `hl = 1234, a = 0`: a name, the sign, the value
         ("registers", at) if at % 3 == 0 => Taken::Registers,
-        ("break" | "watch" | "trace", _) if !conditioned => Taken::AddressOr(CHECKPOINT_WORDS),
+        ("watch", _) => Taken::AddressOr(WATCH_WORDS),
+        ("break" | "trace", _) => Taken::AddressOr(CHECKPOINT_WORDS),
         ("io", 0) => Taken::Words(&["asic", "crtc", "fdc", "ga", "psg"]),
         ("warp", 0) => Taken::Words(&["off", "on", "toggle"]),
+        ("counter", 0) => Taken::Words(&["delete", "history", "new", "reset", "start", "stop"]),
+        ("variable", 0) => Taken::Variable,
         ("stopwatch", 0) => Taken::Words(&["reset"]),
         ("radix", 0) => Taken::Words(&["b", "d", "h", "o"]),
         ("number", 1) => Taken::Words(&["off", "on"]),
@@ -407,6 +520,8 @@ pub struct MonitorCompleter {
     assembling: bool,
     /// The files proposed are those a request may name.
     files: Option<Files>,
+    /// The counters and the variables the expressions may name.
+    counters: CounterBank,
 }
 
 impl MonitorCompleter {
@@ -428,6 +543,9 @@ impl MonitorCompleter {
             let first = line[..start].rsplit(':').next().is_some_and(|before| before.trim().is_empty());
             return if first { none } else { self.candidates(Taken::Label, &line[start..], start) };
         }
+        if let Some(place) = expression_in(line) {
+            return self.in_expression(line, &place);
+        }
         let indent = line.len() - line.trim_start().len();
         let body = &line[indent..];
         // the command: a sign needs no space after it
@@ -443,7 +561,7 @@ impl MonitorCompleter {
         };
         // the words after it: how many are whole, and where the one being typed starts
         let rest_at = indent + command_end;
-        let (mut before, mut conditioned, mut quoted) = (0, false, false);
+        let (mut before, mut quoted) = (0, false);
         let mut word_at: Option<usize> = None;
         for (at, c) in line[rest_at..].char_indices() {
             let at = rest_at + at;
@@ -452,8 +570,7 @@ impl MonitorCompleter {
                     (quoted, word_at, before) = (false, None, before + 1);
                 }
             } else if c.is_whitespace() || c == ',' {
-                if let Some(start) = word_at.take() {
-                    conditioned |= line[start..at].eq_ignore_ascii_case("if");
+                if word_at.take().is_some() {
                     before += 1;
                 }
             } else if word_at.is_none() {
@@ -461,7 +578,40 @@ impl MonitorCompleter {
             }
         }
         let start = word_at.unwrap_or(line.len());
-        self.candidates(taken(spec, before, conditioned), &line[start..], start)
+        let taken = match (spec.name, line[rest_at..start].split_whitespace().last()) {
+            // a counter's definition: a trigger, a variable, or the word that starts another part
+            ("counter", Some(last)) if before >= 2 && !is_counter_part(last) => {
+                Taken::Words(COUNTER_PARTS)
+            }
+            ("counter", Some(last)) if before >= 2 && last.eq_ignore_ascii_case("backup") => {
+                Taken::Variable
+            }
+            ("counter", Some(_)) if before >= 2 => Taken::Words(COUNTER_TRIGGERS),
+            _ => taken(spec, before),
+        };
+        self.candidates(taken, &line[start..], start)
+    }
+
+    /// What the end of `line` may be, in the expression at `place`.
+    fn in_expression(&self, line: &str, place: &ExpressionPlace) -> MonitorCompletion {
+        let text = &line[place.at..];
+        let proposals = vocabulary::proposals(text, &self.counters, place.access);
+        let start = place.at + proposals.start;
+        let typed = line[start..].to_ascii_uppercase();
+        let is_start = |word: &str| word.to_ascii_uppercase().starts_with(&typed);
+        let mut candidates: Vec<String> = proposals
+            .words
+            .into_iter()
+            .map(|word| word.text)
+            .filter(|word| is_start(word))
+            .collect();
+        if place.counter && proposals.after_value {
+            let parts = COUNTER_PARTS.iter().filter(|word| is_start(word));
+            candidates.extend(parts.map(|word| format!("{word} ")));
+        }
+        candidates.sort();
+        candidates.dedup();
+        MonitorCompletion { start, candidates }
     }
 
     /// The candidates of a kind for the word `typed`, which starts at `start`.
@@ -498,6 +648,16 @@ impl MonitorCompleter {
                 found
             }
             Taken::Label => self.labels(typed, false),
+            Taken::Variable => {
+                let names = self
+                    .counters
+                    .variables()
+                    .into_iter()
+                    .map(|id| self.counters.variable_name(id).to_owned());
+                names
+                    .filter(|name| name.to_ascii_lowercase().starts_with(&lower))
+                    .collect()
+            }
             Taken::File => files(typed, self.files.as_ref()),
         };
         candidates.sort();
@@ -809,12 +969,20 @@ impl DebugServer {
                 self.monitor.stopped = None;
                 return;
             }
+            (kind, None) if BoardEvent::named(kind).is_some() => {
+                format!("{} at 0x{pc:04x}", self.monitor_event(kind))
+            }
             (kind, None) => format!("{kind} 0x{pc:04x}"),
         };
         self.monitor.stopped = Some(match info.index {
             Some(index) if info.kind != "raster" => format!("#{index} (Stop on {what})"),
             _ => format!("(Stop on {what})"),
         });
+    }
+
+    /// An event that just came, with what the counters it resets had.
+    fn monitor_event(&self, kind: &str) -> String {
+        BoardEvent::named(kind).map_or_else(|| kind.to_owned(), |event| self.event_told(event))
     }
 
     /// A checkpoint that tells and does not stop was crossed: told as VICE does (`#2 (Trace
@@ -826,6 +994,7 @@ impl DebugServer {
         }
         let what = match access {
             Some(access) => accessed(kind, access),
+            None if BoardEvent::named(kind).is_some() => self.monitor_event(kind),
             None => format!("{kind} 0x{:04x}", motherboard.pc()),
         };
         let told = format!("#{index} (Trace {what})");
@@ -1056,6 +1225,7 @@ impl DebugServer {
             firmware: self.symbols.firmware(),
             assembling: self.monitor.assembling.is_some(),
             files: None,
+            counters: self.counters.clone(),
         }
     }
 
@@ -1295,8 +1465,8 @@ impl DebugServer {
         match spec.name {
             "help" => self.monitor_help(args.first().copied(), out)?,
             "print" => {
-                let expression = Condition::parse(rest)?;
-                let value = expression_value(motherboard, &expression);
+                let expression = Condition::parse_with(rest, &self.counters)?;
+                let value = self.expression_value(motherboard, &expression);
                 let _ = writeln!(out, "{value} (0x{value:x})");
             }
             "~" => {
@@ -1425,6 +1595,31 @@ impl DebugServer {
                 }
                 let run = now.saturating_sub(self.monitor.stopwatch);
                 let _ = writeln!(out, "{} NOPs ({run} T-states)", run / T_STATES_PER_NOP);
+            }
+            "counter" => self
+                .monitor_counter(&args, rest, motherboard, out)
+                .map_err(|error| if error.is_empty() { wrong() } else { error })?,
+            "variable" => {
+                if let Some((name, value)) = rest.split_once('=') {
+                    let expression = Condition::parse_with(value, &self.counters)?;
+                    let value = self.expression_value(motherboard, &expression);
+                    self.change_counters(motherboard, |bank| bank.set(name.trim(), value))?;
+                }
+                let bank = &self.counters;
+                let which = match rest.split('=').next().map(str::trim) {
+                    None | Some("") => bank.variables(),
+                    Some(name) => vec![bank
+                        .variable(name)
+                        .ok_or_else(|| format!("no variable {name} (variable lists them)"))?],
+                };
+                for id in which {
+                    let value = bank
+                        .variable_value(id)
+                        .map_or("not written yet".to_owned(), |value| {
+                            format!("{value} (0x{value:x})")
+                        });
+                    let _ = writeln!(out, "{:<24} {value}", bank.variable_name(id));
+                }
             }
             "cpuhistory" => {
                 let count = match args.first() {
@@ -1628,7 +1823,7 @@ impl DebugServer {
                     }
                     None => self.clear_breakpoints(motherboard),
                 }
-                motherboard.watch_bus(self.watches_bus());
+                self.watch_what_is_needed(motherboard);
                 self.command();
             }
             "enable" | "disable" => {
@@ -1684,7 +1879,9 @@ impl DebugServer {
                 let (first, condition) = rest.split_once(char::is_whitespace).ok_or_else(wrong)?;
                 let index = self.monitor_checknum(first)?;
                 let condition = condition.trim().strip_prefix("if").ok_or_else(wrong)?;
-                self.advanced[index].condition = Some(Condition::parse(condition.trim())?);
+                self.advanced[index].condition =
+                    Some(Condition::parse_with(condition.trim(), &self.counters)?);
+                self.watch_what_is_needed(motherboard);
                 self.command();
             }
             "ignore" => {
@@ -2027,21 +2224,131 @@ impl DebugServer {
             .ok_or_else(|| format!("{word}: no such checkpoint (break lists them)"))
     }
 
+    /// `counter`: see its help. An empty error: the line is not one it takes.
+    fn monitor_counter(
+        &mut self,
+        args: &[&str],
+        rest: &str,
+        motherboard: &mut Motherboard,
+        out: &mut String,
+    ) -> Result<(), String> {
+        let Some(action) = args.first().map(|word| word.to_ascii_lowercase()) else {
+            let bank = &self.counters;
+            for id in bank.counters() {
+                let _ = writeln!(
+                    out,
+                    "{:<24} {:>10} {}  {}",
+                    bank.name(id),
+                    bank.value(id).unwrap_or(0),
+                    if bank.is_running(id) {
+                        "runs   "
+                    } else {
+                        "stopped"
+                    },
+                    bank.defined_as(id),
+                );
+            }
+            return Ok(());
+        };
+        if action == "new" {
+            let text = rest
+                .trim_start()
+                .split_once(char::is_whitespace)
+                .map_or("", |(_, text)| text);
+            let id = self.change_counters(motherboard, |bank| bank.define_as(text))?;
+            let _ = writeln!(out, "{}", self.counters.defined_as(id));
+            return Ok(());
+        }
+        // (a name with spaces, given by the API or the window, is the rest of the line)
+        let named = |bank: &CounterBank, text: &str| {
+            bank.counter(text)
+                .ok_or_else(|| format!("no counter {text} (counter lists them)"))
+        };
+        let text = rest
+            .trim()
+            .split_once(char::is_whitespace)
+            .map_or("", |(_, text)| text.trim());
+        if text.is_empty() {
+            return Err(String::new());
+        }
+        if action == "history" {
+            let (id, count) = match (
+                named(&self.counters, text),
+                text.rsplit_once(char::is_whitespace),
+            ) {
+                (Err(_), Some((name, count))) => (
+                    named(&self.counters, name.trim())?,
+                    self.monitor_number(count).ok_or("")? as usize,
+                ),
+                (id, _) => (id?, 16),
+            };
+            let runs = self.counters.runs_of_resets(id, count);
+            if runs.is_empty() {
+                let _ = writeln!(out, "not reset by its trigger yet");
+            }
+            for (times, value) in runs {
+                let _ = writeln!(out, "{times:>5} x {value}");
+            }
+            return Ok(());
+        }
+        let id = named(&self.counters, text)?;
+        let act: fn(&mut CounterBank, CounterId) -> Result<(), String> = match action.as_str() {
+            "start" => |bank, id| Ok(bank.start(id)),
+            "stop" => |bank, id| Ok(bank.stop(id)),
+            "reset" => |bank, id| Ok(bank.forget(id)),
+            "delete" => CounterBank::delete,
+            _ => return Err(String::new()),
+        };
+        self.change_counters(motherboard, |bank| act(bank, id))
+    }
+
     /// `break`, `watch`, `trace`: a checkpoint set, or with nothing given the list of them.
     fn monitor_checkpoint(&mut self, command: &str, rest: &str, motherboard: &mut Motherboard, out: &mut String) -> Result<(), String> {
         // the condition is the rest of the line, in its own language
         let (places, condition) = match condition_of(rest) {
-            Some((places, condition)) => (places, Some(Condition::parse(condition.trim())?)),
+            Some((places, condition)) => (
+                places,
+                Some(Condition::parse_with(condition.trim(), &self.counters)?),
+            ),
             None => (rest, None),
         };
         let mut args = &words(places)[..];
         let operation = match args.first().map(|word| word.to_ascii_lowercase()) {
-            Some(word) if matches!(word.as_str(), "load" | "store" | "exec" | "in" | "out") => {
+            Some(word)
+                if matches!(word.as_str(), "load" | "store" | "exec" | "in" | "out")
+                    || BoardEvent::named(&word).is_some() =>
+            {
                 args = &args[1..];
                 Some(word)
             }
             _ => None,
         };
+        if let Some(event) = operation.as_deref().and_then(BoardEvent::named) {
+            if command == "watch" || !args.is_empty() {
+                return Err(format!(
+                    "{command}: break {0}, or trace {0}, and no address",
+                    event.name()
+                ));
+            }
+            let brk = AdvancedBreakpoint {
+                kind: BreakpointKind::Event(event),
+                run: if command == "trace" {
+                    RunMode::Watch
+                } else {
+                    RunMode::Stop
+                },
+                condition,
+                ..AdvancedBreakpoint::exec(0)
+            };
+            self.add_advanced_breakpoint(brk, motherboard);
+            self.command();
+            let _ = writeln!(
+                out,
+                "{}",
+                self.monitor_checkpoint_line(self.advanced.len() - 1)
+            );
+            return Ok(());
+        }
         if args.is_empty() {
             if operation.is_some() || condition.is_some() {
                 return Err(format!("{command}: no address given"));
@@ -2085,7 +2392,7 @@ impl DebugServer {
     }
 
     /// `#2: Stop on store c000-ffff if A = 0 (3 crossings)`.
-    fn monitor_checkpoint_line(&self, index: usize) -> String {
+    pub(super) fn monitor_checkpoint_line(&self, index: usize) -> String {
         let brk = &self.advanced[index];
         let what = match (brk.kind, brk.access) {
             (BreakpointKind::Exec, _) => "exec",
@@ -2095,13 +2402,17 @@ impl DebugServer {
             (BreakpointKind::Io, BreakpointAccess::Read) => "in",
             (BreakpointKind::Io, BreakpointAccess::Write) => "out",
             (BreakpointKind::Io, BreakpointAccess::ReadWrite) => "in out",
+            (BreakpointKind::Event(event), _) => event.name(),
         };
         let does = match brk.run {
             RunMode::Stop => "Stop on",
             RunMode::Watch => "Trace",
             RunMode::Count => "Count",
         };
-        let mut line = format!("#{index}: {does} {what} 0x{:04x}", brk.address);
+        let mut line = format!("#{index}: {does} {what}");
+        if brk.kind.event().is_none() {
+            let _ = write!(line, " 0x{:04x}", brk.address);
+        }
         if brk.size > 1 {
             let _ = write!(line, "-0x{:04x}", brk.address.wrapping_add(brk.size - 1));
         }
@@ -2732,11 +3043,51 @@ mod test {
         assert_eq!(complete("r hl = 12, i"), (11, texts(&["i = ", "iff1 = ", "iff2 = ", "im = ", "ix = ", "iy = "])));
         assert_eq!(complete("r hl = 1"), (7, Vec::new()));
         // a command's own words
-        assert_eq!(complete("bk l"), (3, texts(&["load "])));
+        assert_eq!(complete("bk l"), (3, texts(&["line ", "load "])));
         assert_eq!(complete("watch s"), (6, texts(&["start", "stop", "store "])));
-        assert_eq!(complete("bk 4000 if s"), (11, Vec::new()));
-        assert_eq!(complete("io ").1, texts(&["asic ", "crtc ", "fdc ", "ga ", "psg "]));
+        // an expression: its names, then what goes on
+        assert_eq!(complete("bk 4000 if s"), (11, texts(&["SP"])));
+        assert_eq!(complete("bk 4000 if SP = &C"), (18, Vec::new()));
+        assert_eq!(complete("watch store 4000 if va"), (20, texts(&["VALUE"])));
+        assert_eq!(complete("bk vsync if (A=1) o"), (18, texts(&["OR"])));
+        assert_eq!(
+            complete("p vsync_l"),
+            (2, texts(&["VSYNC_LINES_ELAPSED", "VSYNC_LINES_LAST"]))
+        );
+        assert_eq!(complete("var x = pee"), (8, texts(&["PEEK("])));
+        assert_eq!(complete("var vsync_n"), (4, texts(&["VSYNC_NOPS_LAST"])));
+        assert_eq!(complete("cond 1 if ix"), (10, texts(&["IX", "IXH", "IXL"])));
+        assert_eq!(
+            complete("cnt new x on if asicpageo"),
+            (16, texts(&["ASICPAGEOFF", "ASICPAGEON"]))
+        );
+        assert_eq!(complete("cnt new x on if va"), (16, Vec::new()));
+        assert_eq!(
+            complete("cnt new x on if PC = 1 r"),
+            (23, texts(&["reset "]))
+        );
+        assert_eq!(
+            complete("cnt new x on if PC = 1 reset v"),
+            (29, texts(&["vsync "]))
+        );
+        assert_eq!(
+            complete("cnt new x on if PC = 1 reset vsync b"),
+            (35, texts(&["backup "]))
+        );
+        assert_eq!(
+            complete("cnt new x on line backup VSYNC_L"),
+            (25, texts(&["VSYNC_LINES_LAST"]))
+        );
+        assert_eq!(
+            complete("io ").1,
+            texts(&["asic ", "crtc ", "fdc ", "ga ", "psg "])
+        );
         assert_eq!(complete("warp t"), (5, texts(&["toggle "])));
+        assert_eq!(complete("counter n"), (8, texts(&["new "])));
+        assert_eq!(complete("cnt new mine o"), (13, texts(&["on "])));
+        assert_eq!(complete("cnt new mine on l"), (16, texts(&["line "])));
+        assert_eq!(complete("cnt new mine on line r"), (21, texts(&["reset "])));
+        assert_eq!(complete("cnt new mine on if"), (16, texts(&["if "])));
         assert_eq!(complete("step 1"), (5, Vec::new()));
 
         // the firmware's names once a letter is typed
@@ -2745,6 +3096,7 @@ mod test {
             firmware: bemu_base::symbols::firmware_names(mb.model()),
             assembling: false,
             files: None,
+            counters: CounterBank::default(),
         };
         assert!(with_firmware.firmware.is_some());
         assert_eq!(with_firmware.complete("bk txt_outp").candidates, texts(&["TXT_OUTPUT"]));

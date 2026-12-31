@@ -897,6 +897,7 @@ dependencies = [
  "cpclib-asm",
  "cpclib-bemu-api",
  "cpclib-chunks 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "cpclib-common 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "rustyline",
  "serde",
 ]

@@ -87,6 +87,8 @@ pub(crate) struct Prompt {
     focused: bool,
     /// The BASIC line chosen in the list.
     selected: usize,
+    /// The counter being defined.
+    counter: super::counters::Form,
     /// A beam position asked: the one under the pointer on the picture (line, NOP).
     pub hovered_beam: Option<(usize, usize)>,
 }
@@ -116,6 +118,7 @@ impl Prompt {
             browser,
             focused: false,
             selected: 0,
+            counter: Default::default(),
             hovered_beam: None,
         }
     }
@@ -251,6 +254,12 @@ impl Prompt {
                         answer = Answer::Given(id, Arg::Number(self.number));
                     }
                 });
+            }
+            ArgKind::Counter => {
+                let focus = !std::mem::replace(&mut self.focused, true);
+                if let Some(text) = self.counter.ui(ui, target, focus) {
+                    answer = Answer::Given(id, Arg::Text(text));
+                }
             }
             _ => {
                 if self.asks_beam() {

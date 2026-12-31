@@ -1,8 +1,10 @@
-//! What may be typed at the cursor of a source, as cpclib-lsp knows it: a list under the cursor,
+//! What may be typed at the cursor of a source, as cpclib-lsp knows it, or of an expression: a list under the cursor,
 //! while a word is typed or when it is asked (Ctrl+Space). The arrows choose, Tab or Enter types
 //! the one chosen, Escape closes the list.
 
-use bemu_commands::language_server::{Candidate, Language};
+use bemu_commands::candidate::Candidate;
+#[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+use bemu_commands::language_server::Language;
 
 /// The most lines shown at once.
 const ROWS: usize = 9;
@@ -123,11 +125,12 @@ impl Completion {
         Some((self.all[at].clone(), over))
     }
 
-    /// Choose what fits `before`, the line up to the cursor.
-    pub fn fit(&mut self, language: Language, before: &str) {
+    /// Choose what fits `before`, the line up to the cursor; nothing does in a comment
+    /// ([`commented`]).
+    pub fn fit(&mut self, commented: bool, before: &str) {
         let was = self.shown.get(self.chosen).map(|(at, _)| self.all.get(*at).cloned());
         self.shown.clear();
-        if !self.wanted || commented(language, before) {
+        if !self.wanted || commented {
             return;
         }
         let in_word = before.ends_with(is_word);
@@ -294,7 +297,8 @@ fn overlap(before: &str, candidate: &str) -> usize {
 }
 
 /// Whether the end of `before` is in a comment, where nothing is proposed.
-fn commented(language: Language, before: &str) -> bool {
+#[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+pub(super) fn commented(language: Language, before: &str) -> bool {
     let mut quote = None;
     let mut last = ' ';
     for c in before.chars() {
@@ -321,7 +325,7 @@ fn commented(language: Language, before: &str) -> bool {
     false
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "assembler", not(target_arch = "wasm32")))]
 mod test {
     use super::*;
 
@@ -355,19 +359,22 @@ mod test {
         let mut completion = Completion::default();
         completion.want(false);
         completion.set(["reti", "ret", "rst", "ld", "ret"].map(candidate).to_vec());
-        completion.fit(Language::Basm, "\tret");
+        completion.fit(commented(Language::Basm, "\tret"), "\tret");
         assert_eq!(completion.labels(), ["ret", "reti"]);
-        completion.fit(Language::Basm, "\tr");
+        completion.fit(commented(Language::Basm, "\tr"), "\tr");
         assert_eq!(completion.labels(), ["ret", "rst", "reti"]);
         for before in ["\t", "\t; r", "\tx"] {
-            completion.fit(Language::Basm, before);
+            completion.fit(commented(Language::Basm, before), before);
             assert!(!completion.open(), "{before:?}");
         }
         // asked for, all of them
         completion.want(true);
-        completion.fit(Language::Basm, "\t");
+        completion.fit(commented(Language::Basm, "\t"), "\t");
         assert_eq!(completion.labels().len(), 4);
-        completion.fit(Language::Basm, "\tex af,af' : r");
+        completion.fit(
+            commented(Language::Basm, "\tex af,af' : r"),
+            "\tex af,af' : r",
+        );
         assert_eq!(completion.labels().len(), 3);
         completion.close();
         assert!(!completion.open());

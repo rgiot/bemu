@@ -1,4 +1,4 @@
-//! Where the beam is, the breakpoints on it, and the time counted in NOPs.
+//! Where the beam is, and the breakpoints on it.
 
 use super::*;
 
@@ -129,55 +129,5 @@ impl RasterBreakpoint {
                 .line
                 .map(|line| (line * NOPS_PER_LINE + self.x / BEAM_TICKS_PER_NOP) as u64),
         }
-    }
-}
-
-/// A named counter of emulated NOPs (T-states / 4), running or stopped.
-#[derive(Clone, Debug)]
-pub(super) struct NopCounter {
-    pub(super) t_states: u64,
-    pub(super) running: bool,
-    /// What it had when it was last started.
-    pub(super) started_at: u64,
-    pub(super) laps: Laps,
-}
-
-impl NopCounter {
-    pub(super) fn new(running: bool) -> Self {
-        Self { t_states: 0, running, started_at: 0, laps: Laps::default() }
-    }
-
-    pub(super) fn start(&mut self) {
-        (self.running, self.started_at) = (true, self.t_states);
-    }
-
-    /// The time since it was started is a lap.
-    pub(super) fn stop(&mut self) {
-        if std::mem::take(&mut self.running) {
-            self.laps.add((self.t_states - self.started_at) / T_STATES_PER_NOP as u64);
-        }
-    }
-}
-
-/// The times a counter ran, each from a start to the stop after it, in NOPs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Laps {
-    pub count: u64,
-    pub last: u64,
-    pub least: u64,
-    pub most: u64,
-    pub total: u64,
-}
-
-impl Laps {
-    fn add(&mut self, nops: u64) {
-        self.least = if self.count == 0 { nops } else { self.least.min(nops) };
-        self.most = self.most.max(nops);
-        (self.last, self.count, self.total) = (nops, self.count + 1, self.total + nops);
-    }
-
-    /// Their mean, 0 without any.
-    pub fn mean(&self) -> f64 {
-        self.total as f64 / self.count.max(1) as f64
     }
 }

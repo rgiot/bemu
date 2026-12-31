@@ -106,6 +106,8 @@ pub(super) struct Probes {
     pub(super) io_writes: Option<Vec<(u16, u8)>>,
     /// The CRTC's syncs, when watched (see [`Motherboard::watch_syncs`]).
     pub(super) sync_watch: Option<SyncWatch>,
+    /// The events a debugger waits for (see [`Motherboard::watch_events`]).
+    pub(super) events: super::events::EventWatch,
     /// An address watched (see [`Motherboard::watch_pc`]), and whether an instruction there ran.
     pub(super) pc_watch: Option<(u16, bool)>,
     /// What to do when the PC reaches an address (see [`Motherboard::on_pc`]).
@@ -142,6 +144,7 @@ impl Default for Probes {
             access_maps: None,
             io_writes: None,
             sync_watch: None,
+            events: Default::default(),
             pc_watch: None,
             pc_trigger: None,
             host_id: new_id(),

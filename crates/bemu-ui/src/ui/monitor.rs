@@ -10,9 +10,12 @@ use std::collections::HashMap;
 
 use bemu_commands::commands::{Arg, CommandBus};
 use bemu_core::motherboard::{Motherboard, MotherboardBuilder};
-use bemu_debug_server::debug_server::{DebugServer, MonitorLine, MonitorLineKind, MonitorShown};
+use bemu_debug_server::debug_server::{
+    expression_in, DebugServer, MonitorLine, MonitorLineKind, MonitorShown,
+};
 
 use super::code_views::Link;
+use super::expressions;
 use super::widgets;
 use super::window::{Cx, ViewWindow};
 
@@ -231,14 +234,25 @@ impl MonitorWindow {
                         self.cleared = debugger.monitor_console().last().map_or(self.cleared, |line| line.number + 1);
                     }
                     // (the focus is kept when Tab is pressed: it completes)
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.line)
-                            .id(id)
-                            .lock_focus(true)
-                            .hint_text("step 3, mem c000, break bb5a if A = 0…")
-                            .font(egui::TextStyle::Monospace)
-                            .desired_width(f32::INFINITY),
-                    )
+                    let output = egui::TextEdit::singleline(&mut self.line)
+                        .id(id)
+                        .lock_focus(true)
+                        .hint_text("step 3, mem c000, break bb5a if A = 0…")
+                        .font(egui::TextStyle::Monospace)
+                        .desired_width(f32::INFINITY)
+                        .show(ui);
+                    let field = output.response.response;
+                    let at = expressions::byte_under_pointer(
+                        &field,
+                        &output.galley,
+                        output.galley_pos,
+                        &self.line,
+                    );
+                    let name = at.and_then(|at| name_at(&self.line, at));
+                    match name.and_then(|name| expressions::told(cx.target, name)) {
+                        Some(told) => field.on_hover_text_at_pointer(told),
+                        None => field,
+                    }
                 })
                 .inner
             })
@@ -283,6 +297,13 @@ impl MonitorWindow {
     }
 }
 
+/// The name at the byte `at` of `line`, if it is in an expression.
+fn name_at(line: &str, at: usize) -> Option<&str> {
+    // (the line up to there: what follows a counter's trigger is not of it)
+    let start = expression_in(&line[..at])?.at;
+    bemu_debug::vocabulary::name_at(&line[start..], at - start)
+}
+
 impl ViewWindow for MonitorWindow {
     fn save(&self) -> serde_json::Value {
         // the last lines typed, for the arrows of the next session
@@ -321,6 +342,19 @@ mod test {
         assert_eq!(shared(&texts(&["hl = ", "hl' = "])), "hl");
         assert_eq!(shared(&texts(&["a", "b"])), "");
         assert_eq!(shared(&[]), "");
+    }
+
+    #[test]
+    fn a_name_is_one_in_an_expression() {
+        assert_eq!(name_at("break 4000 if HL = &C0", 15), Some("HL"));
+        assert_eq!(name_at("break vsync if &C0 = C0", 17), None);
+        assert_eq!(name_at("break vsync if &C0 = C0", 22), Some("C0"));
+        assert_eq!(name_at("mem c000", 5), None);
+        let counter = "counter new x on if PC = 1 reset line";
+        assert_eq!(
+            (name_at(counter, 21), name_at(counter, 35)),
+            (Some("PC"), None)
+        );
     }
 
     #[test]

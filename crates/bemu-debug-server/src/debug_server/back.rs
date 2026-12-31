@@ -130,6 +130,8 @@ impl DebugServer {
                     motherboard,
                     access,
                     beam,
+                    // (they are of the present: a run back does not know them)
+                    counters: None,
                 })
             })
         };
@@ -241,6 +243,7 @@ impl DebugServer {
         for brk in self.advanced.iter().filter(|brk| brk.run == RunMode::Stop) {
             for address in (0..=u16::MAX).filter(|&address| brk.covers(address)) {
                 match brk.kind {
+                    BreakpointKind::Event(_) => {}
                     BreakpointKind::Exec => wanted.executed.set(address),
                     BreakpointKind::Memory => {
                         if brk.access != BreakpointAccess::Write {
@@ -312,7 +315,13 @@ impl DebugServer {
         let pc = motherboard.pc();
         self.fetched = Some((pc, instruction_bytes(motherboard, pc)));
         self.fetched_at = now;
-        self.counted_t_states = now;
+        self.counters.time_moved(motherboard);
+        self.counters.look_at_new_expressions(&MachineContext {
+            motherboard,
+            access: None,
+            beam: self.beam,
+            counters: None,
+        });
         self.previous_beam = None;
         self.mark_applied();
         // why the machine may not be where it was: told with the stop

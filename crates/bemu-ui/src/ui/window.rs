@@ -230,7 +230,7 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::Palette => plain(|_, _| {}),
         View::Screen => Box::<super::screen::ScreenState>::default(),
         View::Symbols => Box::<views::Symbols>::default(),
-        View::Counters => Box::<views::Counters>::default(),
+        View::Counters => Box::<super::counters::Counters>::default(),
         View::Breakpoints => Box::<views::Breakpoints>::default(),
         View::Joystick => Box::<views::Joystick>::default(),
         View::Keyboard => Box::<views::Keyboard>::default(),

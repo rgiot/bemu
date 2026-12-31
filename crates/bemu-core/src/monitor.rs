@@ -760,6 +760,10 @@ pub struct MonitorOf<M: MonitorModel, F: FullFrame = Cropped> {
     frame: Option<RgbImage>,
     /// The whole frames, sync and borders included, when kept (see [`Whole`]).
     full: F,
+    /// What the beam started since it was last asked (see `VideoOut::take_beam_starts`).
+    beam_starts: crate::video_out::BeamStarts,
+    /// When the last line told there started.
+    line_told_at: u64,
     /// Beam position: ticks since the last line start; lines since the last
     /// frame start.
     x: usize,
@@ -902,6 +906,11 @@ impl<M: MonitorModel, F: FullFrame> crate::video_out::VideoOut for MonitorOf<M, 
     }
 
     #[inline(always)]
+    fn take_beam_starts(&mut self) -> crate::video_out::BeamStarts {
+        std::mem::take(&mut self.beam_starts)
+    }
+
+    #[inline(always)]
     fn machine(&mut self, plus: bool) {
         self.plugged_into(plus);
     }
@@ -982,6 +991,8 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
             texture: RgbImage::new(M::ACTIVE_PIXELS as u32, M::HEIGHT as u32),
             frame: None,
             full: F::default(),
+            beam_starts: Default::default(),
+            line_told_at: 0,
             x: 0,
             line: 0,
             hsync_run: 0,
@@ -1582,6 +1593,11 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         }
         if line_end {
             self.x = 0;
+            // (the edge of a VSYNC makes one flyback more, in the middle of a line: not another line)
+            if self.now - self.line_told_at >= RASTER_LINE_LENGTH as u64 / 2 {
+                self.line_told_at = self.now;
+                self.beam_starts.line = true;
+            }
             let mut follow = (0, false);
             if pulse_end {
                 // the line oscillator is referenced to the middle of the sync pulse (ACCC 14.4: the
@@ -2001,6 +2017,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         } else {
             self.texture = RgbImage::new(M::ACTIVE_PIXELS as u32, M::HEIGHT as u32);
             self.line = 0;
+            self.beam_starts.frame = true;
             // (what came before ran from no VSYNC to this one)
             self.frame_lengths = [0; 2];
         }
@@ -2029,6 +2046,7 @@ impl<M: MonitorModel, F: FullFrame> MonitorOf<M, F> {
         self.frame_lengths = [self.frame_lengths[1], self.now - self.frame_t0];
         self.frame_t0 = self.now;
         self.line = 0;
+        self.beam_starts.frame = true;
     }
 
     /// The program's next frame is not shown to the monitor: the ticks it should last, which the

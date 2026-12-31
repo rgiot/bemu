@@ -34,7 +34,7 @@
 //! `/api/breakpoints` for advanced breakpoints (memory/IO watchpoints, ranges and masks, stop or
 //! watch, conditions, see [`bemu_debug::breakpoints`]), the `watch` event for watch hits,
 //! `reason`/`kind`/`name`/`access`/`beam`/`counters`/`cmd_seq` in `z80_bp` events, `/api/counters`
-//! (named counters of the NOPs run), `/api/run_to`, the step modes, the symbols. Replies identify
+//! (named counters, of the NOPs run when made there), `/api/run_to`, the step modes, the symbols. Replies identify
 //! this emulator with `"frontend":"bemu"`.
 
 mod api_doc;
@@ -65,7 +65,8 @@ pub use parse::*;
 use stops::*;
 pub use types::*;
 use views::*;
-pub use monitor::{Files, MonitorAnswer, MonitorCompleter, MonitorCompletion, MonitorLine, MonitorLineKind, MonitorShown};
+pub use monitor::{expression_in, ExpressionPlace, Files, MonitorAnswer, MonitorCompleter, MonitorCompletion, MonitorLine, MonitorLineKind, MonitorShown};
+pub use bemu_debug::counters::{CounterBank, Laps};
 #[cfg(not(target_arch = "wasm32"))]
 pub use http::Access;
 
@@ -84,14 +85,17 @@ use serde_json::{json, Value};
 
 use bemu_basic::basic_program;
 use bemu_debug::breakpoints::{
-    AdvancedBreakpoint, BreakpointAccess, BreakpointKind, Condition, ConditionContext,
+    AdvancedBreakpoint, BreakpointAccess, BreakpointKind, Condition, ConditionContext, Constant,
     CounterAction, RunMode,
 };
+use bemu_debug::counters::{CounterId, VariableId};
+use bemu_debug::vocabulary;
 use bemu_input::keyboard::CpcKey;
 use bemu_chips::memory::PhysicalAddress;
 use bemu_core::monitor::AnyMonitor;
 use bemu_core::motherboard::{
-    AccessMaps, BusAccess, BusAccessKind, InterruptSource, Motherboard, SyncKind, NOPS_PER_FRAME,
+    AccessMaps, BoardEvent, BoardEvents, BusAccess, BusAccessKind, InterruptSource, Motherboard, SyncKind,
+    NOPS_PER_FRAME,
 };
 use bemu_chips::z80::{HasValue, InterruptMode, Reg16, Reg8};
 
@@ -281,7 +285,7 @@ const ROUTES: &[Route] = &[
     Route { path: "/api/disc", methods: &["GET", "POST", "DELETE"], summary: "the disc of a drive (?drive=0|1): GET its image as the machine has it now (a .dsk), DELETE takes it out, POST new=data puts a blank one in, swap=1 exchanges the two drives' discs", extension: true },
     Route { path: "/api/beam", methods: &["GET"], summary: "beam position (?crop=1: relative to the screenshot), also in NOPs: nop, line, frame_nop", extension: false },
     Route { path: "/api/raster_bp", methods: &["GET", "POST"], summary: "beam breakpoint: ?x=&y= (or line=, nop=, frame_nop=), enable=0 clears, add=1 keeps the others", extension: false },
-    Route { path: "/api/counters", methods: &["GET", "POST", "DELETE"], summary: "named NOP counters: list, {name, action: create|reset|start|stop}, delete (?name=)", extension: true },
+    Route { path: "/api/counters", methods: &["GET", "POST", "DELETE"], summary: "named counters: list, {name, action: create|reset|start|stop}, delete (?name=)", extension: true },
     Route { path: "/api/basic", methods: &["POST"], summary: "load a BASIC program (text body) in place of the one in RAM (?reset=1, ?run=1)", extension: false },
     Route { path: "/api/basic_state", methods: &["GET"], summary: "BASIC program and variable areas, line and statement being run", extension: false },
     Route { path: "/api/basic_export", methods: &["GET"], summary: "the BASIC program in RAM as text", extension: false },
@@ -439,9 +443,10 @@ pub struct DebugServer {
     beam: Option<Beam>,
     previous_beam: Option<Beam>,
     raster_breakpoints: Vec<RasterBreakpoint>,
-    counters: std::collections::BTreeMap<String, NopCounter>,
-    /// T-state counter after the previous instruction, for the counters.
-    counted_t_states: usize,
+    /// The counters and the variables, the system's and the user's.
+    counters: CounterBank,
+    /// What the board is to look for: what the counters that run and the breakpoints wait for.
+    wanted_events: BoardEvents,
     basic_breakpoints: std::collections::BTreeSet<u16>,
     /// BASIC statement breakpoints, by the statements' addresses (`/api/basic_listing`'s).
     basic_statement_breakpoints: std::collections::BTreeSet<u16>,
@@ -645,7 +650,7 @@ impl DebugServer {
             previous_beam: None,
             raster_breakpoints: Vec::new(),
             counters: Default::default(),
-            counted_t_states: 0,
+            wanted_events: Default::default(),
             basic_breakpoints: Default::default(),
             basic_statement_breakpoints: Default::default(),
             basic_stop_pc: None,
@@ -842,14 +847,22 @@ impl DebugServer {
         }
     }
 
-    /// The counters' NOPs, by name, for the events; `None` without counters.
+    /// The counters and the variables written, by name, for the events; `None` without any. (The
+    /// API's numbers have no sign: a negative variable is left out.)
     fn counters_map(&self) -> Option<std::collections::BTreeMap<String, u64>> {
-        (!self.counters.is_empty()).then(|| {
-            self.counters
-                .iter()
-                .map(|(name, counter)| (name.clone(), counter.t_states / T_STATES_PER_NOP as u64))
-                .collect()
-        })
+        let bank = &self.counters;
+        let counters = bank.listed().map(|id| (bank.name(id), bank.value(id)));
+        let variables = bank.variables().into_iter().map(|id| {
+            let value = bank
+                .variable_value(id)
+                .and_then(|value| u64::try_from(value).ok());
+            (bank.variable_name(id), value)
+        });
+        let map: std::collections::BTreeMap<_, _> = counters
+            .chain(variables)
+            .filter_map(|(name, value)| Some((name.to_owned(), value?)))
+            .collect();
+        (!map.is_empty()).then_some(map)
     }
 
     /// Whether the firmware's entries are named (`TXT_OUTPUT` for &BB5A) where the program has no
@@ -1043,7 +1056,7 @@ impl DebugServer {
     /// and runs with its accesses logged, which is slower.
     pub fn set_tracing_bus(&mut self, on: bool, motherboard: &mut Motherboard) {
         self.tracing_bus = on;
-        motherboard.watch_bus(self.watches_bus());
+        self.watch_what_is_needed(motherboard);
     }
 
     pub fn traces_bus(&self) -> bool {
@@ -1205,8 +1218,7 @@ impl DebugServer {
         self.break_on_bad_hsync = false;
         self.break_on_interrupt = false;
         // (the bus is still watched for what is not a breakpoint: the Access map, a trace)
-        motherboard.watch_bus(self.watches_bus());
-        motherboard.watch_syncs(false);
+        self.watch_what_is_needed(motherboard);
         self.command();
     }
 
@@ -1228,7 +1240,7 @@ impl DebugServer {
             || self.autostart.is_some()
             || self.pending_basic.is_some()
             || self.basic_target.is_some()
-            || !self.counters.is_empty()
+            || self.counters.runs()
             || self.recording_history
             // the accesses the board logs are taken after each instruction, or pile up unread
             || self.tracing_bus
@@ -1346,18 +1358,22 @@ impl DebugServer {
 
     /// The times the counter `name` ran, from a start to a stop.
     pub fn laps(&self, name: &str) -> Laps {
-        self.counters.get(name).map_or_else(Laps::default, |counter| counter.laps)
+        self.counters
+            .counter(name)
+            .map(|id| self.counters.laps(id))
+            .unwrap_or_default()
     }
 
-    /// The counters' names and NOPs, and whether each runs.
+    /// The counters' names and values, and whether each runs: the user's, and those of the system
+    /// that run.
     pub fn counters(&self) -> Vec<(String, u64, bool)> {
-        self.counters
-            .iter()
-            .map(|(name, c)| {
+        let bank = &self.counters;
+        bank.listed()
+            .map(|id| {
                 (
-                    name.clone(),
-                    c.t_states / T_STATES_PER_NOP as u64,
-                    c.running,
+                    bank.name(id).to_owned(),
+                    bank.value(id).unwrap_or(0),
+                    bank.is_running(id),
                 )
             })
             .collect()
@@ -1566,7 +1582,7 @@ impl DebugServer {
             ("GET", "/api/basic_vars") => basic_vars(request, motherboard),
             ("POST", "/api/basic_bp") => self.set_basic_breakpoints(request),
             ("POST", "/api/basic_runto") => self.basic_run_to(request),
-            ("DELETE", "/api/counters") => self.delete_counters(request),
+            ("DELETE", "/api/counters") => self.delete_counters(request, motherboard),
             _ => unreachable!("{} {}", request.method, request.path),
         };
         result.unwrap_or_else(ApiError::response)

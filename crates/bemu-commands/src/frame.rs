@@ -16,7 +16,7 @@ use bemu_basic::basic_program;
 use bemu_core::monitor::AnyMonitor;
 #[cfg(test)]
 use bemu_core::monitor::Monitor;
-use bemu_core::motherboard::{IoWriteNotes, Motherboard, RunEnd};
+use bemu_core::motherboard::{BoardEvent, IoWriteNotes, Motherboard, RunEnd};
 use bemu_display::overlay::Overlay;
 
 /// The T-states of a PAL frame (312 lines of 64 µs).
@@ -58,6 +58,8 @@ pub fn can_run_unseen(motherboard: &Motherboard) -> bool {
         .joystick_port()
         .is_some_and(|device| device.sees_the_screen())
         && !motherboard.has_pc_trigger()
+        // (a debugger that waits for the beam needs the monitor)
+        && ![BoardEvent::Line, BoardEvent::Frame].iter().any(|event| motherboard.watched_events().has(*event))
 }
 
 /// The beam position (line since the frame started, NOP in the line: a raster breakpoint's) of
