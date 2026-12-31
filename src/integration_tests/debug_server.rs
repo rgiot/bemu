@@ -820,6 +820,61 @@ fn sync_breakpoints_stop_on_an_unusual_vsync_or_hsync() {
     assert!(!server.breaks_on_bad_hsync() && !mb.watches_syncs());
 }
 
+/// The calls of a routine counted by an expression are those it counts itself, with interrupts
+/// taken at its first instruction too, and an LDIR there.
+#[test]
+fn an_expression_counts_the_calls_of_a_routine() {
+    let (mut server, mut mb) = (server(), machine());
+    let mut monitor = crate::monitor::Monitor::default();
+    mb.write_buffer(0x0038, &[0xfb, 0xc9]);
+    crtc_program(&mut mb, 0x4000, STANDARD_CRTC);
+    mb.set_pc(0x4000);
+    for _ in 0..4 {
+        crate::frame::run_frame(&mut mb, &mut monitor, Some(&mut server), None, 4 * 40_000);
+    }
+    // IM 1; EI; loop: LD HL,&7000; LD DE,&7100; LD BC,3; CALL &5000; JR loop
+    mb.write_buffer(
+        0x4800,
+        &[
+            0xed, 0x56, 0xfb, 0x21, 0x00, 0x70, 0x11, 0x00, 0x71, 0x01, 0x03, 0x00, 0xcd, 0x00,
+            0x50, 0x18, 0xf2,
+        ],
+    );
+    // LDIR; LD HL,(&6000); INC HL; LD (&6000),HL; RET
+    mb.write_buffer(
+        0x5000,
+        &[0xed, 0xb0, 0x2a, 0x00, 0x60, 0x23, 0x22, 0x00, 0x60, 0xc9],
+    );
+    mb.write_buffer(0x6000, &[0, 0]);
+    mb.set_pc(0x4800);
+    let said = server.monitor(
+        "counter new calls on if PC = &5000\ncounter new ends on PC = &5009\n\
+         counter new ints on if PC = &0038\ncounter new per on PC = &5000 reset if PC = &0038 backup PER_INT",
+        &mut mb,
+    );
+    assert!(said.error.is_none(), "{:?}", said.error);
+    server.set_paused(false);
+    for _ in 0..50 {
+        crate::frame::run_frame(&mut mb, &mut monitor, Some(&mut server), None, 4 * 40_000);
+    }
+    let bank = server.counter_bank();
+    let value = |name: &str| bank.value(bank.counter(name).unwrap()).unwrap();
+    let calls = u64::from(mb.read_byte(0x6000)) + 256 * u64::from(mb.read_byte(0x6001));
+    assert!(
+        calls > 10_000 && value("ints") > 200,
+        "{calls} {}",
+        value("ints")
+    );
+    // (a call begun counts, before the routine counts it)
+    let begun = u64::from((0x5000..0x5009).contains(&mb.pc()));
+    assert_eq!(
+        (value("calls"), value("ends")),
+        (calls + begun, calls),
+        "PC {:04X}",
+        mb.pc()
+    );
+}
+
 /// The system's counters: a screen of 312 lines, then one of 304, their lengths traced; and a
 /// stop on the first frame of another length. A counter defined as they are has their values.
 #[test]

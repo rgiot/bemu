@@ -290,6 +290,14 @@ impl Condition {
         self.run(context, true).unwrap_or(0)
     }
 
+    /// The machine's values it reads.
+    pub fn constants(&self) -> impl Iterator<Item = Constant> + '_ {
+        self.code.iter().filter_map(|op| match op {
+            Op::Constant(constant) => Some(*constant),
+            _ => None,
+        })
+    }
+
     /// The counters it reads.
     pub fn counters(&self) -> impl Iterator<Item = CounterId> + '_ {
         self.code.iter().filter_map(|op| match op {

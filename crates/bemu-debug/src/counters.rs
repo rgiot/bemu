@@ -11,16 +11,21 @@ use std::collections::VecDeque;
 
 use bemu_core::motherboard::{BoardEvent, BoardEvents, Motherboard};
 
+use crate::condition::{Condition, ConditionContext, Constant};
+
 const T_STATES_PER_NOP: usize = 4;
 
 /// What makes a counter go up, or go back to 0.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Trigger {
     /// The Z80 ran a NOP's time, a microsecond.
     Nop,
     Event(BoardEvent),
     /// The variable is written (with this value, if one is given).
     Variable(VariableId, Option<i64>),
+    /// The expression, a breakpoint's condition, holds when an instruction is over and did not
+    /// before it (`PC = &4000`: the routine there is called).
+    Expression(Condition),
 }
 
 /// A counter: it stays the same for a name, deleted then defined again included.
@@ -49,11 +54,17 @@ pub const SYSTEM_VARIABLES: [(VariableId, &str); 2] = [
 ];
 
 /// What a counter counts, when it goes back to 0 and where it leaves what it had.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CounterDefinition {
     pub counts: Trigger,
     pub reset: Option<Trigger>,
     pub backup: Option<VariableId>,
+}
+
+impl CounterDefinition {
+    fn triggers(&self) -> impl Iterator<Item = &Trigger> {
+        std::iter::once(&self.counts).chain(&self.reset)
+    }
 }
 
 impl Default for CounterDefinition {
@@ -111,6 +122,24 @@ struct Counter {
     laps: Laps,
     /// What it had each time its trigger reset it, the oldest first.
     resets: VecDeque<u64>,
+    counts_if: Seen,
+    reset_if: Seen,
+}
+
+/// What an expression said when it was last looked at.
+#[derive(Debug, Clone, Copy, Default)]
+struct Seen {
+    /// `None`: not looked at since the counter runs.
+    held: Option<bool>,
+    /// It did not hold the time before.
+    began: bool,
+}
+
+impl Seen {
+    fn see(&mut self, holds: bool) {
+        self.began = holds && self.held == Some(false);
+        self.held = Some(holds);
+    }
 }
 
 impl Counter {
@@ -124,6 +153,8 @@ impl Counter {
             started_at: 0,
             laps: Laps::default(),
             resets: VecDeque::new(),
+            counts_if: Seen::default(),
+            reset_if: Seen::default(),
         }
     }
 
@@ -135,6 +166,19 @@ impl Counter {
         (self.value, self.started_at) = (0, 0);
     }
 }
+
+/// An interrupt taken while expressions held: if they still do once its handler returns, they do
+/// not begin to (an LDIR interrupted where a routine starts is not another call).
+#[derive(Debug, Clone)]
+struct Interrupted {
+    /// The stack once the handler has returned.
+    sp: u16,
+    /// Of each counter: the expression it counts, the one that resets it.
+    held: Vec<(bool, bool)>,
+}
+
+/// The interrupts in an interrupt that are followed.
+const INTERRUPTED_KEPT: usize = 8;
 
 /// `t_state`, the microsecond it is in counted whole: an instruction may end before its own does.
 fn micro(t_state: usize) -> usize {
@@ -155,6 +199,9 @@ pub struct CounterBank {
     variables: Vec<Named<Option<i64>>>,
     /// The events a counter that runs waits for.
     wanted: BoardEvents,
+    /// A counter that runs waits for an expression.
+    expressions: bool,
+    interrupted: Vec<Interrupted>,
     /// The T-state the NOPs are counted up to.
     at: usize,
 }
@@ -165,6 +212,8 @@ impl Default for CounterBank {
             counters: Vec::new(),
             variables: Vec::new(),
             wanted: BoardEvents::default(),
+            expressions: false,
+            interrupted: Vec::new(),
             at: 0,
         };
         let counted = [Trigger::Nop, Trigger::Event(BoardEvent::Line)];
@@ -237,7 +286,7 @@ impl CounterBank {
         if self.counters.len().max(self.variables.len()) >= usize::from(u16::MAX) {
             return Err("too many counters".to_owned());
         }
-        if self.feeds_itself(definition) {
+        if self.feeds_itself(&definition) {
             return Err("this counter would be reset by the variable it writes".to_owned());
         }
         let counter = Counter::new(definition, running);
@@ -267,13 +316,13 @@ impl CounterBank {
 
     /// Whether writing the variable `definition` backs up into would, from counter to counter,
     /// write it again.
-    fn feeds_itself(&self, definition: CounterDefinition) -> bool {
+    fn feeds_itself(&self, definition: &CounterDefinition) -> bool {
         let written_by =
-            |definition: &CounterDefinition| match (definition.reset, definition.backup) {
-                (Some(Trigger::Variable(from, _)), Some(to)) => Some((from, to)),
+            |definition: &CounterDefinition| match (&definition.reset, definition.backup) {
+                (Some(Trigger::Variable(from, _)), Some(to)) => Some((*from, to)),
                 _ => None,
             };
-        let Some((goal, first)) = written_by(&definition) else {
+        let Some((goal, first)) = written_by(definition) else {
             return false;
         };
         let links: Vec<_> = self
@@ -337,6 +386,7 @@ impl CounterBank {
             change(counter);
             if !ran && counter.runs() {
                 counter.whole = false;
+                (counter.counts_if, counter.reset_if) = Default::default();
             }
         }
         self.look_for_what_is_wanted();
@@ -370,7 +420,7 @@ impl CounterBank {
     pub fn forget(&mut self, id: CounterId) {
         self.change(id, |counter| {
             let needed = counter.needed;
-            *counter = Counter::new(counter.definition, counter.running);
+            *counter = Counter::new(counter.definition.clone(), counter.running);
             counter.needed = needed;
         });
     }
@@ -384,32 +434,34 @@ impl CounterBank {
         variables: &[VariableId],
         events: &[BoardEvent],
     ) {
-        let mut read = variables.to_vec();
+        let (mut counted, mut read) = (counters.to_vec(), variables.to_vec());
         // what the counters that run wait for is needed too
         for definition in self
             .counters
             .iter()
             .flat_map(|c| &c.held)
             .filter(|c| c.running)
-            .map(|c| c.definition)
+            .map(|c| &c.definition)
         {
-            for trigger in [Some(definition.counts), definition.reset]
-                .into_iter()
-                .flatten()
-            {
-                if let Trigger::Variable(id, _) = trigger {
-                    read.push(id);
+            for trigger in definition.triggers() {
+                match trigger {
+                    Trigger::Variable(id, _) => read.push(*id),
+                    Trigger::Expression(expression) => {
+                        counted.extend(expression.counters());
+                        read.extend(expression.variables());
+                    }
+                    Trigger::Nop | Trigger::Event(_) => {}
                 }
             }
         }
         for (id, _) in SYSTEM_COUNTERS {
             let CounterDefinition { reset, backup, .. } =
                 self.definition(id).expect("never deleted");
-            let needed = counters.contains(&id)
+            let needed = counted.contains(&id)
                 || backup.is_some_and(|backup| read.contains(&backup))
                 || events
                     .iter()
-                    .any(|event| reset == Some(Trigger::Event(*event)));
+                    .any(|event| *reset == Some(Trigger::Event(*event)));
             if self.get(id).is_some_and(|counter| counter.needed != needed) {
                 self.change(id, |counter| counter.needed = needed);
             }
@@ -417,23 +469,24 @@ impl CounterBank {
     }
 
     fn look_for_what_is_wanted(&mut self) {
-        let mut wanted = BoardEvents::default();
+        let (mut wanted, mut expressions) = (BoardEvents::default(), false);
         for counter in self
             .counters
             .iter()
             .flat_map(|c| &c.held)
             .filter(|c| c.runs())
         {
-            for trigger in [Some(counter.definition.counts), counter.definition.reset]
-                .into_iter()
-                .flatten()
-            {
-                if let Trigger::Event(event) = trigger {
-                    wanted.add(event);
+            for trigger in counter.definition.triggers() {
+                match trigger {
+                    Trigger::Event(event) => wanted.add(*event),
+                    Trigger::Expression(_) => expressions = true,
+                    Trigger::Nop | Trigger::Variable(..) => {}
                 }
             }
         }
-        self.wanted = wanted;
+        (self.wanted, self.expressions) = (wanted, expressions);
+        // (they may be of other counters now)
+        self.interrupted.clear();
     }
 
     // ------------------------------------------------------------ read
@@ -505,8 +558,8 @@ impl CounterBank {
         self.get(id).is_some_and(|counter| counter.running)
     }
 
-    pub fn definition(&self, id: CounterId) -> Option<CounterDefinition> {
-        self.get(id).map(|counter| counter.definition)
+    pub fn definition(&self, id: CounterId) -> Option<&CounterDefinition> {
+        self.get(id).map(|counter| &counter.definition)
     }
 
     pub fn laps(&self, id: CounterId) -> Laps {
@@ -541,13 +594,14 @@ impl CounterBank {
         ids
     }
 
-    /// `line`, `NAME = 3`: a trigger as it is written.
-    pub fn told(&self, trigger: Trigger) -> String {
+    /// `line`, `NAME=3`, `if PC = &4000`: a trigger as it is written.
+    pub fn told(&self, trigger: &Trigger) -> String {
         match trigger {
             Trigger::Nop => "nop".to_owned(),
             Trigger::Event(event) => event.name().to_owned(),
-            Trigger::Variable(id, None) => self.variable_name(id).to_owned(),
-            Trigger::Variable(id, Some(value)) => format!("{}={value}", self.variable_name(id)),
+            Trigger::Variable(id, None) => self.variable_name(*id).to_owned(),
+            Trigger::Variable(id, Some(value)) => format!("{}={value}", self.variable_name(*id)),
+            Trigger::Expression(expression) => format!("if {}", expression.source()),
         }
     }
 
@@ -575,9 +629,120 @@ impl CounterBank {
         self.time_is(motherboard.t_state_counter().value());
     }
 
+    /// Whether a counter that runs waits for an expression: [`Self::look_at_expressions`] is to
+    /// be called after each instruction.
+    #[inline]
+    pub fn waits_for_expressions(&self) -> bool {
+        self.expressions
+    }
+
+    /// An interrupt was just taken, whose handler will leave the stack at `sp`. To call before
+    /// [`Self::look_at_expressions`].
+    pub fn interrupt_taken(&mut self, sp: u16) {
+        let held = |seen: Seen| seen.held == Some(true);
+        let held: Vec<_> = self
+            .counters
+            .iter()
+            .map(|c| match &c.held {
+                Some(c) => (held(c.counts_if), held(c.reset_if)),
+                None => (false, false),
+            })
+            .collect();
+        if held.iter().any(|(counts, reset)| *counts || *reset) {
+            if self.interrupted.len() == INTERRUPTED_KEPT {
+                self.interrupted.remove(0);
+            }
+            self.interrupted.push(Interrupted { sp, held });
+        }
+    }
+
+    /// Back where an interrupt was taken: what held there still does.
+    fn back_from_interrupt(&mut self, machine: &impl ConditionContext) {
+        let sp = machine.constant(Constant::Sp);
+        let is_it = |i: &Interrupted| sp == Some(i.sp.into());
+        let Some(at) = self.interrupted.iter().rposition(is_it) else {
+            return;
+        };
+        let interrupted = self.interrupted.swap_remove(at);
+        self.interrupted.truncate(at);
+        for (counter, (counts, reset)) in self.counters.iter_mut().zip(interrupted.held) {
+            if let Some(counter) = &mut counter.held {
+                for (seen, held) in [
+                    (&mut counter.counts_if, counts),
+                    (&mut counter.reset_if, reset),
+                ] {
+                    if held {
+                        seen.held = Some(true);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The machine is as `machine` says, an instruction being over and what happened in it
+    /// counted: the counters whose expression begins to hold go up, then those reset so are. All the
+    /// expressions are looked at first: none sees what another one just did.
+    pub fn look_at_expressions(&mut self, machine: &impl ConditionContext) {
+        if !self.interrupted.is_empty() {
+            self.back_from_interrupt(machine);
+        }
+        self.see_expressions(machine, false);
+        for counter in self.counters.iter_mut().flat_map(|c| &mut c.held) {
+            if std::mem::take(&mut counter.counts_if.began) {
+                counter.value += 1;
+            }
+        }
+        for at in 0..self.counters.len() {
+            let began = |c: &mut Counter| std::mem::take(&mut c.reset_if.began);
+            if self.counters[at].held.as_mut().is_some_and(began) {
+                self.reset_by_trigger(at);
+            }
+        }
+    }
+
+    /// Counters may have been started: what their expressions say already is not something that
+    /// happens.
+    pub fn look_at_new_expressions(&mut self, machine: &impl ConditionContext) {
+        if self.expressions {
+            self.see_expressions(machine, true);
+        }
+    }
+
+    fn see_expressions(&mut self, machine: &impl ConditionContext, new_only: bool) {
+        for at in 0..self.counters.len() {
+            let Some(counter) = self.counters[at].held.as_ref().filter(|c| c.runs()) else {
+                continue;
+            };
+            let context = WithBank {
+                bank: self,
+                machine,
+            };
+            let look = |trigger: Option<&Trigger>, seen: Seen| match trigger {
+                Some(Trigger::Expression(expression)) if !new_only || seen.held.is_none() => {
+                    Some(expression.holds(&context))
+                }
+                _ => None,
+            };
+            let counts = look(Some(&counter.definition.counts), counter.counts_if);
+            let reset = look(counter.definition.reset.as_ref(), counter.reset_if);
+            if let Some(counter) = &mut self.counters[at].held {
+                counts
+                    .into_iter()
+                    .for_each(|holds| counter.counts_if.see(holds));
+                reset
+                    .into_iter()
+                    .for_each(|holds| counter.reset_if.see(holds));
+            }
+        }
+    }
+
     /// The machine is at another time, with nothing run (a step back, a run nobody followed).
     pub fn time_moved(&mut self, motherboard: &Motherboard) {
         self.at = micro(motherboard.t_state_counter().value());
+        for counter in self.counters.iter_mut().flat_map(|c| &mut c.held) {
+            (counter.counts_if, counter.reset_if) = Default::default();
+        }
+        self.interrupted.clear();
     }
 
     /// The machine ran up to the T-state `now`.
@@ -596,41 +761,46 @@ impl CounterBank {
     /// Write a variable: the counters it is a trigger of see it.
     pub fn write(&mut self, id: VariableId, value: i64) {
         self.variables[usize::from(id.0)].held = Some(Some(value));
-        self.fire(&|trigger| matches!(trigger, Trigger::Variable(of, only) if of == id && only.is_none_or(|only| only == value)));
+        self.fire(&|trigger| matches!(trigger, Trigger::Variable(of, only) if *of == id && only.is_none_or(|only| only == value)));
     }
 
     fn event(&mut self, event: BoardEvent) {
-        self.fire(&|trigger| trigger == Trigger::Event(event));
+        self.fire(&|trigger| *trigger == Trigger::Event(event));
     }
 
     /// The counters that wait for this go up, then those it resets are. (One variable's write may
     /// cause another's, never its own: see [`Self::feeds_itself`].)
-    fn fire(&mut self, is_it: &dyn Fn(Trigger) -> bool) {
+    fn fire(&mut self, is_it: &dyn Fn(&Trigger) -> bool) {
         for counter in self.counters.iter_mut().flat_map(|c| &mut c.held) {
-            if counter.runs() && is_it(counter.definition.counts) {
+            if counter.runs() && is_it(&counter.definition.counts) {
                 counter.value += 1;
             }
         }
         for at in 0..self.counters.len() {
-            let Some(counter) = &mut self.counters[at].held else {
-                continue;
-            };
-            if !counter.runs() || !counter.definition.reset.is_some_and(is_it) {
-                continue;
+            let is_reset = |c: &Counter| c.runs() && c.definition.reset.as_ref().is_some_and(is_it);
+            if self.counters[at].held.as_ref().is_some_and(is_reset) {
+                self.reset_by_trigger(at);
             }
-            let had = counter.value;
-            counter.back_to_0();
-            // (it was started in the middle: not a whole count)
-            if !std::mem::replace(&mut counter.whole, true) {
-                continue;
-            }
-            if counter.resets.len() == RESETS_KEPT {
-                counter.resets.pop_front();
-            }
-            counter.resets.push_back(had);
-            if let Some(backup) = counter.definition.backup {
-                self.write(backup, had as i64);
-            }
+        }
+    }
+
+    /// What resets the counter `at` happened.
+    fn reset_by_trigger(&mut self, at: usize) {
+        let Some(counter) = &mut self.counters[at].held else {
+            return;
+        };
+        let had = counter.value;
+        counter.back_to_0();
+        // (it was started in the middle: not a whole count)
+        if !std::mem::replace(&mut counter.whole, true) {
+            return;
+        }
+        if counter.resets.len() == RESETS_KEPT {
+            counter.resets.pop_front();
+        }
+        counter.resets.push_back(had);
+        if let Some(backup) = counter.definition.backup {
+            self.write(backup, had as i64);
         }
     }
 
@@ -639,7 +809,9 @@ impl CounterBank {
     /// Define a counter as `text` says: a name, then in any order `on` a trigger (`nop` without
     /// it), `reset` a trigger, `backup` (or `keep`) a variable. A trigger is `nop`, `line`, `frame`, `vsync`,
     /// `hsync`, `sync`, `interrupt`, or a variable (`LENGTH`: each time it is written, `LENGTH=312`: with
-    /// this value).
+    /// this value), or `if` an expression ([`Condition`]'s language, up to the next of these words): each
+    /// time it begins to hold. `if` may be left out where nothing else can be meant
+    /// (`PC = &4000`).
     pub fn define_as(&mut self, text: &str) -> Result<CounterId, String> {
         // (with an error, nothing is left of it)
         let mut bank = self.clone();
@@ -649,13 +821,14 @@ impl CounterBank {
     }
 
     fn read_definition(&mut self, text: &str) -> Result<CounterId, String> {
-        let mut words = text.split_whitespace();
+        let mut words = text.split_whitespace().peekable();
         let name = words.next().ok_or("a counter needs a name")?;
         check_name(name)?;
         if self.variable(name).is_some() {
             return Err(format!("{name} is a variable: another name"));
         }
-        let mut definition = CounterDefinition::default();
+        // (known from here on: its own expressions may read it)
+        let id = self.define(name, CounterDefinition::default(), false)?;
         let (mut on, mut reset, mut backup) = (None, None, None);
         while let Some(word) = words.next() {
             let place = match word.to_ascii_lowercase().as_str() {
@@ -664,21 +837,27 @@ impl CounterBank {
                 "backup" | "keep" => &mut backup,
                 _ => return Err(format!("{word}: on, reset or backup")),
             };
-            let value = words.next().ok_or_else(|| format!("{word}: what?"))?;
+            let mut value = String::new();
+            while let Some(part) = words.next_if(|word| !is_among(word, &PLACES)) {
+                value.push_str(if value.is_empty() { "" } else { " " });
+                value.push_str(part);
+            }
+            if value.is_empty() {
+                return Err(format!("{word}: what?"));
+            }
             if place.replace(value).is_some() {
                 return Err(format!("{word} is said twice"));
             }
         }
+        let mut definition = CounterDefinition::default();
         if let Some(on) = on {
-            definition.counts = self.trigger(on)?;
+            definition.counts = self.trigger(&on)?;
         }
-        definition.reset = reset.map(|reset| self.trigger(reset)).transpose()?;
+        definition.reset = reset.map(|reset| self.trigger(&reset)).transpose()?;
         if let Some(name) = backup {
-            definition.backup = Some(self.variable_called(name)?);
+            definition.backup = Some(self.variable_called(&name)?);
         }
-        if self.variable(name).is_some() {
-            return Err(format!("{name}: a counter and a variable need a name each"));
-        }
+        self.counters[usize::from(id.0)].held = None;
         self.define(name, definition, true)
     }
 
@@ -704,38 +883,62 @@ impl CounterBank {
     }
 
     fn trigger(&mut self, text: &str) -> Result<Trigger, String> {
-        let (name, value) = match text.split_once('=') {
-            Some((name, value)) => {
-                let (minus, digits) = value
-                    .strip_prefix('-')
-                    .map_or((false, value), |digits| (true, digits));
-                let number = bemu_base::numbers::parse(digits)
-                    .ok_or_else(|| format!("{value}: not a number"))?;
-                (
-                    name,
-                    Some(if minus {
-                        -i64::from(number)
-                    } else {
-                        i64::from(number)
-                    }),
-                )
-            }
-            None => (text, None),
-        };
-        match (BoardEvent::named(name), value) {
-            (Some(event), None) => Ok(Trigger::Event(event)),
-            (None, None) if name.eq_ignore_ascii_case("nop") => Ok(Trigger::Nop),
-            (None, _) => Ok(Trigger::Variable(self.variable_called(name)?, value)),
-            (Some(_), Some(_)) => Err(format!("{name} has no value")),
+        let after_if = text
+            .get(..2)
+            .filter(|word| word.eq_ignore_ascii_case("if"))
+            .map(|_| &text[2..])
+            .filter(|left| !left.starts_with(is_name_char));
+        if let Some(expression) = after_if {
+            return self.expression(expression);
         }
+        if let Some(event) = BoardEvent::named(text) {
+            return Ok(Trigger::Event(event));
+        }
+        if text.eq_ignore_ascii_case("nop") {
+            return Ok(Trigger::Nop);
+        }
+        if text.chars().all(is_name_char) {
+            return Ok(Trigger::Variable(self.variable_called(text)?, None));
+        }
+        // a variable written with a value, unless its name is of something else
+        if let Some((name, value)) = text.split_once('=') {
+            let (name, value) = (name.trim(), value.trim());
+            let (sign, digits) = value
+                .strip_prefix('-')
+                .map_or((1, value), |digits| (-1, digits));
+            // (no variable is made for what is an expression: `y = a + 1`)
+            if let Some(number) = bemu_base::numbers::parse(digits) {
+                if let Ok(id) = self.variable_called(name) {
+                    return Ok(Trigger::Variable(id, Some(sign * i64::from(number))));
+                }
+            }
+        }
+        self.expression(text)
+    }
+
+    fn expression(&self, text: &str) -> Result<Trigger, String> {
+        let expression = Condition::parse_with(text.trim(), self)?;
+        // (0 here, always: better said than counted wrong)
+        if expression.constants().any(|constant| {
+            matches!(
+                constant,
+                Constant::Address | Constant::Value | Constant::OldValue
+            )
+        }) {
+            return Err(
+                "ADDRESS, VALUE and OLDVALUE are only known by a memory or I/O breakpoint"
+                    .to_owned(),
+            );
+        }
+        Ok(Trigger::Expression(expression))
     }
 
     /// What [`Self::define_as`] would read: `lines on line reset vsync backup LENGTH`.
     pub fn defined_as(&self, id: CounterId) -> String {
         let mut text = self.name(id).to_owned();
         if let Some(definition) = self.definition(id) {
-            text.push_str(&format!(" on {}", self.told(definition.counts)));
-            if let Some(reset) = definition.reset {
+            text.push_str(&format!(" on {}", self.told(&definition.counts)));
+            if let Some(reset) = &definition.reset {
                 text.push_str(&format!(" reset {}", self.told(reset)));
             }
             if let Some(backup) = definition.backup {
@@ -746,12 +949,47 @@ impl CounterBank {
     }
 }
 
+/// What an expression of a counter reads: the machine, and the bank it is in.
+struct WithBank<'a, M> {
+    bank: &'a CounterBank,
+    machine: &'a M,
+}
+
+impl<M: ConditionContext> ConditionContext for WithBank<'_, M> {
+    fn constant(&self, constant: Constant) -> Option<i64> {
+        self.machine.constant(constant)
+    }
+    fn counter(&self, id: CounterId) -> Option<i64> {
+        self.bank.value(id).map(|value| value as i64)
+    }
+    fn variable(&self, id: VariableId) -> Option<i64> {
+        self.bank.variable_value(id)
+    }
+    fn peek(&self, address: u16) -> u8 {
+        self.machine.peek(address)
+    }
+}
+
+/// The words that begin a part of a definition ([`CounterBank::define_as`]).
+const PLACES: [&str; 4] = ["on", "reset", "backup", "keep"];
+
+fn is_among(word: &str, words: &[&str]) -> bool {
+    words.iter().any(|other| word.eq_ignore_ascii_case(other))
+}
+
+fn is_name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
 /// A name a condition can read: letters, digits and `_`, and none of the machine's own values.
 pub fn check_name(name: &str) -> Result<(), String> {
     let word = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        && name.chars().all(is_name_char);
     if !word {
         return Err(format!("{name}: a name is made of letters, digits and _"));
+    }
+    if is_among(name, &PLACES) || name.eq_ignore_ascii_case("if") {
+        return Err(format!("{name} is a word of the definitions: another name"));
     }
     if crate::condition::is_taken(name) {
         return Err(format!("{name} is the machine's own: another name"));
@@ -926,10 +1164,18 @@ mod test {
             "x at line",
             "x on vsync=2",
             "x on y=z",
+            "x on y=a+1",
             "x backup PC",
             "x reset not",
             "VSYNC_NOPS_ELAPSED",
             "x on my-line",
+            "x on if",
+            "x on if y",
+            "x on if PC =",
+            "x on if VALUE = 3",
+            "x on (PC = 1",
+            "reset on line",
+            "x backup if",
         ] {
             assert!(bank.define_as(wrong).is_err(), "{wrong}");
         }
@@ -939,5 +1185,79 @@ mod test {
         assert!(bank.set("X", 1).is_err() && bank.set("y", 1).is_ok());
         // a counter may have the name of an event
         assert!(bank.define_as("frame").is_ok());
+    }
+
+    /// A machine with only a PC and an A.
+    struct Machine(i64, i64);
+
+    impl ConditionContext for Machine {
+        fn constant(&self, constant: Constant) -> Option<i64> {
+            match constant {
+                Constant::Pc => Some(self.0),
+                Constant::A => Some(self.1),
+                _ => None,
+            }
+        }
+        fn peek(&self, _: u16) -> u8 {
+            0
+        }
+    }
+
+    #[test]
+    fn an_expression_is_a_trigger_when_it_begins_to_hold() {
+        let mut bank = CounterBank::default();
+        let calls = bank
+            .define_as("calls on PC = &4000 reset if A = 1 AND PC < &100 backup had")
+            .unwrap();
+        assert_eq!(
+            bank.defined_as(calls),
+            "calls on if PC = &4000 reset if A = 1 AND PC < &100 backup had"
+        );
+        let had = bank.variable("had").unwrap();
+        assert!(bank.waits_for_expressions() && bank.wanted().is_empty() && bank.runs());
+        // (there already when it starts: not a call)
+        bank.look_at_new_expressions(&Machine(0x4000, 0));
+        let mut at = |pc, a| {
+            bank.look_at_expressions(&Machine(pc, a));
+            (bank.value(calls).unwrap(), bank.variable_value(had))
+        };
+        assert_eq!(at(0x4000, 0), (0, None));
+        assert_eq!(at(0x4001, 0), (0, None));
+        assert_eq!(at(0x4000, 0), (1, None));
+        // (an LDIR that starts the routine is there for long)
+        assert_eq!(at(0x4000, 0), (1, None));
+        // a count begun in the middle is not kept
+        assert_eq!(at(0x0010, 1), (0, None));
+        assert_eq!(at(0x4000, 1), (1, None));
+        assert_eq!(at(0x0010, 0), (1, None));
+        assert_eq!(at(0x4000, 0), (2, None));
+        assert_eq!(at(0x0010, 1), (0, Some(2)));
+        bank.stop(calls);
+        assert!(!bank.waits_for_expressions());
+    }
+
+    #[test]
+    fn an_expression_reads_the_counters() {
+        let mut bank = CounterBank::default();
+        // one in three lines, by a counter that resets itself
+        let three = bank.define_as("three on line reset three = 3").unwrap();
+        let thirds = bank.define_as("thirds on if three = 2").unwrap();
+        let limited = bank.define_as("limited on line reset if limited > limit");
+        assert!(limited.is_err(), "limit is not known");
+        bank.set("limit", 4).unwrap();
+        bank.define_as("limited on line reset if limited > limit")
+            .unwrap();
+        bank.look_at_new_expressions(&Machine(0, 0));
+        for _ in 0..9 {
+            lines(&mut bank, 1);
+            bank.look_at_expressions(&Machine(0, 0));
+        }
+        assert_eq!((bank.value(three), bank.value(thirds)), (Some(0), Some(3)));
+        assert_eq!(bank.value(bank.counter("limited").unwrap()), Some(4));
+        // the system's counter an expression reads runs
+        bank.define_as("long on if VSYNC_NOPS_ELAPSED > 19968")
+            .unwrap();
+        bank.need(&[], &[], &[]);
+        assert!(bank.is_running(VSYNC_NOPS_ELAPSED) && !bank.is_running(VSYNC_LINES_ELAPSED));
     }
 }

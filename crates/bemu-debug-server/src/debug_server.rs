@@ -1079,6 +1079,12 @@ impl DebugServer {
         // (from now on: what nobody counted is not theirs)
         self.counters.instruction(&[], motherboard);
         self.counters.need(&read, &variables, &events);
+        self.counters.look_at_new_expressions(&MachineContext {
+            motherboard,
+            access: None,
+            beam: self.beam,
+            counters: None,
+        });
         self.wanted_events = self.counters.wanted();
         events
             .into_iter()
@@ -1258,6 +1264,19 @@ impl DebugServer {
         motherboard.watch_events(self.wanted_events);
         let events = motherboard.take_events();
         self.counters.instruction(&events, motherboard);
+        if self.counters.waits_for_expressions() {
+            if motherboard.cpu().answered_interrupt() {
+                self.counters
+                    .interrupt_taken(motherboard.sp().wrapping_add(2));
+            }
+            // (the bank reads its own)
+            self.counters.look_at_expressions(&MachineContext {
+                motherboard,
+                access: None,
+                beam: self.beam,
+                counters: None,
+            });
+        }
         // The instruction just executed: what made the accesses below.
         let executed_pc = self.fetched.as_ref().map(|(pc, _)| *pc);
         let executed = self.fetched;
@@ -2214,6 +2233,12 @@ impl DebugServer {
         self.fetched = Some((pc, instruction_bytes(motherboard, pc)));
         self.fetched_at = now;
         self.counters.time_moved(motherboard);
+        self.counters.look_at_new_expressions(&MachineContext {
+            motherboard,
+            access: None,
+            beam: self.beam,
+            counters: None,
+        });
         self.previous_beam = None;
         self.mark_applied();
         // why the machine may not be where it was: told with the stop

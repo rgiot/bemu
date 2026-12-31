@@ -241,7 +241,7 @@ const COMMANDS: &[Spec] = &[
     spec("break", &["bk"], "[load|store|exec|in|out] [<address> [<address>]] | vsync|hsync|sync|line|frame|interrupt [if <condition>]", "Stop when an address is run (the default), read, written, a port read or written, or at an event of the board (sync: the Gate Array's, line and frame: the beam's); with nothing, list the checkpoints."),
     spec("watch", &["w"], "[load|store|in|out] [<address> [<address>]] [if <condition>]", "Stop when an address is read or written (both by default)."),
     spec("trace", &["tr"], "[load|store|exec|in|out] [<address> [<address>]] | vsync|hsync|sync|line|frame|interrupt [if <condition>]", "Tell when an address is run (the default), read or written, or an event comes, without stopping."),
-    spec("counter", &["cnt"], "[new <name> [on <trigger>] [reset <trigger>] [backup <variable>] | start|stop|reset|delete <name> | history <name> [<count>]]", "The counters; or define one: what it counts (nop, the default), what resets it, the variable that keeps what it had. A trigger: nop, line, frame, vsync, hsync, sync, interrupt, a variable (each time it is written) or <variable>=<value>."),
+    spec("counter", &["cnt"], "[new <name> [on <trigger>] [reset <trigger>] [backup <variable>] | start|stop|reset|delete <name> | history <name> [<count>]]", "The counters; or define one: what it counts (nop, the default), what resets it, the variable that keeps what it had. A trigger: nop, line, frame, vsync, hsync, sync, interrupt, a variable (each time it is written), <variable>=<value>, or if <expression>, a breakpoint's condition: each time it begins to hold (counter new calls on if PC = &4000)."),
     spec("variable", &["var"], "[<name> [= <expression>]]", "The variables, or one, or write it."),
     spec("delete", &["del"], "[<checknum>]", "Remove a checkpoint, or all of them."),
     spec("condition", &["cond"], "<checknum> if <condition>", "Give a checkpoint a condition."),
@@ -364,10 +364,12 @@ fn taken(spec: &Spec, before: usize, conditioned: bool) -> Taken {
         ("io", 0) => Taken::Words(&["asic", "crtc", "fdc", "ga", "psg"]),
         ("warp", 0) => Taken::Words(&["off", "on", "toggle"]),
         ("counter", 0) => Taken::Words(&["delete", "history", "new", "reset", "start", "stop"]),
+        ("counter", _) if conditioned => Taken::Nothing,
         ("counter", at) if at >= 2 && at % 2 == 0 => Taken::Words(&["backup", "on", "reset"]),
         ("counter", at) if at >= 3 => Taken::Words(&[
             "frame",
             "hsync",
+            "if",
             "interrupt",
             "line",
             "nop",
@@ -2920,6 +2922,7 @@ mod test {
         assert_eq!(complete("cnt new mine o"), (13, texts(&["on "])));
         assert_eq!(complete("cnt new mine on l"), (16, texts(&["line "])));
         assert_eq!(complete("cnt new mine on line r"), (21, texts(&["reset "])));
+        assert_eq!(complete("cnt new mine on if"), (16, texts(&["if "])));
         assert_eq!(complete("step 1"), (5, Vec::new()));
 
         // the firmware's names once a letter is typed

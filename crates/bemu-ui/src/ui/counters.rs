@@ -8,7 +8,7 @@ use super::widgets;
 use super::window::{Cx, ViewWindow};
 
 /// What a counter counts or is reset by, as the form lists it: the word of its definition, what it is.
-const TRIGGERS: [(&str, &str); 8] = [
+const TRIGGERS: [(&str, &str); 9] = [
     ("nop", "NOPs (the Z80 advances)"),
     ("line", "Lines (the beam's x goes back)"),
     ("frame", "Frames (the beam's y goes back)"),
@@ -17,6 +17,7 @@ const TRIGGERS: [(&str, &str); 8] = [
     ("sync", "Syncs (the Gate Array starts one)"),
     ("interrupt", "Interrupts (one is asked for)"),
     ("", "A variable is written"),
+    ("if", "An expression becomes true"),
 ];
 
 /// A trigger chosen in the form.
@@ -28,6 +29,8 @@ struct TriggerField {
     variable: String,
     /// The value it is to be written with (empty: any).
     value: String,
+    /// Written as a breakpoint's condition.
+    expression: String,
 }
 
 impl TriggerField {
@@ -63,6 +66,16 @@ impl TriggerField {
                 ui.add(field(&mut self.value, "any value", 70.0))
                     .on_hover_text("Empty: each time it is written");
             }
+            if self.word == "if" {
+                let field = egui::TextEdit::singleline(&mut self.expression)
+                    .hint_text("PC = &4000")
+                    .desired_width(210.0);
+                ui.add(field).on_hover_text(
+                    "As a breakpoint's condition: registers, CRTC, beam, peek(address), counters, variables.\n\
+                     It is looked at after each instruction, and counts when it becomes true:\n\
+                     PC = &4000 counts the calls of the routine at &4000",
+                );
+            }
         });
     }
 
@@ -70,6 +83,7 @@ impl TriggerField {
     fn text(&self) -> Option<String> {
         match (self.word.as_str(), self.variable.trim(), self.value.trim()) {
             ("never", ..) => None,
+            ("if", ..) => Some(format!("if {}", self.expression.trim())),
             ("", variable, "") => Some(variable.to_owned()),
             ("", variable, value) => Some(format!("{variable}={value}")),
             (word, ..) => Some(word.to_owned()),
@@ -243,8 +257,8 @@ impl ViewWindow for Counters {
                 let name = bank.name(id).to_owned();
                 ui.label(&name);
                 ui.monospace(bank.value(id).unwrap_or(0).to_string());
-                ui.weak(bank.told(definition.counts));
-                ui.weak(definition.reset.map_or("—".to_owned(), |reset| bank.told(reset)));
+                ui.weak(bank.told(&definition.counts));
+                ui.weak(definition.reset.as_ref().map_or("—".to_owned(), |reset| bank.told(reset)));
                 ui.weak(definition.backup.map_or("—", |backup| bank.variable_name(backup)));
                 let (label, hover) = match (bank.is_asked(id), bank.is_running(id)) {
                     (true, _) => ("Stop", ""),
@@ -360,6 +374,7 @@ mod test {
                 word: word.to_owned(),
                 variable: "size".to_owned(),
                 value: "3".to_owned(),
+                expression: "PC = &4000".to_owned(),
             };
             let mut form = Form {
                 name: "mine".to_owned(),
@@ -375,7 +390,11 @@ mod test {
                 let id = bank
                     .define_as(&form.text())
                     .unwrap_or_else(|error| panic!("{}: {error}", form.text()));
-                let word = if word.is_empty() { "size=3" } else { word };
+                let word = match word {
+                    "" => "size=3",
+                    "if" => "if PC = &4000",
+                    word => word,
+                };
                 assert_eq!(
                     bank.defined_as(id),
                     format!("mine on {word} reset {word} backup kept")

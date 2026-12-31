@@ -1141,6 +1141,13 @@ the variable that keeps what it had at that reset, the last two if wanted:
 | `sync` | the Gate Array starts a pulse of the composite sync sent to the monitor |
 | `interrupt` | an interrupt is asked for |
 | a variable (`SIZE`, `SIZE=312`) | the variable is written (with this value) |
+| `if` an expression (`if PC = &4000`) | the expression, written as a breakpoint's condition, becomes true |
+
+An expression is looked at after each instruction, and counts when it holds and did not before: `counter new
+calls on if PC = &4000 reset vsync backup PER_FRAME` counts the calls of the routine at &4000 in each frame. It may
+read the other counters and the variables, and the counter itself: `counter new third on line reset if third = 3`.
+`if` may be left out where nothing else can be meant. `ADDRESS`, `VALUE` and `OLDVALUE` are refused: only a memory or
+I/O breakpoint knows them.
 
 It is filled in a form, Debug > Counters > New counter or the Counters window, or typed: `counter new lines on
 line reset vsync backup SIZE` in the monitor, `lines on line reset vsync backup SIZE` for the command
