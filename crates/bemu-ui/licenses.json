@@ -14706,7 +14706,6 @@
    "url": "https://github.com/dtolnay/thiserror",
    "builds": [
     "desktop",
-    "web",
     "android"
    ],
    "texts": [
@@ -17721,44 +17720,6 @@
     {
      "name": "LICENSE",
      "text": "c9bff75738922193"
-    }
-   ]
-  },
-  {
-   "kind": "crate",
-   "name": "ym2149",
-   "version": "0.9.1",
-   "license": "MIT",
-   "owner": "slippyex",
-   "url": "https://github.com/slippyex/ym2149-rs",
-   "builds": [
-    "desktop",
-    "web",
-    "android"
-   ],
-   "texts": [
-    {
-     "name": "MIT (SPDX)",
-     "text": "b05785f9f18e6716"
-    }
-   ]
-  },
-  {
-   "kind": "crate",
-   "name": "ym2149-common",
-   "version": "0.9.1",
-   "license": "MIT",
-   "owner": "slippyex",
-   "url": "https://github.com/slippyex/ym2149-rs",
-   "builds": [
-    "desktop",
-    "web",
-    "android"
-   ],
-   "texts": [
-    {
-     "name": "MIT (SPDX)",
-     "text": "b05785f9f18e6716"
     }
    ]
   },

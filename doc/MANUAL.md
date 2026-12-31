@@ -853,8 +853,9 @@ variant (`INP(&FF01)` reads 238 instead of 85: how software tells them apart). T
 
 ## Sound
 
-The PSG (AY-3-8912) is emulated with the [`ym2149`](https://crates.io/crates/ym2149)
-crate, clocked at the CPC's 1MHz (the gate array's CCLK). The library has no
+The PSG (AY-3-8912) counts its tones, noise and envelopes as the
+[`ym2149`](https://crates.io/crates/ym2149) crate does (the tests compare them), clocked at the
+CPC's 1MHz (the gate array's CCLK). The library has no
 audio-device dependency: enable an output and collect samples yourself.
 
 ```rust
