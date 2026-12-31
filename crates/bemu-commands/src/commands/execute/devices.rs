@@ -1541,6 +1541,24 @@ fn c4cpc_holds(mb: &Motherboard) -> String {
     }
 }
 
+/// The firmware downloaded to a PicoGX's card that has none; an error when that is left to the
+/// background.
+#[cfg(feature = "ext-picogx")]
+fn picogx_firmware(card: std::path::PathBuf) -> Result<Result<Option<&'static str>, String>, CommandError> {
+    use bemu_ext_picogx::picogx::PicoGx;
+    let fetched = crate::background::prepared("the PicoGX's firmware", move || {
+        let picogx = PicoGx::open(&card)?;
+        if !picogx.has_firmware() {
+            crate::background::may_download()?;
+        }
+        picogx.fetch_firmware()
+    });
+    match fetched {
+        Err(e) if crate::background::awaited() => Err(CommandError::Unavailable(e)),
+        fetched => Ok(fetched),
+    }
+}
+
 /// The PicoGX, in the cartridge slot: put in with its card, taken out, its menu, a cartridge.
 #[cfg(feature = "ext-picogx")]
 fn picogx(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
@@ -1552,7 +1570,8 @@ fn picogx(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
         id!("picogx-remove") | id!("picogx-menu") | id!("picogx-start") if !plugged => Err(absent()),
         id!("picogx-menu") => {
             let mb = target.motherboard_mut();
-            let fetched = mb.cartridge_device::<PicoGx>().ok_or_else(absent)?.fetch_firmware();
+            let card = mb.cartridge_device::<PicoGx>().ok_or_else(absent)?.card().to_owned();
+            let fetched = picogx_firmware(card)?;
             mb.power_on_cartridge_device().map_err(failed)?;
             mb.restart();
             said(picogx_holds(mb, fetched))
@@ -1580,7 +1599,7 @@ fn picogx(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
                 _ => arg!(command, "The PicoGX's micro SD card, a folder", ArgKind::Folder).path()?,
             };
             let picogx = PicoGx::open(&card).map_err(failed)?;
-            let fetched = picogx.fetch_firmware();
+            let fetched = picogx_firmware(card.clone())?;
             let mb = target.motherboard_mut();
             if !mb.model().is_plus() {
                 mb.change_model(CpcModel::Cpc6128Plus);

@@ -213,11 +213,16 @@ impl PicoGx {
         entries.map(|entry| self.card.join(entry.name)).collect()
     }
 
+    /// A firmware is at the top of the card.
+    pub fn has_firmware(&self) -> bool {
+        !self.firmwares().is_empty()
+    }
+
     /// Download the firmware, for its menu, to the top of a card that has none; its name when it
     /// was. To call before the cartridge is switched on.
     pub fn fetch_firmware(&self) -> Result<Option<&'static str>, String> {
         use std::io::Read;
-        if !self.firmwares().is_empty() {
+        if self.has_firmware() {
             return Ok(None);
         }
         let error = |e: &dyn std::fmt::Display| format!("{FIRMWARE_URL}: {e}");

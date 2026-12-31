@@ -1237,6 +1237,30 @@ mod archive_test {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The sounds of the disc drive come in the background, then its command goes on.
+    #[cfg(feature = "drive-sounds")]
+    #[test]
+    #[ignore = "downloads the disc drive's sounds"]
+    fn a_window_goes_on_while_a_command_downloads() {
+        let dir = std::env::temp_dir().join(format!("bemu_background_{}", std::process::id()));
+        std::env::set_var("BEMU_CONFIG_DIR", &dir);
+        let mut host = Host(Mb::default(), HostSettings::default());
+        let mut bus = CommandBus::default();
+        bus.in_background();
+        bus.push_id("audio-drive-toggle");
+        let started = std::time::Instant::now();
+        bus.run(&mut host);
+        assert!(started.elapsed().as_millis() < 100 && !host.1.drive_sounds);
+        assert!(bus.take_reports().next().is_some_and(|report| report.result.unwrap().unwrap().contains("being downloaded")));
+        while !host.1.drive_sounds {
+            assert!(started.elapsed().as_secs() < 60);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            bus.run(&mut host);
+            assert!(bus.take_reports().all(|report| report.result.is_ok()));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// The changes of a disc are lost only when the user says so.
     #[test]
     fn a_disc_with_changes_does_not_go_before_the_question() {

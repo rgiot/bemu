@@ -663,7 +663,6 @@ dependencies = [
  "delegate",
  "postcard",
  "serde",
- "ym2149",
 ]
 
 [[package]]
@@ -9010,22 +9009,6 @@ name = "yansi"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cfe53a6657fd280eaa890a3bc59152892ffa3e30101319d168b781ed6529b049"
-
-[[package]]
-name = "ym2149"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bd2271de7272f422fe8f1d9c7c3ecd7ae8f684cb8ca3f79703008b8a68f73a61"
-dependencies = [
- "thiserror 1.0.69",
- "ym2149-common",
-]
-
-[[package]]
-name = "ym2149-common"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "28dd3a5849ef612e3df0b869ab7df6ac50270018f6f366d07d66a719be41222b"
 
 [[package]]
 name = "yoke"

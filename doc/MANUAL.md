@@ -1493,7 +1493,8 @@ SymbOS could read, plugs its own and a Nova for the time (an M4 has it), gives t
 types `|SYM`. The disc is bemu's: SymbOS's files, downloaded from symbos.de the first time (24 MB), are kept in the
 folder `symbos` beside bemu's preferences, as a folder for the M4, a 500 MB image for the X-MASS and the Albireo, a DSK
 for drive A. The files of your own cards are not touched. "Plugged" puts the ROMs in, or takes them out, and
-leaves the cards as they are.
+leaves the cards as they are. What bemu downloads (this, FutureOS, impDOS, the PicoGX's firmware, the
+sounds of the disc drive) comes while the machine goes on: a message says so, and the command goes on by itself after it.
 
 The ROMs are the preview of 4 March 2025, the first that reads a disc on an Albireo. SymbOS reads and writes
 sectors: on an Albireo whose key is a folder it reads all, but saves nothing, and bemu says so; give it the
