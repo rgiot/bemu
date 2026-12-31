@@ -188,6 +188,7 @@ fn tape(sounds: &[Sound], notes: Vec<String>) -> Result<Tape, String> {
         segments: signal.segments,
         notes,
         blocks: signal.blocks,
+        ..Tape::default()
     })
 }
 

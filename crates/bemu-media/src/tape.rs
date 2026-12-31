@@ -36,7 +36,13 @@ pub struct Tape {
     pub notes: Vec<String>,
     /// The blocks of data, in the order they are played.
     blocks: Vec<TapeBlock>,
+    /// Where each [`MARK_EVERY`]th segment starts, in units (see [`Self::units_before`]).
+    #[serde(skip)]
+    marks: std::sync::OnceLock<Vec<u64>>,
 }
+
+/// The segments between two of a tape's marks: the most added up to know where one starts.
+const MARK_EVERY: usize = 4096;
 
 /// A block of data of a tape: where it starts and what it is.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -384,6 +390,7 @@ impl Tape {
             segments: signal.segments,
             notes,
             blocks: signal.blocks,
+            ..Tape::default()
         })
     }
 
@@ -394,15 +401,32 @@ impl Tape {
 
     /// How long the whole tape plays, in seconds.
     pub fn duration_seconds(&self) -> f64 {
-        let units: u64 = self
-            .segments
-            .iter()
-            .map(|segment| match segment {
-                Segment::Level { units, .. } => u64::from(*units),
-                Segment::Stop => 0,
-            })
-            .sum();
-        units as f64 / (UNITS_PER_MS as f64 * 1000.0)
+        self.units_before(self.segments.len()) as f64 / (UNITS_PER_MS as f64 * 1000.0)
+    }
+
+    /// Where the segment `index` starts (the last one ends, past it), in units. The windows ask it
+    /// at each picture, of tapes of millions of segments.
+    fn units_before(&self, index: usize) -> u64 {
+        let units = |segments: &[Segment]| -> u64 {
+            segments
+                .iter()
+                .map(|segment| match segment {
+                    Segment::Level { units, .. } => u64::from(*units),
+                    Segment::Stop => 0,
+                })
+                .sum()
+        };
+        let index = index.min(self.segments.len());
+        let marks = self.marks.get_or_init(|| {
+            let mut at = 0;
+            let starts = self.segments.chunks(MARK_EVERY).map(|segments| {
+                at += units(segments);
+                at
+            });
+            std::iter::once(0).chain(starts).collect()
+        });
+        let mark = index / MARK_EVERY;
+        marks[mark] + units(&self.segments[mark * MARK_EVERY..index])
     }
 }
 
@@ -625,13 +649,7 @@ impl TapeDeck {
 
     /// Where the head is, in seconds of tape from the start.
     pub fn position_seconds(&self) -> f64 {
-        let before: u64 = self.tape.segments[..self.index.min(self.tape.segments.len())]
-            .iter()
-            .map(|segment| match segment {
-                Segment::Level { units, .. } => u64::from(*units),
-                Segment::Stop => 0,
-            })
-            .sum();
+        let before = self.tape.units_before(self.index);
         let current = match self.tape.segments.get(self.index) {
             Some(Segment::Level { units, .. }) => i64::from(*units) - self.remaining,
             _ => 0,
@@ -767,6 +785,24 @@ mod test {
         let blocks = [0x24, 0xff, 0xff, 0x12, 0x00, 0x00, 0xff, 0xff, 0x25];
         let bytes = [&b"ZXTape!\x1a\x01\x14"[..], &blocks].concat();
         assert!(Tape::from_cdt(&bytes).is_err_and(|e| e.contains("too long")));
+    }
+
+    /// Where a segment starts, whatever the marks.
+    #[test]
+    fn the_segments_are_where_their_lengths_say() {
+        for nb in [0, 1, MARK_EVERY - 1, MARK_EVERY, 2 * MARK_EVERY + 7] {
+            let segments = (0..nb).map(|i| match i % 5 {
+                0 => Segment::Stop,
+                _ => Segment::Level { high: i % 2 == 0, units: i as u32 },
+            });
+            let tape = Tape { segments: segments.collect(), ..Tape::default() };
+            let mut at = 0;
+            for index in 0..=nb {
+                assert_eq!(tape.units_before(index), at, "{index} of {nb}");
+                at += if index % 5 == 0 { 0 } else { index as u64 };
+            }
+            assert_eq!(tape.units_before(nb + 1), tape.units_before(nb));
+        }
     }
 
     /// The motor started and up to speed: the tape has not moved yet.
