@@ -328,7 +328,7 @@
         "POST"
       ],
       "path": "/api/media",
-      "summary": "load a .sna/.dsk/.cdt/.wav/.voc/.cpr/.xpr (by content) or .bin/.amsdos (?name=, ?drive=)"
+      "summary": "load a .sna/.dsk/.cdt/.wav/.voc/.cpr/.xpr/.cro (by content) or .bin/.amsdos (?name=, ?drive=)"
     },
     {
       "doc": "/api/doc?endpoint=memmap",
