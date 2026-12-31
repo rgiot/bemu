@@ -1502,10 +1502,10 @@ fn the_registers_of_a_plus_written_anywhere_are_seen_where_the_ticks_show_them()
     registers_of_a_plus_written_anywhere(3_204_000);
 }
 
-/// The same, the program started elsewhere on the screen: at the auto precision, with the mode and
-/// the HSYNC changed, pixels just after a write of SSCR have another colour from these starts.
+/// The same, the program started elsewhere on the screen: from these starts a register of the ASIC
+/// is written on the very quarter of a microsecond an HSYNC starts in, with pixels of the display
+/// still on their way (the write came two ticks early there).
 #[test]
-#[ignore = "a known difference of the auto precision on a CPC+"]
 fn the_registers_of_a_plus_written_anywhere_from_other_starts() {
     for start in [3_200_000, 3_202_000, 3_212_000, 3_274_000] {
         registers_of_a_plus_written_anywhere(start);
