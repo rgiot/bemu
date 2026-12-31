@@ -513,7 +513,12 @@ impl Palette {
                     ui.strong(prompt.title);
                     ui.weak(egui::RichText::new(prompt.id).monospace());
                 });
-                if let ArgKind::Choice(choices) = prompt.kind {
+                let choices: Option<Vec<(&str, &str)>> = match &prompt.kind {
+                    ArgKind::Choice(choices) => Some(choices.to_vec()),
+                    ArgKind::Pick(choices) => Some(choices.iter().map(|(value, label)| (&value[..], &label[..])).collect()),
+                    _ => None,
+                };
+                if let Some(choices) = choices {
                     self.field(ui, "Choose (Backspace: back to the commands)");
                     let values: Vec<_> = choices
                         .iter()

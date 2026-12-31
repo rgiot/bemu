@@ -1,7 +1,7 @@
 //! The Sound window: the waveform of each channel of the sound chip, its note, whether it is heard;
 //! the cards' and the tape's; the volume.
 
-use bemu_chips::psg::{Psg, TRACE_HZ};
+use bemu_chips::psg::TRACE_HZ;
 use bemu_chips::trace::TRACE_LENGTH;
 use bemu_commands::commands::{self, Arg};
 
@@ -92,7 +92,7 @@ impl SoundWindow {
 
     /// The three channels of a card's AY, together.
     #[cfg(feature = "ext-playcity")]
-    fn card(&self, ui: &mut egui::Ui, name: &str, psg: &Psg) {
+    fn card(&self, ui: &mut egui::Ui, name: &str, psg: &bemu_chips::psg::Psg) {
         ui.label(name);
         for (channel, colour) in super::psg::COLOURS.into_iter().enumerate() {
             let levels: Vec<f32> = psg.trace().channel(channel).collect();

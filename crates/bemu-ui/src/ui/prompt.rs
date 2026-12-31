@@ -170,6 +170,15 @@ impl Prompt {
                     }
                 }
             }
+            ArgKind::Pick(choices) => {
+                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                    for (value, label) in choices {
+                        if ui.button(label).clicked() {
+                            answer = Answer::Given(id, Arg::Text(value.clone()));
+                        }
+                    }
+                });
+            }
             ArgKind::Decimal { min, max, .. } if LIVE.contains(&id) => {
                 ui.horizontal(|ui| {
                     let changed = ui

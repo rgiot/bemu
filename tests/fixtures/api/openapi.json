@@ -7720,7 +7720,7 @@
     },
     "/api/media": {
       "post": {
-        "description": "The body: the file. A .sna (its breakpoints and symbols set), .dsk/.hfe (or an archive holding one), .cdt or a recording of a cassette, .wav or .voc (PLAY down) and .cpr or .xpr (a CPC+ cartridge; the machine restarts) are recognised by their content; a .bin/.amsdos by ?name=.",
+        "description": "The body: the file. A .sna (its breakpoints and symbols set), .dsk/.hfe (or an archive holding one), .cdt or a recording of a cassette, .wav or .voc (PLAY down) and .cpr, .xpr or .cro (a CPC+ cartridge, the group of a CRO by ?name=games.cro#3; the machine restarts) are recognised by their content; a .bin/.amsdos by ?name=.",
         "operationId": "post_media",
         "parameters": [
           {

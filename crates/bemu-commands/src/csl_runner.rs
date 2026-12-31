@@ -239,6 +239,14 @@ pub trait CslFiles {
     }
 }
 
+/// Where a ROM of `rom_config` goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RomPlace {
+    Upper(u8),
+    Lower,
+    Multiface2,
+}
+
 /// Where the screenshots go.
 pub trait ScreenshotSink {
     /// Keep `frame` as `file` (`<name>.png`) of the screenshot directory `dir`; returns its path.
@@ -504,7 +512,7 @@ pub struct CslRunner {
     /// The CPC+ cartridge `rom_config C` names (its file and bytes), inserted at the next `reset`.
     cartridge: Option<(String, Vec<u8>)>,
     /// The upper ROMs `rom_config` names (slot, file), fitted at the next `reset`.
-    roms: Vec<(u8, String, Option<Vec<u8>>)>,
+    roms: Vec<(RomPlace, String, Option<Vec<u8>>)>,
     /// Where `rom_config` looks (`rom_dir`), else `base_dir`.
     rom_dir: Option<PathBuf>,
     /// The settings of the commands the script runs (typing delays, snapshot version).
@@ -1066,21 +1074,35 @@ impl CslRunner {
                     cpclib_csl::RomType::Cartridge => {
                         // through the script's files, not `std::fs`: a web page has bytes (`addFile`), no disc
                         let dir = self.rom_dir.clone().unwrap_or_else(|| self.base_dir.clone());
+                        // (`games.cro#3`: the group of a CRO)
+                        let (file, group) = bemu_base::roms::split_cro(config.filename.as_str());
                         let bytes = self
                             .files
-                            .cartridge(&dir, config.filename.as_str())
+                            .cartridge(&dir, file)
                             .map_err(|e| format!("rom_config {}: {e}", config.filename))?;
                         // checked now, as the script names it
-                        bemu_chips::asic::Cartridge::from_bytes(
-                            &bytes,
-                            &path.display().to_string(),
-                            None,
-                        )?;
-                        self.cartridge = Some((path.display().to_string(), bytes));
+                        let name = path.display().to_string();
+                        let groups = bemu_core::cro::to_choose(&name, &bytes);
+                        if !groups.is_empty() {
+                            let groups: String = groups.iter().map(|(number, what)| format!("#{number} {what}\n")).collect();
+                            return Err(format!("rom_config {}: which of its groups?\n{groups}", config.filename));
+                        }
+                        if bemu_base::roms::cro::Cro::is_cro(&bytes) {
+                            let cro = bemu_base::roms::cro::Cro::from_buffer(&bytes)?;
+                            bemu_base::roms::chosen_group(&cro, group)?;
+                        } else {
+                            bemu_chips::asic::Cartridge::from_bytes(&bytes, &name, None)?;
+                        }
+                        self.cartridge = Some((name, bytes));
                     }
-                    // an upper ROM, for the next reset
-                    cpclib_csl::RomType::Upper => {
-                        self.roms.retain(|(slot, _, _)| *slot != config.num);
+                    // a ROM, for the next reset
+                    _ => {
+                        let place = match &config.rom_type {
+                            cpclib_csl::RomType::Lower => RomPlace::Lower,
+                            cpclib_csl::RomType::Multiface2 => RomPlace::Multiface2,
+                            _ => RomPlace::Upper(config.num),
+                        };
+                        self.roms.retain(|(there, _, _)| *there != place);
                         let name = config.filename.as_str();
                         // where there is no disk (a web page) the file is one given as bytes; an
                         // embedded ROM (`inner://`) needs no file
@@ -1090,15 +1112,12 @@ impl CslRunner {
                             let dir = self.rom_dir.clone().unwrap_or_else(|| self.base_dir.clone());
                             Some(
                                 self.files
-                                    .rom(&dir, name)
+                                    .rom(&dir, bemu_base::roms::split_cro(name).0)
                                     .map_err(|e| format!("rom_config {name}: {e}"))?,
                             )
                         };
                         let file = if bytes.is_some() { name.to_owned() } else { path.display().to_string() };
-                        self.roms.push((config.num, file, bytes));
-                    }
-                    cpclib_csl::RomType::Lower | cpclib_csl::RomType::Multiface2 => {
-                        self.note(format!("{instruction}: not supported"))
+                        self.roms.push((place, file, bytes));
                     }
                 }
             }
@@ -1387,13 +1406,17 @@ impl CslRunner {
                     .map_err(|e| e.to_string())?,
             );
         }
-        for (slot, file, bytes) in &self.roms {
-            let arg = match bytes {
-                // the ROM's bytes, named by its slot: `rom-load` takes them as they are
-                Some(data) => Arg::Bytes { name: format!("{slot}={file}"), data: data.clone() },
-                None => Arg::Text(format!("{slot}={file}")),
+        for (place, file, bytes) in &self.roms {
+            let (command, file) = match place {
+                RomPlace::Upper(slot) => ("rom-load", format!("{slot}={file}")),
+                RomPlace::Lower => ("rom-lower-load", file.clone()),
+                RomPlace::Multiface2 => ("multiface-select-rom", file.clone()),
             };
-            commands.push(Command::with_arg("rom-load", arg).map_err(|e| e.to_string())?);
+            let arg = match bytes {
+                Some(data) => Arg::Bytes { name: file, data: data.clone() },
+                None => Arg::Text(file),
+            };
+            commands.push(Command::with_arg(command, arg).map_err(|e| e.to_string())?);
         }
         commands.push(Command::new("machine-reset-hard").map_err(|e| e.to_string())?);
         Ok(commands)
@@ -1451,6 +1474,12 @@ impl CslRunner {
                 if let Err(e) = motherboard.set_upper_rom(slot, rom.as_deref()) {
                     lost.push(format!("reset: the ROM of slot {slot} not kept: {e}"));
                 }
+            }
+        }
+        if motherboard.lower_rom() != previous.lower_rom() {
+            let rom = previous.lower_rom().map(<[u8]>::to_vec);
+            if let Err(e) = motherboard.set_lower_rom(rom.as_deref()) {
+                lost.push(format!("reset: the lower ROM not kept: {e}"));
             }
         }
         if let Some(cartridge) = previous
@@ -2226,6 +2255,25 @@ mod test {
         let mut runner = CslRunner::with_io(Box::new(MemFiles::default()), Box::new(Collected::default()), "out");
         let error = runner.run_text("csl_version 1.1\nrom_config U 5 'other.rom'\nreset\n", "x").unwrap_err();
         assert!(error.contains("no such ROM"), "{error}");
+    }
+
+    /// The lower ROM and the ROMs of a CRO, by a script: in the machine after its `reset`.
+    #[test]
+    fn a_lower_rom_and_a_rom_of_a_cro_are_given_as_bytes() {
+        use bemu_base::roms::cro::{Cro, Group, Rom, RomKind};
+        let mut group = Group::new(2, "Two");
+        group.roms = vec![
+            Rom::new(RomKind::Low, 0, 0, "OS", vec![0x11; 0x4000]),
+            Rom::new(RomKind::High, 6, 1, "TOOL", vec![0x22; 0x4000]),
+        ];
+        let mut files = MemFiles::default();
+        files.insert("set.cro", Cro::from(vec![Group::new(0, "None"), group]).to_bytes());
+        let mut runner = CslRunner::with_io(Box::new(files), Box::new(Collected::default()), "out");
+        runner
+            .run_text("csl_version 1.1\nrom_config L 0 'set.cro#2:OS'\nrom_config U 6 'set.cro#2:1'\nreset\n", "x")
+            .unwrap();
+        assert_eq!(runner.motherboard().upper_rom(6).map(|rom| rom[0]), Some(0x22));
+        assert_eq!(runner.motherboard().lower_rom().map(|rom| rom[0]), Some(0x11));
     }
 
     /// A disc a script names is found inside a zip archive given, by its file name; a lone archive

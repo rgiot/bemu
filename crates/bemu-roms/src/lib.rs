@@ -5,22 +5,86 @@
 //! licence file) tells of each. bemu's other crates hold none: this one alone carries them, and
 //! those of the extensions only with the feature of each.
 //!
-//! They are embedded packed (lz4, by `build.rs`: the 16K of a ROM are 9 to 12K packed, a system
-//! cartridge's 128K about 40K) and unpacked the first time each is used, once: a machine pays for
-//! the ROMs it fits, not for the forty the executable carries.
+//! The systems and the applications are each a CRO, which `build.rs` makes from the files of `roms/`:
+//! its groups are the variants of one, and its ROMs say the slot they go in. Each is crunched in
+//! one go: what the ROMs of a system share is there once. All are unpacked the
+//! first time each is used, once: a machine pays for the ROMs it fits, not for all those the
+//! executable carries.
 
 use std::sync::OnceLock;
 
+pub use cpclib_cro as cro;
+use cro::{Cro, Group};
+
 /// A 16K ROM.
 pub type RomImage = [u8; 0x4000];
+
+/// An embedded CRO, read when first asked for.
+pub struct Archive {
+    packed: &'static [u8],
+    read: OnceLock<Cro>,
+}
+
+impl Archive {
+    const fn new(packed: &'static [u8]) -> Self {
+        Self { packed, read: OnceLock::new() }
+    }
+
+    pub fn cro(&'static self) -> &'static Cro {
+        self.read.get_or_init(|| Cro::from_buffer(&unpacked(self.packed)).expect("an embedded CRO"))
+    }
+
+    pub fn group(&'static self, number: u32) -> &'static Group {
+        self.cro().group(number).expect("a group of an embedded CRO")
+    }
+
+    /// The upper ROMs of the group `number`: the slot of each, and how `bemu_base::roms::load_rom` is given it.
+    pub fn upper_roms(&'static self, number: u32) -> Vec<(u8, String)> {
+        let roms = self.group(number).upper_roms();
+        roms.map(|(slot, rom)| (slot as u8, format!("{SCHEME}{}", rom.name))).collect()
+    }
+}
+
+/// The bytes of a file `build.rs` packed.
+fn unpacked(packed: &[u8]) -> Vec<u8> {
+    lz4_flex::decompress_size_prepended(packed).expect("an embedded file, packed by build.rs")
+}
+
+/// Where an embedded file is.
+enum Source {
+    /// Alone, packed by `build.rs`.
+    Alone(&'static [u8]),
+    /// The ROM of that name in a group.
+    Rom(&'static Archive, u32, &'static str),
+    /// A group, as the cartridge it is.
+    Cartridge(&'static Archive, u32),
+}
+
+impl Source {
+    fn bytes(&self) -> &'static [u8] {
+        match self {
+            Self::Alone(packed) => Box::leak(unpacked(packed).into_boxed_slice()),
+            Self::Rom(archive, group, name) => {
+                let rom = archive.group(*group).roms.iter().find(|rom| rom.name == *name);
+                &rom.expect("a ROM of an embedded CRO").data
+            }
+            Self::Cartridge(archive, group) => {
+                let mut bytes = Vec::new();
+                let cartridge = archive.group(*group).to_cpr().expect("an embedded cartridge");
+                cartridge.write_all(&mut bytes).expect("a write in memory");
+                Box::leak(bytes.into_boxed_slice())
+            }
+        }
+    }
+}
 
 /// An embedded file, packed: its bytes are unpacked when first asked for. It reads as the bytes
 /// themselves (`ROM[at]`, `*ROM`, `ROM.len()`); [`Self::get`] gives them for as long as the
 /// program runs.
 pub struct Packed<T: ?Sized + 'static> {
-    packed: &'static [u8],
+    source: Source,
     unpacked: OnceLock<&'static T>,
-    unpack: fn(Vec<u8>) -> &'static T,
+    of: fn(&'static [u8]) -> &'static T,
 }
 
 /// An embedded 16K ROM.
@@ -31,33 +95,27 @@ pub type PackedFile = Packed<[u8]>;
 impl<T: ?Sized> Packed<T> {
     /// The bytes, unpacked now if they were not yet.
     pub fn get(&self) -> &'static T {
-        self.unpacked.get_or_init(|| {
-            let bytes = lz4_flex::decompress_size_prepended(self.packed).expect("an embedded file, packed by build.rs");
-            (self.unpack)(bytes)
-        })
+        self.unpacked.get_or_init(|| (self.of)(self.source.bytes()))
     }
 }
 
 impl Packed<RomImage> {
-    const fn rom(packed: &'static [u8]) -> Self {
-        Self {
-            packed,
-            unpacked: OnceLock::new(),
-            unpack: |bytes| {
-                let rom: Box<RomImage> = bytes.into_boxed_slice().try_into().expect("a ROM is 16K");
-                Box::leak(rom)
-            },
-        }
+    const fn rom(source: Source) -> Self {
+        Self { source, unpacked: OnceLock::new(), of: |bytes| bytes.try_into().expect("a ROM is 16K") }
+    }
+
+    const fn of(archive: &'static Archive, group: u32, name: &'static str) -> Self {
+        Self::rom(Source::Rom(archive, group, name))
     }
 }
 
 impl Packed<[u8]> {
-    const fn file(packed: &'static [u8]) -> Self {
-        Self {
-            packed,
-            unpacked: OnceLock::new(),
-            unpack: |bytes| Box::leak(bytes.into_boxed_slice()),
-        }
+    const fn file(source: Source) -> Self {
+        Self { source, unpacked: OnceLock::new(), of: |bytes| bytes }
+    }
+
+    const fn cartridge(archive: &'static Archive, group: u32) -> Self {
+        Self::file(Source::Cartridge(archive, group))
     }
 }
 
@@ -69,85 +127,128 @@ impl<T: ?Sized> std::ops::Deref for Packed<T> {
     }
 }
 
+/// An embedded CRO, one of `build.rs`.
+macro_rules! archive {
+    ($file:literal) => {
+        Archive::new(include_bytes!(concat!(env!("OUT_DIR"), "/", $file, ".lz4")))
+    };
+}
+
 /// An embedded 16K ROM of `roms/`.
 macro_rules! rom {
     ($file:literal) => {
-        Packed::rom(include_bytes!(concat!(env!("OUT_DIR"), "/", $file, ".lz4")))
+        Packed::rom(Source::Alone(include_bytes!(concat!(env!("OUT_DIR"), "/", $file, ".lz4"))))
     };
 }
 
 /// An embedded file of `roms/` of any size.
 macro_rules! file {
     ($file:literal) => {
-        Packed::file(include_bytes!(concat!(env!("OUT_DIR"), "/", $file, ".lz4")))
+        Packed::file(Source::Alone(include_bytes!(concat!(env!("OUT_DIR"), "/", $file, ".lz4"))))
     };
 }
 
-pub static OS464: PackedRom = rom!("os464.rom");
-pub static OS664: PackedRom = rom!("os664.rom");
-pub static OS6128: PackedRom = rom!("os6128.rom");
-pub static OS6128_AZERTY: PackedRom = rom!("os6128_azerty.rom");
+/// The firmware, the BASIC and the AMSDOS of each CPC: 6128 (English, French, Spanish, Danish),
+/// 664, 464 (English, French, Spanish, Danish).
+pub static CPC: Archive = archive!("cpc.cro");
+/// The system cartridges of the CPC+: English, French, Spanish.
+pub static CPC_PLUS: Archive = archive!("cpcplus.cro");
+/// The M4 board.
+#[cfg(feature = "ext-m4")]
+pub static M4_CRO: Archive = archive!("m4.cro");
+/// RulezCharge.
+#[cfg(feature = "ext-m4-wifi")]
+pub static RULEZCHARGE_CRO: Archive = archive!("rulezcharge.cro");
+/// ParaDOS.
+#[cfg(feature = "os-parados")]
+pub static PARADOS_CRO: Archive = archive!("parados.cro");
+/// UniDOS and UniTools; its nodes for the Nova, the Albireo and the M4.
+#[cfg(feature = "os-unidos")]
+pub static UNIDOS_CRO: Archive = archive!("unidos.cro");
+/// SymbOS: its ROMs; its cartridge for the CPC+.
+#[cfg(feature = "os-symbos")]
+pub static SYMBOS_CRO: Archive = archive!("symbos.cro");
+/// Orgams.
+#[cfg(feature = "app-orgams")]
+pub static ORGAMS_CRO: Archive = archive!("orgams.cro");
+/// The HxC manager.
+#[cfg(feature = "app-hxc")]
+pub static HXC_CRO: Archive = archive!("hxc.cro");
+/// CATRUN.
+#[cfg(feature = "app-catrun")]
+pub static CATRUN_CRO: Archive = archive!("catrun.cro");
+/// Vortex's RAM expansions: BOS 2.1 for the 464; for the 664; BOS 1.0.
+#[cfg(feature = "ext-vortex")]
+pub static VORTEX_CRO: Archive = archive!("vortex.cro");
+
+pub static OS464: PackedRom = Packed::of(&CPC, 5, "os464");
+pub static OS664: PackedRom = Packed::of(&CPC, 4, "os664");
+pub static OS6128: PackedRom = Packed::of(&CPC, 0, "os6128");
+pub static OS6128_AZERTY: PackedRom = Packed::of(&CPC, 1, "os6128_azerty");
 /// The Spanish 6128's firmware (`s3`: QWERTY with ñ and Ñ, the peseta for the pound) and the
 /// Danish one's (æ, ø, å for `{`, `|`, `}`; Æ, Ø, Å for `[`, `\`, `]`): the English ROM with
 /// other key tables, a few characters redrawn and another start message.
-pub static OS6128_ES: PackedRom = rom!("os6128_es.rom");
-pub static OS6128_DK: PackedRom = rom!("os6128_dk.rom");
+pub static OS6128_ES: PackedRom = Packed::of(&CPC, 2, "os6128_es");
+pub static OS6128_DK: PackedRom = Packed::of(&CPC, 3, "os6128_dk");
 /// The French 464's firmware (AZERTY).
-pub static OS464_FR: PackedRom = rom!("os464_fr.rom");
-pub static BASIC464: PackedRom = rom!("basic464.rom");
-pub static BASIC664: PackedRom = rom!("basic664.rom");
-pub static BASIC6128: PackedRom = rom!("basic6128.rom");
-pub static BASIC6128_AZERTY: PackedRom = rom!("basic6128_azerty.rom");
+pub static OS464_FR: PackedRom = Packed::of(&CPC, 6, "os464_fr");
+/// The Spanish 464's (its BASIC is the English one) and the Danish one's.
+pub static OS464_ES: PackedRom = Packed::of(&CPC, 7, "os464_es");
+pub static OS464_DK: PackedRom = Packed::of(&CPC, 8, "os464_dk");
+pub static BASIC464: PackedRom = Packed::of(&CPC, 5, "basic464");
+pub static BASIC664: PackedRom = Packed::of(&CPC, 4, "basic664");
+pub static BASIC6128: PackedRom = Packed::of(&CPC, 0, "basic6128");
+pub static BASIC6128_AZERTY: PackedRom = Packed::of(&CPC, 1, "basic6128_azerty");
 /// The Spanish 6128's BASIC (two bytes from the English one; the Danish 6128 has the English
 /// BASIC itself) and the French 464's.
-pub static BASIC6128_ES: PackedRom = rom!("basic6128_es.rom");
-pub static BASIC464_FR: PackedRom = rom!("basic464_fr.rom");
-pub static AMSDOS: PackedRom = rom!("amsdos.rom");
-/// The system cartridge of the 6128+ and 464+ (firmware, BASIC, AMSDOS), with the English firmware,
-/// and with the French one (AZERTY). Its f1/f2 menu (Amstrad BASIC / Burnin' Rubber) is skipped:
-/// the routine at &CDD7 of its page 3 starts BASIC directly (`ld hl,0 : jp &BD16`, what f1 does).
-/// `plus_system_*.cpr` are the original cartridges, with the menu.
-pub static PLUS_SYSTEM_UK: PackedFile = file!("plus_basic_uk.cpr");
-pub static PLUS_SYSTEM_FR: PackedFile = file!("plus_basic_fr.cpr");
-/// The Spanish one (`Amstrad_s4`), its menu skipped by the same five bytes.
-pub static PLUS_SYSTEM_ES: PackedFile = file!("plus_basic_es.cpr");
+pub static BASIC6128_ES: PackedRom = Packed::of(&CPC, 2, "basic6128_es");
+pub static BASIC464_FR: PackedRom = Packed::of(&CPC, 6, "basic464_fr");
+/// The Danish 464's BASIC (its version and its sum differ from the English one's).
+pub static BASIC464_DK: PackedRom = Packed::of(&CPC, 8, "basic464_dk");
+pub static AMSDOS: PackedRom = Packed::of(&CPC, 0, "amsdos");
+/// The system cartridge of the 6128+ and 464+, that only starts BASIC (Logon System's "BASIC ONLY"
+/// cartridges: the ROMs of the 6128 of the country and AMSDOS, without the original's menu and
+/// Burnin' Rubber): the English one, the French one (AZERTY) and the Spanish one.
+pub static PLUS_SYSTEM_UK: PackedFile = Packed::cartridge(&CPC_PLUS, 0);
+pub static PLUS_SYSTEM_FR: PackedFile = Packed::cartridge(&CPC_PLUS, 1);
+pub static PLUS_SYSTEM_ES: PackedFile = Packed::cartridge(&CPC_PLUS, 2);
 /// The EPROM of the Amstrad DMP2000 printer (the Spanish one, from CPCWiki): its characters.
 pub static DMP2000: PackedRom = rom!("dmp2000.rom");
 /// The M4 board's ROM (Duke's M4ROM v2.0.8).
 #[cfg(feature = "ext-m4")]
-pub static M4: PackedRom = rom!("m4rom.rom");
+pub static M4: PackedRom = Packed::of(&M4_CRO, 0, "m4");
 /// RulezCharge 0.9b3m4 for the M4 (CPCrulez): browses the SD card and downloads software from
 /// cpcrulez.fr (its pages for the M4, m4.cpcrulez.fr), through the M4's WiFi. Started with |RZ.
-/// The file is 16383 bytes: one zero byte makes it the 16K of a ROM.
+/// Its file is 16383 bytes: one zero byte makes it the 16K of a ROM.
 #[cfg(feature = "ext-m4-wifi")]
-pub static RULEZCHARGE: PackedRom = rom!("rulezcharge.rom");
-/// UniDOS 1.51 (Futurs') and its DOS nodes.
+pub static RULEZCHARGE: PackedRom = Packed::of(&RULEZCHARGE_CRO, 0, "rulezcharge");
 /// ParaDOS 1.2+, a DOS that takes AMSDOS's place in slot 7 and knows 400K discs.
 #[cfg(feature = "os-parados")]
-pub static PARADOS: PackedRom = rom!("parados.rom");
+pub static PARADOS: PackedRom = Packed::of(&PARADOS_CRO, 0, "parados");
+/// UniDOS 1.51 (Futurs') and its DOS nodes.
 #[cfg(feature = "os-unidos")]
-pub static UNIDOS: PackedRom = rom!("unidos.rom");
+pub static UNIDOS: PackedRom = Packed::of(&UNIDOS_CRO, 0, "unidos");
 #[cfg(feature = "os-unidos")]
-pub static UNIDOS_NOVA: PackedRom = rom!("unidos-nova.rom");
+pub static UNIDOS_NOVA: PackedRom = Packed::of(&UNIDOS_CRO, 1, "unidos-nova");
 #[cfg(feature = "os-unidos")]
-pub static UNIDOS_ALBIREO: PackedRom = rom!("unidos-albireo.rom");
+pub static UNIDOS_ALBIREO: PackedRom = Packed::of(&UNIDOS_CRO, 2, "unidos-albireo");
 #[cfg(feature = "os-unidos")]
-pub static UNIDOS_M4: PackedRom = rom!("unidos-m4.rom");
+pub static UNIDOS_M4: PackedRom = Packed::of(&UNIDOS_CRO, 3, "unidos-m4");
 #[cfg(feature = "os-unidos")]
-pub static UNITOOLS: PackedRom = rom!("unitools.rom");
+pub static UNITOOLS: PackedRom = Packed::of(&UNIDOS_CRO, 0, "unitools");
 /// SymbOS 4.0, its preview of 2025-03-04 (Prodatron / SymbiosiS): its ROM A (a background ROM, in a slot 1-15: `|SYM` boots
 /// it) and its extension ROMs B, C and D, which A finds by their names wherever they are.
 #[cfg(feature = "os-symbos")]
-pub static SYMBOS_A: PackedRom = rom!("symbos-a.rom");
+pub static SYMBOS_A: PackedRom = Packed::of(&SYMBOS_CRO, 0, "symbos-a");
 #[cfg(feature = "os-symbos")]
-pub static SYMBOS_B: PackedRom = rom!("symbos-b.rom");
+pub static SYMBOS_B: PackedRom = Packed::of(&SYMBOS_CRO, 0, "symbos-b");
 #[cfg(feature = "os-symbos")]
-pub static SYMBOS_C: PackedRom = rom!("symbos-c.rom");
+pub static SYMBOS_C: PackedRom = Packed::of(&SYMBOS_CRO, 0, "symbos-c");
 #[cfg(feature = "os-symbos")]
-pub static SYMBOS_D: PackedRom = rom!("symbos-d.rom");
+pub static SYMBOS_D: PackedRom = Packed::of(&SYMBOS_CRO, 0, "symbos-d");
 /// SymbOS 4.0's cartridge for the CPC Plus.
 #[cfg(feature = "os-symbos")]
-pub static SYMBOS_PLUS: PackedFile = file!("symbos-plus.cpr");
+pub static SYMBOS_PLUS: PackedFile = Packed::cartridge(&SYMBOS_CRO, 1);
 /// The 8K ROM of the Multiface Two.
 pub static MULTIFACE2: PackedFile = file!("multiface2.rom");
 /// The 8K ROM of the Mirage Imager.
@@ -156,33 +257,33 @@ pub static MIRAGE_IMAGER: PackedFile = file!("mirageimager.rom");
 pub static SP0256_AL2: PackedFile = file!("sp0256-al2.rom");
 /// Orgams (BDC/Madram & co), the assembler and its tools, beta L (2026-12-21).
 #[cfg(feature = "app-orgams")]
-pub static ORGAMS: PackedRom = rom!("orgams.rom");
+pub static ORGAMS: PackedRom = Packed::of(&ORGAMS_CRO, 0, "orgams");
 #[cfg(feature = "app-orgams")]
-pub static ORGEXT: PackedRom = rom!("orgext.rom");
+pub static ORGEXT: PackedRom = Packed::of(&ORGAMS_CRO, 0, "orgext");
 #[cfg(feature = "app-orgams")]
-pub static MONOGAMS: PackedRom = rom!("monogams.rom");
+pub static MONOGAMS: PackedRom = Packed::of(&ORGAMS_CRO, 0, "monogams");
 #[cfg(feature = "app-orgams")]
-pub static BRICBRAC: PackedRom = rom!("bricbrac.rom");
+pub static BRICBRAC: PackedRom = Packed::of(&ORGAMS_CRO, 0, "bricbrac");
 #[cfg(feature = "app-orgams")]
-pub static ORGASS: PackedRom = rom!("orgass.rom");
+pub static ORGASS: PackedRom = Packed::of(&ORGAMS_CRO, 0, "orgass");
 /// The HxC manager 5.1 (NoRecess, after Jean-François Del Nero's), 2026-12-01: it chooses the discs
 /// of a Gotek or of an HxC emulator from the CPC, |HXC.
 #[cfg(feature = "app-hxc")]
-pub static HXC: PackedRom = rom!("hxc.rom");
+pub static HXC: PackedRom = Packed::of(&HXC_CRO, 0, "hxc");
 /// CATRUN 2.0 (NoRecess), 2026-12-01: the files of a disc in a list, the one chosen run (|CATRUN,
 /// Ctrl+Tab, Shift+Tab on a 464).
 #[cfg(feature = "app-catrun")]
-pub static CATRUN: PackedRom = rom!("catrun.rom");
+pub static CATRUN: PackedRom = Packed::of(&CATRUN_CRO, 0, "catrun");
 
 /// BOS 2.1 (1987), the ROM of Vortex's RAM expansions, for the CPC 464.
 #[cfg(feature = "ext-vortex")]
-pub static BOS21: PackedRom = rom!("bos21.rom");
+pub static BOS21: PackedRom = Packed::of(&VORTEX_CRO, 0, "bos21");
 /// BOS 2.1 for the CPC 664.
 #[cfg(feature = "ext-vortex")]
-pub static BOS21_664: PackedRom = rom!("bos21_664.rom");
+pub static BOS21_664: PackedRom = Packed::of(&VORTEX_CRO, 1, "bos21_664");
 /// BOS 1.0 (1985), for the CPC 464.
 #[cfg(feature = "ext-vortex")]
-pub static BOS10: PackedRom = rom!("bos10.rom");
+pub static BOS10: PackedRom = Packed::of(&VORTEX_CRO, 2, "bos10");
 
 /// The program of the ULIfAC's microcontroller, revision 5 (ikonsgr): the Intel HEX file as it is
 /// distributed, with the card's Z80 ROM, its AMSDOS and PARADOS and their patches inside.
@@ -229,6 +330,9 @@ pub fn embedded_roms() -> Vec<Embedded> {
         ("os6128_dk", &OS6128_DK, "CPC 6128 Danish firmware (lower ROM; its BASIC is basic6128)"),
         ("os464_fr", &OS464_FR, "CPC 464 French firmware (lower ROM)"),
         ("basic464_fr", &BASIC464_FR, "BASIC 1.0, French"),
+        ("os464_es", &OS464_ES, "CPC 464 Spanish firmware (lower ROM; its BASIC is basic464)"),
+        ("os464_dk", &OS464_DK, "CPC 464 Danish firmware (lower ROM)"),
+        ("basic464_dk", &BASIC464_DK, "BASIC 1.0, Danish"),
         ("amsdos", &AMSDOS, "AMSDOS"),
         (
             "dmp2000",
@@ -294,7 +398,8 @@ pub fn embedded_roms() -> Vec<Embedded> {
     roms
 }
 
-const SCHEME: &str = "inner://";
+/// What the name of an embedded file starts with.
+pub const SCHEME: &str = "inner://";
 
 /// An embedded ROM by name (`.rom` optional, case ignored).
 pub fn embedded(name: &str) -> Option<&'static RomImage> {
@@ -308,7 +413,7 @@ pub fn embedded(name: &str) -> Option<&'static RomImage> {
         .map(|(_, rom, _)| rom.get())
 }
 
-/// The embedded ROMs that go in an upper slot: how [`load_rom`] is given each, and what it is.
+/// The embedded ROMs that go in an upper slot: how `bemu_base::roms::load_rom` is given each, and what it is.
 pub fn upper_roms() -> impl Iterator<Item = (String, &'static str)> {
     embedded_roms()
         .into_iter()
@@ -325,66 +430,59 @@ pub fn listing() -> String {
         .collect()
 }
 
-/// A ROM: `inner://NAME`, an embedded one, or a file.
-pub fn load_rom(spec: &str) -> Result<Vec<u8>, String> {
-    match spec.strip_prefix(SCHEME) {
-        Some(name) => embedded(name)
-            .map(|rom| rom.to_vec())
-            .ok_or_else(|| format!("{spec}: no such embedded ROM; there are:\n{}", listing())),
-        None => std::fs::read(spec).map_err(|e| format!("{spec}: {e}")),
-    }
-}
-
-#[cfg(all(test, feature = "os-unidos"))]
-mod test {
-    use super::*;
-
-    #[test]
-    fn embedded_roms_by_name_or_files() {
-        let unidos = load_rom("inner://unidos").unwrap();
-        assert_eq!((unidos.len(), unidos[0]), (0x4000, 1), "a background ROM");
-        assert_eq!(
-            load_rom("inner://UNIDOS-NOVA.ROM").unwrap()[0],
-            2,
-            "a node: an extension ROM"
-        );
-        let error = load_rom("inner://nothing").unwrap_err();
-        assert!(error.contains("inner://unitools"), "{error}");
-        let path = std::env::temp_dir().join(format!("bemu-rom-{}.rom", std::process::id()));
-        std::fs::write(&path, [1, 2, 3]).unwrap();
-        assert_eq!(load_rom(path.to_str().unwrap()).unwrap(), vec![1, 2, 3]);
-        let _ = std::fs::remove_file(path);
-    }
+/// The embedded CRO files, by name.
+pub fn archives() -> Vec<(&'static str, &'static Archive)> {
+    #[allow(unused_mut)]
+    let mut archives: Vec<(&'static str, &'static Archive)> = vec![("cpc.cro", &CPC), ("cpcplus.cro", &CPC_PLUS)];
+    #[cfg(feature = "ext-m4")]
+    archives.push(("m4.cro", &M4_CRO));
+    #[cfg(feature = "ext-m4-wifi")]
+    archives.push(("rulezcharge.cro", &RULEZCHARGE_CRO));
+    #[cfg(feature = "os-parados")]
+    archives.push(("parados.cro", &PARADOS_CRO));
+    #[cfg(feature = "os-unidos")]
+    archives.push(("unidos.cro", &UNIDOS_CRO));
+    #[cfg(feature = "os-symbos")]
+    archives.push(("symbos.cro", &SYMBOS_CRO));
+    #[cfg(feature = "app-orgams")]
+    archives.push(("orgams.cro", &ORGAMS_CRO));
+    #[cfg(feature = "app-hxc")]
+    archives.push(("hxc.cro", &HXC_CRO));
+    #[cfg(feature = "app-catrun")]
+    archives.push(("catrun.cro", &CATRUN_CRO));
+    #[cfg(feature = "ext-vortex")]
+    archives.push(("vortex.cro", &VORTEX_CRO));
+    archives
 }
 
 #[cfg(test)]
-mod packed_test {
-    /// What the executable unpacks is what `roms/` holds.
+mod test {
+    use super::*;
+
+    /// Every static finds its ROM, every ROM of a system is a static, and nothing is wrong in the
+    /// archives.
     #[test]
-    fn the_embedded_roms_unpack_to_their_files() {
-        let roms = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("roms");
-        let files: [(&super::PackedRom, &str); 8] = [
-            (&super::OS464, "os464.rom"),
-            (&super::OS6128, "os6128.rom"),
-            (&super::OS6128_AZERTY, "os6128_azerty.rom"),
-            (&super::OS6128_ES, "os6128_es.rom"),
-            (&super::OS6128_DK, "os6128_dk.rom"),
-            (&super::OS464_FR, "os464_fr.rom"),
-            (&super::BASIC6128_ES, "basic6128_es.rom"),
-            (&super::BASIC464_FR, "basic464_fr.rom"),
-        ];
-        for (rom, file) in files {
-            let bytes = std::fs::read(roms.join(file)).unwrap();
-            assert_eq!(&rom.get()[..], &bytes[..], "{file}");
+    fn the_archives_hold_the_embedded_roms() {
+        for (name, rom, _) in embedded_roms() {
+            assert_eq!(rom.get().len(), 0x4000, "{name}");
         }
-        for (rom, file) in [
-            (super::MULTIFACE2.get(), "multiface2.rom"),
-            (super::MIRAGE_IMAGER.get(), "mirageimager.rom"),
-            (super::SP0256_AL2.get(), "sp0256-al2.rom"),
+        for (name, archive) in archives() {
+            assert_eq!(archive.cro().problems(), [], "{name}");
+            for group in archive.cro().groups.iter().filter(|group| !group.is_cartridge()) {
+                for rom in &group.roms {
+                    assert_eq!(embedded(&rom.name).map(|rom| &rom[..]), Some(&rom.data[..]), "{name}: {}", rom.name);
+                }
+            }
+        }
+        for (cartridge, os, basic) in [
+            (&PLUS_SYSTEM_UK, &OS6128, &BASIC6128),
+            (&PLUS_SYSTEM_FR, &OS6128_AZERTY, &BASIC6128_AZERTY),
+            (&PLUS_SYSTEM_ES, &OS6128_ES, &BASIC6128_ES),
         ] {
-            assert_eq!(rom, &std::fs::read(roms.join(file)).unwrap()[..], "{file}");
+            assert_eq!(cartridge.len(), 12 + 4 * (8 + 0x4000));
+            assert!(cartridge[12 + 8..].starts_with(&os[..]));
+            assert!(cartridge[12 + 0x4008 + 8..].starts_with(&basic[..]));
         }
-        let cartridge = std::fs::read(roms.join("plus_basic_es.cpr")).unwrap();
-        assert_eq!(super::PLUS_SYSTEM_ES.get(), &cartridge[..]);
+        assert_eq!((MULTIFACE2.len(), MIRAGE_IMAGER.len(), SP0256_AL2.len()), (0x2000, 0x2000, 0x800));
     }
 }

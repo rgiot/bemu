@@ -617,7 +617,7 @@ version = "1.0.0-rc1"
 dependencies = [
  "bemu-roms",
  "chrono",
- "cpclib-common",
+ "cpclib-common 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "lz4_flex",
  "num",
  "serde",
@@ -663,7 +663,6 @@ dependencies = [
  "delegate",
  "postcard",
  "serde",
- "ym2149",
 ]
 
 [[package]]
@@ -739,7 +738,7 @@ dependencies = [
  "bemu-core",
  "cpclib-asm",
  "cpclib-bemu-api",
- "cpclib-chunks",
+ "cpclib-chunks 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "rustyline",
  "serde",
 ]
@@ -910,7 +909,7 @@ version = "1.0.0-rc1"
 dependencies = [
  "bemu-base",
  "cpclib-amsdos",
- "cpclib-common",
+ "cpclib-common 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "cpclib-disc",
  "cpclib-parados",
  "fatfs",
@@ -937,6 +936,9 @@ dependencies = [
 name = "bemu-roms"
 version = "1.0.0-rc1"
 dependencies = [
+ "cpclib-cpr 0.13.2 (git+https://github.com/cpcsdk/rust.cpclib?rev=3c8e0cbc5e33f5e987721c1de482fa5c1a0d70fb)",
+ "cpclib-cro",
+ "cpclib-crunchers 0.13.2 (git+https://github.com/cpcsdk/rust.cpclib?rev=3c8e0cbc5e33f5e987721c1de482fa5c1a0d70fb)",
  "lz4_flex",
 ]
 
@@ -1610,8 +1612,8 @@ dependencies = [
  "cpclib-amsdos",
  "cpclib-asm",
  "cpclib-basic",
- "cpclib-common",
- "cpclib-crunchers",
+ "cpclib-common 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "cpclib-crunchers 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "cpclib-disc",
  "cpclib-image",
  "cpclib-macros",
@@ -1634,7 +1636,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be883ea18b74af0c912ab7e7e08f5f24daaf489fd150c806932996373fb87eb9"
 dependencies = [
  "arrayref",
- "cpclib-common",
+ "cpclib-common 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "cpclib-disc",
  "cpclib-tokens",
  "custom_error",
@@ -1659,10 +1661,10 @@ dependencies = [
  "codespan-reporting",
  "cpclib-amsdos",
  "cpclib-basic",
- "cpclib-chunks",
- "cpclib-common",
- "cpclib-cpr",
- "cpclib-crunchers",
+ "cpclib-chunks 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "cpclib-common 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "cpclib-cpr 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "cpclib-crunchers 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "cpclib-disc",
  "cpclib-files",
  "cpclib-image",
@@ -1702,7 +1704,7 @@ dependencies = [
  "built",
  "cfg-if",
  "cpclib-amsdos",
- "cpclib-common",
+ "cpclib-common 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "cpclib-disc",
  "cpclib-files",
  "cpclib-sna",
@@ -1730,7 +1732,18 @@ version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c72788de56eae580880f71ef70f782623224de90bccc8d78623d2bb3b2543d5e"
 dependencies = [
- "cpclib-common",
+ "cpclib-common 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "delegate",
+ "nutype",
+ "strum 0.28.0",
+]
+
+[[package]]
+name = "cpclib-chunks"
+version = "0.13.2"
+source = "git+https://github.com/cpcsdk/rust.cpclib?rev=3c8e0cbc5e33f5e987721c1de482fa5c1a0d70fb#3c8e0cbc5e33f5e987721c1de482fa5c1a0d70fb"
+dependencies = [
+ "cpclib-common 0.13.2 (git+https://github.com/cpcsdk/rust.cpclib?rev=3c8e0cbc5e33f5e987721c1de482fa5c1a0d70fb)",
  "delegate",
  "nutype",
  "strum 0.28.0",
@@ -1761,13 +1774,52 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpclib-common"
+version = "0.13.2"
+source = "git+https://github.com/cpcsdk/rust.cpclib?rev=3c8e0cbc5e33f5e987721c1de482fa5c1a0d70fb#3c8e0cbc5e33f5e987721c1de482fa5c1a0d70fb"
+dependencies = [
+ "bitfield",
+ "bitflags 2.13.2",
+ "bitvec",
+ "camino",
+ "itertools 0.14.0",
+ "num",
+ "num-bigint",
+ "resolve-path",
+ "smallvec",
+ "smol_str",
+ "strsim",
+ "winnow",
+]
+
+[[package]]
 name = "cpclib-cpr"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "99e2459d2c3a590fc4f8d23d0d90fbd9a62ba3722d1a671e679b975569b2a307"
 dependencies = [
- "cpclib-chunks",
- "cpclib-common",
+ "cpclib-chunks 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "cpclib-common 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "fs-err",
+]
+
+[[package]]
+name = "cpclib-cpr"
+version = "0.13.2"
+source = "git+https://github.com/cpcsdk/rust.cpclib?rev=3c8e0cbc5e33f5e987721c1de482fa5c1a0d70fb#3c8e0cbc5e33f5e987721c1de482fa5c1a0d70fb"
+dependencies = [
+ "cpclib-chunks 0.13.2 (git+https://github.com/cpcsdk/rust.cpclib?rev=3c8e0cbc5e33f5e987721c1de482fa5c1a0d70fb)",
+ "cpclib-common 0.13.2 (git+https://github.com/cpcsdk/rust.cpclib?rev=3c8e0cbc5e33f5e987721c1de482fa5c1a0d70fb)",
+ "fs-err",
+]
+
+[[package]]
+name = "cpclib-cro"
+version = "0.13.2"
+source = "git+https://github.com/cpcsdk/rust.cpclib?rev=3c8e0cbc5e33f5e987721c1de482fa5c1a0d70fb#3c8e0cbc5e33f5e987721c1de482fa5c1a0d70fb"
+dependencies = [
+ "cpclib-common 0.13.2 (git+https://github.com/cpcsdk/rust.cpclib?rev=3c8e0cbc5e33f5e987721c1de482fa5c1a0d70fb)",
+ "cpclib-cpr 0.13.2 (git+https://github.com/cpcsdk/rust.cpclib?rev=3c8e0cbc5e33f5e987721c1de482fa5c1a0d70fb)",
  "fs-err",
 ]
 
@@ -1785,13 +1837,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpclib-crunchers"
+version = "0.13.2"
+source = "git+https://github.com/cpcsdk/rust.cpclib?rev=3c8e0cbc5e33f5e987721c1de482fa5c1a0d70fb#3c8e0cbc5e33f5e987721c1de482fa5c1a0d70fb"
+dependencies = [
+ "built",
+ "cc",
+ "cxx",
+ "cxx-build",
+ "libc",
+]
+
+[[package]]
 name = "cpclib-csl"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5796da2af2cf4650cb898b09244d08821e44fbf6bc3de96e290d6e52a0998604"
 dependencies = [
  "codespan-reporting",
- "cpclib-common",
+ "cpclib-common 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
 ]
 
 [[package]]
@@ -1804,7 +1868,7 @@ dependencies = [
  "cpclib-asm",
  "cpclib-basic",
  "cpclib-bemu-api",
- "cpclib-common",
+ "cpclib-common 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "cpclib-image",
  "cpclib-sna",
  "cpclib-tokens",
@@ -1825,7 +1889,7 @@ dependencies = [
  "built",
  "camino-tempfile",
  "cfg-if",
- "cpclib-common",
+ "cpclib-common 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "cpclib-tokens",
  "custom_error",
  "delegate",
@@ -1845,7 +1909,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2fe1a4bec2f499db449048ee68fd83c8d9cc4655255b7b1262f966e91b6b877"
 dependencies = [
  "cpclib-amsdos",
- "cpclib-common",
+ "cpclib-common 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "cpclib-disc",
  "delegate",
  "either",
@@ -1860,7 +1924,7 @@ checksum = "3cb2c5775506b63ab9e2cb6694d025fe1bcdbabe99b8fe977deb43e11a8e59b2"
 dependencies = [
  "anyhow",
  "as-slice",
- "cpclib-common",
+ "cpclib-common 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "cpclib-files",
  "delegate",
  "fs-err",
@@ -1881,7 +1945,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eb616431cd1bf763fddd7a85b90b4c637be59067c1fb35a8c97b430a3dea78e0"
 dependencies = [
  "cpclib-asm",
- "cpclib-common",
+ "cpclib-common 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "fs-err",
  "proc-macro2",
  "quote",
@@ -1906,8 +1970,8 @@ checksum = "bb279f34ba0eb924313264efeb63541ce6a8b4f6e3eb50b159bb00abc931269c"
 dependencies = [
  "built",
  "cfg-if",
- "cpclib-chunks",
- "cpclib-common",
+ "cpclib-chunks 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "cpclib-common 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "delegate",
  "fs-err",
  "nutype",
@@ -1938,7 +2002,7 @@ dependencies = [
  "beef",
  "built",
  "cfg-if",
- "cpclib-common",
+ "cpclib-common 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "cpclib-sna",
  "delegate",
  "either",
@@ -1958,7 +2022,7 @@ checksum = "6d1884ef85581eff7a45abe5bcabae5395279cf4c1dde523c5f4bf7bbee7add0"
 dependencies = [
  "cfg-if",
  "cpclib-asm",
- "cpclib-common",
+ "cpclib-common 0.13.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "cpclib-sna",
  "cpclib-tokens",
  "delegate",
@@ -9010,22 +9074,6 @@ name = "yansi"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cfe53a6657fd280eaa890a3bc59152892ffa3e30101319d168b781ed6529b049"
-
-[[package]]
-name = "ym2149"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bd2271de7272f422fe8f1d9c7c3ecd7ae8f684cb8ca3f79703008b8a68f73a61"
-dependencies = [
- "thiserror 1.0.69",
- "ym2149-common",
-]
-
-[[package]]
-name = "ym2149-common"
-version = "0.9.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "28dd3a5849ef612e3df0b869ab7df6ac50270018f6f366d07d66a719be41222b"
 
 [[package]]
 name = "yoke"

@@ -125,7 +125,7 @@ impl Play2Cpc {
         card
     }
 
-    /// The card with the cartridge of a file (`.cpr`, `.xpr`), or of a zip archive (`entry`, or its first
+    /// The card with the cartridge of a file (`.cpr`, `.xpr`, `.cro`), or of a zip archive (`entry`, or its first
     /// one): a CPR is read only, an XPR can be rewritten (in memory: the file stays as it is).
     pub fn from_bytes(bytes: &[u8], name: &str, entry: Option<&str>) -> Result<Self, String> {
         let cartridge = Cartridge::from_bytes(bytes, name, entry)?;

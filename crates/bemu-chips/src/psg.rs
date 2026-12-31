@@ -23,12 +23,8 @@
 //!
 //! # Sound
 //!
-//! Tone, noise, envelope and the logarithmic DAC are emulated by the
-//! [`ym2149`] crate. That crate is sample-oriented (it runs its generators
-//! at master clock / 8 and averages them down to a host rate); here it is
-//! built with a "sample rate" equal to that internal rate, so each
-//! [`Ym2149::compute_next_sample`] call is exactly one step of the chip's
-//! /8 prescaler and nothing is averaged inside the crate. The PSG's CLOCK
+//! The tone, noise and envelope generators ([`Generators`]) count as the
+//! [`ym2149`](https://crates.io/crates/ym2149) crate's do, one step every 8 clocks. The PSG's CLOCK
 //! pin is fed by the gate array's 1MHz output (the same signal as the
 //! CRTC's CCLK on the CPC) through its CLOCK pin ([`PsgPin::CLOCK`]), so every
 //! period follows the datasheet formulas with fclock = 1MHz:
@@ -39,13 +35,11 @@
 //!   YM2149 splits it into 32 steps of 8 * EP clocks, the AY into 16 of
 //!   16 * EP - see "Known differences" below).
 //!
-//! Every write cycle seen on the bus is forwarded to the chip once (on the
+//! Every write cycle seen on the bus is done once (on the
 //! leading edge of the write pulse, or again if the data/register changes
 //! while the pulse is held): `Motherboard` repeats the same `bus_cycle` on
-//! every tick of an I/O cycle, and forwarding R13 more than once would
-//! restart the envelope on each of them. Registers 14/15 (I/O ports) are
-//! never forwarded: they have no effect on sound. Reads keep being served
-//! from this module's own register copy, unmasked, exactly as before.
+//! every tick of an I/O cycle, and writing R13 more than once would
+//! restart the envelope on each of them.
 //!
 //! The per-channel levels (0.0 = silent, 1.0 = loudest envelope step)
 //! change at most once per 8us. When an [`AudioConfig`] is set, they are
@@ -55,9 +49,9 @@
 //!
 //! ## The AY-3-8912's DAC
 //!
-//! The crate is a YM2149: 32 envelope steps on a DAC of 1.5dB steps. The
+//! The generators are a YM2149's: 32 envelope steps, for a DAC of 1.5dB steps. The
 //! CPC's AY-3-8912 has 16 levels, and they are not evenly spaced in dB. Each
-//! channel's YM step is therefore read back from the crate and played on
+//! channel's YM step is therefore played on
 //! the AY's measured levels ([`AY_LEVELS`]): a fixed volume `v` is level
 //! `v`, and envelope step `s` is level `s / 2`, so the envelope keeps the
 //! AY's 16 levels of 16 * EP clocks each (the YM's odd steps do not exist
@@ -67,7 +61,7 @@ use bemu_base::chip::{Activable, Chip, PinsBuffer};
 use bemu_base::shortcut::Shortcuts;
 
 use crate::trace::Trace;
-use ym2149::{Ym2149, Ym2149Backend};
+use crate::psg_generators::Generators;
 
 /// The AY-3-8912's 16 output levels, 0.0 silent and 1.0 the loudest (volume 15, or the
 /// envelope's top). They are measured on the chip, as Arkos Tracker 3 plays them (its
@@ -102,11 +96,9 @@ pub enum Dac {
     Ym2149,
 }
 
-/// The crate's YM2149 DAC, step by step (its private `YM2149_LOG_LEVELS`): what its channel
-/// outputs are read back against. `fixed_volume_follows_the_ay_table` fails if the crate's
-/// own table changes.
+/// The YM2149's DAC, step by step, as the `ym2149` crate has it.
 #[rustfmt::skip]
-const YM2149_LOG_LEVELS: [u32; 32] = [
+pub(crate) const YM2149_LOG_LEVELS: [u32; 32] = [
     152 / 3, 181 / 3, 215 / 3, 255 / 3,
     304 / 3, 362 / 3, 430 / 3, 511 / 3,
     608 / 3, 724 / 3, 861 / 3, 1023 / 3,
@@ -117,29 +109,13 @@ const YM2149_LOG_LEVELS: [u32; 32] = [
     19483 / 3, 23169 / 3, 27553 / 3, 32767 / 3,
 ];
 
-/// The level of a channel's output, as the crate gives it, on `dac`: `output` is the crate's amplitude
-/// for YM step `s` (`YM2149_LOG_LEVELS[s]` over its loudest), halved by the crate when the
-/// channel's tone period is 0 or 1 (`halved`); 0 or less is silence.
-fn dac_level(dac: Dac, output: f32, halved: bool) -> f32 {
-    if output <= 0.0 {
-        return 0.0;
-    }
-    let loudest = YM2149_LOG_LEVELS[31] as f32;
-    let target = output * loudest;
-    let step = (0..32)
-        .min_by(|&x, &y| {
-            let level = |s: usize| {
-                let level = YM2149_LOG_LEVELS[s];
-                (if halved { level >> 1 } else { level }) as f32
-            };
-            (level(x) - target)
-                .abs()
-                .total_cmp(&(level(y) - target).abs())
-        })
-        .unwrap_or(0);
+/// The level of the YM's step `step` (0..=31) on `dac`; the first is silence.
+fn dac_level(dac: Dac, step: u8) -> f32 {
+    let step = usize::from(step);
     match dac {
+        _ if step == 0 => 0.0,
         Dac::Ay => AY_LEVELS[step / 2],
-        Dac::Ym2149 => YM2149_LOG_LEVELS[step] as f32 / loudest,
+        Dac::Ym2149 => YM2149_LOG_LEVELS[step] as f32 / YM2149_LOG_LEVELS[31] as f32,
     }
 }
 
@@ -177,8 +153,8 @@ pub const NB_REGISTERS: usize = 16;
 pub const REG_IO_PORT_A: u8 = 14;
 /// Mixer/IO-enable register: bit 6 = port A direction (1 = input).
 pub(crate) const REG_MIXER: u8 = 7;
-/// Registers 0-13 drive the sound generators; 14 and 15 are the I/O ports.
-const NB_SOUND_REGISTERS: u8 = 14;
+/// The envelope's shape: written, it starts the envelope again.
+const REG_ENVELOPE_SHAPE: u8 = 13;
 
 /// Frequency of the PSG's CLOCK pin on the CPC (the gate array's 1MHz).
 pub(crate) const PSG_CLOCK_HZ: u32 = 1_000_000;
@@ -518,10 +494,7 @@ pub struct Psg {
     /// The (register, value) already forwarded to the chip during the
     /// write pulse currently on the bus - `None` outside of a write pulse.
     forwarded_write: Option<(u8, u8)>,
-    /// The tone, noise and envelope generators: only what is heard, nothing the CPU reads, so
-    /// not kept (the registers are given to them again, see [`Psg::restore`]).
-    #[serde(skip, default = "Psg::new_chip")]
-    chip: Ym2149,
+    generators: Generators,
     /// Input clocks since the last generator step (0..CLOCKS_PER_STEP).
     prescaler: u8,
     /// Output level of channels A, B, C (0.0..=1.0) after the last step.
@@ -529,10 +502,6 @@ pub struct Psg {
     /// The DAC the levels are played on: what the chip is, kept by the PSG restored into.
     #[serde(skip)]
     dac: Dac,
-    /// Per channel, the crate's last output, whether it was halved, and its DAC level: of the
-    /// DAC's, kept with it.
-    #[serde(skip)]
-    dac_cache: [(f32, bool, f32); 3],
     /// The host's sound: kept by the PSG restored into (see [`Psg::restore`]).
     #[serde(skip)]
     audio: Option<AudioOutput>,
@@ -563,56 +532,39 @@ struct FrameLog {
 
 impl Default for Psg {
     fn default() -> Self {
-        let mut psg = Self {
+        Self {
             pins: PinsBuffer::default(),
             driving: false,
             registers: [0; NB_REGISTERS],
             selected_register: None,
             forwarded_write: None,
-            // One "sample" per internal step: see the module doc comment.
-            chip: Ym2149::with_clocks(PSG_CLOCK_HZ, STEP_RATE_HZ),
+            generators: Generators::default(),
             prescaler: 0,
             levels: [0.0; 3],
             dac: Dac::Ay,
-            dac_cache: [(0.0, false, 0.0); 3],
             audio: None,
             frame_log: None,
             extra: [0.0; 2],
             gain: 1.0,
             muted: [false; 4],
             trace: Trace::default(),
-        };
-        // The datasheet's reset clears every register; the crate's own
-        // reset sets R7 to 0x3F instead. Keep the chip in line with
-        // `registers`.
-        for reg in 0..NB_SOUND_REGISTERS {
-            psg.chip.write_register(reg, 0);
         }
-        psg
     }
 }
 
 impl Psg {
-    /// A generator in its power-on state (its registers given by [`Psg::restore`]).
-    fn new_chip() -> Ym2149 {
-        Ym2149::with_clocks(PSG_CLOCK_HZ, STEP_RATE_HZ)
-    }
-
     /// Takes the state of `saved` (from a snapshot or a checkpoint), keeping the host's sound
-    /// output, the DAC and the YM log of this one; the generators are given the saved registers.
+    /// output, the DAC and the YM log of this one.
     pub fn restore(&mut self, saved: Psg) {
         let audio = self.audio.take();
         let frame_log = self.frame_log.take();
-        let (dac, dac_cache) = (self.dac, self.dac_cache);
+        let dac = self.dac;
         let (muted, trace) = (self.muted, std::mem::take(&mut self.trace));
         *self = saved;
         (self.muted, self.trace) = (muted, trace);
         self.audio = audio;
         self.frame_log = frame_log;
-        (self.dac, self.dac_cache) = (dac, dac_cache);
-        for reg in 0..NB_SOUND_REGISTERS {
-            self.chip.write_register(reg, self.registers[reg as usize]);
-        }
+        self.dac = dac;
     }
 
     /// Reset the chip (the CPC's RESET line). The audio output settings and
@@ -634,7 +586,6 @@ impl Psg {
     /// The same chip on another DAC (the CPC's own is [`Dac::Ay`]).
     pub fn with_dac(mut self, dac: Dac) -> Self {
         self.dac = dac;
-        self.dac_cache = [(0.0, false, 0.0); 3];
         self
     }
 
@@ -685,25 +636,22 @@ impl Psg {
         self.registers[idx as usize & 0x0f]
     }
 
-    /// Set a register directly (snapshot loading, register 14 mirroring
-    /// the keyboard): sound registers are forwarded to the chip too.
     /// Select the register the next access reaches (a snapshot's), as a latch-address would.
     pub fn select_register(&mut self, idx: u8) {
         self.selected_register = Some(idx & 0x0f);
     }
 
+    /// Set a register directly (snapshot loading, register 14 mirroring the keyboard).
     pub fn set_register(&mut self, idx: u8, value: u8) {
         let idx = idx & 0x0f;
         // the AY-3-8912 keeps only the bits it uses: the others read back 0
         let value = value & REGISTER_MASKS[idx as usize];
         self.registers[idx as usize] = value;
-        if idx == 13 {
+        if idx == REG_ENVELOPE_SHAPE {
+            self.generators.restart_envelope();
             if let Some(log) = &mut self.frame_log {
                 log.r13_written = true;
             }
-        }
-        if idx < NB_SOUND_REGISTERS {
-            self.chip.write_register(idx, value);
         }
     }
 
@@ -781,41 +729,13 @@ impl Psg {
 
     /// One step of the tone/noise/envelope generators (every 8 clocks).
     fn step(&mut self) {
-        // The mixed, DC-filtered sample the crate returns is not used: the
-        // per-channel outputs are needed for stereo, and the resampling and
-        // filtering are done in `AudioOutput`.
-        let _ = self.chip.compute_next_sample();
-        // Bipolar (+level when the channel's tone/noise gate is high,
-        // -level when it is low) - the DAC itself outputs 0 when low.
-        let (a, b, c) = self.chip.get_channel_outputs();
-
-        // The crate halves a channel whose tone period is 0 or 1: it averages
-        // its steps down to a host rate, where the 62.5kHz tone of such a
-        // period would be lost, and the halving stands for it. Here every
-        // step is kept, the tone toggles at 62.5kHz and the resampler's
-        // low-pass makes it the half volume the CPC's output gives (the
-        // "half step" of CRTC 3 sample players): the level is read back
-        // unhalved (halved again, it was a quarter). A disabled tone does not
-        // reach the output at all (datasheet mixer: the volume/envelope is
-        // output as is), which is how sample players use a channel as a DAC,
-        // often leaving its period at 0.
-        for (channel, output) in [a, b, c].into_iter().enumerate() {
-            let halved = self.tone_period(channel) <= 1;
-            let cached = &mut self.dac_cache[channel];
-            if (cached.0, cached.1) != (output, halved) {
-                *cached = (output, halved, dac_level(self.dac, output, halved));
-            }
-            self.levels[channel] = cached.2;
-        }
+        // A disabled tone does not reach the output at all (datasheet mixer: the volume/envelope
+        // is output as is), which is how sample players use a channel as a DAC. A period of 0 or 1
+        // toggles at 62.5kHz, which the resampler's low-pass makes the half volume the CPC's
+        // output gives (the "half step" of CRTC 3 sample players).
+        self.levels = self.generators.step(&self.registers).map(|step| dac_level(self.dac, step));
         let ([a, b, c], [left, right]) = (self.levels, self.extra);
         self.trace.push([a, b, c, left, right]);
-    }
-
-    /// The 12-bit tone period of `channel` (0 = A).
-    pub(crate) fn tone_period(&self, channel: usize) -> u16 {
-        let fine = self.registers[channel * 2] as u16;
-        let coarse = (self.registers[channel * 2 + 1] & 0x0f) as u16;
-        (coarse << 8) | fine
     }
 
     /// The current output of channels A, B and C: 0.0 is silence, 1.0 the
@@ -847,11 +767,6 @@ impl Psg {
     /// left and right.
     pub fn trace(&self) -> &Trace<5> {
         &self.trace
-    }
-
-    /// The sound chip emulation itself.
-    pub fn chip(&self) -> &Ym2149 {
-        &self.chip
     }
 
     /// Start (`Some`) or stop (`None`) producing audio samples. Changing
@@ -1351,13 +1266,31 @@ mod test {
         assert_eq!(envelope_step(run(&mut psg, 8)[7][0]), 30 / 2);
     }
 
+    /// A saved chip goes on where it was: its envelope does not start again, nor its noise.
+    #[test]
+    fn a_restored_chip_plays_what_the_saved_one_would_have() {
+        let mut psg = Psg::default();
+        write_all(
+            &mut psg,
+            &[(7, mixer(0b111, 0b010)), (0, 3), (2, 50), (4, 7), (6, 5), (8, 0x10), (9, 15), (10, 9), (11, 40), (13, 10)],
+        );
+        run(&mut psg, 12_345);
+        let saved = postcard::to_allocvec(&psg).unwrap();
+        let expected = run(&mut psg, 30_000);
+        let mut restored = Psg::default();
+        write_all(&mut restored, &[(13, 14), (6, 9)]);
+        run(&mut restored, 777);
+        restored.restore(postcard::from_bytes(&saved).unwrap());
+        assert_eq!(run(&mut restored, 30_000), expected);
+    }
+
     #[test]
     fn i_o_port_registers_do_not_reach_the_sound_chip() {
         let mut psg = Psg::default();
         write_all(&mut psg, &[(14, 0x12), (15, 0x34)]);
         assert_eq!(psg.register(14), 0x12);
         assert_eq!(psg.register(15), 0x34);
-        assert_eq!(psg.chip().read_register(14), 0);
+        assert_eq!(run(&mut psg, 16), run(&mut Psg::default(), 16));
     }
 
     #[test]

@@ -9,11 +9,16 @@ description = "Part of bemu, an emulator of the Amstrad CPC. The ROMs bemu embed
 repository.workspace = true
 
 [dependencies]
-# the embedded ROMs are packed (build.rs) and unpacked when first used
+# the systems and the applications are CRO files
+cpclib-cro = { workspace = true }
+# the files are packed (build.rs) and unpacked when first used
 lz4_flex = { workspace = true, features = ["std", "checked-decode"] }
 
 [build-dependencies]
-lz4_flex = { workspace = true, features = ["std"] }
+# makes and packs them
+cpclib-cpr = { workspace = true }
+cpclib-cro = { workspace = true }
+cpclib-crunchers = { workspace = true, features = ["lz4"] }
 
 [features]
 # the embedded ROMs of the extensions

@@ -54,6 +54,10 @@
                 <data android:pathPattern=".*\\..*\\.cpr" />
                 <data android:pathPattern=".*\\..*\\..*\\.cpr" />
                 <data android:pathPattern=".*\\..*\\..*\\..*\\.cpr" />
+                <data android:pathPattern=".*\\.cro" />
+                <data android:pathPattern=".*\\..*\\.cro" />
+                <data android:pathPattern=".*\\..*\\..*\\.cro" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.cro" />
                 <data android:pathPattern=".*\\.xpr" />
                 <data android:pathPattern=".*\\..*\\.xpr" />
                 <data android:pathPattern=".*\\..*\\..*\\.xpr" />

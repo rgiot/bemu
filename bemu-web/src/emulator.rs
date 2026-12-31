@@ -14,6 +14,7 @@ use bemu::fdc::{DriveKind, FdcDrive};
 use bemu::input::{HostInput, HostKey, HostKeyboard};
 use bemu::monitor::Monitor;
 use bemu::pacer::{Env, Pacer};
+use bemu::roms::cro::Cro;
 use bemu::motherboard::Motherboard;
 use bemu::psg::AudioConfig;
 use image::RgbImage;
@@ -66,6 +67,8 @@ pub struct Emulator {
     m4_card: bemu::m4::MemoryCard,
     /// The CPC+ cartridge the page inserted, for a new machine (kept while the model is a CPC+).
     cartridge: Option<bemu::asic::Cartridge>,
+    /// The CRO it is, with its group: a set of ROMs is of a CPC too.
+    cro: Option<(Cro, Option<String>)>,
     /// The upper ROMs the page inserted (slot, image), for a new machine.
     roms: Vec<(u8, Vec<u8>)>,
     /// A CSL script playing, with its own machine.
@@ -152,6 +155,7 @@ impl Emulator {
             #[cfg(feature = "ext-m4")]
             m4_card: bemu::m4::MemoryCard::new(),
             cartridge: None,
+            cro: None,
             roms: Vec::new(),
             csl: None,
             csl_log: None,
@@ -347,14 +351,29 @@ impl Emulator {
             .map(|deck| vec![deck.position_seconds(), deck.tape().duration_seconds(), f64::from(u8::from(deck.playing()))])
     }
 
-    /// A CPC+ cartridge (a CPR or XPR file, or a zip holding one) in the machine, which restarts to boot it.
+    /// A CPC+ cartridge (a CPR, XPR or CRO file, or a zip holding one; the group of a CRO: `3`, `game.cro#3`) in the
+    /// machine, which restarts to boot it. A CRO that is made for another machine changes it.
     pub fn insert_cartridge(&mut self, bytes: &[u8], entry: Option<String>) -> Result<(), JsError> {
+        let error = |e: String| JsError::new(&e);
+        // (what follows the last `#`: in a zip, the group of the CRO before it)
+        let spec = entry.as_deref().map(bemu::roms::split_cro);
+        let (file, group) = spec.unwrap_or_default();
+        let named = Some(file).filter(|file| !file.is_empty());
+        let (_, image) = bemu::cartridge::unpacked(bytes, "cartridge", named).map_err(error)?;
+        if Cro::is_cro(&image) {
+            let group = group.or(named.filter(|_| Cro::is_cro(bytes))).map(str::to_owned);
+            let cro = Cro::from_buffer(&image).map_err(error)?;
+            bemu::cro::put(self.machine(), &cro, group.as_deref(), bemu::cro::Machine::Kept).map_err(error)?;
+            (self.cartridge, self.cro) = (None, Some((cro, group)));
+            return Ok(());
+        }
         if !self.machine().model().is_plus() {
             return Err(JsError::new("a cartridge goes in a CPC+ (model 464plus, 6128plus or gx4000)"));
         }
         // checked before anything changes: a bad file leaves the machine as it was
         let cartridge = bemu::asic::Cartridge::from_bytes(bytes, "cartridge", entry.as_deref())
             .map_err(|e| JsError::new(&e))?;
+        self.cro = None;
         self.cartridge = Some(cartridge.clone());
         let machine = self.machine();
         machine.insert_cartridge(Some(cartridge));
@@ -362,9 +381,17 @@ impl Emulator {
         Ok(())
     }
 
+    /// The groups to choose from in a cartridge file: `ENTRY\tWHAT` each, the entry for
+    /// `insert_cartridge`; none when it is not a CRO of several of them.
+    pub fn cartridge_groups(&self, bytes: &[u8]) -> Vec<String> {
+        let groups = bemu::cro::to_choose("", bytes).into_iter();
+        groups.map(|(entry, what)| format!("{entry}\t{what}")).collect()
+    }
+
     /// The cartridge out of the machine, which restarts (on the system cartridge's BASIC).
     pub fn eject_cartridge(&mut self) {
         self.cartridge = None;
+        self.cro = None;
         let machine = self.machine();
         machine.insert_cartridge(None);
         machine.restart();
@@ -1230,6 +1257,10 @@ impl Emulator {
             if let Some(cartridge) = &self.cartridge {
                 motherboard.insert_cartridge(Some(cartridge.clone()));
             }
+        }
+        if let Some((cro, group)) = &self.cro {
+            // (it was put in the machine before this one: it is a good one)
+            let _ = bemu::cro::put(&mut motherboard, cro, group.as_deref(), bemu::cro::Machine::Kept);
         }
         for (slot, rom) in &self.roms {
             // a slot a model refuses (the disc interface's) is not fatal for the machine

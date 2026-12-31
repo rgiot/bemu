@@ -9,12 +9,12 @@ import java.util.Locale
  * The app's settings. The emulator reads [toEngineJson] (rust/src/config.rs); the app keeps
  * [toPrefsJson], which also has what only the app uses. The defaults: a 6128 on its CTM644 colour
  * monitor, the M4 with WiFi and RulezCharge, UniDOS, autorun, and the language of the phone: the
- * French ROMs and the AZERTY keyboard on a French phone, the English ones otherwise. The CTM is the
+ * French, Spanish or Danish ROMs and their keyboard on a phone in that language, the English ones otherwise. The CTM is the
  * most demanding: turn it off (raw picture) on a phone too slow for it.
  */
 data class Settings(
     val model: String = "6128",
-    /** "auto" (the phone's language), "en" or "fr". */
+    /** "auto" (the phone's language), "en", "fr", "es" or "dk". */
     val languageChoice: String = AUTO,
     val ctm: Boolean = true,
     val m4: Boolean = false,
@@ -90,7 +90,11 @@ data class Settings(
         val MODELS = listOf("464", "664", "6128", "6128plus", "464plus", "gx4000")
 
         /** The CPC's language for a phone in [locale]: French for any French locale, English otherwise. */
-        fun languageFor(locale: Locale): String = if (locale.language == "fr") "fr" else "en"
+        fun languageFor(locale: Locale): String = when (locale.language) {
+            "fr", "es" -> locale.language
+            "da" -> "dk"
+            else -> "en"
+        }
 
         /** The phone's language (the system's, not only this app's). */
         fun phoneLocale(): Locale = Resources.getSystem().configuration.locales[0] ?: Locale.getDefault()

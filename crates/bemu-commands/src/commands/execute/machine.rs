@@ -47,6 +47,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             // the file chosen for the slot asked (`5=`, below)
             let asked = target.settings_mut().and_then(|settings| settings.rom_slot.take());
             let text = arg.text();
+            // a CRO without a slot: one of its sets, each ROM where it says
+            if asked.is_none() && !text.contains('=') && bemu_base::roms::is_cro(&text) {
+                return execute(Command::with_arg(id!("file-open"), arg)?, target);
+            }
             let names_its_slot = text.split_once('=').is_some_and(|(slot, _)| bemu_base::numbers::parse(slot).is_some());
             let text = match asked.filter(|_| !names_its_slot) {
                 Some(slot) => format!("{slot}={text}"),
@@ -60,13 +64,16 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .ok_or_else(|| CommandError::Invalid(format!("{slot}: a slot from 0 to 255")))?;
             if file.trim().is_empty() {
                 settings(target)?.rom_slot = Some(slot);
-                return ask(command.id, "ROM file", ArgKind::OpenFile(&["rom", "bin"]));
+                return ask(command.id, "ROM file", ArgKind::OpenFile(ROMS));
             }
             // a ROM given as bytes (a page, a CSL script's `rom_config` there), else a file or an
             // embedded ROM
             let rom = match &arg {
-                Arg::Bytes { data, .. } => data.clone(),
-                _ => bemu_base::roms::load_rom(file.trim()).map_err(failed)?,
+                Arg::Bytes { data, .. } => bemu_base::roms::rom_of(file.trim(), data.clone()).map_err(failed)?,
+                _ => match cro::rom_or_question(id, &format!("{slot}="), file.trim()) {
+                    Ok(rom) => rom,
+                    Err(answer) => return answer,
+                },
             };
             target
                 .motherboard_mut()
@@ -97,6 +104,32 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 .set_upper_rom(slot, None)
                 .map_err(failed)?;
             note_rom(target, slot, None);
+            done()
+        }
+        id!("rom-lower-load") => {
+            let arg = arg!(command, "The lower ROM (16K, or 32K with the BASIC)", ArgKind::OpenFile(ROMS));
+            let (file, rom) = match cro::rom_file(id, &arg) {
+                Ok(rom) => rom,
+                Err(answer) => return answer,
+            };
+            // (the firmware and its BASIC are often one file)
+            let (lower, basic) = rom.split_at(if rom.len() == 0x8000 { 0x4000 } else { rom.len() });
+            let mb = target.motherboard_mut();
+            mb.set_lower_rom(Some(lower)).map_err(failed)?;
+            if !basic.is_empty() {
+                mb.set_upper_rom(0, Some(basic)).map_err(failed)?;
+                note_rom(target, 0, None);
+            }
+            target.motherboard_mut().restart();
+            let name = (!matches!(arg, Arg::Bytes { .. })).then(|| rom_name(target, &file));
+            note_lower_rom(target, name);
+            said(format!("{file}: the lower ROM"))
+        }
+        id!("rom-lower-remove") => {
+            let mb = target.motherboard_mut();
+            mb.set_lower_rom(None).map_err(failed)?;
+            mb.restart();
+            note_lower_rom(target, None);
             done()
         }
         id!("rom-list") => host(
@@ -240,6 +273,7 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
             CommandState::checked(!mb.has_disc_interface() && mb.model().has_disc_interface())
         }
         id!("rom-load") | id!("rom-remove") => CommandState::enabled(true),
+        id!("rom-lower-load") | id!("rom-lower-remove") => CommandState::enabled(!mb.model().is_plus()),
         id!("rom-list") => host_can(
             target,
             HostRequest::ShowText {

@@ -76,8 +76,11 @@ fn facts(mb: &Motherboard, name: &str) -> Option<Facts> {
             let card = port?.device::<bemu_core::sound_cards::Play2Cpc>()?;
             let cartridge = card.cartridge().map_or("none".into(), |cartridge| {
                 let kind = if card.is_rewritable() { "can be written" } else { "read only" };
-                let (slot, count) = (cartridge.slot() + 1, cartridge.slot_count());
-                format!("{}K, {kind}, slot {slot} of {count}", cartridge.page_count() * 16)
+                let there = match cartridge.group() {
+                    Some(group) => format!("group {} of {}: {}", group.number, cartridge.groups().len(), group.title),
+                    None => format!("slot {} of {}", cartridge.slot() + 1, cartridge.slot_count()),
+                };
+                format!("{}K, {kind}, {there}", cartridge.page_count() * 16)
             });
             Some(vec![
                 ("Cartridge", cartridge),

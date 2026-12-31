@@ -93,6 +93,25 @@ fn exact_monitor() -> Box<dyn AnyMonitor> {
     Box::new(bemu::monitor::ExactMonitor::default())
 }
 
+/// The CRO `--cart` names and its group; none for another cartridge. Which group is an error when
+/// there are several and none is told.
+fn cro_of(spec: &str) -> Result<Option<(bemu::roms::cro::Cro, Option<String>)>, String> {
+    let (file, group) = bemu::roms::split_cro(spec);
+    let (path, entry) = bemu::disc_image::split_disc_spec(file);
+    let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let (name, image) = bemu::cartridge::unpacked(&bytes, path, entry)?;
+    if !bemu::roms::cro::Cro::is_cro(&image) {
+        return Ok(None);
+    }
+    let groups = bemu::cro::to_choose(spec, &image);
+    if !groups.is_empty() {
+        let groups: String = groups.iter().map(|(number, what)| format!("  {name}#{number}  {what}\n")).collect();
+        return Err(format!("{name}: which of its groups? There are:\n{groups}"));
+    }
+    let cro = bemu::roms::cro::Cro::from_buffer(&image).map_err(|e| format!("{name}: {e}"))?;
+    Ok(Some((cro, group.map(str::to_owned))))
+}
+
 fn insert_disc(path: &str, drive: FdcDrive, motherboard: &mut bemu::motherboard::Motherboard) {
     let image = load_disc_file(path).unwrap_or_else(|e| panic!("{e}"));
     motherboard.fdc_mut().insert_image(drive, Some(image));
@@ -272,7 +291,16 @@ fn main() {
     }
     // the cartridge's REMU, BRKC... chunks: its labels and breakpoints, as a snapshot's
     let mut cartridge_breakpoints = bemu::snapshot::SnapshotBreakpoints::default();
-    if let Some(spec) = &args.cart {
+    let cro = args.cart.as_ref().and_then(|spec| cro_of(spec).unwrap_or_else(|e| panic!("--cart {e}")));
+    if let Some((cro, group)) = &cro {
+        let put = bemu::cro::put(&mut motherboard, cro, group.as_deref(), bemu::cro::Machine::Best);
+        let (what, set) = put.unwrap_or_else(|e| panic!("--cart {e}"));
+        eprintln!("{what}");
+        if set.is_some_and(|set| set.multiface.is_some()) {
+            eprintln!("--cart: the ROM of its Multiface II is left out (Machine > Expansions)");
+        }
+    }
+    if let Some(spec) = args.cart.as_ref().filter(|_| cro.is_none()) {
         let cartridge =
             bemu::asic::Cartridge::load_file(spec).unwrap_or_else(|e| panic!("--cart {e}"));
         eprintln!("{spec}: a cartridge of {}K", cartridge.page_count() * 16);

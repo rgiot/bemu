@@ -14,6 +14,7 @@ pub(crate) fn fetch(url: &str, cache: &Path) -> Result<Vec<u8>, String> {
     if let Ok(bytes) = std::fs::read(&path) {
         return Ok(bytes);
     }
+    crate::background::may_download()?;
     let bytes = download(url)?;
     std::fs::create_dir_all(cache).map_err(|e| format!("{}: {e}", cache.display()))?;
     // an interrupted download is not taken for the file
@@ -23,12 +24,19 @@ pub(crate) fn fetch(url: &str, cache: &Path) -> Result<Vec<u8>, String> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn download(url: &str) -> Result<Vec<u8>, String> {
-    let response = ureq::get(url).call().map_err(|e| format!("{url}: {e}"))?;
+    // (a server that says nothing more is not waited for; no file is as big)
+    let (silence, most) = (std::time::Duration::from_secs(30), 256 << 20);
+    let agent = ureq::AgentBuilder::new().timeout_connect(silence).timeout_read(silence).build();
+    let response = agent.get(url).call().map_err(|e| format!("{url}: {e}"))?;
     let mut bytes = Vec::new();
     response
         .into_reader()
+        .take(most + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| format!("{url}: {e}"))?;
+    if bytes.len() as u64 > most {
+        return Err(format!("{url}: too big"));
+    }
     Ok(bytes)
 }
 

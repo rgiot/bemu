@@ -132,6 +132,23 @@ impl<V: VideoChips> Board<V> {
         self.memory.set_upper_rom(slot, data)
     }
 
+    /// The lower ROM of a CPC (a CPC+'s is a page of its cartridge).
+    pub fn lower_rom(&self) -> Option<&[u8]> {
+        self.memory.lower_rom()
+    }
+
+    /// Fit `data` as the lower ROM of a CPC, or the model's own back with `None`. Another model or
+    /// another language comes with its own.
+    pub fn set_lower_rom(&mut self, data: Option<&[u8]>) -> Result<(), String> {
+        self.host_changed();
+        self.memory.set_lower_rom(data, self.model, self.keyboard_layout)?;
+        // the firmware of a country comes with its keyboard
+        let fitted = data.and(self.memory.lower_rom());
+        let layout = fitted.and_then(bemu_input::keyboard::KeyboardLayout::of_firmware);
+        self.keyboard_layout = layout.filter(|layout| layout.fits(self.model)).unwrap_or(self.keyboard_layout);
+        Ok(())
+    }
+
     pub fn disable_lower_rom(&mut self) {
         self.video.ga_load_roms_paged(Some(false), None);
     }

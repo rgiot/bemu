@@ -15,8 +15,8 @@ fn symbos_follows(card: Box<dyn ExpansionDevice>, picture: &str) {
     let mut mb = MotherboardBuilder::default().build();
     mb.set_total_ram_kb(Some(576)).unwrap();
     mb.set_precision(Precision::Nop);
-    for (slot, rom) in bemu_commands::symbos::ROMS {
-        mb.set_upper_rom(slot, Some(&bemu::roms::load_rom(rom).unwrap())).unwrap();
+    for (slot, rom) in bemu_commands::symbos::roms() {
+        mb.set_upper_rom(slot, Some(&bemu::roms::load_rom(&rom).unwrap())).unwrap();
     }
     mb.plug_expansion(card);
     mb.restart();

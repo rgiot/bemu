@@ -6,7 +6,7 @@
    "name": "Amstrad CPC firmware, BASIC and AMSDOS ROMs",
    "version": "",
    "license": "Owner's terms (see the text)",
-   "owner": "Amstrad plc, Locomotive Software",
+   "owner": "Amstrad plc, Locomotive Software; Ocean Software",
    "builds": [
     "desktop",
     "web",
@@ -20,13 +20,13 @@
    "name": "CPC+ system cartridges",
    "version": "",
    "license": "Owner's terms (see the text)",
-   "owner": "Amstrad plc, Locomotive Software; Ocean Software",
+   "owner": "Amstrad plc, Locomotive Software",
    "builds": [
     "desktop",
     "web",
     "android"
    ],
-   "text": "The firmware, BASIC and AMSDOS of the 464+ and 6128+ are copyright Amstrad plc and Locomotive Software, and are distributed as the CPC's ROMs are: not charged for, Amstrad's copyright kept. The cartridges also hold the game Burnin' Rubber, copyright 1990 Ocean Software. Five bytes are changed so that BASIC starts without the cartridge's menu.",
+   "text": "The firmware, BASIC and AMSDOS of the 464+ and 6128+ are copyright Amstrad plc and Locomotive Software, and are distributed as the CPC's ROMs are: not charged for, Amstrad's copyright kept. A page of data of the game Burnin' Rubber, copyright 1990 Ocean Software, is left in the cartridges, which do not start it.",
    "note": "plus_basic_uk, plus_basic_fr, plus_basic_es"
   },
   {

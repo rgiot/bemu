@@ -480,11 +480,23 @@ export class Bemu {
     get tape() { return this.#state.tape ?? undefined; }
 
     /**
-     * A CPC+ cartridge (a .cpr or an .xpr, or a zip holding one: the first, or the one named `entry`), from a
+     * A CPC+ cartridge (a .cpr, an .xpr or a .cro, or a zip holding one: the first, or the one named `entry`; the group
+     * of a .cro is its first one, or `entry`: `'3'`, `'game.cro#3'` in a zip), from a
      * URL, a File/Blob or bytes. The machine must be a CPC+ (`model: '6128plus'`, '464plus' or 'gx4000');
      * it restarts to boot the cartridge.
      */
     async insertCartridge(source, entry) { await this.#transport.call('insertCartridge', [await bytesOf(source), entry]); }
+    /**
+     * The groups to choose from in a cartridge file: `[{ entry, title }]`, whose `entry` is for
+     * `insertCartridge`. Empty when it is not a .cro that holds several of them.
+     */
+    async cartridgeGroups(source) {
+        const lines = await this.#transport.call('cartridgeGroups', [await bytesOf(source)]);
+        return lines.map((line) => {
+            const [entry, title] = line.split('\t');
+            return { entry, title };
+        });
+    }
     /** The cartridge out; the machine restarts. */
     ejectCartridge() { return this.#transport.call('ejectCartridge'); }
 

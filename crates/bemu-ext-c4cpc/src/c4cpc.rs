@@ -60,7 +60,7 @@ const MORE_BEFORE: u8 = 1 << 1;
 const HAS_PARENT: u8 = 1 << 2;
 
 /// The files the cartridge loads.
-pub const CARTRIDGES: &[&str] = &["cpr", "bin"];
+pub const CARTRIDGES: &[&str] = &["cpr", "cro", "bin"];
 
 /// The card's folder with the slots.
 pub const SLOTS_FOLDER: &str = "_C4CPC";
@@ -247,11 +247,11 @@ impl C4Cpc {
         [SLOTS_FOLDER.to_owned(), format!("{slot:X}")]
     }
 
-    /// The cartridge a slot starts, at the top of its folder: its CPR, or else its BIN (the first by name).
+    /// The cartridge a slot starts, at the top of its folder: its CPR, or else its CRO (its first group), or its BIN (the first by name).
     pub fn slot_file(&self, slot: u8) -> Option<PathBuf> {
         let folder = self.path(&Self::slot_folder(slot));
         let entries = list(&folder);
-        ["cpr", "bin"].iter().find_map(|extension| {
+        CARTRIDGES.iter().find_map(|extension| {
             let found = entries
                 .iter()
                 .find(|entry| !entry.folder && has_extension(&entry.name, &[extension]))?;

@@ -10,6 +10,7 @@ pub mod monitor;
 pub mod video_out;
 pub mod state;
 pub mod input;
+pub mod cro;
 /// The CPC's pointing devices (a crate of their own) and the host's mouse they follow.
 pub mod mice {
     pub use bemu_input::joystick_port::{JoystickPortDevice, Pointer, Screen};

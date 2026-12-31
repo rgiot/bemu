@@ -24,13 +24,15 @@ class StickTest {
 
 class SettingsTest {
     @Test
-    fun aFrenchPhoneGetsTheFrenchRomsOthersTheEnglishOnes() {
+    fun aPhoneGetsTheRomsOfItsLanguageElseTheEnglishOnes() {
         for (tag in listOf("fr-FR", "fr-CA", "fr-BE", "fr")) {
             assertEquals(tag, "fr", Settings.languageFor(Locale.forLanguageTag(tag)))
         }
-        for (tag in listOf("en-US", "en-GB", "de-DE", "es-ES", "it-IT", "ja-JP")) {
+        for (tag in listOf("en-US", "en-GB", "de-DE", "it-IT", "ja-JP")) {
             assertEquals(tag, "en", Settings.languageFor(Locale.forLanguageTag(tag)))
         }
+        assertEquals("es", Settings.languageFor(Locale.forLanguageTag("es-ES")))
+        assertEquals("dk", Settings.languageFor(Locale.forLanguageTag("da-DK")))
     }
 
     @Test

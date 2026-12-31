@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 pub use bemu_media::card_folder::Entry;
 
 /// The files the cartridge loads.
-pub const CARTRIDGES: &[&str] = &["cpr", "bin", "xpr"];
+pub const CARTRIDGES: &[&str] = &["cpr", "bin", "xpr", "cro"];
 
 const PAGE: usize = 0x4000;
 /// The pages the cartridge port reaches: a cartridge of more has blocks (see [`Rom::block`]).
@@ -123,6 +123,8 @@ struct Rom {
     fold: usize,
     /// The block a program chose: the cartridge's memory starts there.
     block: usize,
+    /// The groups of a CRO: a program changes the one that is there. (`bytes` is the first one.)
+    cro: Option<Cartridge>,
 }
 
 impl Rom {
@@ -132,6 +134,9 @@ impl Rom {
 
     /// What the cartridge port reaches.
     fn seen(&self) -> Result<Cartridge, String> {
+        if let Some(cro) = &self.cro {
+            return Ok(cro.clone());
+        }
         let from = (self.block * self.fold * PAGE).min(self.bytes.len());
         let to = (from + PORT_PAGES * PAGE).min(self.bytes.len());
         // (past the end, the flash is erased)
@@ -213,11 +218,16 @@ impl PicoGx {
         entries.map(|entry| self.card.join(entry.name)).collect()
     }
 
+    /// A firmware is at the top of the card.
+    pub fn has_firmware(&self) -> bool {
+        !self.firmwares().is_empty()
+    }
+
     /// Download the firmware, for its menu, to the top of a card that has none; its name when it
     /// was. To call before the cartridge is switched on.
     pub fn fetch_firmware(&self) -> Result<Option<&'static str>, String> {
         use std::io::Read;
-        if !self.firmwares().is_empty() {
+        if self.has_firmware() {
             return Ok(None);
         }
         let error = |e: &dyn std::fmt::Display| format!("{FIRMWARE_URL}: {e}");
@@ -648,8 +658,16 @@ fn read_rom(bytes: &[u8], name: &str) -> Result<Rom, String> {
         let bytes = bytes[..bytes.len().min(most(PORT_PAGES) * PAGE)].to_vec();
         return match bytes.is_empty() {
             true => Err("an empty cartridge".to_owned()),
-            false => Ok(Rom { bytes, fold: PORT_PAGES, block: 0 }),
+            false => Ok(Rom { bytes, fold: PORT_PAGES, ..Default::default() }),
         };
+    }
+    if bemu_base::roms::cro::Cro::is_cro(bytes) {
+        use bemu_chips::memory::Readable;
+        let cro = Cartridge::from_bytes(bytes, name, None)?;
+        let group = cro.clone().in_ram();
+        let bytes = (0..PORT_PAGES as u8).flat_map(|page| (0..PAGE as u16).map(move |at| (page, at)));
+        let bytes = bytes.map(|(page, at)| group.page(page).read(at)).collect();
+        return Ok(Rom { bytes, fold: PORT_PAGES, block: 0, cro: Some(cro) });
     }
     let chunks = bemu_chips::cartridge::chunks(bytes).ok_or("not a cartridge")?;
     let mut rom = Rom { fold: PORT_PAGES, ..Default::default() };

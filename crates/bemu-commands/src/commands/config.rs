@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 
-use super::execute::slot_holds;
+use super::execute::{lower_rom_is, slot_holds};
 use super::{
     state, Arg, ArgKind, Command, CommandError, CommandTarget, ConfigGroup, Outcome, Scope, Shortcuts,
     CONFIG_GROUPS, CONFIG_TOGGLES, CONFIG_TOGGLES_ON, CONFIG_VALUES,
@@ -139,6 +139,10 @@ fn save_devices(target: &dyn CommandTarget) -> serde_json::Map<String, Value> {
         .collect();
     if !roms.is_empty() {
         devices.insert("roms".to_owned(), Value::Object(roms));
+    }
+    let lower = files.lower_rom.as_ref().filter(|name| host_files || name.starts_with("inner://"));
+    if let Some(name) = lower.filter(|name| lower_rom_is(target.motherboard(), name)) {
+        devices.insert("lowerRom".to_owned(), json!(name));
     }
     // the ULIfAC's slots, as the upper ROMs
     let ulifac: serde_json::Map<String, Value> = files
@@ -392,12 +396,25 @@ fn load_devices(target: &mut dyn CommandTarget, devices: &Value, notes: &mut Vec
     let plugged = |target: &dyn CommandTarget, id: &str| state(id, target).checked;
     // a file of the host that is still there
     let found = |file: &str, notes: &mut Vec<String>| {
-        let found = std::path::Path::new(file).exists();
+        let found = std::path::Path::new(bemu_base::roms::split_cro(file).0).exists();
         if !found {
             notes.push(format!("{file}: not found"));
         }
         found
     };
+    // the lower ROM before the BASIC, which its file may have too
+    let lower = devices["lowerRom"].as_str();
+    let noted = target.settings().and_then(|s| s.devices.lower_rom.clone());
+    match (lower, noted) {
+        (Some(name), _) if lower_rom_is(target.motherboard(), name) => {}
+        (Some(name), _) if name.starts_with("inner://") || found(name, notes) => {
+            run(target, name!("rom-lower-load"), Some(Arg::Text(name.to_owned())), name, notes);
+        }
+        (None, Some(noted)) if lower_rom_is(target.motherboard(), &noted) => {
+            run(target, name!("rom-lower-remove"), None, "lowerRom", notes);
+        }
+        _ => {}
+    }
     // the ROMs first: the M4 is plugged beside UniDOS where UniDOS starts it
     let wanted: std::collections::BTreeMap<u8, &str> = devices["roms"]
         .as_object()
@@ -1073,6 +1090,37 @@ mod tests {
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(notes[0].contains("some.rom") && notes[0].contains("not found"), "{notes:?}");
         assert!(state(name!("printer-charset-france"), &later).checked);
+    }
+
+    /// The ROMs of a group of a CRO come back by their file and place; a cartridge is among the
+    /// recent ones, with its group.
+    #[test]
+    fn a_group_of_a_cro_comes_back() {
+        use bemu_base::roms::cro::{Cro, Group, Rom, RomKind};
+        let dir = std::env::temp_dir().join(format!("bemu-cro-session-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let page = |byte: u8| vec![byte; 0x4000];
+        let mut game = Group::new(1, "Game");
+        game.roms = vec![Rom::new(RomKind::Bankable, 0, 0, "page 0", page(0x11))];
+        let mut tools = Group::new(2, "Tools");
+        tools.roms = vec![
+            Rom::new(RomKind::Low, 0, 0, "OS", page(0x22)),
+            Rom::new(RomKind::High, 5, 1, "TOOL", page(0x33)),
+        ];
+        let file = dir.join("all.cro");
+        std::fs::write(&file, Cro::from(vec![Group::new(0, "None"), game, tools]).to_bytes()).unwrap();
+        let mut host = Host::new();
+        let open = |host: &mut Host, group: u32| {
+            let arg = Arg::Text(format!("{}#{group}", file.display()));
+            Command::with_arg(name!("file-open"), arg).unwrap().execute(host).unwrap();
+        };
+        open(&mut host, 1);
+        assert_eq!(host.settings.media.recent_cartridges, [format!("{}#1", file.display())]);
+        open(&mut host, 2);
+        let (notes, fresh) = round_trip(&mut host);
+        assert_eq!(notes, Vec::<String>::new());
+        assert_eq!(fresh.motherboard.lower_rom().map(|rom| rom[0]), Some(0x22));
+        assert_eq!(fresh.motherboard.upper_rom(5).map(|rom| rom[0]), Some(0x33));
     }
 
     /// The cards plugged with a file come back with it, through their commands.

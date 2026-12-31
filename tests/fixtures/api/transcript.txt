@@ -328,7 +328,7 @@
         "POST"
       ],
       "path": "/api/media",
-      "summary": "load a .sna/.dsk/.cdt/.wav/.voc/.cpr/.xpr (by content) or .bin/.amsdos (?name=, ?drive=)"
+      "summary": "load a .sna/.dsk/.cdt/.wav/.voc/.cpr/.xpr/.cro (by content) or .bin/.amsdos (?name=, ?drive=)"
     },
     {
       "doc": "/api/doc?endpoint=memmap",
@@ -5334,12 +5334,12 @@ a picture of 1024x350
 >>> GET /api/snapshot
 200 application/octet-stream
 Content-Disposition: attachment; filename="bemu.sna"
-2377 bytes
+2389 bytes
 
 >>> POST /api/media not a file
 400 application/json
 {
-  "error": "unsupported media: a .sna, .dsk, .cdt, .wav, .voc, .cpr or .xpr (recognised by its content), or a .bin/.amsdos named by ?name="
+  "error": "unsupported media: a .sna, .dsk, .cdt, .wav, .voc, .cpr, .xpr or .cro (recognised by its content), or a .bin/.amsdos named by ?name="
 }
 
 >>> POST /api/quit

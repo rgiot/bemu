@@ -2,6 +2,7 @@
 //! ([`run`]), then when it is available ([`state`]).
 
 use super::*;
+use bemu_media::disc_image::split_disc_spec;
 
 /// The sources the Assembler window reads.
 pub(crate) const SOURCES: &[&str] = &["asm", "z80", "s", "a80", "txt", "i"];
@@ -144,13 +145,9 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     "a cartridge goes in a CPC+".into(),
                 ));
             }
-            let arg = arg!(
-                command,
-                "Insert a cartridge",
-                ArgKind::OpenFile(&["cpr", "xpr", "zip"])
-            );
-            let (name, data) = arg.bytes()?;
-            insert_cartridge(target, &name, &data, false)
+            let arg = arg!(command, "Insert a cartridge", ArgKind::OpenFile(CARTRIDGES));
+            let (name, data, group) = cartridge_file(&arg)?;
+            insert_cartridge(target, &name, &data, group.as_deref(), cro::Machine::Kept)
         }
         id!("cartridge-remove") => {
             let mb = target.motherboard_mut();
@@ -158,6 +155,7 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             mb.restart();
             if let Some(settings) = target.settings_mut() {
                 settings.media.cartridge = None;
+                settings.media.cro = None;
             }
             done()
         }
@@ -488,22 +486,39 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
     }
 }
 
-/// Put the cartridge `data` (a CPR or an XPR, or a zip holding one) in the machine, which restarts. A
-/// machine that is not a CPC+ is one first (`switch_model`), else it is refused.
+/// The cartridge file `arg` is: its name, its image (a zip's first one, or the one after a `#`),
+/// and the group of a CRO named after a `#`.
+pub(super) fn cartridge_file(arg: &Arg) -> Result<(String, Vec<u8>, Option<String>), CommandError> {
+    let spec = arg.text();
+    let (file, group) = bemu_base::roms::split_cro(&spec);
+    let (path, entry) = split_disc_spec(file);
+    let bytes = match arg {
+        Arg::Bytes { data, .. } => data.clone(),
+        _ => Arg::Path(path.into()).bytes()?.1,
+    };
+    let (name, image) = bemu_chips::cartridge::unpacked(&bytes, path, entry).map_err(failed)?;
+    Ok((name, image.into_owned(), group.map(str::to_owned)))
+}
+
+/// Put the cartridge `data` (a CPR, an XPR or a CRO) in the machine, which restarts. A machine that
+/// is not a CPC+ becomes one.
 pub(super) fn insert_cartridge(
     target: &mut dyn CommandTarget,
     name: &str,
     data: &[u8],
-    switch_model: bool,
+    group: Option<&str>,
+    machine: cro::Machine,
 ) -> CommandResult {
+    // a file of the host: a page's files are given as bytes, named only
+    let on_disk = target.has_file_system() && std::path::Path::new(split_disc_spec(name).0).exists();
+    if bemu_base::roms::cro::Cro::is_cro(data) {
+        return cro::open(target, name, data, group, on_disk, machine);
+    }
     let cartridge = bemu_chips::asic::Cartridge::from_bytes(data, name, None).map_err(failed)?;
     // its labels and breakpoints (REMU, BRKC... chunks), for the debugger
     let breakpoints = bemu_snapshot::snapshot::breakpoints_of_cartridge(&cartridge);
     let mb = target.motherboard_mut();
     if !mb.model().is_plus() {
-        if !switch_model {
-            return Err(CommandError::Unavailable("a cartridge goes in a CPC+".into()));
-        }
         mb.change_model(CpcModel::Cpc6128Plus);
     }
     mb.insert_cartridge(Some(cartridge));
@@ -518,10 +533,9 @@ pub(super) fn insert_cartridge(
             debugger.add_advanced_breakpoint(breakpoint, mb);
         }
     }
-    // a file of the host: a page's files are given as bytes, named only
-    let host_file = target.has_file_system() && std::path::Path::new(name).exists();
     if let Some(settings) = target.settings_mut() {
-        settings.media.cartridge_inserted(name, host_file);
+        settings.media.cartridge_inserted(name, on_disk);
+        settings.media.cro = None;
     }
     said(format!("cartridge: {name}"))
 }

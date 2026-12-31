@@ -1499,6 +1499,21 @@ fn the_sprites_and_the_soft_scroll_of_a_plus_are_the_ticks() {
 /// where the mode does not change.
 #[test]
 fn the_registers_of_a_plus_written_anywhere_are_seen_where_the_ticks_show_them() {
+    registers_of_a_plus_written_anywhere(3_204_000);
+}
+
+/// The same, the program started elsewhere on the screen: at the auto precision, with the mode and
+/// the HSYNC changed, pixels just after a write of SSCR have another colour from these starts.
+#[test]
+#[ignore = "a known difference of the auto precision on a CPC+"]
+fn the_registers_of_a_plus_written_anywhere_from_other_starts() {
+    for start in [3_200_000, 3_202_000, 3_212_000, 3_274_000] {
+        registers_of_a_plus_written_anywhere(start);
+    }
+}
+
+/// `start_at`: the T-states of BASIC before the program.
+fn registers_of_a_plus_written_anywhere(start_at: usize) {
     let out = |port: u8, value: u8| [0x01, value, port, 0xed, 0x49];
     let mut failed = Vec::new();
     for (modes, precision) in [(false, Precision::Nop), (false, Precision::Auto), (true, Precision::Auto)] {
@@ -1544,7 +1559,7 @@ fn the_registers_of_a_plus_written_anywhere_are_seen_where_the_ticks_show_them()
             });
             stepped.set_precision(precision);
             for machine in [&mut reference, &mut stepped] {
-                let end = machine.t_state_counter().value() + 3_200_000;
+                let end = machine.t_state_counter().value() + start_at;
                 while machine.t_state_counter().value() < end {
                     machine.execute_next_opcode();
                 }

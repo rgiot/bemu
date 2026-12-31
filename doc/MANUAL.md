@@ -17,7 +17,7 @@ On Linux, bemu in the desktop's menu, with its icon (Wayland's taskbars have it 
 The builds take cpclib (`cpcsdk/rust.cpclib`) from crates.io, at the version of the lock files.
 See [NOTICE.md](../NOTICE.md) for the bundled ROMs and library licences.
 The web demo must be served over HTTP, as described in [bemu-web/README.md](../bemu-web/README.md). The Android
-app, bemu-droid, is described in [bemu-droid/README.md](../bemu-droid/README.md). `bemu-libretro` is a libretro core (RetroArch...): `cd crates/bemu-libretro && cargo build --release`, then `retroarch -L target/release/libbemu_libretro.dylib game.dsk`; its options are the model, the CRTC, the language and the autorun.
+app, bemu-droid, is described in [bemu-droid/README.md](../bemu-droid/README.md). `bemu-libretro` is a libretro core (RetroArch...): `cd crates/bemu-libretro && cargo build --release`, then `retroarch -L target/release/libbemu_libretro.dylib game.dsk`; its options are the model, the CRTC, the language, the autorun and the group of a CRO.
 
 ### On a Mac
 
@@ -193,22 +193,22 @@ under another. In the library: `MotherboardBuilder::set_precision`, `Motherboard
 `--model 6128plus|464plus|gx4000` is a CPC+: its ASIC (`crates/bemu-chips/src/asic.rs`) replaces the CRTC
 (always type 3), the Gate Array, the PAL and the PPI, and a cartridge replaces the ROMs. The
 6128+ has 128K and a disc interface, the 464+ and the GX4000 64K (Arnold V specification).
-The system cartridge (firmware, BASIC, AMSDOS, Burnin' Rubber; French with `--french`) is built
-in; `--cart game.cpr` (or a `.xpr`, or a zip archive, `archive.zip#game.cpr`) puts another one in the slot
+The system cartridge (firmware, BASIC, AMSDOS, without the menu and the game of Amstrad's; `--language fr` or `es` for
+another country's) is built in; `--cart game.cpr` (or a `.xpr`, a `.cro`, or a zip archive, `archive.zip#game.cpr`) puts another one in the slot
 and makes the machine a 6128+ unless `--model` names another CPC+. In a CSL script:
 `cpc_model 4|5|6` and `rom_config C 0 'game.cpr'` (or `'game.xpr'`; `rom_dir`), at the next `reset`.
 
 ```sh
 cargo run --release -- --cart sonic.cpr
 cargo run --release -- --cart validation/demos/tactical_transmissions/tactical_tracker.xpr
-cargo run --release -- --model 6128plus --dsk demo.dsk   # f1 for BASIC, then RUN"
+cargo run --release -- --model 6128plus --dsk demo.dsk   # RUN"
 ```
 
 A cartridge of more than 512K, which no Amstrad machine knows, works as in ACE-DL: it is in slots of
 512K, and reading one of the last bytes of page 0 (`&3FFF` for the first slot, `&3FFE` for the
 second, and so on) puts another slot there, with its own page 0. A reset goes back to the first slot.
 
-Two formats of cartridge files are read, wherever a cartridge goes in (`--cart`, the File menu, a file
+Three formats of cartridge files are read, wherever a cartridge goes in (`--cart`, the File menu, a file
 dropped on the window, a zip archive, a CSL script, the debug server, the Play2CPC and the PicoGX), and
 told apart by what they hold, not by their names:
 
@@ -216,7 +216,42 @@ told apart by what they hold, not by their names:
 - `.xpr`, ACE-DL's extended format, for larger cartridges: bemu takes up to 1024 pages (16 MB). The file
   can say that its slots are of fewer than 32 pages.
 
-In the machine's own slot both are read only. The C4CPC takes no `.xpr`.
+- `.cro`, a container of ROMs (<https://github.com/Logon-System/CRO-Format>): see below.
+
+In the machine's own slot they are read only. The C4CPC takes no `.xpr`.
+
+#### CRO files
+
+A CRO holds groups. Each is a cartridge, or a set of ROMs: a lower one, upper ones with their slots, the
+one of a Multiface II. bemu asks which group to put in the machine when there are several, and lists
+them in File > CRO group to change; `games.cro#3`, wherever a file is named, is the group number 3:
+
+```sh
+bemu --cart games.cro#3
+bemu --rom 6=tools.cro#0:2                    # the ROM 2 (from 0) of the group 0
+bemu --rom 6=tools.cro#0:UTOPIA               # the same, by its name
+```
+
+- A cartridge makes the machine a CPC+, a set of ROMs with a lower one makes it a CPC: the one the group
+  is for, when the file says so, and the machine there already when it is one of them. The message says it.
+- The ROMs of a set take their slots, and leave them when another group is put in their place. AMSDOS
+  comes with a disc interface.
+- Where one ROM is asked (Machine > ROMs, the cards), a CRO gives one of its ROMs; bemu lists them.
+- The Android app and the web page's demo ask too; the libretro core has a core option for it (Group of a
+  CRO), and says which one it started.
+- A program can read which groups there are and start another one, by the reads of page 0 the format
+  describes.
+- A CSL script has them too: `rom_config C 0 'games.cro#3'`, `rom_config U 6 'tools.cro#0:2'`,
+  `rom_config L 0 'os.cro#0:0'` and `rom_config M 0 'mf2.rom'`. It has to say the group when there are
+  several.
+
+`crocli`, of [cpclib](https://github.com/cpcsdk/rust.cpclib), makes, shows and takes apart these files.
+The ROMs bemu comes with are in CRO files too, made when it is built (`crates/bemu-roms/build.rs`).
+Those of the CPC are those Logon System published with the format (`CPC_CLASSIC_ROMS.cro` and the
+`CPC_PLUS_6128_BASIC ONLY` cartridges): every country Amstrad made ROMs for, which
+Machine > ROM language or `--language` choose. The 464 and the 6128 have English, French, Spanish and Danish ones, the
+CPC+ English, French and Spanish ones, the 664 English ones. A firmware loaded from a file (`CPC_CLASSIC_464_DAN.cro`)
+sets the language too: typed text and keys follow it.
 
 What the ASIC adds is emulated: the lock (the sequence on `&BCxx`), RMR2 (`&7Fxx`, `&A0-&BF`:
 the cartridge page of the lower ROM, where it is, the register page at `&4000`), the cartridge
@@ -332,7 +367,8 @@ emulator, from `crates/bemu-commands/menu-ui.csv` (the menu specification, compi
 `build.rs`): media, debugger, machine, sound, video, tools. Right Alt+P opens the command
 palette: type a few letters of a command (`crtc 1`, `flip b`, `snapshot`), Enter runs it. A
 command that needs something asks it (an address, a value, a file in the system's own file dialog: a system without one, or a build without the `native-dialogs` feature, has a small file browser instead). Files dropped on the window open as File > Open file does. A source opens in its window of the Code menu: `.asm`, `.z80`, `.a80`, `.s` and `.i` in Assembler, `.yml`, `.yaml`, `.bnd` and `.build` in Build, `.csl` in CSL script (File > Load CSL plays it at once), `.bas` and `.asc` listings in BASIC program, put in memory in place of the program there. Each file has a tab of its own in its window, as many as wanted (the BASIC program has none: the CPC's memory has one program). A `.txt` is typed on the CPC keyboard. A file with an AMSDOS header is a CPC's, whatever its extension: a tokenised `.bas` is loaded, and run if File > Autorun says so. A source with changes not saved is never replaced without a question.
-`--no-menu` hides the menu bar (Tools > Show menu bar, or the palette, shows it again).
+In a window too narrow for them all (a phone's) the menus slide, under a finger, the wheel or the arrows at the
+ends of the bar. `--no-menu` hides the menu bar (Tools > Show menu bar, or the palette, shows it again).
 
 `--update` replaces bemu by a newer one of its releases on GitHub, then exits: the archive of
 this system is downloaded, checked against the digest the release announces, and its program
@@ -853,8 +889,9 @@ variant (`INP(&FF01)` reads 238 instead of 85: how software tells them apart). T
 
 ## Sound
 
-The PSG (AY-3-8912) is emulated with the [`ym2149`](https://crates.io/crates/ym2149)
-crate, clocked at the CPC's 1MHz (the gate array's CCLK). The library has no
+The PSG (AY-3-8912) counts its tones, noise and envelopes as the
+[`ym2149`](https://crates.io/crates/ym2149) crate does (the tests compare them), clocked at the
+CPC's 1MHz (the gate array's CCLK). The library has no
 audio-device dependency: enable an output and collect samples yourself.
 
 ```rust
@@ -1492,7 +1529,8 @@ SymbOS could read, plugs its own and a Nova for the time (an M4 has it), gives t
 types `|SYM`. The disc is bemu's: SymbOS's files, downloaded from symbos.de the first time (24 MB), are kept in the
 folder `symbos` beside bemu's preferences, as a folder for the M4, a 500 MB image for the X-MASS and the Albireo, a DSK
 for drive A. The files of your own cards are not touched. "Plugged" puts the ROMs in, or takes them out, and
-leaves the cards as they are.
+leaves the cards as they are. What bemu downloads (this, FutureOS, impDOS, the PicoGX's firmware, the
+sounds of the disc drive) comes while the machine goes on: a message says so, and the command goes on by itself after it.
 
 The ROMs are the preview of 4 March 2025, the first that reads a disc on an Albireo. SymbOS reads and writes
 sectors: on an Albireo whose key is a folder it reads all, but saves nothing, and bemu says so; give it the
@@ -1863,7 +1901,7 @@ COPY (left Alt) and the cursor keys; the keypad's digits and dot are the CPC's f
 F1 to F10 are f1 to f9 and f0. Right Alt is none of them: it is the shortcuts' (below).
 `--keyboard` picks how (right Alt+K switches it in the window), as VICE's mappings:
 - **symbolic** (the default): a key types the character it types on your keyboard, whatever
-  its language and the CPC's (`--french`: the French 6128, AZERTY);
+  its language and the CPC's (`--language fr`, `es` or `dk`: the ROMs of that country, French ones being AZERTY);
 - **positional**: a key presses the CPC key at its place, for games (on Linux, in the default
   window, give `--host-keyboard-layout azerty` or `qwertz` if yours isn't QWERTY).
 
