@@ -1307,6 +1307,10 @@ impl Gui {
     ) -> egui::FullOutput {
         let ctx = self.ctx.clone();
         apply_zoom(&ctx, target);
+        #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+        bemu_commands::language_server::use_own(
+            target.settings().is_some_and(|s| s.own_language_server),
+        );
         apply_theme(&ctx, target);
         apply_shortcuts(&ctx, target);
         menu_keys::take(&ctx, &mut raw);

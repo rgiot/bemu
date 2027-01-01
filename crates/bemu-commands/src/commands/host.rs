@@ -366,6 +366,8 @@ pub struct HostSettings {
     pub watch_files: bool,
     /// cpclib-lsp and bndbuild downloaded when they are needed and not there.
     pub download_tools: bool,
+    /// The cpclib-lsp downloaded is used, whatever this machine has.
+    pub own_language_server: bool,
     /// The snapshot saved when the emulator exits.
     pub save_snapshot_on_exit: Option<PathBuf>,
     /// The debug server's port.
@@ -602,6 +604,7 @@ impl Default for HostSettings {
             save_discs: false,
             watch_files: false,
             download_tools: true,
+            own_language_server: false,
             save_snapshot_on_exit: None,
             debug_port: DEFAULT_DEBUG_PORT,
             media: MediaPaths::default(),

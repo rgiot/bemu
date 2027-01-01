@@ -43,6 +43,8 @@ pub struct SourceEditor {
     /// The language server chosen (`None`: the one of the `PATH`).
     program: Option<PathBuf>,
     server: Colours,
+    /// Which server it is was looked for so (see [`language_server::is_own`]).
+    own: bool,
     /// The source in colours, and what it was made of.
     colours: Option<(u64, egui::text::LayoutJob)>,
     completion: Completion,
@@ -156,6 +158,7 @@ impl SourceEditor {
             trouble: None,
             program: None,
             server: Colours::Unasked,
+            own: language_server::is_own(),
             colours: None,
             completion: Completion::default(),
             ask: None,
@@ -383,6 +386,7 @@ impl SourceEditor {
                 self.server = Colours::Unasked;
             }
             let why = match &self.server {
+                Colours::Missing if self.own => Some("bemu has not downloaded its cpclib-lsp"),
                 Colours::Missing => Some("cpclib-lsp is not on this machine"),
                 Colours::None(why) => Some(why.as_str()),
                 _ => None,
@@ -398,7 +402,14 @@ impl SourceEditor {
                     self.server = Colours::Unasked;
                 }
                 if self.program.is_some()
-                    && ui.button("Use the PATH's").on_hover_text("Forget the program chosen").clicked()
+                    && ui
+                        .button(if self.own {
+                            "Use bemu's"
+                        } else {
+                            "Use the PATH's"
+                        })
+                        .on_hover_text("Forget the program chosen")
+                        .clicked()
                 {
                     self.program = None;
                     self.server = Colours::Unasked;
@@ -411,8 +422,16 @@ impl SourceEditor {
         self.ask_waiting(ui);
     }
 
+    /// The server is the one downloaded, or this machine's: looked for again when that changed.
+    fn served_by(&mut self, own: bool) {
+        if std::mem::replace(&mut self.own, own) != own && self.program.is_none() {
+            self.server = Colours::Unasked;
+        }
+    }
+
     /// Give the source to the language server, take what it said.
     fn ask_server(&mut self, ctx: &egui::Context) {
+        self.served_by(language_server::is_own());
         if matches!(self.server, Colours::Unasked) {
             let ctx = ctx.clone();
             self.server = match self.program.clone().or_else(language_server::find) {
@@ -1114,6 +1133,44 @@ mod test {
             std::thread::sleep(std::time::Duration::from_millis(next(12) as u64));
         }
         window
+    }
+
+    /// The server is looked for again when the other one is wanted, unless one was chosen here.
+    #[test]
+    fn the_server_follows_the_setting() {
+        let mut editor = SourceEditor::new(Language::Csl, "reset\n");
+        editor.served_by(false);
+        editor.server = Colours::Missing;
+        editor.served_by(false);
+        assert!(matches!(editor.server, Colours::Missing));
+        editor.served_by(true);
+        assert!(matches!(editor.server, Colours::Unasked));
+        editor.program = Some("chosen".into());
+        editor.server = Colours::Missing;
+        editor.served_by(false);
+        assert!(matches!(editor.server, Colours::Missing));
+    }
+
+    /// The server bemu downloads colours a CSL script.
+    #[test]
+    #[ignore = "needs the cpclib-lsp downloaded by bemu"]
+    fn the_server_downloaded_colours_a_script() {
+        let program = Tool::Lsp.downloaded().expect("downloaded");
+        let mut editor = SourceEditor::new(Language::Csl, "csl_version 1.5\nreset\nwait 1000\n");
+        editor.set_server(&program);
+        let ctx = egui::Context::default();
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            editor.ask_server(&ctx);
+            let Colours::Running(server) = &editor.server else {
+                panic!("it does not run")
+            };
+            if !server.tokens(1, "reset").is_empty() {
+                break;
+            }
+            assert!(std::time::Instant::now() < end, "no colours");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]

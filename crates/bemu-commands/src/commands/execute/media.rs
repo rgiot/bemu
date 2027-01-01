@@ -406,6 +406,11 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             settings.download_tools = !settings.download_tools;
             done()
         }
+        id!("cpclib-lsp-own-toggle") => {
+            let settings = settings(target)?;
+            settings.own_language_server = !settings.own_language_server;
+            done()
+        }
         #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
         id!("cpclib-tools-download") => {
             use crate::cpclib_tools::Tool;
@@ -673,6 +678,7 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
                 .is_some_and(|log| !log.entries().is_empty()),
         ),
         id!("cpclib-tools-automatically-toggle") => toggle(settings.is_some_and(|s| s.download_tools)),
+        id!("cpclib-lsp-own-toggle") => toggle(settings.is_some_and(|s| s.own_language_server)),
         id!("cpclib-tools-download") => CommandState::enabled(cfg!(all(feature = "assembler", not(target_arch = "wasm32")))),
         id!("files-watch-toggle") => CommandState {
             enabled: has_settings && files,
