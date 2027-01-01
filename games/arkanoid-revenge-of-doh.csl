@@ -1,0 +1,20 @@
+; arkanoid-revenge-of-doh
+; arkanrev.zip
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'arkanrev.dsk'
+key_output 'RUN"ARKANOI2\(RET)'
+wait 14916096
+key_delay 199680 19968 19968
+key_output 'n'
+wait 6569472
+key_delay 199680 19968 19968
+key_output 'n'
+wait 12000768
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 12180480
+screenshot

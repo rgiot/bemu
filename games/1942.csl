@@ -1,0 +1,19 @@
+; 1942
+; 1942.zip
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert '1942.dsk'
+key_output 'RUN"1942\(RET)'
+wait 9464832
+key_delay 199680 19968 19968
+key_output '1'
+wait 22943232
+key_delay 199680 19968 19968
+key_output '1'
+wait 6569472
+key_delay 199680 19968 19968
+key_output '2'
+wait 8166912
+screenshot

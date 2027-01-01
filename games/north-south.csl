@@ -1,0 +1,56 @@
+; north-south
+; northsou.zip
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'North_and_South__Side_A__CACH.dsk'
+key_output 'RUN"NORD\(RET)'
+wait 14716416
+key_delay 2496000 19968 19968
+key_output ' '
+wait 21884928
+key_delay 2496000 19968 19968
+key_output ' '
+wait 27735552
+key_delay 199680 19968 19968
+key_output '1'
+wait 12160512
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 17172480
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 18769920
+key_delay 199680 19968 19968
+key_output '2'
+wait 12160512
+key_delay 199680 19968 19968
+key_output ' '
+wait 12160512
+key_delay 199680 19968 19968
+key_output 'x'
+wait 12160512
+key_delay 199680 19968 19968
+key_output 'y'
+wait 30690816
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 39975936
+disk_insert 'North_and_South__Side_B__CACH.dsk'
+wait 1597440
+key_delay 199680 19968 19968
+key_output '\(RET)'
+wait 27735552
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 17172480
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 17172480
+screenshot

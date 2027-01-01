@@ -1,0 +1,37 @@
+; winter-games
+; wintgame.zip
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'wintgame.dsk'
+key_output 'RUN"WINTER\(RET)'
+wait 10383360
+key_delay 199680 19968 19968
+key_output '1'
+wait 21026304
+key_delay 2496000 19968 19968
+key_output ' '
+wait 12160512
+key_delay 199680 19968 19968
+key_output '4'
+wait 6569472
+key_delay 199680 19968 19968
+key_output '\(RET)'
+wait 13618176
+key_delay 199680 19968 19968
+key_output '\(RET)'
+wait 17152512
+key_delay 199680 19968 19968
+key_output '\(RET)'
+wait 12160512
+key_delay 199680 19968 19968
+key_output 'a'
+wait 6569472
+key_delay 199680 19968 19968
+key_output '\(RET)'
+wait 17152512
+key_delay 199680 19968 19968
+key_output '\(RET)'
+wait 12160512
+screenshot

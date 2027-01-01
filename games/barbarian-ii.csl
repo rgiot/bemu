@@ -1,0 +1,28 @@
+; barbarian-ii
+; barbari2.zip
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'barbari2.dsk'
+key_output 'RUN"BARBAR2\(RET)'
+wait 11182080
+key_delay 199680 19968 19968
+key_output '1'
+wait 6569472
+key_delay 199680 19968 19968
+key_output '1'
+wait 6569472
+key_delay 199680 19968 19968
+key_output '1'
+wait 6569472
+key_delay 199680 19968 19968
+key_output '0'
+wait 17452032
+key_delay 199680 19968 19968
+key_output '2'
+wait 6569472
+key_delay 199680 19968 19968
+key_output '0'
+wait 12160512
+screenshot

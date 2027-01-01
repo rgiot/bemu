@@ -1,0 +1,47 @@
+; golden-axe
+; goldaxe.zip
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'goldaxe.dsk'
+key_output 'RUN"GOLDEN\(RET)'
+wait 14257152
+key_delay 199680 19968 19968
+key_output 'n'
+wait 6569472
+key_delay 199680 19968 19968
+key_output 'n'
+wait 6569472
+key_delay 2496000 19968 19968
+key_output ' '
+wait 12160512
+key_delay 199680 19968 19968
+key_output '2'
+wait 8166912
+key_delay 199680 19968 19968
+key_output '2'
+wait 8166912
+key_delay 199680 19968 19968
+key_output 'x'
+wait 8166912
+key_delay 199680 19968 19968
+key_output ' '
+wait 8166912
+key_delay 199680 19968 19968
+key_output '3'
+wait 8166912
+key_delay 199680 19968 19968
+key_output 'z'
+wait 8166912
+key_delay 199680 19968 19968
+key_output ' '
+wait 8166912
+key_delay 199680 19968 19968
+key_output 'y'
+wait 41453568
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 12180480
+screenshot

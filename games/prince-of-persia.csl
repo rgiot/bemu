@@ -1,0 +1,16 @@
+; prince-of-persia
+; prinpere.zip
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'prinpere.dsk'
+key_output 'RUN"PRINCE.BIN\(RET)'
+wait 16353792
+key_delay 2496000 19968 19968
+key_output ' '
+wait 17232384
+key_delay 2496000 19968 19968
+key_output ' '
+wait 12160512
+screenshot

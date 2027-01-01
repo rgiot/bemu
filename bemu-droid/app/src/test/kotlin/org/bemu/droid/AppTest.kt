@@ -528,3 +528,59 @@ class BuiltTest {
         assertEquals(name, BuildConfig.VERSION_NAME)
     }
 }
+
+class GamesTest {
+    private val games = Games.parse(java.io.File("../../games/list/games.json").readText())
+
+    @Test
+    fun theListIsWhole() {
+        assertEquals(100, games.all.size)
+        assertEquals(100, games.all.map { it.id }.toSet().size)
+        val names = games.all.flatMap { it.names }
+        assertEquals("a name for two games", names.toSet().size, names.size)
+        val sources = java.io.File("../../games")
+        for (game in games.all) {
+            assert(game.files.isNotEmpty()) { game.title }
+            assert(java.io.File(sources, "${game.id}.csl").isFile) { "${game.title}: no script" }
+            assert(java.io.File(sources, "pictures/${game.id}.webp").isFile) { "${game.title}: no picture" }
+        }
+        // (nothing of a game that left the list)
+        val ids = games.all.map { it.id }.toSet()
+        assertEquals(emptyList<String>(), sources.listFiles().orEmpty().filter { it.extension == "csl" && it.nameWithoutExtension !in ids }.map { it.name })
+    }
+
+    @Test
+    fun aGameIsKnownByItsTitleOrItsFile() {
+        assertEquals("barbarian", games.find("Barbarian: The Ultimate Warrior", "x.dsk")?.id)
+        assertEquals("barbarian-ii", games.find("Barbarian II", "x.dsk")?.id)
+        assertEquals("gryzor", games.find("?", "Gryzor (UK) (1987) [Original].dsk")?.id)
+        assertEquals("north-south", games.find("North and South", "x.zip")?.id)
+        assertEquals("la-abadia-del-crimen", games.find("Abadia del Crimen, La", "x.zip")?.id)
+        assertEquals(null, games.find("Batman Forever", "batman_forever.dsk"))
+    }
+
+    @Test
+    fun theListIsSearched() {
+        assertEquals(listOf("barbarian", "barbarian-ii"), games.search(" barbar").map { it.id })
+        assert(games.search("ocean").size > 5)
+        assertEquals(100, games.search("").size)
+        val sheet = games.withId("north-south")!!.sheet
+        assertEquals(2, sheet.links.size)
+        assertEquals("https://raw.githubusercontent.com/rgiot/bemu/master/games/pictures/north-south.webp", sheet.screenshot)
+    }
+
+    @Test
+    fun aGameBringsItsKeysAndHoldsThemForTheStick() {
+        val game = Games.parse(
+            """{"games": [{"title": "A", "id": "a", "keys": ["1", "J"], "stick": {"left": "O", "right": "P", "fire": "Space"}}]}""",
+        ).all.single()
+        for ((layout, landscape) in listOf(ControlLayout.LANDSCAPE to true, ControlLayout.PORTRAIT to false)) {
+            val placed = game.on(layout, landscape)
+            assertEquals(layout.keys.size + 2, placed.keys.size)
+            // (not twice, if the user has one already)
+            assertEquals(placed.keys.size, game.on(placed, landscape).keys.size)
+        }
+        assertEquals(2, game.held(Joystick.LEFT or Joystick.FIRE2).size)
+        assertEquals(emptySet<Int>(), game.held(Joystick.UP))
+    }
+}

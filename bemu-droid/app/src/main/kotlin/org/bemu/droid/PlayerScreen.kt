@@ -68,6 +68,8 @@ data class PlayerView(
     val gamepad: Boolean = false,
     /** How many times a CPC's speed, while it runs fast ("" at first); null at the normal speed. */
     val fast: String? = null,
+    /** What is known of the program, which has keys of its own. */
+    val game: Game? = null,
 )
 
 /** What the playing screen asks of the activity. */
@@ -157,7 +159,7 @@ fun PlayerScreen(view: PlayerView, actions: PlayerActions, picture: @Composable 
         if (view.editing) {
             ControlsEditor(
                 layout = layout,
-                default = if (landscape) ControlLayout.LANDSCAPE else ControlLayout.PORTRAIT,
+                default = (if (landscape) ControlLayout.LANDSCAPE else ControlLayout.PORTRAIT).let { view.game?.on(it, landscape) ?: it },
                 onLayout = { actions.layout(landscape, it) },
                 onDone = actions::controlsPlaced,
                 gx = view.running.gxPad,

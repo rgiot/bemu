@@ -63,6 +63,9 @@ android {
         buildConfig = true
     }
 
+    // the games the app knows: the list the scripts of games/ and their pictures go with
+    sourceSets["main"].assets.srcDir("../../games/list")
+
     testOptions {
         unitTests.isReturnDefaultValues = true
     }

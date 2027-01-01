@@ -1,0 +1,40 @@
+; boulder-dash
+; bouldash.zip
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'bouldash.dsk'
+key_output 'RUN"BOULDER\(RET)'
+wait 11301888
+key_delay 199680 19968 19968
+key_output '\(ESC)'
+wait 17152512
+key_delay 199680 19968 19968
+key_output 'n'
+wait 6569472
+key_delay 199680 19968 19968
+key_output 'n'
+wait 6569472
+key_delay 199680 19968 19968
+key_output 'n'
+wait 17152512
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 12180480
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 12180480
+key_delay 199680 19968 19968
+key_output '\(RET)'
+wait 12160512
+key_delay 199680 19968 19968
+key_output ' '
+wait 12160512
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 8186880
+screenshot

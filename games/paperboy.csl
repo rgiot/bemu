@@ -1,0 +1,22 @@
+; paperboy
+; Paperboy_1__PHG-XOR.dsk
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'Paperboy_1__PHG-XOR.dsk'
+key_output 'RUN"PAPERBOY\(RET)'
+wait 10622976
+key_delay 199680 19968 19968
+key_output '1'
+wait 24600576
+key_delay 199680 19968 19968
+key_output '1'
+wait 17152512
+key_delay 199680 19968 19968
+key_output '2'
+wait 6569472
+key_delay 199680 19968 19968
+key_output '5'
+wait 8166912
+screenshot

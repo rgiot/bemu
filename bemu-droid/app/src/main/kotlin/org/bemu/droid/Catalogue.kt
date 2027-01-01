@@ -6,7 +6,7 @@ import org.json.JSONObject
 /** What is looked for online, and where: names of the native side (see [Native.catalogueFields]), the best first. */
 enum class Shelf(val label: Int, val sources: List<Pair<String, String>>) {
     DEMOS(R.string.demos, listOf("demozoo" to "Demozoo", "pouet" to "Pouet")),
-    GAMES(R.string.games, listOf("nvg" to "NVG", "rulez" to "CPCRulez", "power" to "CPC Power")),
+    GAMES(R.string.games, listOf(Games.SOURCE to "bemu", "nvg" to "NVG", "rulez" to "CPCRulez", "power" to "CPC Power")),
 }
 
 /** The Demozoo API key is asked for when the error starts with this. */
@@ -38,6 +38,28 @@ class Sheet(
     /** The best first: the files, then the web pages. */
     val links: List<Link>,
 )
+
+/** The online catalogues, asked through the native side, and bemu's own list of games. Slow: not for the main thread. */
+class Catalogues(private val games: Games) {
+    fun form(source: String): Answer<Form> =
+        if (source == Games.SOURCE) Answer(Form(emptyList(), null)) else parseForm(Native.catalogueFields(source))
+
+    fun search(source: String, text: String, fields: Map<String, String>, page: Int): Answer<ResultPage> {
+        if (source == Games.SOURCE) return Answer(games.search(text).map { it.entry }.let { ResultPage(it, 0, false, it.size) })
+        return parsePage(Native.catalogueSearch(source, JSONObject().put("text", text).put("fields", JSONObject(fields)).toString(), page))
+    }
+
+    fun sheet(source: String, id: String): Answer<Sheet> =
+        if (source == Games.SOURCE) Answer(games.withId(id)?.sheet) else parseSheet(Native.catalogueSheet(source, id))
+
+    fun image(source: String, url: String): ByteArray? = Native.catalogueImage(asked(source, url), url)
+
+    fun resolve(source: String, link: Link): Followed = parseFollowed(Native.catalogueResolve(asked(source, link.url), link.label, link.url))
+
+    /** The catalogue of the native side that follows [url]. */
+    private fun asked(source: String, url: String): String =
+        if (source != Games.SOURCE) source else if ("cpcrulez.fr/" in url) "rulez" else "nvg"
+}
 
 /** What following a link gave. */
 sealed class Followed {
