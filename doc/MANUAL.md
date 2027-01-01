@@ -820,10 +820,12 @@ asks it in a second step.
 Each part of the status bar is a menu too, as in most emulators: a click on the model, the
 CRTC, the Gate Array, the RAM or the cards opens the matching Machine menu (another CRTC, more
 RAM, a card plugged in), and a click on the tape, the cartridge or a drive lists the latest files
-opened there, then its File menu. The latest discs, tapes and cartridges (10 each) are kept in
+opened there, then its File menu. The two drives, the tape and the cartridge have a slot each, of the same
+width (8 % of the bar) whatever is in it: a longer name scrolls. A CPC has the cartridge's too: a cartridge put there makes it a CPC+
+(or goes in its Play2CPC). The latest discs, tapes and cartridges (10 each) are kept in
 `session.json` and come back at every start, with or without arguments.
 
-On its right, from the edge: the tape with its counter and two keys (rewind; PLAY or STOP), whose
+On its right, from the edge: the cartridge; the tape with its counter and two keys (rewind; PLAY or STOP), whose
 menu starts with the counter to drag to wind the tape; the drives, each with its LED, the track
 under its head, the disc's name (`archive.zip#disc.dsk` for a disc of an archive, `[R]` once
 turned over); the speed measured, in a place that keeps its width, in colour when the machine
@@ -1971,7 +1973,7 @@ asked for and has to wait (the program has them disabled). The Gate Array's are 
 interrupts blue, those of its sound channels green.
 
 Video > Overlay > Show the keys pressed (`--show-keys`) writes the keys the CPC has down in the bottom left corner
-of its picture, by the names on its own keyboard: on the window, and on the screenshots and the videos too, those made
+of its picture, over what the monitor shows (the tube does not bend them), by the names on its own keyboard: on the window, and on the screenshots and the videos too, those made
 with no window included (but not a `--csl` script's screenshots).
 
 ## Shortcuts

@@ -128,6 +128,30 @@ fn the_group_is_asked_when_there_are_several() {
     }
 }
 
+/// A CPC has no cartridge port: a cartridge inserted makes it a CPC+, as File > Open file does.
+#[test]
+fn a_cartridge_makes_a_cpc_a_plus() {
+    let mut cpr = b"RIFF\x0c\x40\0\0AMS!cb00\0\x40\0\0".to_vec();
+    cpr.extend(page(&HELD, 0x5a));
+    for (name, file) in [
+        ("game.cpr", cpr),
+        ("one.cro", cro(vec![cartridge(7, "Seven", &HELD)])),
+    ] {
+        for (model, then) in [
+            ("6128", CpcModel::Cpc6128Plus),
+            ("464plus", CpcModel::Cpc464Plus),
+        ] {
+            let mut host = Host::new(model);
+            let id = bemu::commands::Id::parse("cartridge-insert").unwrap();
+            assert!(bemu::commands::state(id, &host).enabled, "{model}");
+            host.give("cartridge-insert", name, &file).unwrap();
+            assert_eq!(host.motherboard.model(), then, "{name}");
+            assert!(host.motherboard.cartridge().is_some(), "{name}");
+            assert_eq!(host.settings.media.cartridge.as_deref(), Some(name));
+        }
+    }
+}
+
 #[test]
 fn the_only_group_and_the_one_named_are_not_asked() {
     let mut host = Host::new("6128plus");

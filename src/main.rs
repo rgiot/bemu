@@ -914,14 +914,22 @@ fn run_headless(
     // `from`, the rest paced `every` apart from there.
     let mut next_shot_at = begin + (from * T_STATES_PER_SECOND as f64) as usize;
     let mut shot = 0usize;
-    let save = |frame: &image::RgbImage, shot: usize, filter: &mut dyn DisplayFilter, at: usize| {
+    let save = |frame: &image::RgbImage,
+                keys: &Option<KeysShown>,
+                shot: usize,
+                filter: &mut dyn DisplayFilter,
+                at: usize| {
         let path = format!("{dir}/frame_{shot:04}.png");
         // The raw mode keeps the monitor's own frame, as the test suites do.
-        let saved = if mode.is_raw() {
-            frame.save(&path)
+        let mut picture = if mode.is_raw() {
+            frame.clone()
         } else {
-            filter.render_to_image(frame).save(&path)
+            filter.render_to_image(frame)
         };
+        if let Some(keys) = keys {
+            keys.draw(&mut picture);
+        }
+        let saved = picture.save(&path);
         saved.unwrap_or_else(|e| panic!("{path}: {e}"));
         eprintln!("[{:>9.3}s] {path}", (at - begin) as f64 / T_STATES_PER_SECOND as f64);
     };
@@ -952,9 +960,15 @@ fn run_headless(
                     if let Some(overlay) = &mut overlay {
                         overlay.draw_and_clear(&mut frame);
                     }
-                    draw_keys(&mut keys, motherboard, &mut frame);
+                    follow_keys(&mut keys, motherboard);
                     if seen.is_multiple_of(frames) {
-                        save(&frame, shot, filter, motherboard.t_state_counter().value());
+                        save(
+                            &frame,
+                            &keys,
+                            shot,
+                            filter,
+                            motherboard.t_state_counter().value(),
+                        );
                         shot += 1;
                     }
                     seen += 1;
@@ -1004,20 +1018,26 @@ fn run_headless(
             overlay.draw_and_clear(&mut frame);
         }
         // (those down now: the frames between two screenshots are not seen)
-        draw_keys(&mut show_keys.then(KeysShown::default), motherboard, &mut frame);
+        let mut keys = show_keys.then(KeysShown::default);
+        follow_keys(&mut keys, motherboard);
 
-        save(&frame, shot, filter, motherboard.t_state_counter().value());
+        save(
+            &frame,
+            &keys,
+            shot,
+            filter,
+            motherboard.t_state_counter().value(),
+        );
         shot += 1;
         next_shot_at = motherboard.t_state_counter().value() + every_t_states;
     }
     eprintln!("{shot} screenshot(s) over {seconds}s emulated, saved to {dir}/");
 }
 
-/// `--show-keys`: a frame has gone, its keys drawn on it.
-fn draw_keys(keys: &mut Option<KeysShown>, motherboard: &Motherboard, frame: &mut image::RgbImage) {
+/// `--show-keys`: a frame has gone, the keys down in it.
+fn follow_keys(keys: &mut Option<KeysShown>, motherboard: &Motherboard) {
     if let Some(keys) = keys {
-        keys.frame(motherboard.keyboard());
-        keys.draw(frame, motherboard.keyboard_layout());
+        keys.frame(motherboard.keyboard(), motherboard.keyboard_layout());
     }
 }
 
@@ -1096,9 +1116,12 @@ fn run_recording(
     while motherboard.t_state_counter().value() < target_t_states && !stop_requested() {
         type_due_keys(typist, motherboard);
         let frame = bemu::frame::step_video(motherboard, &mut *monitor);
-        if let Some(mut frame) = frame {
-            draw_keys(&mut keys, motherboard, &mut frame);
+        if let Some(frame) = frame {
+            follow_keys(&mut keys, motherboard);
             filter.render(&frame, &mut buffer);
+            if let Some(keys) = &keys {
+                keys.draw_packed(&mut buffer, (width, height));
+            }
             #[allow(unused_mut)] // (without the features of the drive's and the keyboard's sounds)
             let mut samples = motherboard.take_audio_samples();
             export_samples(motherboard, &samples);

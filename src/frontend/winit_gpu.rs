@@ -2106,6 +2106,12 @@ impl Frontend for WinitGpuFrontend {
         true
     }
 
+    fn set_keys_shown(&mut self, strip: Option<RgbImage>) {
+        if let Some(gfx) = &mut self.app.gfx {
+            gfx.picture.set_keys(strip);
+        }
+    }
+
     fn present_frame(&mut self, frame: &RgbImage, mode: DisplayMode) -> Result<(), String> {
         self.presents = self.presents.wrapping_add(1);
         if self.presents.is_multiple_of(50) {

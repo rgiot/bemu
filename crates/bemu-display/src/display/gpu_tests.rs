@@ -269,6 +269,129 @@ fn the_picture_is_made_on_the_cpu_when_the_acceleration_is_off() {
     assert!(worst <= 6 && off < w * h * 3 / 1000, "back on the GPU: worst {worst}, {off} off");
 }
 
+/// The keys pressed are over the finished picture: each of their pixels is there, neither bent by
+/// the glass, nor behind its edge, nor under the mask; the rest of the picture is as without them.
+#[test]
+fn the_keys_are_drawn_over_the_glass() {
+    use super::picture::Picture;
+    use super::DisplayMode;
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let Ok(adapter) = wait_for(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+    else {
+        skipped("no GPU adapter");
+        return;
+    };
+    let (device, queue) =
+        wait_for(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+    let Ok(ctx) = GpuContext::new(&instance, &adapter, &device, &queue) else {
+        skipped("no compute shaders");
+        return;
+    };
+    let profile = CrtProfile::Ctm644;
+    let (w, h) = profile.params().output_size();
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut picture = Picture::new(&device, format, Some(ctx));
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: w as u32,
+            height: h as u32,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let padded = (w * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize)
+        * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: (padded * h) as u64,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let draw = |picture: &mut Picture| -> Vec<u32> {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        picture.draw(
+            &device,
+            &queue,
+            &mut encoder,
+            &view,
+            [0.0, 0.0, w as f32, h as f32],
+            DisplayMode::Crt(profile),
+            Warp::of(profile, 1.0),
+            false,
+        );
+        encoder.copy_texture_to_buffer(
+            target.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded as u32),
+                    rows_per_image: None,
+                },
+            },
+            wgpu::Extent3d {
+                width: w as u32,
+                height: h as u32,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit([encoder.finish()]);
+        staging
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, |r| r.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let shown = {
+            let data = staging.slice(..).get_mapped_range().unwrap();
+            (0..h)
+                .flat_map(|y| (0..w).map(move |x| (y, x)))
+                .map(|(y, x)| {
+                    let p = &data[y * padded + x * 4..][..4];
+                    (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32
+                })
+                .collect::<Vec<u32>>()
+        };
+        staging.unmap();
+        shown
+    };
+    use bemu_input::keyboard::{CpcKey, KeyboardLayout, KeyboardMatrix};
+    let mut matrix = KeyboardMatrix::default();
+    for key in [CpcKey::Shift, CpcKey::A, CpcKey::Return] {
+        matrix.set_pressed(key, true);
+    }
+    let mut keys = crate::keys_shown::KeysShown::default();
+    keys.frame(&matrix, KeyboardLayout::Uk);
+
+    picture.upload(&queue, &pattern());
+    let mut want = draw(&mut picture);
+    assert_eq!(
+        want[(h - 1) * w],
+        0,
+        "the corner is behind the edge of the glass"
+    );
+    picture.set_keys(keys.strip());
+    let shown = draw(&mut picture);
+    let without = want.clone();
+    keys.draw_packed(&mut want, (w, h));
+    let covered = want
+        .iter()
+        .zip(&without)
+        .filter(|(with, without)| with != without)
+        .count();
+    assert!(covered > 1000, "{covered} pixels of the keys");
+    let (worst, off) = compare(&want, &shown);
+    assert!(worst <= 1, "the keys: worst {worst}, {off} off");
+    // and they go
+    picture.set_keys(None);
+    assert_eq!(draw(&mut picture), without);
+}
+
 /// The window's picture fades by the monitor's frames, not by its own redraws: a frame drawn again
 /// (the interface's sake, a refresh of the host faster than the monitor) is the same picture, the
 /// next frame (black) shows what the phosphors kept of the one before, as `KernelCrt` makes it.

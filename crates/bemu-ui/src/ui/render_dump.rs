@@ -188,8 +188,16 @@ fn status_bar_dump_on() {
     use bemu_core::motherboard::{Fallback, MotherboardBuilder, Precision};
     let Ok(dir) = std::env::var("BEMU_UI_DUMP") else { return };
     let dir = std::path::PathBuf::from(dir);
-    let size = [1700.0, 40.0];
-    let machines: [(&str, fn(&mut MotherboardBuilder), Precision, Fallback); 6] = [
+    let machines: [(&str, fn(&mut MotherboardBuilder), Precision, Fallback); 10] = [
+        ("status_media_800", |_| {}, Precision::Auto, Fallback::None),
+        ("status_media_1100", |_| {}, Precision::Auto, Fallback::None),
+        ("status_media_1400", |_| {}, Precision::Auto, Fallback::None),
+        (
+            "status_media_1900",
+            |builder| drop(builder.set_model(bemu_core::motherboard::CpcModel::Cpc6128Plus)),
+            Precision::Auto,
+            Fallback::None,
+        ),
         ("status_auto", |_| {}, Precision::Auto, Fallback::None),
         ("status_auto_plus", |builder| drop(builder.set_model(bemu_core::motherboard::CpcModel::Cpc6128Plus)), Precision::Auto, Fallback::None),
         ("status_auto_too_slow", |_| {}, Precision::Auto, Fallback::TooSlow),
@@ -198,12 +206,28 @@ fn status_bar_dump_on() {
         ("status_card", |builder| drop(builder.plug::<bemu_core::mice::KempstonMouse>()), Precision::Auto, Fallback::None),
     ];
     for (name, configure, precision, fallback) in machines {
+        let wide = name
+            .strip_prefix("status_media_")
+            .map(|width| width.parse().unwrap());
+        let size = [wide.unwrap_or(1700.0), 40.0];
         let mut builder = MotherboardBuilder::default();
         configure(&mut builder);
         let mut mb = builder.build();
         mb.set_precision(precision);
         mb.set_fallback(fallback);
-        let mut target = Target(mb, bemu_commands::commands::debugger(), HostSettings::default());
+        let mut settings = HostSettings::default();
+        if wide.is_some() {
+            mb.insert_disc(
+                bemu_chips::fdc::FdcDrive::A,
+                Some(bemu_media::disc_image::DiscImage::blank_data()),
+            );
+            settings.media.discs[0] = Some("/discs/Onescreen Colonies 1 (Vanity).dsk".to_owned());
+            if mb.model().is_plus() {
+                settings.media.cartridge =
+                    Some("/cartridges/CRTC 3 v1.1 (UK) (128K) (2022).cpr".to_owned());
+            }
+        }
+        let mut target = Target(mb, bemu_commands::commands::debugger(), settings);
         let ctx = new_context();
         let mut bus = CommandBus::default();
         let mut textures = Textures::new();

@@ -465,8 +465,7 @@ impl Window {
                     return self.notify("no picture yet".into(), true);
                 };
                 let path = path.unwrap_or_else(|| PathBuf::from("bemu.png"));
-                let picture = core.settings.display.filter_on(core.settings.crt_gpu, 0.0, 0.0).render_to_image(frame);
-                match picture.save(&path) {
+                match self.screenshot(&core.settings, frame).save(&path) {
                     Ok(()) => self.notify(format!("{}: screenshot saved", path.display()), false),
                     Err(e) => self.notify(format!("{}: {e}", path.display()), true),
                 }
@@ -474,7 +473,7 @@ impl Window {
             #[cfg(feature = "gui")]
             HostRequest::CopyScreenshot => {
                 if let (Some(gui), Some(frame)) = (&self.gui, &self.last_frame) {
-                    let picture = core.settings.display.filter_on(core.settings.crt_gpu, 0.0, 0.0).render_to_image(frame);
+                    let picture = self.screenshot(&core.settings, frame);
                     let size = [picture.width() as usize, picture.height() as usize];
                     gui.context()
                         .copy_image(egui::ColorImage::from_rgb(size, picture.as_raw()));
@@ -742,6 +741,7 @@ impl Window {
         }
         if wanted.keys_shown != applied.keys_shown {
             self.keys_shown = wanted.keys_shown.then(KeysShown::default);
+            self.window.set_keys_shown(None);
         }
         #[cfg(feature = "keyboard-sounds")]
         if wanted.keyboard_sounds != self.keyboard_sound.is_some() {
@@ -998,6 +998,26 @@ impl Window {
         frame
     }
 
+    /// The monitor's `frame` as its display shows it, in the buffer, the keys pressed over it.
+    fn render(&mut self, frame: &image::RgbImage) {
+        self.filter.render(frame, &mut self.buffer);
+        if let Some(keys) = &self.keys_shown {
+            keys.draw_packed(&mut self.buffer, self.filter.output_size());
+        }
+    }
+
+    /// The screenshot of the monitor's `frame`, through a flat glass, the keys pressed over it.
+    fn screenshot(&self, settings: &HostSettings, frame: &image::RgbImage) -> image::RgbImage {
+        let mut picture = settings
+            .display
+            .filter_on(settings.crt_gpu, 0.0, 0.0)
+            .render_to_image(frame);
+        if let Some(keys) = &self.keys_shown {
+            keys.draw(&mut picture);
+        }
+        picture
+    }
+
     /// The picture of a frame as the window has it: what is drawn over it, kept for the
     /// screenshots, filtered, and given with its sound to the video and the series recorded.
     fn dress(&mut self, core: &mut Core, frame: &mut image::RgbImage, samples: &[f32]) {
@@ -1006,15 +1026,15 @@ impl Window {
         }
         if let Some(keys) = &mut self.keys_shown {
             let mb = CommandTarget::motherboard(&*core);
-            keys.frame(mb.keyboard());
-            keys.draw(frame, mb.keyboard_layout());
+            keys.frame(mb.keyboard(), mb.keyboard_layout());
+            self.window.set_keys_shown(keys.strip());
         }
         match &mut self.last_frame {
             Some(last) if last.dimensions() == frame.dimensions() => last.copy_from_slice(frame),
             last => *last = Some(frame.clone()),
         }
         if !self.direct || self.recorder.is_some() {
-            self.filter.render(frame, &mut self.buffer);
+            self.render(frame);
         }
         if let Some((recorder, _)) = &mut self.recorder {
             let recorded = recorder
@@ -1026,8 +1046,7 @@ impl Window {
             }
         }
         if let Some(path) = self.series.as_mut().and_then(Series::due) {
-            let picture = core.settings.display.filter_on(core.settings.crt_gpu, 0.0, 0.0).render_to_image(frame);
-            if let Err(e) = picture.save(&path) {
+            if let Err(e) = self.screenshot(&core.settings, frame).save(&path) {
                 self.record_notify(format!("{}: {e}", path.display()), true);
             }
         }
@@ -1148,7 +1167,7 @@ impl Window {
         let shown = if self.direct {
             self.window.present_frame(&picture, settings.display)
         } else {
-            self.filter.render(&picture, &mut self.buffer);
+            self.render(&picture);
             self.window.present(&self.buffer, self.filter.output_size())
         };
         shown.unwrap_or_else(|e| panic!("{e}"));

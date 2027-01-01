@@ -108,6 +108,9 @@ pub struct Picture {
     renderer: String,
     /// Where the last draw put the picture in its target: left, top, width, height, in pixels.
     placed: Option<[f32; 4]>,
+    /// The keys being pressed, to draw over the finished picture, and their texture once made.
+    keys: Option<RgbImage>,
+    keys_drawn: Option<(FrameTexture, wgpu::BindGroup)>,
 }
 
 impl Picture {
@@ -156,6 +159,17 @@ impl Picture {
             software_unavailable: false,
             renderer: String::new(),
             placed: None,
+            keys: None,
+            keys_drawn: None,
+        }
+    }
+
+    /// The keys being pressed ([`KeysShown::strip`](crate::keys_shown::KeysShown::strip)), drawn
+    /// over the finished picture of any display: not bent by the glass, nor cut by its edge.
+    pub fn set_keys(&mut self, strip: Option<RgbImage>) {
+        if strip != self.keys {
+            self.keys = strip;
+            self.keys_drawn = None;
         }
     }
 
@@ -532,6 +546,15 @@ impl Picture {
                 .get_or_insert_with(|| Resampler::new(device, format))
                 .prepare(device, queue, encoder, &source, size, (w as u32, h as u32));
         }
+        if let (Some(strip), None) = (&self.keys, &self.keys_drawn) {
+            let mut texture =
+                FrameTexture::sized(device, (strip.width() as usize, strip.height() as usize));
+            texture.upload(queue, strip);
+            let bind_group = self
+                .blit
+                .bind_group(device, texture.view(), false, Warp::FLAT);
+            self.keys_drawn = Some((texture, bind_group));
+        }
         // (the targets are not sRGB ones: the values as they are)
         let [r, g, b] = self.surround.map(|level| f64::from(level) / 255.0);
         let surround = wgpu::Color { r, g, b, a: 1.0 };
@@ -570,6 +593,13 @@ impl Picture {
                     (None, None) => &self.raw_bind_group,
                 };
                 self.blit.draw(&mut pass, bind_group)
+            }
+        }
+        if let (Some(strip), Some((_, bind_group))) = (&self.keys, &self.keys_drawn) {
+            let [x, y, across, down] = crate::keys_shown::place(strip.dimensions(), (w, h));
+            if across >= 1.0 && down >= 1.0 {
+                pass.set_viewport(left + x, top + y, across, down, 0.0, 1.0);
+                self.blit.draw(&mut pass, bind_group);
             }
         }
     }

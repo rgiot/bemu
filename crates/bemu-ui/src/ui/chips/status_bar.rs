@@ -15,6 +15,38 @@ fn part(ui: &mut egui::Ui, text: impl Into<String>, strong: bool, max_width: f32
     if strong { marquee.strong() } else { marquee }.show(ui)
 }
 
+/// The share of the bar each medium has (the drives A and B, the tape, the cartridge), whatever
+/// is in it: a name longer than its slot scrolls there.
+const SLOT: f32 = 0.08;
+/// A slot is never narrower (a small window), in points: some of the name is seen.
+const SLOT_LEAST: f32 = 80.0;
+
+/// The slot of a medium, `width` wide whatever `content` shows.
+fn slot<R>(ui: &mut egui::Ui, width: f32, content: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(width, ui.available_height()),
+        egui::Sense::hover(),
+    );
+    let mut inside = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    inside.shrink_clip_rect(rect);
+    inside.spacing_mut().item_spacing.x = 4.0;
+    content(&mut inside)
+}
+
+/// The name of what is in a slot, in the room left there: a part of the bar that opens a menu.
+fn slot_name(ui: &mut egui::Ui, text: impl Into<String>, strong: bool) -> egui::Response {
+    let width = ui.available_width().max(0.0);
+    let marquee = crate::ui::marquee::Marquee::new(text)
+        .button()
+        .width(width)
+        .always(true);
+    if strong { marquee.strong() } else { marquee }.show(ui)
+}
+
 /// The menu of a part of the bar, opened by a click on it.
 fn part_menu(response: &egui::Response, content: impl FnOnce(&mut egui::Ui)) {
     egui::Popup::menu(response)
@@ -123,8 +155,6 @@ pub(crate) fn pointer_captured_id() -> egui::Id {
 pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
     let mb = target.motherboard();
     let settings = target.settings();
-    let (green, red) = (theme::led_on(ui.visuals()), theme::led_rec(ui.visuals()));
-    let no_files: &[String] = &[];
     ui.horizontal(|ui| {
         // The right side first (the media, the speed, the monitor: what changes while the machine
         // runs), in the room it needs; the machine's description then takes what is left and is
@@ -139,93 +169,12 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
         );
         {
             let ui = &mut right_ui;
-            let motor = mb.ppi().get_data_c_from_pins() & 0x10 != 0;
-            if let Some(recorder) = mb.tape_recorder() {
-                ui.label(format!("REC {:.1} s", recorder.seconds()));
-                led(ui, motor, red);
-            }
-            let deck = mb.tape_deck();
-            let text = match deck {
-                Some(deck) => {
-                    let name = settings
-                        .and_then(|s| s.media.tape.as_deref())
-                        .map(short_name)
-                        .unwrap_or_else(|| "tape".to_owned());
-                    // the block under the head, among the tape's
-                    let blocks = deck.tape().blocks().len();
-                    let block = match deck.block() {
-                        Some(block) => format!(" [{}/{blocks}]", block + 1),
-                        None if blocks > 0 => format!(" [–/{blocks}]"),
-                        None => String::new(),
-                    };
-                    // the counter, of a fixed width
-                    format!(
-                        "{name}{block} {}/{}",
-                        clock(deck.position_seconds()),
-                        clock(deck.tape().duration_seconds())
-                    )
-                }
-                None => "tape: empty".to_owned(),
-            };
-            let tape = part(ui, text, false, if narrow { 150.0 } else { 240.0 });
-            if let Some(deck) = deck {
-                // the wheel winds the tape, 5 s a notch; the right button is PLAY or STOP
-                let notches = wheel(ui, &tape);
-                if notches != 0 {
-                    let to = (deck.position_seconds() - 5.0 * f64::from(notches)).max(0.0);
-                    bus.push_with(id!("tape-seek"), Some(Arg::Text(format!("{to:.1}"))));
-                }
-                if tape.secondary_clicked() {
-                    bus.push_id(if deck.playing() { name!("tape-stop") } else { name!("tape-play") });
-                }
-            }
-            let block = deck
-                .and_then(|deck| Some(&deck.tape().blocks()[deck.block()?].label))
-                .map(|label| format!(" Under the head: {label}."))
-                .unwrap_or_default();
-            let tape = tape.on_hover_text(format!(
-                "The cassette deck: the block under the head among the tape's, and its counter.{block} A click \
-                 for its menu (the blocks, winding), the wheel winds the tape, the right button is PLAY or STOP."
-            ));
-            part_menu(&tape, |ui| {
-                if let Some(deck) = deck {
-                    // the counter: drag it to wind the tape
-                    let duration = deck.tape().duration_seconds();
-                    let mut position = deck.position_seconds();
-                    ui.spacing_mut().slider_width = 220.0;
-                    let slider = egui::Slider::new(&mut position, 0.0..=duration.max(0.1))
-                        .custom_formatter(|seconds, _| clock(seconds))
-                        .clamping(egui::SliderClamping::Always);
-                    if ui.add(slider).on_hover_text("Where the tape is: drag to wind it").changed() {
-                        bus.push_with(id!("tape-seek"), Some(Arg::Text(format!("{position:.1}"))));
-                    }
-                    ui.separator();
-                }
-                let recent = settings.map_or(no_files, |s| &s.media.recent_tapes);
-                recent_files(ui, bus, name!("tape-insert"), recent, "tape");
-                items(ui, &["File", "Tape"], target, bus);
-            });
-            if let Some(deck) = deck {
-                // the deck's keys: rewind, and PLAY or STOP (right to left: the last is the first)
-                let playing = deck.playing();
-                let (icon, id, tip) = if playing {
-                    (crate::ui::widgets::Icon::Pause, name!("tape-stop"), "STOP: the tape stops")
-                } else {
-                    (crate::ui::widgets::Icon::Run, name!("tape-play"), "PLAY: the tape runs when the CPC starts the motor")
-                };
-                for (icon, id, tip) in [
-                    (icon, id, tip),
-                    (crate::ui::widgets::Icon::BackBreakpoint, name!("tape-rewind"), "Rewind the tape to its start"),
-                ] {
-                    if key(ui, icon).on_hover_text(crate::ui::widgets::with_chord(ui.ctx(), id, tip)).clicked() {
-                        bus.push_id(id);
-                    }
-                }
-            }
-            led(ui, motor && deck.is_some_and(|deck| deck.playing()), green)
-                .on_hover_text("lit while the tape runs: PLAY down and the motor on");
+            let width = (full.width() * SLOT).max(SLOT_LEAST);
+            slot(ui, width, |ui| cartridge_slot(ui, target, bus));
             crate::ui::widgets::rule(ui);
-            drive_leds(ui, target, bus, narrow);
+            slot(ui, width, |ui| tape_slot(ui, target, bus));
+            crate::ui::widgets::rule(ui);
+            drive_slots(ui, target, bus, width);
             crate::ui::widgets::rule(ui);
             speed_part(ui, target, bus);
             crate::ui::widgets::rule(ui);
@@ -345,23 +294,186 @@ pub(crate) fn status_bar(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mu
         let cards_part = part(ui, cards_text, false, ui.available_width().max(40.0))
             .on_hover_text("The expansions: a click for their menu (the joysticks have their own part, on the right)");
         part_menu(&cards_part, |ui| items(ui, &["Machine", "Expansions"], target, bus));
-        // a CPC+: its cartridge
-        if mb.model().is_plus() {
-            crate::ui::widgets::rule(ui);
-            let name = settings
-                .and_then(|s| s.media.cartridge.as_deref())
-                .map(short_name)
-                .unwrap_or_else(|| "system cartridge".to_owned());
-            let cartridge = part(ui, format!("cart: {name}"), false, 200.0)
-                .on_hover_text("The cartridge: a click for its menu");
-            part_menu(&cartridge, |ui| {
-                let recent = settings.map_or(no_files, |s| &s.media.recent_cartridges);
-                recent_files(ui, bus, name!("cartridge-insert"), recent, "cartridge");
-                items(ui, &["File", "Cartridge"], target, bus);
-            });
-        }
         }
         ui.allocate_rect(full, egui::Sense::hover());
+    });
+}
+
+/// The cassette deck: its light, its keys, the tape's name with its block and its counter; what is
+/// recorded, while it is.
+fn tape_slot(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
+    let mb = target.motherboard();
+    let settings = target.settings();
+    let (green, red) = (theme::led_on(ui.visuals()), theme::led_rec(ui.visuals()));
+    let motor = mb.ppi().get_data_c_from_pins() & 0x10 != 0;
+    let (deck, recorder) = (mb.tape_deck(), mb.tape_recorder());
+    if recorder.is_some() {
+        led(ui, motor, red).on_hover_text("lit while the tape is recorded: the motor is on");
+    } else {
+        led(ui, motor && deck.is_some_and(|deck| deck.playing()), green)
+            .on_hover_text("lit while the tape runs: PLAY down and the motor on");
+    }
+    if let Some(deck) = deck {
+        // the deck's keys: rewind, and PLAY or STOP
+        let (icon, id, tip) = if deck.playing() {
+            (
+                crate::ui::widgets::Icon::Pause,
+                name!("tape-stop"),
+                "STOP: the tape stops",
+            )
+        } else {
+            (
+                crate::ui::widgets::Icon::Run,
+                name!("tape-play"),
+                "PLAY: the tape runs when the CPC starts the motor",
+            )
+        };
+        for (icon, id, tip) in [
+            (
+                crate::ui::widgets::Icon::BackBreakpoint,
+                name!("tape-rewind"),
+                "Rewind the tape to its start",
+            ),
+            (icon, id, tip),
+        ] {
+            if key(ui, icon)
+                .on_hover_text(crate::ui::widgets::with_chord(ui.ctx(), id, tip))
+                .clicked()
+            {
+                bus.push_id(id);
+            }
+        }
+    }
+    let text = match (recorder, deck) {
+        (Some(recorder), _) => format!("REC {:.1} s", recorder.seconds()),
+        (None, Some(deck)) => {
+            let name = settings
+                .and_then(|s| s.media.tape.as_deref())
+                .map(short_name)
+                .unwrap_or_else(|| "tape".to_owned());
+            // the block under the head, among the tape's
+            let blocks = deck.tape().blocks().len();
+            let block = match deck.block() {
+                Some(block) => format!(" [{}/{blocks}]", block + 1),
+                None if blocks > 0 => format!(" [–/{blocks}]"),
+                None => String::new(),
+            };
+            // the counter, of a fixed width
+            format!(
+                "{name}{block} {}/{}",
+                clock(deck.position_seconds()),
+                clock(deck.tape().duration_seconds())
+            )
+        }
+        (None, None) => "tape: empty".to_owned(),
+    };
+    let tape = slot_name(ui, text, false);
+    if let Some(deck) = deck {
+        // the wheel winds the tape, 5 s a notch; the right button is PLAY or STOP
+        let notches = wheel(ui, &tape);
+        if notches != 0 {
+            let to = (deck.position_seconds() - 5.0 * f64::from(notches)).max(0.0);
+            bus.push_with(id!("tape-seek"), Some(Arg::Text(format!("{to:.1}"))));
+        }
+        if tape.secondary_clicked() {
+            bus.push_id(if deck.playing() {
+                name!("tape-stop")
+            } else {
+                name!("tape-play")
+            });
+        }
+    }
+    let block = deck
+        .and_then(|deck| Some(&deck.tape().blocks()[deck.block()?].label))
+        .map(|label| format!(" Under the head: {label}."))
+        .unwrap_or_default();
+    let tape = tape.on_hover_text(format!(
+        "The cassette deck: the block under the head among the tape's, and its counter.{block} A click \
+         for its menu (the blocks, winding), the wheel winds the tape, the right button is PLAY or STOP."
+    ));
+    part_menu(&tape, |ui| {
+        if let Some(deck) = deck {
+            // the counter: drag it to wind the tape
+            let duration = deck.tape().duration_seconds();
+            let mut position = deck.position_seconds();
+            ui.spacing_mut().slider_width = 220.0;
+            let slider = egui::Slider::new(&mut position, 0.0..=duration.max(0.1))
+                .custom_formatter(|seconds, _| clock(seconds))
+                .clamping(egui::SliderClamping::Always);
+            if ui
+                .add(slider)
+                .on_hover_text("Where the tape is: drag to wind it")
+                .changed()
+            {
+                bus.push_with(id!("tape-seek"), Some(Arg::Text(format!("{position:.1}"))));
+            }
+            ui.separator();
+        }
+        let recent = settings.map_or(&[][..], |s| &s.media.recent_tapes[..]);
+        recent_files(ui, bus, name!("tape-insert"), recent, "tape");
+        items(ui, &["File", "Tape"], target, bus);
+    });
+}
+
+/// The cartridge: a CPC+'s, or the one in the Play2CPC of a CPC. A CPC without one has the slot
+/// too, empty: a cartridge put there makes it a CPC+.
+fn cartridge_slot(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus) {
+    let mb = target.motherboard();
+    let settings = target.settings();
+    let plus = mb.model().is_plus();
+    #[cfg(feature = "ext-play2cpc")]
+    let play2cpc = !plus && mb.has_expansion::<bemu_core::sound_cards::Play2Cpc>();
+    #[cfg(not(feature = "ext-play2cpc"))]
+    let play2cpc = false;
+    let file = if play2cpc {
+        settings.and_then(|s| s.devices.play2cpc.as_deref())
+    } else {
+        settings
+            .filter(|_| plus)
+            .and_then(|s| s.media.cartridge.as_deref())
+    };
+    let card = match () {
+        #[cfg(feature = "ext-c4cpc")]
+        () if mb
+            .cartridge_device::<bemu_ext_c4cpc::c4cpc::C4Cpc>()
+            .is_some() =>
+        {
+            "C4CPC"
+        }
+        #[cfg(feature = "ext-picogx")]
+        () if mb
+            .cartridge_device::<bemu_ext_picogx::picogx::PicoGx>()
+            .is_some() =>
+        {
+            "PicoGX"
+        }
+        () if plus => "system",
+        () => "empty",
+    };
+    let name = file.map_or_else(|| card.to_owned(), short_name);
+    let tip = if play2cpc {
+        "The cartridge in the Play2CPC: a click for its menu"
+    } else if plus {
+        "The cartridge (system: the firmware and BASIC, of the CPC+ itself): a click for its menu"
+    } else {
+        "A CPC has no cartridge port: one put here makes it a CPC+, which restarts. A click for the menu"
+    };
+    let cartridge =
+        slot_name(ui, format!("cart: {name}"), false).on_hover_text(format!("{tip}\n\n{name}"));
+    part_menu(&cartridge, |ui| {
+        let recent = settings.map_or(&[][..], |s| &s.media.recent_cartridges[..]);
+        let insert = if play2cpc {
+            name!("play2cpc-select-cartridge")
+        } else {
+            name!("cartridge-insert")
+        };
+        recent_files(ui, bus, insert, recent, "cartridge");
+        if play2cpc {
+            one(ui, insert, target, bus);
+            one(ui, name!("play2cpc-eject"), target, bus);
+        } else {
+            items(ui, &["File", "Cartridge"], target, bus);
+        }
     });
 }
 
@@ -882,12 +994,11 @@ pub(super) fn drive_brightness(ui: &egui::Ui, fdc: &bemu_chips::fdc::Fdc) -> [f3
     ui.data_mut(|d| d.get_temp_mut_or_default::<bemu_chips::fdc::LedMeter>(id).look(fdc))
 }
 
-/// The drives, right to left (B at the edge): the LED as bright as the drive's (see
+/// The drives, a slot of `width` each, right to left (B at the edge): the LED as bright as the drive's (see
 /// [`drive_brightness`]), the track, brighter while the motor turns and
 /// green a moment when its head changes track; the disc's name (bold and `*` once
 /// written to).
-fn drive_leds(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus, narrow: bool) {
-    let name_width = if narrow { 130.0 } else { 260.0 };
+fn drive_slots(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBus, width: f32) {
     use bemu_chips::fdc::FdcDrive;
     let green = theme::led_on(ui.visuals());
     /// How long the track stays lit after a step.
@@ -923,48 +1034,55 @@ fn drive_leds(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &mut CommandBu
         // a disc turned over in a 3" drive: its other side is read
         let reversed = fdc.has_disk(drive) && fdc.disc_side(drive) != 0;
         let label = format!("{}: {text}{}", crate::ui::widgets::drive_letter(unit), if reversed { " [R]" } else { "" });
-        // a long name scrolls under the pointer instead of pushing the bar's other items off
-        let response = if fdc.is_modified(drive) {
-            part(ui, format!("{label} *"), true, name_width)
-        } else {
-            part(ui, label, false, name_width)
-        };
-        let letter = crate::ui::widgets::drive_letter(unit);
-        part_menu(&response, |ui| {
-            let recent = settings.map_or(&[][..], |s| &s.media.recent_discs[unit][..]);
-            let id = format!("drive-{}-insert-recent", letter.to_ascii_lowercase());
-            recent_files(ui, bus, &id, recent, "disc");
-            items(ui, &["File", &format!("Drive {letter}")], target, bus);
-        });
-        response.on_hover_text(format!(
-            "drive {}: {}, track {}{}{}",
-            crate::ui::widgets::drive_letter(unit),
-            fdc.drive_kind(drive).name(),
-            track,
-            if reversed { ", the disc turned over [R]: its side B is read" } else { "" },
-            if fdc.is_modified(drive) {
-                ", written to (not saved)"
+        slot(ui, width, |ui| {
+            led_at(ui, brightness[unit], green).on_hover_text(
+                "lit while the FDC selects this drive; at rest it is drive B most of the time",
+            );
+            // the track under the head, as the drives' displays of other emulators: two digits, so
+            // that the bar does not move as the head does
+            let digits = egui::RichText::new(format!("{track:02}")).monospace();
+            let digits = match (stepping, fdc.motor()) {
+                (true, _) => digits.color(green),
+                (false, true) => digits,
+                (false, false) => digits.weak(),
+            };
+            ui.add(egui::Label::new(digits).selectable(false))
+                .on_hover_text(if fdc.motor() {
+                    "the track under the head (the motor turns)"
+                } else {
+                    "the track under the head (the motor is off)"
+                });
+            let response = if fdc.is_modified(drive) {
+                slot_name(ui, format!("{label} *"), true)
             } else {
-                ""
-            }
-        ));
-        // the track under the head, as the drives' displays of other emulators: two digits, so
-        // that the bar does not move as the head does
-        let digits = egui::RichText::new(format!("{track:02}")).monospace();
-        let digits = match (stepping, fdc.motor()) {
-            (true, _) => digits.color(green),
-            (false, true) => digits,
-            (false, false) => digits.weak(),
-        };
-        ui.add(egui::Label::new(digits).selectable(false)).on_hover_text(if fdc.motor() {
-            "the track under the head (the motor turns)"
-        } else {
-            "the track under the head (the motor is off)"
+                slot_name(ui, label, false)
+            };
+            let letter = crate::ui::widgets::drive_letter(unit);
+            part_menu(&response, |ui| {
+                let recent = settings.map_or(&[][..], |s| &s.media.recent_discs[unit][..]);
+                let id = format!("drive-{}-insert-recent", letter.to_ascii_lowercase());
+                recent_files(ui, bus, &id, recent, "disc");
+                items(ui, &["File", &format!("Drive {letter}")], target, bus);
+            });
+            response.on_hover_text(format!(
+                "drive {}: {}, track {}{}{}",
+                crate::ui::widgets::drive_letter(unit),
+                fdc.drive_kind(drive).name(),
+                track,
+                if reversed {
+                    ", the disc turned over [R]: its side B is read"
+                } else {
+                    ""
+                },
+                if fdc.is_modified(drive) {
+                    ", written to (not saved)"
+                } else {
+                    ""
+                }
+            ));
         });
-        led_at(ui, brightness[unit], green)
-            .on_hover_text("lit while the FDC selects this drive; at rest it is drive B most of the time");
         if unit == 1 {
-            ui.add_space(6.0);
+            crate::ui::widgets::rule(ui);
         }
     }
     ui.data_mut(|d| d.insert_temp(id, tracks));

@@ -140,11 +140,6 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             done()
         }
         id!("cartridge-insert") => {
-            if !target.motherboard().model().is_plus() {
-                return Err(CommandError::Unavailable(
-                    "a cartridge goes in a CPC+".into(),
-                ));
-            }
             let arg = arg!(command, "Insert a cartridge", ArgKind::OpenFile(CARTRIDGES));
             let (name, data, group) = cartridge_file(&arg)?;
             insert_cartridge(target, &name, &data, group.as_deref(), cro::Machine::Kept)
@@ -646,7 +641,8 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
             checked: mb.tape_deck().is_some_and(|deck| deck.playing()),
         },
         id!("tape-stop") => CommandState::enabled(mb.tape_deck().is_some_and(|deck| deck.playing())),
-        id!("cartridge-insert") | id!("cartridge-remove") => CommandState::enabled(mb.model().is_plus()),
+        id!("cartridge-insert") => CommandState::enabled(true),
+        id!("cartridge-remove") => CommandState::enabled(mb.model().is_plus()),
         id!("autorun-toggle") => CommandState {
             enabled: has_settings,
             checked: settings.is_some_and(|s| s.autorun),

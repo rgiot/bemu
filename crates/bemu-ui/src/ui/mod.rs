@@ -2959,6 +2959,83 @@ mod tests {
         std::fs::remove_dir_all(&card).unwrap();
     }
 
+    /// The media have a slot each in the status bar, of the same width whatever the machine and the names.
+    #[test]
+    fn the_slots_of_the_media_keep_their_place() {
+        let long = |kind: &str| {
+            Some(format!(
+                "/somewhere/{}.{kind}",
+                "a very long name ".repeat(8)
+            ))
+        };
+        for width in [700.0, 1100.0, 1900.0] {
+            let places = |plus: bool, loaded: bool| {
+                let mut builder = bemu_core::motherboard::MotherboardBuilder::default();
+                if plus {
+                    builder.set_model(bemu_core::motherboard::CpcModel::Cpc6128Plus);
+                }
+                let mut mb = builder.build();
+                let mut settings = HostSettings::default();
+                if loaded {
+                    for (unit, drive) in
+                        [bemu_chips::fdc::FdcDrive::A, bemu_chips::fdc::FdcDrive::B]
+                            .into_iter()
+                            .enumerate()
+                    {
+                        mb.insert_disc(
+                            drive,
+                            Some(bemu_media::disc_image::DiscImage::blank_data()),
+                        );
+                        settings.media.discs[unit] = long("dsk");
+                    }
+                    settings.media.cartridge = long("cpr");
+                }
+                let target = Target(mb, bemu_commands::commands::debugger(), settings);
+                let (mut gui, mut bus, mut output) = (Gui::new(), CommandBus::default(), None);
+                for frame in 0..3 {
+                    let raw = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 756.0),
+                        )),
+                        time: Some(0.02 * f64::from(frame)),
+                        focused: true,
+                        ..Default::default()
+                    };
+                    let mut out = gui.run(raw, &target, &mut bus);
+                    out.textures_delta.clear();
+                    output = Some(out);
+                }
+                fn left(shape: &egui::Shape, start: &str) -> Option<f32> {
+                    match shape {
+                        egui::Shape::Text(t) if t.galley.text().starts_with(start) => Some(t.pos.x),
+                        egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| left(s, start)),
+                        _ => None,
+                    }
+                }
+                let output = output.unwrap();
+                ["A: ", "B: ", "tape: ", "cart: "].map(|start| {
+                    let bar = output
+                        .shapes
+                        .iter()
+                        .filter(|clipped| clipped.clip_rect.top() > 700.0);
+                    bar.filter_map(|clipped| left(&clipped.shape, start))
+                        .next()
+                        .unwrap_or_else(|| panic!("{width}: no {start}"))
+                })
+            };
+            let empty = places(false, false);
+            assert!((empty[1] - empty[0]) > width * 0.08, "{width}: {empty:?}");
+            for (plus, loaded) in [(false, true), (true, false), (true, true)] {
+                assert_eq!(
+                    places(plus, loaded),
+                    empty,
+                    "{width}, a CPC+: {plus}, media: {loaded}"
+                );
+            }
+        }
+    }
+
     /// The wheel and the right button over a part of the status bar do its usual thing at once:
     /// the volume and mute on the sound, the next speed and pause on the speed.
     #[test]
@@ -3026,6 +3103,7 @@ mod tests {
     fn the_status_bar_opens_the_menus_of_its_parts() {
         let mut settings = HostSettings::default();
         settings.media.recent_discs[0] = vec!["/somewhere/game.dsk".into()];
+        settings.media.recent_cartridges = vec!["/somewhere/game.cpr".into()];
         let mut target = Target(Motherboard::default(), bemu_commands::commands::debugger(), settings);
         let mut bus = CommandBus::default();
         let mut gui = Gui::new();
@@ -3070,6 +3148,14 @@ mod tests {
         assert!(
             reports.iter().any(|r| r.contains("game.dsk")),
             "the recent disc was asked for: {reports:?}"
+        );
+        // the cartridge has its slot on a CPC too
+        choose(&mut gui, &target, &mut bus, "cart: empty", "game.cpr");
+        bus.run(&mut target);
+        let reports: Vec<String> = bus.take_reports().map(|r| format!("{r:?}")).collect();
+        assert!(
+            reports.iter().any(|r| r.contains("game.cpr")),
+            "the recent cartridge was asked for: {reports:?}"
         );
         // the sound, the joysticks and the monitor have their menus too; the monitor's lets the
         // GPU be left for the CPU, the speed's the frames be skipped

@@ -93,6 +93,11 @@ pub trait Frontend {
         Err("this frontend does not draw the monitor's frames itself".to_owned())
     }
 
+    /// The keys being pressed, for [`Self::present_frame`] to draw over the finished picture.
+    fn set_keys_shown(&mut self, strip: Option<RgbImage>) {
+        let _ = strip;
+    }
+
     /// The input of the user interface since the last call (`None`: this frontend has none).
     #[cfg(feature = "gui")]
     fn ui_input(&mut self) -> Option<egui::RawInput> {
