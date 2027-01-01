@@ -17,6 +17,9 @@ mkdir -p "$out"
 adb wait-for-device
 adb install -r -g "$apk"
 adb logcat -c
+# Android's own "Viewing full screen, Got it", shown over the first full screen app, takes the focus
+# and the Back key
+adb shell settings put secure immersive_mode_confirmations confirmed
 
 # the disc in the app's files, opened as a file manager's "Open with" would
 name=$(basename "$disc")
@@ -79,12 +82,19 @@ tap() {
     echo "\"$1\" is not on the screen, which says:"
     tr '>' '\n' < "$out/screen.xml" | sed -n 's/.* text="\([^"][^"]*\)".*bounds="\([^"]*\)".*/  \1 \2/p'
     cat "$out/dump.txt"
+    focus
     adb exec-out screencap -p > "$out/failed.png"
     adb logcat -d > "$out/logcat.txt"
+    grep -E " (bemu|AndroidRuntime|ActivityTaskManager|ActivityManager) " "$out/logcat.txt" | grep -iE "bemu|ANR" | tail -n 40 || true
     exit 1
 }
 
+# the window the keys go to
+focus() { adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" || true; }
+
 # Back opens the menu; the settings, back to the game; fast forward
+echo "before the Back key:"
+focus
 adb shell input keyevent KEYCODE_BACK
 sleep 2
 adb exec-out screencap -p > "$out/menu.png"
