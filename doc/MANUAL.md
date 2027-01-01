@@ -239,8 +239,8 @@ bemu --rom 6=tools.cro#0:UTOPIA               # the same, by its name
 - Where one ROM is asked (Machine > ROMs, the cards), a CRO gives one of its ROMs; bemu lists them.
 - The Android app and the web page's demo ask too; the libretro core has a core option for it (Group of a
   CRO), and says which one it started.
-- A program can read which groups there are and start another one, by the reads of page 0 the format
-  describes.
+- A program can ask which group is there and put another one, by the reads of page 0 the format's guide
+  describes ([the commands](#picogx)).
 - A CSL script has them too: `rom_config C 0 'games.cro#3'`, `rom_config U 6 'tools.cro#0:2'`,
   `rom_config L 0 'os.cro#0:0'` and `rom_config M 0 'mf2.rom'`. It has to say the group when there are
   several.
@@ -1089,6 +1089,9 @@ bemu --csl demo.csl --csl-archive downloads/ --screenshot DIR \
 disc images, archives (zip, 7z, tar.gz) or folders of them. With `--screenshot-format png` (the
 default) each screenshot is a PNG named by the script (`screenshot_name`).
 
+An instruction newer than the `csl_version` of the script is played all the same, and noted in the
+log. `validation/SHAKER_SCRIPTS.md` tells what the scripts of the Shaker give in bemu.
+
 ## Debug server
 
 `--debug-server` serves an HTTP debug API compatible with the
@@ -1538,10 +1541,21 @@ File > PicoGX > Window, a browser of the card, which works in both cases.
 The menu shows the last cartridge started first (until bemu is closed or the PicoGX taken out), and
 with P the text beside a cartridge (`Game.txt` for `Game.cpr`). `PicoGX.cfg` sets its colours, and
 with `AutoFlash` the cartridge started in its place. The cartridges are `.cpr`, `.bin` and `.xpr`
-files, up to 1.5 MB, a program choosing its block of 512K. What a program saves is in the folder
-`saves`, in a file with the cartridge's name.
+files, up to 1.5 MB, a program choosing its block of 512K, and `.cro` files, a program choosing its group
+(below). What a program saves is in the folder `saves`, in a file with the cartridge's name.
 
-Not emulated: the `.dsk` and `.cro` files, which are not listed, and the return to the menu when the
+The commands for the groups are those of the [integration guide](https://github.com/Logon-System/CRO-Format/blob/main/doc/Guide_integration_CRO_emulateurs.md)
+of the CRO format, and a CRO in the machine's own slot has them too. In the cartridge's page 0, with
+code in RAM and the interrupts off, read `&133C`, `&25C4`, then the number of the command:
+
+- `&0010`, GROUPSELECT: the low byte of the next address read is the number of the group to put there,
+  at once. A number the file does not have as a cartridge changes nothing.
+- `&0011`, GROUPQUERY: the next two reads give the number of the group that is there, then 0 (done), 1
+  (no such group) or 2 (the PicoGX's cartridge is not a CRO).
+
+While a program reads or writes its save, these are reads as any others.
+
+Not emulated: the `.dsk` files, which are not listed, and the return to the menu when the
 machine is reset. Snapshots and Debug > Step back are as with the C4CPC.
 
 ## X-MEM and X-MASS

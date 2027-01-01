@@ -1,5 +1,8 @@
 //! The characters a board gives the Gate Array when its pixels are not clocked: their pens, on
 //! their way to the pins.
+//!
+//! CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC Compendium,
+//! by Longshot (CC BY-NC-ND 4.0).
 
 use super::*;
 

@@ -514,7 +514,7 @@ fn status(status: u8) -> CartridgeAnswer {
 }
 
 impl CartridgeDevice for C4Cpc {
-    fn read(&mut self, page: u8, offset: u16) -> CartridgeAnswer {
+    fn read(&mut self, page: u8, offset: u16, _cartridge: &Cartridge) -> CartridgeAnswer {
         match self.knock.read(page, offset) {
             Some(byte) => self.receive(byte),
             None => CartridgeAnswer::Nothing,
@@ -588,8 +588,8 @@ mod tests {
     fn send(c4cpc: &mut C4Cpc, memory: &mut Cartridge, byte: u8) -> u8 {
         let offset = 0x3f00 | u16::from(byte);
         for page in KNOCK_PAGES {
-            match c4cpc.read(page, offset) {
-                CartridgeAnswer::Nothing => {}
+            match c4cpc.read(page, offset, memory) {
+                CartridgeAnswer::Nothing | CartridgeAnswer::Byte(_) => {}
                 CartridgeAnswer::Write(runs) => {
                     for (address, bytes) in runs {
                         memory.write(address, &bytes);

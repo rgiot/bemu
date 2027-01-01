@@ -5,6 +5,9 @@
 //! on every line of the first row, VMA' taken at the end of the C0=R1 character (cancelled by an
 //! R1.JIT), the "rupture for dummies" of R5, R6=0 as a live BORDER, the interlace video counting
 //! of ACCC 19.8.2 and a frame parity that simply toggles.
+//!
+//! CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC Compendium,
+//! by Longshot (CC BY-NC-ND 4.0).
 
 use super::core::Core;
 use super::model::{pointer_mask, CrtcChip, CrtcType, DisplaySkew, PreviousRegisters, ReadContext};
@@ -34,6 +37,11 @@ pub struct Crtc1 {
     /// The chip has begun to end the frame: if R9 or R4 makes the line no longer the last one
     /// before it ends, a rupture for dummies starts there (see `lengthened_last_line_ended`)
     last_line_lengthened: bool,
+    /// ACCC 11.2.4: R4 or R9 written on C0=R0 of the frame's last line, with R5 lines to come: the
+    /// adjustment starts all the same, and counts with the new values
+    adjustment_settled: bool,
+    /// ... and with an R4 above 0, its C4=1 shows VMA', not R12/R13
+    adjustment_follows_vma: bool,
 }
 
 impl Crtc1 {
@@ -240,6 +248,18 @@ impl CrtcChip for Crtc1 {
         {
             self.last_line_lengthened = true;
         }
+        // ACCC 11.2.4: on C0=R0 it is too late for R4 or R9 to put off the R5 lines
+        if (r == 4 || r == 9)
+            && core.hcc == core.regs[0]
+            && !core.in_vertical_adjust
+            && !core.ivm_lines
+            && core.regs[5] & 0x1f != 0
+            && core.vcc == previous.r4
+            && core.vlc == previous.r9
+        {
+            self.adjustment_settled = true;
+            self.adjustment_follows_vma = r == 4 && core.regs[4] > 0;
+        }
         if r == 6 {
             core.latch_r6_written_with_c4();
             // ACCC §18.3.3: R6=0 written on the first line of a frame (C4=R6=0) makes the BORDER
@@ -291,6 +311,13 @@ impl CrtcChip for Crtc1 {
 
     fn count_line(&mut self, core: &mut Core) -> bool {
         self.lengthened_last_line_ended(core);
+        if std::mem::take(&mut self.adjustment_settled) {
+            core.in_vertical_adjust = true;
+            core.interlace_extra_line = core.interlaced() && !core.parity_frame;
+            core.vtac = 0;
+            core.count_row_line_in_adjustment();
+            return false;
+        }
         if core.in_vertical_adjust {
             core.count_row_line_in_adjustment();
             return core.count_adjust_line_wrapping();
@@ -341,6 +368,7 @@ impl CrtcChip for Crtc1 {
         if new_frame {
             core.parity_frame = !core.parity_frame;
             self.parity_test_locked = false;
+            self.adjustment_follows_vma = false;
             // ACCC 11.6.2: the parity holds the C9=R9 test "until the frame is finished": the
             // next frame's first row is followed by the second (Shaker D9 D to F, where every
             // frame is even by the time that test is made: the title stands above the rupture)
@@ -398,9 +426,10 @@ impl CrtcChip for Crtc1 {
     /// ACCC §17.4.2: while C4=0, VMA *itself* (not VMA') is reloaded from R12/R13 directly, line
     /// by line - the offset can be changed on each of that row's scan lines, not just once (and
     /// during a rupture for dummies). So it is with C4=1 in an adjustment that follows C4=0 (ACCC
-    /// 11.2.4; Shaker DE E: the first row is seen twice).
+    /// 11.2.4; Shaker DE E: the first row is seen twice), unless R4 was raised on the last C0=R0.
     fn reload_vma(&mut self, core: &mut Core) {
-        let still_first_row = core.in_vertical_adjust && core.vcc == 1;
+        let still_first_row =
+            core.in_vertical_adjust && core.vcc == 1 && !self.adjustment_follows_vma;
         if core.vcc == 0 || still_first_row || self.rfd_active {
             core.crtc_vma = core.base_address();
             return;

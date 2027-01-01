@@ -55,7 +55,7 @@
   <h2>What it emulates</h2>
   <div class="features">
     <div><h3>Every model</h3><p>CPC 464, 664, 6128, 464+, 6128+ and GX4000, with up to 576K of RAM.</p></div>
-    <div><h3>Every CRTC</h3><p>Types 0 to 4 and the three Gate Arrays, checked against the Shaker test suite and real machines.</p></div>
+    <div><h3>Every CRTC</h3><p>Types 0 to 4 and the three Gate Arrays, checked against the <a href="https://shaker.logonsystem.eu">Shaker</a> test suite and real machines.</p></div>
     <div><h3>The CPC+ ASIC</h3><p>4096 colours, sprites, soft scroll, split screen, raster interrupts, DMA sound.</p></div>
     <div><h3>Media</h3><p>DSK and HFE discs (protections, weak bits), CDT tapes, CPR and XPR cartridges, CRO files, SNA snapshots, straight from a zip.</p></div>
     <div><h3>Expansions</h3><p>PlayCity, Digiblaster, M4, Albireo, Nova, Dandanator, DMP2000 printer, mice and the Gunstick light gun.</p></div>
@@ -128,6 +128,16 @@
     <code>loadSnapshot()</code>, <code>typeText()</code>, <code>setVolume()</code> and <code>screenshot()</code>.</p>
   <p>The complete API, with the events, CSL scripts and the debug API, is described in the
     <a href="https://github.com/rgiot/bemu/blob/master/bemu-web/README.md">bemu-web README</a>.</p>
+
+  <h2 id="credits">Credits</h2>
+  <ul>
+    <li>CRTC and Gate Array emulation based on the specifications of the <a href="https://shaker.logonsystem.eu">Amstrad CPC CRTC Compendium</a>, by Longshot (<a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a>).</li>
+    <li><a href="https://shaker.logonsystem.eu">Shaker</a>, the test suite of the CRTC and the Gate Array, and the CSL
+      and SSM specifications it is played with: Longshot (Logon System).</li>
+    <li><a href="https://github.com/Logon-System/CRO-Format">CRO</a>, the container of ROMs: Logon System.</li>
+    <li>The demos, games and ROMs belong to their authors:
+      <a href="https://github.com/rgiot/bemu/blob/master/NOTICE.md">what is not bemu's</a>.</li>
+  </ul>
 
   <h2>Seen in bemu</h2>
   <div class="gallery">
@@ -241,6 +251,8 @@ applyButton.onclick = () =&gt; emu.configure({ model: model.value, crtc: crtc.va
   <h1>Validation content</h1>
   <p class="lead">The demos, games and test programs bemu is checked against. Pick one: the emulator is set
     up for it (model, CRTC, cards) and runs it.</p>
+  <p><a href="https://shaker.logonsystem.eu">Shaker</a> is the CRTC and Gate Array test suite by Longshot (Logon
+    System), who also wrote its scripts. <a href="#about">All the credits</a>.</p>
   <div class="emu-layout">
     <div>
       <div class="screen" id="validation-screen"><div class="placeholder">Pick something to run.</div></div>

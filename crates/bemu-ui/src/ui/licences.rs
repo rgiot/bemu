@@ -28,6 +28,15 @@ pub(crate) const BUILD_LICENCE: &str =
 #[cfg(target_arch = "wasm32")]
 pub(crate) const BUILD_LICENCE: &str = "Licence: MIT or Apache-2.0.";
 
+/// What the emulation of the video is based on, and what it is checked with (the About window's).
+pub(crate) const COMPENDIUM: &str =
+    "CRTC and Gate Array emulation based on the specifications of the \
+    Amstrad CPC CRTC Compendium, by Longshot (CC BY-NC-ND 4.0).";
+pub(crate) const SHAKER: &str =
+    "Checked with the Shaker test suite, by Longshot (Logon System), played by \
+    its CSL scripts and SSM codes, specified by Longshot too.";
+pub(crate) const SHAKER_PAGE: &str = "https://shaker.logonsystem.eu";
+
 /// Whether this program is under the GPL: the desktop executables, which link HxC.
 const GPL: bool = cfg!(not(target_arch = "wasm32"));
 

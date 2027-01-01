@@ -1319,10 +1319,19 @@ impl<V: VideoChips> Board<V> {
                 .and_then(|port| port.driven_byte(ExpansionPin::D0))
                 .unwrap_or(self.floating_bus);
         }
+        // (what it keeps, it kept before this read)
+        let kept = rom
+            && self
+                .cartridge_device
+                .as_ref()
+                .is_some_and(|device| device.keeps_the_reads());
         if rom && self.cartridge_device.is_some() {
-            self.cartridge_was_read(stepping, addr);
+            let answer = self.cartridge_was_read(stepping, addr);
+            byte = answer
+                .filter(|_| !self.card_takes_memory_read())
+                .unwrap_or(byte);
         }
-        if rom && self.memory.cartridge_looks_at(addr) {
+        if rom && !kept && self.memory.cartridge_looks_at(addr) {
             let answer = self.cartridge_answers(stepping, addr);
             // (a card that took the ROMs off the bus is what the Z80 reads)
             byte = answer.filter(|_| !self.card_takes_memory_read()).unwrap_or(byte);
@@ -1356,15 +1365,15 @@ impl<V: VideoChips> Board<V> {
         self.memory.cartridge_mut()?.was_read(page, addr & 0x3fff)
     }
 
-    /// The cartridge's own processor sees the ROM read at `addr` on the cartridge's address pins.
+    /// The cartridge's own processor sees the ROM read at `addr` on the cartridge's address pins:
+    /// what it gives, when it is not the byte of the memory.
     #[cold]
-    fn cartridge_was_read<S: Stepping>(&mut self, stepping: S, addr: u16) {
+    fn cartridge_was_read<S: Stepping>(&mut self, stepping: S, addr: u16) -> Option<u8> {
         let page = self.cartridge_page_read(stepping, addr);
-        let Some(device) = &mut self.cartridge_device else {
-            return;
-        };
-        match device.read(page, addr & 0x3fff) {
+        let (device, cartridge) = (self.cartridge_device.as_mut()?, self.memory.cartridge()?);
+        match device.read(page, addr & 0x3fff, cartridge) {
             CartridgeAnswer::Nothing => {}
+            CartridgeAnswer::Byte(byte) => return Some(byte),
             CartridgeAnswer::Write(runs) => {
                 if let Some(cartridge) = self.memory.cartridge_mut() {
                     for (address, bytes) in runs {
@@ -1376,6 +1385,7 @@ impl<V: VideoChips> Board<V> {
                 self.memory.insert_cartridge(Some(*cartridge), self.keyboard_layout);
             }
         }
+        None
     }
 
     #[inline]

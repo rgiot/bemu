@@ -6,9 +6,10 @@
 //! between them, then of the command's number: &10 puts there the group whose number is the low byte
 //! of the next read; &11 makes the two next reads give the number of the group, then what became of
 //! the last command. A fetch of an instruction, or what an interrupt reads, is a read as any other.
+//! A CRO of one group answers too.
 
 use super::{Cartridge, SLOT_PAGES};
-use crate::memory::Bank;
+use crate::memory::{Bank, Readable};
 use bemu_base::roms::cro::{Cro, Group, Layout, Machines, PAGE};
 
 const FIRST_KEY: u16 = 0x133c;
@@ -126,6 +127,21 @@ impl Cartridge {
             if pages.len() <= first + mask {
                 pages.resize_with(first + mask + 1, || Box::new(Bank::from_bytes(&[0; PAGE])));
             }
+            // a mask of less than a page: the part of each page it keeps, over and over
+            let inside = group.mask as usize % PAGE;
+            let first = if inside == PAGE - 1 {
+                first
+            } else {
+                let folded = (first..=first + mask).map(|page| {
+                    let bytes: Vec<u8> = (0..PAGE)
+                        .map(|at| pages[page].read((at & inside) as u16))
+                        .collect();
+                    Box::new(Bank::from_bytes(&bytes))
+                });
+                let folded: Vec<_> = folded.collect();
+                pages.extend(folded);
+                pages.len() - mask - 1
+            };
             all.push(CartridgeGroup { number: group.number, title, first, mask });
         }
         let mut cartridge = Self::of(pages, None, Vec::new());
@@ -176,11 +192,12 @@ impl Cartridge {
     #[inline]
     pub(super) fn groups_look_at(&self, offset: u16) -> bool {
         let groups = &self.groups;
-        groups.all.len() > 1 && (offset == FIRST_KEY || groups.step != Step::FirstKey || groups.answers > 0)
+        !groups.all.is_empty()
+            && (offset == FIRST_KEY || groups.step != Step::FirstKey || groups.answers > 0)
     }
 
     pub(super) fn group_was_read(&mut self, page: u8, offset: u16) -> Option<u8> {
-        let answer = self.groups.was_read(usize::from(page) & self.mask == 0, offset & 0x3fff);
+        let answer = self.groups.was_read(page == 0, offset & 0x3fff);
         self.show_group();
         answer
     }
@@ -294,6 +311,41 @@ mod test {
         assert_eq!(cartridge.group().unwrap().number, 0);
         // the last bytes of the page 0 choose no slot
         assert!(!cartridge.looks_at(0x3ffe));
+    }
+
+    #[test]
+    fn a_cro_of_one_group_answers_too() {
+        let mut one = cro();
+        one.groups.retain(|group| group.number == 3);
+        let mut cartridge = Cartridge::from_cro(&one, None).unwrap();
+        assert_eq!(
+            reads(&mut cartridge, &[0x133c, 0x25c4, 0x11, 0, 0, 0]),
+            [3, 3, 3, 3, 0, 3]
+        );
+        reads(&mut cartridge, &[0x133c, 0x25c4, 0x10, 0]);
+        assert_eq!(
+            reads(&mut cartridge, &[0x133c, 0x25c4, 0x11, 0, 0]),
+            [3, 3, 3, 3, 1]
+        );
+        // the page 2 is the page 0 again by the mask, but not on the address pins
+        for offset in [0x133c, 0x25c4, 0x11, 0] {
+            assert_eq!(cartridge.was_read(2, offset), None);
+        }
+    }
+
+    #[test]
+    fn a_mask_keeps_a_part_of_a_page() {
+        let mut file = cro();
+        file.groups[2].mask = 0x5fff;
+        file.groups[2].roms[1].data = (0..PAGE).map(|at| (at >> 12) as u8).collect();
+        let cartridge = Cartridge::from_cro(&file, Some("3")).unwrap();
+        let read =
+            |page, at: u16| [0, 0x1000, 0x2000, 0x3000].map(|from| cartridge.read(page, from + at));
+        assert_eq!(
+            (read(0, 5), read(1, 5), read(3, 5)),
+            ([3; 4], [0, 1, 0, 1], [0, 1, 0, 1])
+        );
+        assert!(cartridge.is_whole());
     }
 
     #[test]

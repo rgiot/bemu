@@ -22,6 +22,9 @@
 //! The CPC+'s video (its palette, sprites and soft scroll) is in the Gate Array of
 //! [`PlusAsic`]; its registers, DMA and split are the board's `asic` (`asic::Asic`), which the
 //! CPU maps in its memory.
+//!
+//! CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC Compendium,
+//! by Longshot (CC BY-NC-ND 4.0).
 
 use crate::asic::AsicVideo;
 use crate::crtc::{

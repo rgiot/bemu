@@ -3,6 +3,9 @@
 //! Its own: the three states of the "Last Line" (ACCC 12.4.1), many treatments inhibited during
 //! HSYNC (no Last Line, GHOST VSYNC), VMA' taking R12/R13 at C0=R1 on the frame's last line, the
 //! ParityR6 parity and the interlace additional line rules of ACCC 19.5.4/19.6.3.
+//!
+//! CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC Compendium,
+//! by Longshot (CC BY-NC-ND 4.0).
 
 use super::core::Core;
 use super::model::{pointer_mask, CrtcChip, CrtcType, DisplaySkew, PreviousRegisters, ReadContext};

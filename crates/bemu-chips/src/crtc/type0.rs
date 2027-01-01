@@ -5,6 +5,9 @@
 //! whether the line is the frame's last one (a latched state), on C0=2 whether the additional
 //! management (R5 lines, interlace line) goes on; with R0<2 those positions are never reached and
 //! the counters freeze (R0=0) or overflow (R0=1). It also has the BLOCKED VSYNC of ACCC 16.4.1.
+//!
+//! CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC Compendium,
+//! by Longshot (CC BY-NC-ND 4.0).
 
 use super::core::Core;
 use super::model::{pointer_mask, CrtcChip, CrtcType, DisplaySkew, PreviousRegisters, ReadContext};

@@ -185,7 +185,7 @@ the HxC floppy library (HFE images, GPL-3.0-only), so **the APK is distributed u
 version 3** (see `../NOTICE.md`). It must be given away, not sold, because of the terms of the CPC's
 ROMs and of a part of HxC.
 
-Settings > Licences lists everything in the app that is not bemu's own, with its licence. That
+Settings > Licences & credits shows what the emulation is based on (see the credits in `../README.md`) and lists everything in the app that is not bemu's own, with its licence. That
 covers the ROMs, the C libraries inside HxC, the Rust crates, LLVM's libc++, AndroidX, Compose and
 Kotlin. The list comes from `crates/bemu-ui/licenses.json` (written by `tools/licenses.py`), which the
 build copies into the APK's assets along with `NOTICE.md` and the licences.

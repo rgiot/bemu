@@ -6,6 +6,9 @@
 //! The delays below are those the older Gate Array automaton (removed) had measured against
 //! the real machines and the emulators of reference: the chip's FITTED constants are derived
 //! from them (see `ga40010::GaKind`), and say so where they are.
+//!
+//! CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC Compendium,
+//! by Longshot (CC BY-NC-ND 4.0).
 
 // https://www.cpc-power.com/cpcarchives/index.php?page=articles&num=47
 // https://www.grimware.org/doku.php/documentations/devices/gatearray
