@@ -194,6 +194,19 @@ impl<T: Document> ViewWindow for Tabs<T> {
         self.shown().open_file(file, text, line);
     }
 
+    fn seek(&mut self, is: &dyn Fn(&SourceEditor) -> bool, symbol: &str, line: Option<usize>) {
+        // (the one shown, if it is one)
+        let at = if self.source().is_some_and(|source| is(source)) {
+            Some(self.current)
+        } else {
+            self.find(is)
+        };
+        if let Some(at) = at {
+            self.show(at);
+            self.shown().seek(is, symbol, line);
+        }
+    }
+
     fn file(&mut self, id: &str, file: &Path) -> Option<Vec<u8>> {
         let asked = self.find(|source| source.saving).unwrap_or(self.current);
         self.sources().into_iter().for_each(|source| source.saving = false);

@@ -125,8 +125,38 @@ pub(super) fn labels_in(target: &dyn CommandTarget, text: &str) -> Vec<u16> {
     found
 }
 
-/// The entry of a menu that counts the runs of the instruction at `address`, or what was counted.
-pub(super) fn count_entry(
+/// Whether the symbol at `address` may be in a source of the program.
+fn has_source(target: &dyn CommandTarget, address: u16) -> bool {
+    cfg!(all(feature = "assembler", not(target_arch = "wasm32")))
+        && target.debugger().is_some_and(|debugger| {
+            !debugger.source_lines().is_empty() && debugger.symbols().own_name_at(address).is_some()
+        })
+}
+
+/// `response` shows the symbol at `address` and its click does nothing else: it goes to the line
+/// that defines it.
+pub(super) fn to_source(
+    response: egui::Response,
+    target: &dyn CommandTarget,
+    bus: &mut CommandBus,
+    address: u16,
+) -> egui::Response {
+    if !has_source(target, address) {
+        return response;
+    }
+    let response = response
+        .interact(egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Click: its definition in the source");
+    if response.clicked() {
+        bus.push_with(id!("symbol-source"), Some(Arg::Number(address.into())));
+    }
+    response
+}
+
+/// The entries of a menu for the symbol at `address`: its definition in the source, then the runs of
+/// the instruction there counted, or what was counted.
+pub(super) fn label_entries(
     ui: &mut egui::Ui,
     target: &dyn CommandTarget,
     bus: &mut CommandBus,
@@ -135,6 +165,10 @@ pub(super) fn count_entry(
     let Some(debugger) = target.debugger() else {
         return;
     };
+    if has_source(target, address) && ui.button("Go to its definition in the source").clicked() {
+        bus.push_with(id!("symbol-source"), Some(Arg::Number(address.into())));
+        ui.close();
+    }
     let bank = debugger.counter_bank();
     let counting = bank.counting(address);
     if let Some(id) = counting.counter {
@@ -182,7 +216,7 @@ pub(super) fn countable(
             ui.weak("No label known here");
         }
         for address in addresses {
-            count_entry(ui, target, bus, address);
+            label_entries(ui, target, bus, address);
         }
     });
     response

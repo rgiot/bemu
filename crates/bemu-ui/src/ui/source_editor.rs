@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use bemu_commands::commands::{CommandBus, CommandTarget};
 use bemu_commands::cpclib_tools::{self, Tool};
-use bemu_commands::language_server::{self, Candidate, Language, Problem, Server};
+use bemu_commands::language_server::{self, Candidate, Definition, Language, Problem, Server};
 
 use super::completion::{self, Completion};
 use super::theme;
@@ -62,8 +62,12 @@ pub struct SourceEditor {
     /// The text drawn, for its menu, and the word its menu was opened on.
     sheet: Option<egui::Response>,
     pointed: String,
-    /// The file the source includes that was clicked with Ctrl (or Cmd).
-    include: Option<String>,
+    /// The symbol whose definition is to be asked, and whether its instruction is shown already.
+    sought: Option<(String, bool)>,
+    /// The one asked, when nothing is shown yet.
+    seeking: Option<String>,
+    /// The file and the line found.
+    elsewhere: Option<(PathBuf, usize)>,
     /// Its "Save as…" was clicked: the file being asked is for it.
     pub saving: bool,
     /// The other sources are to be written.
@@ -129,42 +133,6 @@ fn word_at(text: &str, at: usize) -> &str {
     &text[start..end]
 }
 
-/// The file that the line of `text` at its byte `at` includes, when `at` is in its name.
-fn included_at(text: &str, at: usize) -> Option<&str> {
-    let start = text[..at].rfind('\n').map_or(0, |before| before + 1);
-    let line = text[start..].split(['\n', '\r']).next()?;
-    let at = at - start;
-    for word in ["include", "read"] {
-        let Some(after) = line
-            .to_ascii_lowercase()
-            .find(word)
-            .map(|found| (found, found + word.len()))
-        else {
-            continue;
-        };
-        let (before, name) = (&line[..after.0], &line[after.1..]);
-        // the instruction itself: not a part of a word, nor of a comment or a string
-        if before.contains([';', '"', '\''])
-            || before.ends_with(|c: char| c.is_alphanumeric() || c == '_')
-        {
-            continue;
-        }
-        let blank = name.len() - name.trim_start().len();
-        let (open, name) = (after.1 + blank, name.trim_start());
-        let close = match name.chars().next()? {
-            quote @ ('"' | '\'') => quote,
-            '<' => '>',
-            _ => continue,
-        };
-        let name = &name[1..];
-        let name = &name[..name.find(close)?];
-        if (open..=open + name.len() + 1).contains(&at) {
-            return Some(name);
-        }
-    }
-    None
-}
-
 /// How many lines `was` and `now` have the same at their start, and after that at their end.
 fn same_lines(was: &[&str], now: &[&str]) -> (usize, usize) {
     let above = was
@@ -227,7 +195,9 @@ impl SourceEditor {
             another: false,
             sheet: None,
             pointed: String::new(),
-            include: None,
+            sought: None,
+            seeking: None,
+            elsewhere: None,
             saving: false,
             save_others: false,
             waiting: None,
@@ -252,22 +222,14 @@ impl SourceEditor {
         self.file.is_none() && !self.changed
     }
 
-    /// The file of the include clicked since the last call, beside the source.
-    pub fn include_clicked(&mut self) -> Option<PathBuf> {
-        let name = self.include.take()?.replace('\\', "/");
-        let beside = self
-            .file
-            .as_deref()
-            .and_then(Path::parent)
-            .map(|folder| folder.join(&name));
-        let found = beside
-            .into_iter()
-            .chain([PathBuf::from(&name)])
-            .find(|file| file.is_file());
-        if found.is_none() {
-            self.trouble = Some(format!("{name}: no such file beside the source"));
-        }
-        found
+    /// The line that defines `symbol` is wanted, `known` being whether its instruction's is shown.
+    pub fn seek(&mut self, symbol: &str, known: bool) {
+        self.sought = Some((symbol.to_owned(), known));
+    }
+
+    /// The file and the line of what was followed, when it is not in this source.
+    pub fn followed_to(&mut self) -> Option<(PathBuf, usize)> {
+        self.elsewhere.take()
     }
 
     pub fn warn(&mut self, why: String) {
@@ -508,6 +470,40 @@ impl SourceEditor {
                 self.server = Colours::None("cpclib-lsp stopped".into());
             }
         }
+        self.follow_definition(ctx);
+    }
+
+    /// Ask the definition wanted, and go to the one found.
+    fn follow_definition(&mut self, ctx: &egui::Context) {
+        let Colours::Running(server) = &mut self.server else {
+            // (the instruction's line is what there is)
+            if let Some((symbol, false)) = self.sought.take() {
+                self.trouble = Some(format!(
+                    "{symbol}: its definition is not known without cpclib-lsp"
+                ));
+            }
+            return;
+        };
+        if let Some((symbol, known)) = self.sought.take_if(|(symbol, _)| server.define(symbol)) {
+            self.seeking = Some(symbol).filter(|_| !known);
+        }
+        let Some(found) = server.definition() else {
+            return;
+        };
+        let seeking = self.seeking.take();
+        match found {
+            Some(Definition { file: None, line }) => self.go = Some(line),
+            Some(Definition {
+                file: Some(file),
+                line,
+            }) => self.elsewhere = Some((file, line)),
+            None => {
+                if let Some(symbol) = seeking {
+                    self.trouble = Some(format!("{symbol}: cpclib-lsp finds no definition"));
+                }
+            }
+        }
+        ctx.request_repaint();
     }
 
     /// What the server says of line `number`, from 0.
@@ -537,12 +533,12 @@ impl SourceEditor {
             } else {
                 10.0
             };
+        self.ask_server(ui.ctx());
         let go = self.go.take();
         let first = self.at.first().copied();
         let follow = first.filter(|_| self.follow && go.is_none() && first != self.followed);
         self.followed = first;
         let visuals = ui.visuals().clone();
-        self.ask_server(ui.ctx());
         // the lines in error, from 1, with what is said of them
         let wrong: BTreeMap<usize, (bool, String)> = self
             .text
@@ -597,6 +593,8 @@ impl SourceEditor {
         }
         // where the cursor is: in the text, and on the screen
         let mut cursor = None;
+        // what is followed: its line, from 0, and its byte there
+        let mut pointed = None;
         egui::ScrollArea::both()
             .id_salt("source-editor")
             .auto_shrink([false, false])
@@ -624,7 +622,8 @@ impl SourceEditor {
                         );
                         self.pointed = at.map(|at| word_at(&self.text, at).to_owned()).unwrap_or_default();
                     }
-                    // an include is followed with Ctrl or Cmd (on a Mac, Ctrl makes it the other button)
+                    // a symbol, an include: followed with Ctrl or Cmd (on a Mac, Ctrl makes it the
+                    // other button)
                     let response = &output.response.response;
                     if self.language == Language::Basm
                         && ui.input(|i| i.modifiers.ctrl || i.modifiers.command)
@@ -635,10 +634,12 @@ impl SourceEditor {
                             output.galley_pos,
                             &self.text,
                         );
-                        if let Some(name) = at.and_then(|at| included_at(&self.text, at)) {
+                        if let Some(at) = at.filter(|at| !word_at(&self.text, *at).is_empty()) {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                             if response.clicked() || response.secondary_clicked() {
-                                self.include = Some(name.to_owned());
+                                let before = &self.text[..at];
+                                let start = before.rfind('\n').map_or(0, |end| end + 1);
+                                pointed = Some((before.matches('\n').count(), at - start));
                             }
                         }
                     }
@@ -719,6 +720,9 @@ impl SourceEditor {
                     ui.painter().set(under, egui::Shape::Vec(marks));
                 });
             });
+        if let (Some((number, column)), Some(server)) = (pointed, &mut server) {
+            server.define_at(number, column);
+        }
         let accepted = self.complete(ui, id, server.as_deref_mut(), cursor);
         self.server = server.map_or(none, Colours::Running);
         self.colours = colours;
@@ -1049,19 +1053,6 @@ mod test {
         assert_eq!(word_at("", 0), "");
     }
 
-    #[test]
-    fn the_name_of_an_include_is_found_under_the_pointer() {
-        let text = " org 0x4000\n  INCLUDE \"lib/a.asm\" ; \"b\"\n read 'c.asm'\n db \"include\"\n; include \"d.asm\"\n";
-        let at = |what: &str| included_at(text, text.find(what).unwrap() + 1);
-        assert_eq!(at("lib/a"), Some("lib/a.asm"));
-        assert_eq!(at("c.asm"), Some("c.asm"));
-        for elsewhere in ["org", "INCLUDE", "\"b\"", "db", "\"include", "d.asm"] {
-            assert_eq!(at(elsewhere), None, "{elsewhere}");
-        }
-        assert_eq!(included_at("include \"not closed", 12), None);
-        assert_eq!(included_at("", 0), None);
-    }
-
     /// What was just said is shown to its end, even when what was said before was scrolled up.
     #[test]
     fn the_last_line_said_is_shown() {
@@ -1387,74 +1378,84 @@ mod test {
         assert!(!typist.editor.changed);
     }
 
-    /// Ctrl (Cmd) and a click on the name of an include give its file; a plain click does not.
+    /// Ctrl (Cmd) and a click on a symbol or the name of an include follow it; a plain click does not.
     #[test]
-    fn an_included_file_is_opened_with_ctrl_and_a_click() {
-        let folder = std::env::temp_dir().join(format!("bemu_include_{}", std::process::id()));
+    #[ignore = "needs cpclib-lsp on the PATH"]
+    fn a_definition_is_followed_with_ctrl_and_a_click() {
+        let folder = std::env::temp_dir().join(format!("bemu_follow_{}", std::process::id()));
         std::fs::create_dir_all(folder.join("lib")).unwrap();
-        std::fs::write(folder.join("lib/a.asm"), " nop\n").unwrap();
-        for (name, modifiers, button, found) in [
-            (
-                "lib/a.asm",
-                egui::Modifiers::NONE,
-                egui::PointerButton::Primary,
-                false,
-            ),
-            (
-                "lib/a.asm",
-                egui::Modifiers::COMMAND,
-                egui::PointerButton::Primary,
-                true,
-            ),
-            (
-                "lib\\\\a.asm",
-                egui::Modifiers::CTRL,
-                egui::PointerButton::Primary,
-                true,
-            ),
+        let lib = folder.join("lib/a.asm");
+        std::fs::write(&lib, " nop\naway ret\n").unwrap();
+        let text = "here\n call here\n call away\n include \"lib/a.asm\"\n";
+        let (plain, command, ctrl) = (
+            egui::Modifiers::NONE,
+            egui::Modifiers::COMMAND,
+            egui::Modifiers::CTRL,
+        );
+        let (primary, secondary) = (egui::PointerButton::Primary, egui::PointerButton::Secondary);
+        for (word, line, modifiers, button, gone, elsewhere) in [
+            ("here", 2, plain, primary, None, None),
+            ("here", 2, command, primary, Some(1), None),
+            ("away", 3, ctrl, primary, None, Some(2)),
             // (what a Mac makes of it)
-            (
-                "lib/a.asm",
-                egui::Modifiers::CTRL,
-                egui::PointerButton::Secondary,
-                true,
-            ),
-            (
-                "lib/b.asm",
-                egui::Modifiers::COMMAND,
-                egui::PointerButton::Primary,
-                false,
-            ),
+            ("lib/a", 4, ctrl, secondary, None, Some(1)),
+            ("call", 2, command, primary, None, None),
         ] {
-            let mut typist = Typist::new(Language::Basm, &format!(" include \"{name}\""));
-            typist.editor.server = Colours::Missing;
+            let mut typist = Typist::new(Language::Basm, text);
             typist.editor.file = Some(folder.join("main.asm"));
-            // in the middle of the name
             let sheet = typist.editor.sheet.as_ref().unwrap().rect;
             let font = egui::TextStyle::Monospace.resolve(&typist.ctx.style_of(egui::Theme::Dark));
-            let glyph = typist.ctx.fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
-            let pos = egui::pos2(sheet.left() + 15.0 * glyph, sheet.top() + 8.0);
-            typist.frame(vec![egui::Event::PointerMoved(pos)]);
-            for pressed in [true, false] {
-                let click = egui::Event::PointerButton {
-                    pos,
-                    button,
-                    pressed,
-                    modifiers,
-                };
-                typist.held(vec![click], modifiers);
+            let (glyph, row) = typist
+                .ctx
+                .fonts_mut(|fonts| (fonts.glyph_width(&font, '0'), fonts.row_height(&font)));
+            let column = text.lines().nth(line - 1).unwrap().find(word).unwrap() as f32 + 1.5;
+            let pos = sheet.min + egui::vec2(4.0 + column * glyph, 2.0 + row * (line as f32 - 0.5));
+            // the server is ready
+            let end = std::time::Instant::now() + Duration::from_secs(20);
+            loop {
+                assert!(std::time::Instant::now() < end);
+                if let Colours::Running(server) = &mut typist.editor.server {
+                    if server.define_at(0, 0) {
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(10));
+                typist.frame(Vec::new());
             }
-            let opened = typist.editor.include_clicked();
-            assert_eq!(
-                opened,
-                found.then(|| folder.join("lib/a.asm")),
-                "{name} {modifiers:?} {button:?}"
+            for _ in 0..50 {
+                std::thread::sleep(Duration::from_millis(10));
+                typist.frame(vec![egui::Event::PointerMoved(pos)]);
+            }
+            typist.editor.followed_to();
+            for pressed in [true, false] {
+                typist.held(
+                    vec![egui::Event::PointerButton {
+                        pos,
+                        button,
+                        pressed,
+                        modifiers,
+                    }],
+                    modifiers,
+                );
+            }
+            let mut found = (None, None);
+            for _ in 0..50 {
+                std::thread::sleep(Duration::from_millis(10));
+                typist.editor.ask_server(&typist.ctx.clone());
+                found = (
+                    found.0.or(typist.editor.go.take()),
+                    found.1.or(typist.editor.followed_to()),
+                );
+            }
+            let same = |file: &Path| file.canonicalize().unwrap() == lib.canonicalize().unwrap();
+            assert!(
+                found.1.as_ref().is_none_or(|(file, _)| same(file)),
+                "{found:?}"
             );
             assert_eq!(
-                typist.editor.trouble.is_some(),
-                name.ends_with("b.asm"),
-                "{name}: {:?}",
-                typist.editor.trouble
+                (found.0, found.1.map(|(_, line)| line)),
+                (gone, elsewhere),
+                "{word}"
             );
         }
         std::fs::remove_dir_all(folder).unwrap();

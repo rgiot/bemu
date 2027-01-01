@@ -656,6 +656,35 @@ impl Gui {
         (0..COPIES).map(|copy| ViewKey::copy(view, copy)).find(open).unwrap_or(used)
     }
 
+    /// The line of a symbol's instruction is shown, `at`, and its definition asked to cpclib-lsp from
+    /// there; or from the first of `files` there is, else from the source shown.
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    fn show_definition(&mut self, symbol: &str, files: &[String], at: Option<&(String, usize)>) {
+        use bemu_base::source_lines::is_file;
+        let line = |file: &String| at.and_then(|(of, line)| (of == file).then_some(*line));
+        for file in at.map(|(file, _)| file).into_iter().chain(files) {
+            let is = |source: &source_editor::SourceEditor| is_file(file, source.file.as_deref());
+            let open = self.windows.sources(View::Assembler).find(|(_, source)| is(source)).map(|(key, _)| key);
+            let key = match (open, std::fs::read(file)) {
+                (Some(key), _) => key,
+                (None, Ok(bytes)) => {
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    let file = file.into();
+                    self.handle(&HostRequest::OpenSource { view: View::Assembler, file, text, line: None });
+                    self.windows.used(View::Assembler)
+                }
+                _ => continue,
+            };
+            self.open(key);
+            self.windows.use_now(key);
+            self.windows.get(key).seek(&is, symbol, line(file));
+            return;
+        }
+        let key = self.windows.used(View::Assembler);
+        self.open(key);
+        self.windows.get(key).seek(&|_| true, symbol, None);
+    }
+
     /// The language server chosen for a source is that of the others.
     #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
     fn same_server(&mut self, view: View) {
@@ -1031,6 +1060,11 @@ impl Gui {
                 true
             }
             #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+            HostRequest::ShowDefinition { symbol, files, at } => {
+                self.show_definition(symbol, files, at.as_ref());
+                true
+            }
+            #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
             HostRequest::Build { target, open } => {
                 let key = self.windows.used(View::Build);
                 self.open(key);
@@ -1106,7 +1140,7 @@ impl Gui {
                 | HostRequest::ImportToDisc(_)
                 | HostRequest::SaveFrom { .. }
         ) || cfg!(all(feature = "assembler", not(target_arch = "wasm32")))
-            && matches!(request, HostRequest::OpenSource { .. } | HostRequest::LanguageServer(_) | HostRequest::Build { .. })
+            && matches!(request, HostRequest::OpenSource { .. } | HostRequest::ShowDefinition { .. } | HostRequest::LanguageServer(_) | HostRequest::Build { .. })
     }
 
     /// The simulated joystick window's current state (stick + fire buttons).
@@ -2652,6 +2686,100 @@ mod tests {
             }
             assert_eq!(target.1.exec_breakpoints_mapped(&target.0), expected);
         }
+    }
+
+    /// A symbol clicked goes to the line of its instruction, in the tab behind or in a file not open
+    /// yet, and is asked to the language server from there.
+    #[cfg(feature = "assembler")]
+    #[test]
+    fn a_symbol_goes_to_its_source() {
+        let mut target = Target(
+            Motherboard::default(),
+            bemu_commands::commands::debugger(),
+            HostSettings::default(),
+        );
+        /// What `symbol-source` asks the window.
+        struct Asking<'a>(&'a mut Target, Option<HostRequest>);
+        impl CommandTarget for Asking<'_> {
+            fn motherboard(&self) -> &Motherboard {
+                &self.0 .0
+            }
+            fn motherboard_mut(&mut self) -> &mut Motherboard {
+                &mut self.0 .0
+            }
+            fn debugger(&self) -> Option<&DebugServer> {
+                Some(&self.0 .1)
+            }
+            fn debugger_mut(&mut self) -> Option<&mut DebugServer> {
+                Some(&mut self.0 .1)
+            }
+            fn debugger_and_motherboard(&mut self) -> Option<(&mut DebugServer, &mut Motherboard)> {
+                Some((&mut self.0 .1, &mut self.0 .0))
+            }
+            fn can(&self, _: &HostRequest) -> bool {
+                true
+            }
+            fn request(&mut self, request: HostRequest) -> Result<(), commands::CommandError> {
+                self.1 = Some(request);
+                Ok(())
+            }
+        }
+        let asked = |target: &mut Target, symbol: &str| {
+            let (mut asking, mut bus) = (Asking(target, None), CommandBus::default());
+            bus.push_with(id!("symbol-source"), Some(commands::Arg::Text(symbol.into())));
+            bus.run(&mut asking);
+            asking.1.expect("a request")
+        };
+        let mut gui = Gui::new();
+        let folder = std::env::temp_dir().join(format!("bemu-definition-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (main, lib) = (folder.join("main.asm"), folder.join("lib.asm"));
+        std::fs::write(&main, "start\n call draw\n ret").unwrap();
+        std::fs::write(&lib, "width equ 40\ndraw\n.loop\n djnz .loop\n ret").unwrap();
+        gui.handle(&HostRequest::OpenSource {
+            view: View::Assembler,
+            file: main.clone(),
+            text: std::fs::read_to_string(&main).unwrap(),
+            line: None,
+        });
+        let name = |file: &std::path::Path| file.to_str().unwrap().to_owned();
+        let row = |file, line, address, first| bemu_base::source_lines::Row { file, line, address, len: 1, page: 0, first };
+        let rows = vec![row(0, 2, 0x4000, 1), row(1, 4, 0x4001, 2)];
+        target.1.set_source_lines(bemu_base::source_lines::SourceLines::new(vec![name(&main), name(&lib)], rows));
+        let mut symbols = bemu_base::symbols::SymbolTable::default();
+        for (symbol, address) in [("start", 0x4000), ("draw.loop", 0x4001), ("width", 40), ("made_by_a_macro", 0x4001)] {
+            symbols.insert(symbol, address);
+        }
+        target.1.add_symbols(&symbols);
+        target.0.write_base_ram(0x4000, 1);
+        target.0.write_base_ram(0x4001, 2);
+        frame(&mut gui, &target, &mut CommandBus::default(), 0.0);
+        // typed since
+        let (_, source) = gui.windows.sources(View::Assembler).next().unwrap();
+        source.text.insert_str(0, "; new\n");
+        source.changed = true;
+        for (symbol, file, line) in [
+            ("start", &main, Some(3)),
+            ("0x4001", &lib, Some(4)),
+            ("start", &main, Some(3)),
+            ("width", &main, None),
+        ] {
+            gui.handle(&asked(&mut target, symbol));
+            let shown = &mut gui.windows.assembler(ViewKey::of(View::Assembler)).source;
+            assert_eq!((shown.file.as_ref(), shown.go.take()), (Some(file), line), "{symbol}");
+            assert!(shown.changed == (file == &main), "what is typed stays");
+        }
+        assert_eq!(gui.windows.sources(View::Assembler).count(), 2);
+        // opened again at a line, a source being typed is shown there, and nothing is asked
+        gui.handle(&HostRequest::OpenSource {
+            view: View::Assembler,
+            file: main.clone(),
+            text: std::fs::read_to_string(&main).unwrap(),
+            line: Some(3),
+        });
+        let shown = &gui.windows.assembler(ViewKey::of(View::Assembler)).source;
+        assert_eq!((shown.go, shown.text.starts_with("; new")), (Some(4), true));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     /// A file is in one tab only, of any window; a tab may have a window of its own.

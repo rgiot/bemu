@@ -554,7 +554,8 @@ pub(super) fn frozen_listing(
                 .color(super::theme::symbol(&visuals))
                 .width(LABEL)
                 .show(&mut cell(&mut list_ui, 2));
-            super::counters::countable(named, target, bus, || vec![at]);
+            let named = super::counters::countable(named, target, bus, || vec![at]);
+            super::counters::to_source(named, target, bus, at);
         }
         let hex: Vec<String> = bytes.iter().map(|b| format!("{b:02X}")).collect();
         cell(&mut list_ui, 3).label(weak(hex.join(" ")));
@@ -942,7 +943,7 @@ pub fn disassembly(
                 });
                 ui.close();
             }
-            super::counters::count_entry(ui, target, bus, at);
+            super::counters::label_entries(ui, target, bus, at);
             ui.separator();
             if ui.button("Label…").on_hover_text("Name this address (Debug > Code and memory > Label)").clicked() {
                 *note_asked = Some((true, at));
@@ -1011,6 +1012,7 @@ pub fn disassembly(
                 menu_at = Some(at);
             }
             label.context_menu(|ui| menu(ui, menu_at.unwrap_or(at), &mut new_address, &mut note_asked, links));
+            super::counters::to_source(label, target, bus, at);
         }
         let hex: Vec<String> = instruction
             .bytes

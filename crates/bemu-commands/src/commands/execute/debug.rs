@@ -540,6 +540,33 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             debugger(target)?.0.set_source_lines(lines);
             said(format!("{name}: the lines of {files} source file{}", if files == 1 { "" } else { "s" }))
         }
+        id!("symbol-source") => {
+            let arg = arg!(command, "The symbol, or its address", ArgKind::Address);
+            let text = arg.text();
+            let (debugger, mb) = debugger(target)?;
+            let symbols = debugger.symbols();
+            // (an address: the symbol there)
+            let (symbol, address) = match symbols.address_of(text.trim()) {
+                Some(address) => (text.trim().to_owned(), Some(address)),
+                None => match arg.number().ok().and_then(|n| u16::try_from(n).ok()) {
+                    Some(address) => match symbols.own_name_at(address) {
+                        Some(name) => (name.to_owned(), Some(address)),
+                        None => {
+                            return Err(CommandError::Invalid(format!(
+                                "no symbol at 0x{address:04X}"
+                            )))
+                        }
+                    },
+                    None => (text.trim().to_owned(), None),
+                },
+            };
+            let lines = debugger.source_lines();
+            let at = address
+                .and_then(|address| lines.at(address, |address| mb.read_byte(address)))
+                .map(|(file, line)| (file.to_owned(), line));
+            let files = lines.files.clone();
+            host(target, HostRequest::ShowDefinition { symbol, files, at })
+        }
         id!("profile-reset") => {
             debugger(target)?.0.reset_activity();
             done()
@@ -995,6 +1022,14 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
     let needs_debugger = CommandState::enabled(debugger.is_some());
     Some(match id {
         id!("debug-run") => CommandState::enabled(paused),
+        id!("symbol-source") => CommandState::enabled(
+            debugger.is_some()
+                && target.can(&HostRequest::ShowDefinition {
+                    symbol: String::new(),
+                    files: Vec::new(),
+                    at: None,
+                }),
+        ),
         id!("debug-pause") => CommandState::enabled(!paused),
         id!("debug-pause-toggle") => CommandState {
             enabled: debugger.is_some() || cx.has_settings,

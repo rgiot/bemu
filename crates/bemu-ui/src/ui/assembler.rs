@@ -424,14 +424,34 @@ impl ViewWindow for AssemblerWindow {
             ui.ctx().request_repaint();
         }
         self.source.count_menu(target, bus);
-        if let Some(file) = self.source.include_clicked() {
-            bus.push_with(id!("assembler-open"), Some(Arg::Path(file)));
+        if let Some((file, line)) = self.source.followed_to() {
+            // (the server follows an INCBIN too)
+            if std::fs::read(&file).is_ok_and(|bytes| bytes.contains(&0)) {
+                self.source
+                    .warn(format!("{}: not a source", file.display()));
+            } else {
+                let there = format!("{}:{line}", file.display());
+                bus.push_with(id!("assembler-open"), Some(Arg::Text(there)));
+            }
         }
         self.output(ui);
     }
 
     fn source(&mut self) -> Option<&mut SourceEditor> {
         Some(&mut self.source)
+    }
+
+    fn seek(&mut self, is: &dyn Fn(&SourceEditor) -> bool, symbol: &str, line: Option<usize>) {
+        if is(&self.source) {
+            // (the line of the program, where it is in the source typed since)
+            let was = self
+                .lines
+                .as_ref()
+                .map_or(&self.source.text, |(_, was)| was);
+            self.source.go =
+                line.map(|line| source_editor::moved(was, &self.source.text, line).unwrap_or(line));
+            self.source.seek(symbol, line.is_some());
+        }
     }
 
     fn set_file(&mut self, file: &Path, text: String, line: Option<usize>) {
