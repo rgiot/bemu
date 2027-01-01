@@ -50,6 +50,10 @@ pub struct Program {
     pub symbol_count: usize,
     /// The source line of each address (basm says them).
     pub lines: SourceLines,
+    /// The `BREAKPOINT`s of the source (basm says them): an address and its RAM page.
+    pub breakpoints: Vec<(u16, u8)>,
+    /// How many of them have a condition, or are on a memory or I/O access: not among them.
+    pub other_breakpoints: usize,
 }
 
 impl Program {
@@ -244,12 +248,16 @@ fn build(source: &Source, folder: &Folder, output: &Arc<Output>) -> Result<Progr
     if usize::from(address) + bytes.len() > 0x1_0000 {
         return Err(format!("{} bytes at 0x{address:04X}: past the end of the memory", bytes.len()));
     }
-    let mut lines = std::fs::read(&map).ok().and_then(|map| crate::source_map::read(&map)).unwrap_or_default();
+    let map = std::fs::read(&map).unwrap_or_default();
+    let (breakpoints, other_breakpoints) = crate::source_map::breakpoints(&map);
+    let mut lines = crate::source_map::read(&map).unwrap_or_default();
     for file in lines.files.iter_mut().filter(|file| **file == *input) {
         *file = source.file.as_ref().map_or(UNSAVED.into(), |file| file.display().to_string());
     }
     Ok(Program {
         lines,
+        breakpoints,
+        other_breakpoints,
         start: operand(&source.text, "run", &table).unwrap_or(address),
         symbol_count: table.len(),
         bytes,
@@ -357,6 +365,28 @@ mod test {
         let made = assemble(&source("basm", " org &4000\n nop\n ld l,(ix+0)\n"));
         assert_eq!(made.program.unwrap().bytes, [0x00, 0xdd, 0x6e, 0x00]);
         assert!(made.said.iter().all(|said| said.line.is_none()), "{:?}", made.said);
+    }
+
+    /// A `BREAKPOINT` is known wherever it is assembled, a macro's too, as is the line of the macro.
+    #[test]
+    fn the_breakpoints_of_the_source_are_known() {
+        let text = " org &8000\n macro two\n breakpoint\n inc a\n dec a\n endm\n two (void)\n nop\n two (void)\n ret\n";
+        let program = assemble(&source("basm", text)).program.unwrap();
+        assert_eq!(
+            (program.breakpoints, program.other_breakpoints),
+            (vec![(0x8000, 0), (0x8003, 0)], 0)
+        );
+        let starts = program.lines.starts(|_| true);
+        assert_eq!(
+            starts[&4].iter().map(|row| row.address).collect::<Vec<_>>(),
+            [0x8000, 0x8003]
+        );
+        let text = " org &8000\n breakpoint type=mem, access=write, addr=&C000\n ret\n";
+        let program = assemble(&source("basm", text)).program.unwrap();
+        assert_eq!(
+            (program.breakpoints, program.other_breakpoints),
+            (vec![], 1)
+        );
     }
 
     /// Sources assembled at the same time each have a folder.

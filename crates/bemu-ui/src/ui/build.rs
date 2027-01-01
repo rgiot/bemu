@@ -323,7 +323,7 @@ impl BuildWindow {
 }
 
 impl Document for BuildWindow {
-    fn hidden(&mut self, bus: &mut CommandBus) {
+    fn hidden(&mut self, _target: &dyn CommandTarget, bus: &mut CommandBus) {
         self.follow(bus);
     }
 }

@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use bemu_commands::commands::CommandBus;
+use bemu_commands::commands::{CommandBus, CommandTarget};
 
 use super::source_editor::SourceEditor;
 use super::widgets;
@@ -15,7 +15,7 @@ const SERVERS: usize = 4;
 /// What a tab has: a source and what is done with it.
 pub(super) trait Document: ViewWindow + Default {
     /// What goes on while another tab is shown.
-    fn hidden(&mut self, _bus: &mut CommandBus) {}
+    fn hidden(&mut self, _target: &dyn CommandTarget, _bus: &mut CommandBus) {}
 }
 
 struct Tab<T> {
@@ -155,7 +155,7 @@ impl<T: Document> ViewWindow for Tabs<T> {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         for (at, tab) in self.tabs.iter_mut().enumerate() {
             if at != self.current {
-                tab.window.hidden(cx.bus);
+                tab.window.hidden(cx.target, cx.bus);
             }
         }
         self.bar(ui);

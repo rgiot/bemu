@@ -4,15 +4,18 @@
 //! printed goes to the line of the source it is about. With cpclib-lsp on the `PATH`, the source
 //! is in colours, and basm's errors are underlined while it is typed.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
 use bemu_base::source_lines::{is_file, SourceLines};
+use bemu_chips::memory::PhysicalAddress;
 
 use bemu_commands::assembler::{flavours, Job, Outcome, Program, Said, Source};
 use bemu_commands::language_server::Language;
 use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
 
+use super::source_breaks::{self, Assembled, SourceBreaks};
 use super::source_editor::{self, SourceEditor};
 use super::tabs::Document;
 use super::widgets::{self, fmt};
@@ -50,6 +53,15 @@ pub(super) struct AssemblerWindow {
     lines: Option<(Arc<SourceLines>, String)>,
     /// Where the machine is: a file and its line.
     at: Option<(String, usize)>,
+    breaks: SourceBreaks,
+    /// The program made, started or not once the breakpoints of its sources are where it has them.
+    made: Option<(Then, Vec<u8>)>,
+    /// Its lines are not the debugger's yet.
+    unknown: bool,
+    /// The `BREAKPOINT`s of its source, to be given to the debugger with them.
+    asked: Option<Vec<(u16, u8)>>,
+    /// Those of the program before: where the debugger has them.
+    written: HashSet<PhysicalAddress>,
 }
 
 impl Default for AssemblerWindow {
@@ -68,6 +80,11 @@ impl Default for AssemblerWindow {
             assembled: None,
             lines: None,
             at: None,
+            breaks: SourceBreaks::default(),
+            made: None,
+            unknown: false,
+            asked: None,
+            written: HashSet::new(),
         }
     }
 }
@@ -112,15 +129,31 @@ impl AssemblerWindow {
     fn finished(&mut self, outcome: Outcome, then: Then, bus: &mut CommandBus) {
         self.said = outcome.said;
         self.new = true;
+        if !outcome
+            .program
+            .as_ref()
+            .is_ok_and(|program| !program.lines.is_empty())
+        {
+            self.assembled = None;
+        }
         self.result = Some(outcome.program.map(|program| self.put(program, then, bus)));
         if let Some(Err(_)) = &self.result {
             self.source.go = self.said.iter().find_map(|said| said.line);
         }
     }
 
-    fn put(&self, program: Program, then: Then, bus: &mut CommandBus) -> String {
+    fn put(&mut self, program: Program, then: Then, bus: &mut CommandBus) -> String {
         let data = program.amsdos();
-        let Program { bytes, address, start, symbols, symbol_count, lines } = program;
+        let Program {
+            bytes,
+            address,
+            start,
+            symbols,
+            symbol_count,
+            lines,
+            breakpoints,
+            other_breakpoints,
+        } = program;
         let end = usize::from(address) + bytes.len().saturating_sub(1);
         let mut told = format!(
             "{} at {}-{}",
@@ -133,28 +166,77 @@ impl AssemblerWindow {
             let arg = Arg::Bytes { name: "assembler".into(), data: symbols };
             bus.push_with(id!("symbols-load"), Some(arg));
         }
-        if let Some(lines) = lines.to_data() {
+        if !breakpoints.is_empty() {
+            told.push_str(&format!(
+                ", {}",
+                fmt::plural(breakpoints.len(), "breakpoint")
+            ));
+        }
+        if other_breakpoints > 0 {
+            let others = fmt::plural(other_breakpoints, "breakpoint");
+            told.push_str(&format!(
+                " ({others} with a condition or on an access left out: a snapshot has them)"
+            ));
+        }
+        let lines = lines.to_data();
+        self.unknown = lines.is_some();
+        self.asked = lines.is_some().then_some(breakpoints);
+        if let Some(lines) = lines {
             bus.push_with(id!("source-map-load"), Some(Arg::Bytes { name: "assembler".into(), data: lines }));
         }
+        if then == Then::Run {
+            told.push_str(&format!(", started at {}", fmt::address(start)));
+        }
+        self.made = Some((then, data));
+        told
+    }
+
+    /// The program made goes in the machine: its lines are known, [`Self::follow`] was here and in
+    /// the other tabs.
+    fn launch(&mut self, bus: &mut CommandBus) {
+        let Some((then, data)) = self.made.take_if(|_| !self.unknown) else {
+            return;
+        };
         let id = match then {
             Then::Load => name!("program-put"),
             Then::Run => name!("program-start"),
         };
-        if then == Then::Run {
-            told.push_str(&format!(", started at {}", fmt::address(start)));
-            if self.reset {
-                bus.push_id(id!("machine-reset-soft"));
-            }
+        if then == Then::Run && self.reset {
+            bus.push_id(id!("machine-reset-soft"));
         }
         bus.push_with(id, Some(Arg::Bytes { name: "assembler".into(), data }));
-        told
     }
 
-    /// The line the machine is at is shown, if it is of this source.
-    fn follow(&mut self, target: &dyn CommandTarget) {
+    /// The `BREAKPOINT`s of the program made are the debugger's, in place of the program's before.
+    fn write_breaks(
+        &mut self,
+        asked: &[(u16, u8)],
+        target: &dyn CommandTarget,
+        bus: &mut CommandBus,
+    ) {
+        let place = |(address, page): &(u16, u8)| {
+            source_breaks::in_ram(*address, *page, target.motherboard())
+        };
+        let was = std::mem::replace(&mut self.written, asked.iter().map(place).collect());
+        let own = self.breaks.own_places();
+        let gone = was
+            .difference(&self.written)
+            .filter(|place| !own.contains(place));
+        source_breaks::remove(bus, gone.copied());
+        // (all: one taken out by hand is still in the source)
+        source_breaks::add(bus, self.written.iter().copied());
+    }
+
+    /// The line the machine is at is shown, if it is of this source; its breakpoints are the
+    /// debugger's.
+    fn follow(&mut self, target: &dyn CommandTarget, bus: &mut CommandBus) {
         self.source.at.clear();
         self.at = None;
-        let Some(debugger) = target.debugger() else { return };
+        self.breaks.edited(&self.source.text, bus);
+        let Some(debugger) = target.debugger() else {
+            self.unknown = false;
+            return;
+        };
         let lines = debugger.source_lines();
         if lines.is_empty() {
             return;
@@ -162,6 +244,19 @@ impl AssemblerWindow {
         if !self.lines.as_ref().is_some_and(|(known, _)| Arc::ptr_eq(known, lines)) {
             let text = self.assembled.take().unwrap_or_else(|| self.source.text.clone());
             self.lines = Some((lines.clone(), text));
+            self.unknown = false;
+            if let Some(made) = assembled(&self.lines, &self.source) {
+                self.breaks.program(made, target.motherboard(), bus);
+            }
+            if let Some(asked) = self.asked.take() {
+                self.write_breaks(&asked, target, bus);
+            }
+        } else if let Some(known) = assembled(&self.lines, &self.source) {
+            self.breaks.follow(
+                known,
+                &debugger.exec_breakpoints().collect(),
+                target.motherboard(),
+            );
         }
         let mb = target.motherboard();
         let Some((file, line)) = lines.at(mb.pc(), |address| mb.read_byte(address)) else { return };
@@ -271,8 +366,23 @@ impl AssemblerWindow {
     }
 }
 
+/// The program `lines` are of, for the breakpoints of `source`.
+fn assembled<'a>(
+    lines: &'a Option<(Arc<SourceLines>, String)>,
+    source: &'a SourceEditor,
+) -> Option<Assembled<'a>> {
+    let (lines, was) = lines.as_ref()?;
+    Some(Assembled {
+        lines,
+        file: source.file.as_deref(),
+        was,
+    })
+}
+
 impl Document for AssemblerWindow {
-    fn hidden(&mut self, bus: &mut CommandBus) {
+    fn hidden(&mut self, target: &dyn CommandTarget, bus: &mut CommandBus) {
+        self.follow(target, bus);
+        self.launch(bus);
         self.poll(bus);
     }
 }
@@ -286,8 +396,12 @@ impl ViewWindow for AssemblerWindow {
         if let Some((address, then)) = self.start.take() {
             self.assemble(ui.ctx(), address, then);
         }
+        self.follow(target, bus);
+        self.launch(bus);
         self.poll(bus);
-        self.follow(target);
+        if self.made.is_some() {
+            ui.ctx().request_repaint();
+        }
         self.bar(ui, target, bus);
         self.source.file_row(ui, target, bus);
         self.at_row(ui, target, bus);
@@ -297,7 +411,18 @@ impl ViewWindow for AssemblerWindow {
         let failed = matches!(self.result, Some(Err(_)));
         let lit = self.said.iter().filter(|_| failed).filter_map(|said| said.line).collect();
         self.source.checked = self.flavour == "basm";
+        self.source.breakpoints = target.debugger().map(|_| self.breaks.lines().collect());
         ui.allocate_ui(egui::vec2(ui.available_width(), source), |ui| self.source.show(ui, &lit));
+        if let Some(line) = self.source.break_clicked.take() {
+            self.breaks.edited(&self.source.text, bus);
+            self.breaks.toggle(
+                line,
+                assembled(&self.lines, &self.source),
+                target.motherboard(),
+                bus,
+            );
+            ui.ctx().request_repaint();
+        }
         self.source.count_menu(target, bus);
         if let Some(file) = self.source.include_clicked() {
             bus.push_with(id!("assembler-open"), Some(Arg::Path(file)));
@@ -310,6 +435,10 @@ impl ViewWindow for AssemblerWindow {
     }
 
     fn set_file(&mut self, file: &Path, text: String, line: Option<usize>) {
+        // (the same one read again keeps its breakpoints)
+        if !self.source.is_of(file) {
+            self.breaks.clear();
+        }
         self.source.set_file(file, text);
         self.source.go = line;
         self.said.clear();
@@ -332,13 +461,28 @@ impl ViewWindow for AssemblerWindow {
             "reset": self.reset,
             "symbols": self.symbols,
         });
+        let mut breakpoints: Vec<usize> = self.breaks.own_lines().collect();
+        breakpoints.sort_unstable();
+        saved["breakpoints"] = serde_json::json!(breakpoints);
         self.source.save(&mut saved);
         saved
     }
 
     fn load(&mut self, saved: &serde_json::Value) {
         self.source.load(saved);
-        if let Some(flavour) = saved["flavour"].as_str().filter(|f| flavours().iter().any(|known| known == f)) {
+        let lines = saved["breakpoints"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_u64);
+        self.breaks.restore(
+            &self.source.text,
+            lines.map(|line| line as usize).filter(|line| *line > 0),
+        );
+        if let Some(flavour) = saved["flavour"]
+            .as_str()
+            .filter(|f| flavours().iter().any(|known| known == f))
+        {
             self.flavour = flavour.to_owned();
         }
         self.address = saved["address"].as_str().unwrap_or_default().to_owned();
@@ -368,11 +512,29 @@ mod test {
                 None => std::thread::sleep(std::time::Duration::from_millis(5)),
             }
         };
+        // asked before there is a program, and in place before it is started
+        window.breaks.edited(&window.source.text, &mut bus);
+        window.breaks.toggle(4, None, &target.0, &mut bus);
         window.finished(outcome, Then::Load, &mut bus);
         bus.run(&mut target);
+        assert_eq!(target.0.read_byte(0x4000), 0);
+        window.follow(&target, &mut bus);
+        window.launch(&mut bus);
+        bus.run(&mut target);
+        assert_eq!(
+            target
+                .debugger()
+                .unwrap()
+                .exec_breakpoints_mapped(&target.0),
+            [0x4002]
+        );
+        // kept with the source
+        let mut again = AssemblerWindow::default();
+        again.load(&window.save());
+        assert_eq!(again.breaks.lines().collect::<Vec<_>>(), [(4, false)]);
         let at = |window: &mut AssemblerWindow, target: &mut Target, pc: u16| {
             target.0.set_pc(pc);
-            window.follow(target);
+            window.follow(target, &mut CommandBus::default());
             window.source.at.iter().copied().collect::<Vec<_>>()
         };
         assert_eq!(at(&mut window, &mut target, 0x4000), [3]);

@@ -661,6 +661,14 @@ its `RUN` address or its first byte, "Reset first" on a machine that has just bo
 its labels to the debugger. A message that names a line leads to it when clicked. Ctrl (Cmd on a Mac)
 and a click on the name of an included file (`include "lib.asm"`) open it. The text comes back
 at the next session, saved in a file or not. Orgams sources are not assembled here.
+A click in the margin, left of a line's number, adds an execution breakpoint there, or removes it. A
+full dot is one the debugger has, as the Disassembly window shows it; a ring waits for its line to be
+assembled, by basm. A line with no instruction (a comment, a label alone) gives it to the next one that has some;
+a line assembled several times (a macro's) stops at each of them. The breakpoints follow their lines when
+the text is edited, go where they are when the program is assembled again, before it is started, and come back with the text at the next session.
+The `BREAKPOINT` directives of the source, and its labels named `BRK...`, are set as well (basm): on the next
+instruction, at each use when they are in a macro, and gone once taken out of the source. Those with a
+condition or on a memory or I/O access are only in the snapshots basm makes.
 The line of the instruction the machine is at is over a background, kept in view when the machine stops,
 found again after the text is edited; when it is in another file (an `INCLUDE`), "Go to it" opens that
 one. A program assembled by basm in the window says its lines; so does a snapshot basm made, or the

@@ -1192,6 +1192,29 @@ fn cpu_addresses_resolve_to_what_is_mapped() {
         names,
         vec![json!("LOWER:0038"), json!("B01:0002"), json!("B05:0001")]
     );
+    // what a location is named, names it
+    let (_, body) = call(
+        &mut server,
+        &mut mb,
+        "POST",
+        "/api/z80_bp?add=1",
+        "UPPER07:0006",
+    );
+    assert_eq!(body["resolved"][0]["location"], "UPPER07:0006");
+    let left = |server: &DebugServer| {
+        server
+            .exec_breakpoints()
+            .map(location_name)
+            .collect::<Vec<_>>()
+    };
+    call(
+        &mut server,
+        &mut mb,
+        "DELETE",
+        "/api/z80_bp",
+        "LOWER:0038, B01:0002, UPPER07:0006",
+    );
+    assert_eq!(left(&server), ["B05:0001"]);
     let (_, deprecated) = call(&mut server, &mut mb, "POST", "/api/z80_bp", "C4:0200");
     assert_eq!(deprecated["resolved"][0]["location"], "B04:0200");
     assert!(deprecated["warnings"].is_array());

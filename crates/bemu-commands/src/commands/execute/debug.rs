@@ -5,6 +5,46 @@
 use super::*;
 use bemu_base::numbers::{parse, parse_in};
 
+/// The places `arg` names, by commas: bytes of a bank or a ROM (`B01:0010`, `LOWER:0038`), paged
+/// in or not. `None`: it is an address of the Z80.
+fn places(arg: &Arg) -> Option<String> {
+    let hex = |text: &str| !text.is_empty() && text.bytes().all(|c| c.is_ascii_hexdigit());
+    let text = arg.text().to_uppercase();
+    let place = |place: &str| {
+        place.trim().split_once(':').is_some_and(|(bank, offset)| {
+            let bank = bank
+                .strip_prefix("UPPER")
+                .or(bank.strip_prefix('B'))
+                .map_or(bank == "LOWER", hex);
+            bank && hex(offset)
+        })
+    };
+    // (a label may have `::` in it)
+    text.split(',').all(place).then_some(text)
+}
+
+/// The execution breakpoints at `places` added (`POST`) or removed (`DELETE`).
+fn places_done(
+    target: &mut dyn CommandTarget,
+    method: &str,
+    places: &str,
+    done: &str,
+) -> CommandResult {
+    let (debugger, mb) = debugger(target)?;
+    debugger
+        .api(method, "/api/z80_bp", &[("add", "1")], places, mb)
+        .map_err(CommandError::Invalid)?;
+    let count = places.split(',').count();
+    said(match count {
+        1 => format!("breakpoint at {places}{done}"),
+        2..=4 => format!("breakpoints at {places}{done}"),
+        _ => format!(
+            "{count} breakpoints{}",
+            if done.is_empty() { " added" } else { done }
+        ),
+    })
+}
+
 /// Run `command` if it is one of this area's ([`elsewhere`] otherwise).
 pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandResult {
     let id = command.id;
@@ -268,6 +308,9 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                 "Execution breakpoint: address or symbol",
                 ArgKind::Address
             );
+            if let Some(places) = places(&arg) {
+                return places_done(target, "POST", &places, "");
+            }
             let address = address(&arg, target)?;
             let (debugger, mb) = debugger(target)?;
             debugger.add_exec_breakpoint(address, mb);
@@ -307,6 +350,9 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
                     )
                     .map_err(CommandError::Invalid)?;
                 return said(format!("breakpoint #{} removed", index.trim()));
+            }
+            if let Some(places) = places(&arg) {
+                return places_done(target, "DELETE", &places, " removed");
             }
             let address = address(&arg, target)?;
             let (debugger, mb) = debugger(target)?;
