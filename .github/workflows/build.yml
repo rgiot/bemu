@@ -16,6 +16,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  # the commit the programs say they are: in a pull request, the one pushed, not the merge GitHub
+  # makes of it to build
+  BEMU_BUILT_FROM: ${{ github.event.pull_request.head.sha || github.sha }}
+
 jobs:
   # What the run is made of. cpclib comes from crates.io, at the version of the lock files. Two
   # jobs still read its repository (the files of its tests, its debug adapter): a v* tag takes the
@@ -280,6 +285,9 @@ jobs:
         run: |
           mkdir -p dist
           cp "target/release/${{ matrix.library }}" bemu_libretro.info ../../NOTICE.md ../../LICENSE-MIT ../../LICENSE-APACHE ../../LICENSE-GPL-3.0 ../../crates/bemu-ui/licenses.json dist/
+          # its version, only when this is one (a tag's build)
+          case "$GITHUB_REF" in refs/tags/v*) name=${GITHUB_REF#refs/tags/} ;; *) name=${BEMU_BUILT_FROM:0:8} ;; esac
+          sed "s/^display_version = .*/display_version = \"$name\"/" bemu_libretro.info > dist/bemu_libretro.info
       - name: Archive Unix distribution
         if: runner.os != 'Windows'
         run: tar -czf "bemu-libretro-${{ matrix.name }}.tar.gz" -C dist .

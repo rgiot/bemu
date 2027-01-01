@@ -20,6 +20,8 @@ data class Settings(
     val crtc: String = AUTO,
     /** "ctm" (the colour monitor; a CPC+ has its own), "gt65" (green), "mm12" (grey) or "raw" (no monitor). */
     val monitor: String = "ctm",
+    /** The cabinet of the monitor is drawn around the picture, in landscape (see [Bezel]). */
+    val bezel: Boolean = false,
     val m4: Boolean = false,
     val m4Wifi: Boolean = false,
     val rulezcharge: Boolean = false,
@@ -100,6 +102,7 @@ data class Settings(
         .put("languageChoice", languageChoice)
         .put("crtc", crtc)
         .put("monitor", monitor)
+        .put("bezel", bezel)
         .put("m4", m4)
         .put("m4Wifi", m4Wifi)
         .put("rulezcharge", rulezcharge)
@@ -161,6 +164,7 @@ data class Settings(
                     o.has("ctm") -> if (o.optBoolean("ctm")) "ctm" else "raw"
                     else -> if (o.optString("display") == "raw") "raw" else d.monitor
                 },
+                bezel = o.optBoolean("bezel", d.bezel),
                 // extensions are off by default: the user opts in, and what was chosen is kept
                 m4 = o.optBoolean("m4", d.m4),
                 m4Wifi = o.optBoolean("m4Wifi", d.m4Wifi),

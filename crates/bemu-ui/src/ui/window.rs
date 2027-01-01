@@ -251,6 +251,7 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::CpcPower => crate::catalogue_view::cpc_power(),
         #[cfg(all(feature = "databases", not(target_arch = "wasm32")))]
         View::CpcRulez => crate::catalogue_view::cpc_rulez(),
+        View::Nvg => crate::catalogue_view::nvg(),
         View::Memory => Box::new(Memory {
             id: format!("memory-{copy}"),
             window: MemoryWindow::default(),

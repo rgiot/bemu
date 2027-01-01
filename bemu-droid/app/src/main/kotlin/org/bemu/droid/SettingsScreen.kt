@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 
@@ -63,6 +64,7 @@ fun SettingsScreen(
         ) {
             Section(R.string.section_display) {
                 Choice(stringResource(R.string.monitor), monitorChoices(), s.monitor) { change(s.copy(monitor = it)) }
+                if (s.monitor != "raw") Toggle(stringResource(R.string.bezel), s.bezel) { change(s.copy(bezel = it)) }
                 Choice(
                     stringResource(R.string.orientation),
                     listOf(
@@ -124,6 +126,7 @@ fun SettingsScreen(
                 TextButton(onClick = onDiagnostics) { Text(stringResource(R.string.diagnostics)) }
                 TextButton(onClick = onLicences) { Text(stringResource(R.string.licences)) }
             }
+            Section(R.string.section_about) { About() }
         }
         if (s.requiresRestart(applied)) {
             HorizontalDivider()
@@ -140,6 +143,18 @@ fun SettingsScreen(
                 Button(onClick = { onApply(s) }) { Text(stringResource(R.string.restart)) }
             }
         }
+    }
+}
+
+/** The commit this is, a link to it, after its version if it is one. */
+@Composable
+private fun About() {
+    val page = LocalUriHandler.current
+    val commit = BuildConfig.COMMIT
+    if (BuildConfig.TAG.isNotEmpty()) Text(stringResource(R.string.version, BuildConfig.TAG))
+    if (commit.isEmpty()) return Text(stringResource(R.string.commit_unknown))
+    TextButton(onClick = { page.openUri("https://github.com/rgiot/bemu/commit/$commit") }) {
+        Text(stringResource(R.string.commit, commit.take(8)))
     }
 }
 

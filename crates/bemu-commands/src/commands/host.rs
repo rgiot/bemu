@@ -749,6 +749,7 @@ views! {
     Pouet,
     CpcPower,
     CpcRulez,
+    Nvg,
     /// Two states of the machine compared (now, a bookmark of its past, a snapshot file).
     Compare,
     /// A source assembled into the machine's memory.
@@ -891,6 +892,9 @@ impl View {
                 .copies()
                 .resizable(1000.0, 700.0),
             View::CpcRulez => I::window("cpc-rulez-open", "CPC-Rulez")
+                .copies()
+                .resizable(1000.0, 700.0),
+            View::Nvg => I::window("nvg-open", "NVG")
                 .copies()
                 .resizable(1000.0, 700.0),
         }

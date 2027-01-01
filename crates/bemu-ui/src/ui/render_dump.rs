@@ -691,6 +691,7 @@ fn online_gallery() {
         (View::Pouet, "pouet", "batman", "Batman Forever"),
         (View::CpcPower, "cpc-power", "sorcery", "Sorcery"),
         (View::CpcRulez, "cpc-rulez", "horny", "Horny_Bytes_Lovers"),
+        (View::Nvg, "nvg", "gryzor", "Gryzor"),
     ] {
         let window: &mut dyn std::any::Any = gui.windows.get(ViewKey::of(view));
         let window: &mut crate::catalogue_view::CatalogueView = window.downcast_mut().expect("a catalogue");
@@ -900,7 +901,7 @@ fn gallery_on() {
     };
     // the windows of another machine, and the sites' catalogues (they ask the network)
     let apart = [View::Script, View::Palette, View::Asic, View::Tape, View::Multiface, View::MirageImager, View::C4Cpc, View::PicoGx, View::CslLog,
-        View::Demozoo, View::Pouet, View::CpcPower, View::CpcRulez];
+        View::Demozoo, View::Pouet, View::CpcPower, View::CpcRulez, View::Nvg];
     for view in View::ALL {
         if !apart.contains(&view) {
             shoot(&mut gui, view, &view.info().command.replace("-open", "").replace("view-", ""), &target);

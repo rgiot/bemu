@@ -46,12 +46,151 @@ private val WORDS: Map<String, Int> = mapOf(
     "english" to R.string.word_english, "french" to R.string.word_french,
     "spanish" to R.string.word_spanish, "german" to R.string.word_german,
     "code" to R.string.word_code, "text" to R.string.word_text, "credits" to R.string.word_credits, "tags" to R.string.word_tags,
+    // NVG's genres, and what it says of a file
+    "platform game" to R.string.word_platform,
+    "arcade game" to R.string.word_arcade_game,
+    "other game" to R.string.word_other_game,
+    "puzzle game" to R.string.word_puzzle_game,
+    "board game" to R.string.word_board_game,
+    "strategy game" to R.string.word_strategy_game,
+    "sports game" to R.string.word_sports_game,
+    "sport game" to R.string.word_sports_game,
+    "educational game" to R.string.word_educational_game,
+    "simulation game" to R.string.word_simulation,
+    "simulation" to R.string.word_simulation,
+    "cartridge game" to R.string.word_cartridge_game,
+    "type-in game" to R.string.word_type_in_game,
+    "type-in" to R.string.word_type_in_game,
+    "text adventure" to R.string.word_text_adventure,
+    "text adventure game" to R.string.word_text_adventure,
+    "text adventure with graphics" to R.string.word_text_adventure_pictures,
+    "graphic adventure" to R.string.word_graphic_adventure,
+    "graphic adventure game" to R.string.word_graphic_adventure,
+    "arcade adventure" to R.string.word_arcade_adventure,
+    "space shoot-'em-up" to R.string.word_space_shooter,
+    "plane shoot-'em-up" to R.string.word_plane_shooter,
+    "3d space shoot-'em-up" to R.string.word_space_shooter_3d,
+    "shoot-'em-up" to R.string.word_shooter,
+    "beat-'em-up" to R.string.word_beat_em_up,
+    "target shooting" to R.string.word_target_shooting,
+    "maze exploration" to R.string.word_maze,
+    "exploration" to R.string.word_exploration,
+    "quiz game" to R.string.word_quiz,
+    "role-playing game" to R.string.word_role_playing,
+    "business simulation" to R.string.word_business,
+    "ball game" to R.string.word_ball,
+    "car racing" to R.string.word_car_racing,
+    "football" to R.string.word_football,
+    "football management" to R.string.word_football_management,
+    "miscellaneous games" to R.string.word_misc_games,
+    "games compilation" to R.string.word_misc_games,
+    "map" to R.string.word_map,
+    "music composer" to R.string.word_music_composer,
+    "disc utility" to R.string.word_disc_utility,
+    "art package" to R.string.word_art_package,
+    "other program" to R.string.word_other_program,
+    "documentation" to R.string.word_documentation,
+    "emulator" to R.string.word_emulator,
+    "amstrad cpc emulator" to R.string.word_cpc_emulator,
+    "windows utility" to R.string.word_windows_utility,
+    "ms-dos utility" to R.string.word_dos_utility,
+    "cheats" to R.string.word_cheats,
+    "comic strip" to R.string.word_comic,
+    "cartridge" to R.string.word_cartridge,
+    "italian" to R.string.word_italian,
+    "greek" to R.string.word_greek,
+    "portuguese" to R.string.word_portuguese,
+    "dutch" to R.string.word_dutch,
+    "catalan" to R.string.word_catalan,
+    "starts with" to R.string.word_starts_with,
+    "memory" to R.string.word_memory,
+    "problems" to R.string.word_problems,
+    "requires basic 1.1" to R.string.word_basic_11,
+    "basic 1.1 only" to R.string.word_basic_11,
+    "128k only" to R.string.word_only_128k,
+    "only works on cp/m plus" to R.string.word_only_cpm,
+    "games can only be saved to cassette" to R.string.word_saves_on_tape,
+    "doesn't load on cpc464 machines" to R.string.word_not_464,
+    "doesn't work on cpc464 machines" to R.string.word_not_464,
+    "doesn't load on cpc664 machines" to R.string.word_not_664,
+    "doesn't work on cpc664 machines" to R.string.word_not_664,
+    "doesn't load on cpc464 and cpc664 machines" to R.string.word_not_464_664,
+    "doesn't work on cpc464 and cpc664 machines" to R.string.word_not_464_664,
+    "only works on plus machines" to R.string.word_only_plus,
+    "doesn't load on plus machines" to R.string.word_not_plus,
+    "doesn't work on plus machines" to R.string.word_not_plus,
+    "title screen is defaced" to R.string.word_title_defaced,
+    "doesn't work on some emulators" to R.string.word_not_emulators,
+    "doesn't load on some emulators" to R.string.word_not_emulators,
+    "can't save games to disc" to R.string.word_no_disc_saves,
+    "games can't be saved to disc" to R.string.word_no_disc_saves,
+    "only works on cpc464 machines" to R.string.word_only_464,
+    "cpc464 only" to R.string.word_only_464,
+    "cpc6128 only" to R.string.word_only_6128,
     "released at" to R.string.word_released_at, "also known as" to R.string.word_also_known,
 )
 
 private val SIZED_INTRO = Regex("""(\d+) ?(k|b|kb) intro""", RegexOption.IGNORE_CASE)
 private val BYTES = Regex("""(\d+) bytes""", RegexOption.IGNORE_CASE)
 private val KILOBYTES = Regex("""(\d+)k""", RegexOption.IGNORE_CASE)
+
+/** A genre of NVG told in more words ("Motorbike racing", "3D shoot-'em-up"): what it ends with. */
+private val ENDINGS = listOf(
+    "shoot-'em-up" to R.string.word_shooter,
+    "beat-'em-up" to R.string.word_beat_em_up,
+    "maze exploration" to R.string.word_maze,
+    "platform game" to R.string.word_platform,
+    "racing" to R.string.word_racing,
+    "driving game" to R.string.word_racing,
+    "strategy game" to R.string.word_strategy_game,
+    "war game" to R.string.word_strategy_game,
+    "adventure" to R.string.word_adventure,
+    "with icons" to R.string.word_graphic_adventure,
+    "with graphics/icons" to R.string.word_text_adventure_pictures,
+    "adv. with graphics" to R.string.word_text_adventure_pictures,
+    "exploration" to R.string.word_exploration,
+    "investigation" to R.string.word_adventure,
+    "simulation" to R.string.word_simulation,
+    "simulator" to R.string.word_simulation,
+    "management" to R.string.word_management,
+    "tutor" to R.string.word_educational_game,
+    "quiz" to R.string.word_quiz,
+    "hangman" to R.string.word_puzzle_game,
+    "chess" to R.string.word_chess,
+    "card game" to R.string.word_card_game,
+    "poker" to R.string.word_card_game,
+    "fruit machine" to R.string.word_fruit_machine,
+    "pinball" to R.string.word_pinball,
+    "snake game" to R.string.word_snake,
+    "fighting" to R.string.word_beat_em_up,
+    "karate" to R.string.word_karate,
+    "boxing" to R.string.word_boxing,
+    "tennis" to R.string.word_tennis,
+    "golf" to R.string.word_golf,
+    "cricket" to R.string.word_cricket,
+    "athletics" to R.string.word_athletics,
+    "word processor" to R.string.word_word_processor,
+    "database" to R.string.word_database,
+    "spreadsheet" to R.string.word_spreadsheet,
+    "assembler" to R.string.word_assembler,
+    "copier" to R.string.word_disc_utility,
+    "compressor" to R.string.word_tool,
+    "toolkit" to R.string.word_tool,
+    "package" to R.string.word_tool,
+    "utility" to R.string.word_tool,
+    "converter" to R.string.word_tool,
+    "editor" to R.string.word_editor,
+    "creator" to R.string.word_editor,
+    "designer" to R.string.word_editor,
+    "inlay" to R.string.word_inlay,
+    "game" to R.string.word_game,
+    "games" to R.string.word_misc_games,
+    "programs" to R.string.word_other_program,
+    "program" to R.string.word_other_program,
+)
+
+private val CLONE = Regex("""(.+) clone""")
+private val WITH_TOOL = Regex("""(.+) \([^)]*\)""")
 
 /** [text] of a catalogue, if it is a word of the app. */
 fun wordOf(text: String): Said? {
@@ -62,6 +201,9 @@ fun wordOf(text: String): Said? {
     }
     BYTES.matchEntire(word)?.let { return Said(R.string.word_bytes, listOf(it.groupValues[1])) }
     KILOBYTES.matchEntire(word)?.let { return Said(R.string.word_kilobytes, listOf(it.groupValues[1])) }
+    // "Pac-Man clone", "Text adventure (PAW)": the name stays
+    CLONE.matchEntire(text.trim())?.let { return Said(R.string.word_clone, listOf(it.groupValues[1])) }
+    WITH_TOOL.matchEntire(word)?.let { found -> return WORDS[found.groupValues[1]]?.let { Said(it) } }
     return null
 }
 
@@ -71,9 +213,17 @@ private operator fun MatchResult.component3() = groupValues[2]
 
 fun Resources.word(text: String): String = wordOf(text)?.let(::say) ?: text
 
+private fun genreOf(text: String): Said? {
+    val name = text.trim().lowercase(Locale.ROOT).substringBefore(" (")
+    return wordOf(text) ?: ENDINGS.firstOrNull { (end, _) -> name == end || name.endsWith(" $end") }?.let { Said(it.second) }
+}
+
 /** What a production is ("Demo, 64K Intro", "DEMO -> Graphisme"): the words known, else the site's. */
-fun Resources.kind(text: String): String =
-    text.split("->", ">", ",", "/").mapNotNull { part -> wordOf(part)?.let(::say) }.distinct().joinToString(", ").ifEmpty { text }
+fun Resources.kind(text: String): String = genres(text).map(::say).distinct().joinToString(", ").ifEmpty { text }
+
+/** The genres of [text]: whole, else each of its parts ("Platform game/shoot-'em-up"). */
+fun genres(text: String): List<Said> =
+    genreOf(text)?.let(::listOf) ?: text.split("->", ">", ",", "/").mapNotNull(::genreOf)
 
 /** A date of a catalogue: a whole one as the language writes it, a year as it is. */
 fun Resources.date(text: String): String = try {
@@ -83,11 +233,18 @@ fun Resources.date(text: String): String = try {
 }
 
 private val HEADING = Regex("""(^|; )([A-Z][a-z]+(?: [a-z]+)*): """, RegexOption.MULTILINE)
+/** The lines whose value is made of words of the app too: "Language: English, French". */
+private val LISTED = Regex("""^(Language|Problems): (.*)$""", RegexOption.MULTILINE)
 private val DOWNLOADS = Regex("""^(\d+) downloads$""", RegexOption.MULTILINE)
 private val UNREAD_DOWNLOADS = Regex("""\(the downloads could not be read: .*\)""")
 
 /** The notes of a sheet: what their authors wrote, under headings in the app's language. */
 fun Resources.notes(text: String): String = text
+    .replace(LISTED) { found ->
+        val (_, heading, value) = found
+        val separator = if (heading == "Language") ", " else "; "
+        "$heading: " + value.split(separator).joinToString(separator, transform = ::word)
+    }
     .replace(HEADING) { found ->
         val (_, before, heading) = found
         wordOf(heading)?.let { before + getString(R.string.field_value, say(it), "") } ?: found.value
@@ -102,8 +259,8 @@ private val REASONS: List<Pair<Regex, Int>> = listOf(
     "^challenge:" to R.string.failed_challenge,
     "Dns Failed|Connection Failed|Network Error|Proxy failed|timed out" to R.string.failed_network,
     """HTTP (\d{3})""" to R.string.failed_site,
-    "unexpected answer|bad JSON|answered|search failed|redirect" to R.string.failed_answer,
-    "no such production|no sheet for|not in the last searches" to R.string.failed_gone,
+    "nothing could be read in the index|a page, not the index|unexpected answer|bad JSON|answered|search failed|redirect" to R.string.failed_answer,
+    "no such production|no sheet for|not in the last searches|not in the index" to R.string.failed_gone,
     "unreadable or too big|more than \\d+ MB" to R.string.failed_too_big,
     "no disc in this archive" to R.string.failed_no_disc,
     "nothing to open in this archive" to R.string.failed_archive,

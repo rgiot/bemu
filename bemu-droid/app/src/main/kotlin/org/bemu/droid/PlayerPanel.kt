@@ -113,6 +113,9 @@ fun PlayerPanel(program: String?, discs: Boolean, joystick: Boolean, settings: S
                 Choice(stringResource(R.string.monitor), monitorChoices(), settings.monitor) {
                     apply(settings.copy(monitor = it))
                 }
+                if (settings.monitor != "raw") {
+                    Toggle(stringResource(R.string.bezel), settings.bezel) { apply(settings.copy(bezel = it)) }
+                }
                 Choice(stringResource(R.string.model), Settings.MODELS.map { it to modelName(it) }, settings.model) {
                     apply(settings.copy(model = it))
                 }

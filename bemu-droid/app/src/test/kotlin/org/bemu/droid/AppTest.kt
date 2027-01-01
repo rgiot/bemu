@@ -464,6 +464,13 @@ class WordsTest {
         assertEquals(Said(R.string.word_intro_kilobytes, listOf("64")), wordOf("64K Intro"))
         assertEquals(Said(R.string.word_intro_bytes, listOf("256")), wordOf("256b intro"))
         assertEquals(null, wordOf("Batman Forever"))
+        // NVG's genres, in one word of the app or in several
+        assertEquals(listOf(Said(R.string.word_platform), Said(R.string.word_shooter)), genres("Platform game/shoot-'em-up"))
+        assertEquals(listOf(Said(R.string.word_text_adventure_pictures)), genres("Text adventure with graphics (GAC)"))
+        assertEquals(listOf(Said(R.string.word_racing)), genres("Motorbike racing"))
+        assertEquals(listOf(Said(R.string.word_clone, listOf("Pac-Man"))), genres("Pac-Man clone"))
+        listOf("Starts with", "Memory", "Problems", "Italian", "128K only").forEach { assertEquals(it, true, wordOf(it) != null) }
+        assertEquals(R.string.failed_gone, reasonOf("games/a.zip: not in the index of NVG").text)
     }
 
     @Test
@@ -488,5 +495,36 @@ class WordsTest {
             translated(report, report("values-fr"), ',').replace('\u00a0', ' '),
         )
         assertEquals(report, translated(report, REPORT, '.'))
+    }
+}
+
+class BezelTest {
+    @Test
+    fun theMonitorFillsTheHeightAndThePictureStays4By3() {
+        val bezel = Bezel.fit(2000f, 900f)!!
+        assertEquals(4f / 3f, bezel.screen.width / bezel.screen.height, 0.001f)
+        assertEquals(1000f, bezel.screen.center.x, 0.1f)
+        assertEquals(900f, bezel.cabinet.height, 0.1f)
+        assertEquals(true, bezel.cabinet.left >= 0f && bezel.cabinet.right <= 2000f)
+        // no room on the sides of a 4:3 screen: the picture alone
+        assertEquals(null, Bezel.fit(1200f, 1000f))
+    }
+
+    @Test
+    fun itIsAnOptionAndIsKept() {
+        assertEquals(false, Settings().bezel)
+        assertEquals(true, Settings.fromPrefsJson(Settings(bezel = true).toPrefsJson())!!.bezel)
+        // (the settings of a version before)
+        assertEquals(false, Settings.fromPrefsJson(Settings().toPrefsJson().replace("\"bezel\"", "\"before\""))!!.bezel)
+    }
+}
+
+class BuiltTest {
+    @Test
+    fun aBuildHasTheNameOfAVersionOnlyWithItsTag() {
+        val commit = BuildConfig.COMMIT
+        assertEquals(commit, true, commit.isEmpty() || Regex("[0-9a-f]{40}").matches(commit))
+        val name = BuildConfig.TAG.ifEmpty { commit.take(8).ifEmpty { "unknown build" } }
+        assertEquals(name, BuildConfig.VERSION_NAME)
     }
 }

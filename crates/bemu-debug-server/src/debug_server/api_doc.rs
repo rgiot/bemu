@@ -135,7 +135,7 @@ pub(super) fn index() -> Value {
         .collect();
     json!({
         "frontend": "bemu",
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": bemu_version::NAME,
         "conventions": CONVENTIONS,
         "formats": ["json", "openapi", "html"],
         "reference": "/api/doc/ui",
@@ -188,7 +188,7 @@ pub(super) fn openapi() -> Value {
     }
     api["info"] = json!({
         "title": "bemu debug server",
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": bemu_version::NAME,
         "description": format!(
             "The AMSpiriT-Lite debug API of bemu, with extensions (x-bemu-extension). The data of \
              each event of /api/events is described in x-events.\n\n- {}",
@@ -290,7 +290,7 @@ pub(super) fn html() -> String {
         "<p>The AMSpiriT-Lite debug API, with bemu's extensions (marked <span class=ext>extension</span>). \
          Also as <a href=\"/api/doc\">JSON</a>, <a href=\"/api/doc?format=openapi\">OpenAPI 3.1</a> and \
          <a href=\"/api/doc/ui\">an interactive reference</a>. Version {}.</p><ul>",
-        env!("CARGO_PKG_VERSION")
+        bemu_version::NAME
     ));
     for convention in CONVENTIONS {
         page.push_str(&format!("<li>{}</li>", escape(convention)));

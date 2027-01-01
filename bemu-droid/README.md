@@ -25,9 +25,11 @@ bemu-droid/
     original disc" forgets what was written.
   - Menu > Save and Menu > Load keep four more saves for each program, even in the middle of a load.
   - Favourites come first. Deleting a program deletes its saves, not the file it was opened from.
-- **Finds demos and games online**: Home > Find online lists those of Demozoo (with a free API key) and Pouet, CPCRulez and
-  CPC Power, with their pictures. One button downloads and starts a program, and keeps it in the library. A demo starts
+- **Finds demos and games online**: Home > Find online lists those of Demozoo (with a free API key) and Pouet, the NVG archive,
+  CPCRulez and CPC Power, with their pictures. One button downloads and starts a program, and keeps it in the library. A demo starts
   without the touch controls.
+- **The monitor around the picture**, as an option (Settings > Display), the phone held sideways: a CTM644. The picture is then
+  16% smaller.
 - **In English and in French**, as the phone, or as chosen for the app in Android's settings (Android 13). What the sites and the
   CPC's programs say stays in their language. Texts: `app/src/main/res/values*/strings.xml`; `Words.kt` translates what the native
   side and the catalogues answer.

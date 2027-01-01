@@ -1,7 +1,5 @@
 package org.bemu.droid
 
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.foundation.gestures.detectTapGestures
 import android.content.res.Configuration
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -11,14 +9,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -30,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +45,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -110,7 +113,7 @@ fun PlayerScreen(view: PlayerView, actions: PlayerActions, picture: @Composable 
     }
     val alpha by animateFloatAsState(if (lit) 1f else if (stick || view.keyboard) 0.4f else 0f, label = "controls")
 
-    Box(
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
@@ -127,7 +130,21 @@ fun PlayerScreen(view: PlayerView, actions: PlayerActions, picture: @Composable 
         // in portrait the picture is above the hands when there is something to hold (one call: the
         // surface is not made again when the keyboard comes)
         val above = !landscape && (stick || view.keyboard || view.editing)
-        picture(if (above) Modifier.fillMaxWidth().aspectRatio(4f / 3f) else Modifier.fillMaxSize())
+        val bezel = if (landscape && view.settings.bezel && view.settings.monitor != "raw") {
+            Bezel.fit(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+        } else {
+            null
+        }
+        picture(
+            when {
+                above -> Modifier.fillMaxWidth().aspectRatio(4f / 3f)
+                bezel != null -> with(LocalDensity.current) {
+                    Modifier.offset(bezel.screen.left.toDp(), bezel.screen.top.toDp()).size(bezel.screen.width.toDp(), bezel.screen.height.toDp())
+                }
+                else -> Modifier.fillMaxSize()
+            },
+        )
+        bezel?.let { MonitorBezel(it, Modifier.fillMaxSize()) }
         if (view.keyboard && landscape) {
             CpcKeyboardOverlay(model, onKey = actions::key, modifier = Modifier.fillMaxSize())
         } else if (view.keyboard) {

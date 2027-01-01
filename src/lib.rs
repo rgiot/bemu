@@ -76,6 +76,7 @@ pub use bemu_core::sound_cards;
 pub use bemu_commands::sound_export;
 pub use bemu_core::state;
 pub use bemu_base::symbols;
+pub use bemu_version as version;
 pub use bemu_media::tape;
 pub use bemu_media::volume;
 pub use bemu_core::cro;

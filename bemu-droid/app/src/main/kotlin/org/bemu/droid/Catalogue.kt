@@ -6,7 +6,7 @@ import org.json.JSONObject
 /** What is looked for online, and where: names of the native side (see [Native.catalogueFields]), the best first. */
 enum class Shelf(val label: Int, val sources: List<Pair<String, String>>) {
     DEMOS(R.string.demos, listOf("demozoo" to "Demozoo", "pouet" to "Pouet")),
-    GAMES(R.string.games, listOf("rulez" to "CPCRulez", "power" to "CPC Power")),
+    GAMES(R.string.games, listOf("nvg" to "NVG", "rulez" to "CPCRulez", "power" to "CPC Power")),
 }
 
 /** The Demozoo API key is asked for when the error starts with this. */

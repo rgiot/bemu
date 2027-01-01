@@ -1894,8 +1894,8 @@ mod tests {
         let key = ViewKey::of(View::Disc);
         assert!(gui.views.contains(&key));
         assert_eq!(gui.windows.state::<disc::DiscWindow>(key).map(|w| w.drive), Some(1));
-        assert_eq!(ViewKey::of(View::CpcRulez).view(), View::CpcRulez, "the last view");
-        assert_eq!(ViewKey::copy(View::CpcRulez, 7).copy_number(), 7);
+        assert_eq!(ViewKey::of(View::Nvg).view(), View::Nvg, "the last view");
+        assert_eq!(ViewKey::copy(View::Nvg, 7).copy_number(), 7);
     }
 
     /// Files dragged out of the disc editor and let go on the CPC's picture are loaded (File >

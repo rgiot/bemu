@@ -1451,7 +1451,16 @@ pub(super) fn about(ui: &mut egui::Ui, cx: &mut Cx) {
     if let Some(logo) = logo(ui.ctx()) {
         ui.image(&logo);
     }
-    ui.heading(format!("bemu {}", env!("CARGO_PKG_VERSION")));
+    // the version, only when this is one; the commit, always
+    if bemu_version::TAG.is_empty() { ui.heading("bemu") } else { ui.heading(format!("bemu {}", bemu_version::TAG)) };
+    if bemu_version::URL.is_empty() {
+        ui.label("Built from an unknown commit");
+    } else {
+        ui.horizontal(|ui| {
+            ui.label("Commit");
+            ui.hyperlink_to(bemu_version::short(), bemu_version::URL).on_hover_text(bemu_version::COMMIT);
+        });
+    }
     ui.label("An Amstrad CPC, CPC+ and GX4000 emulator.");
     ui.label(env!("CARGO_PKG_AUTHORS"));
     ui.label(super::licences::BUILD_LICENCE);

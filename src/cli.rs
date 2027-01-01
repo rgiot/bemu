@@ -38,7 +38,7 @@ const EXPANSIONS: &str = "Expansions";
 
 /// An Amstrad CPC emulator.
 #[derive(Parser)]
-#[command(name = "bemu", version, after_long_help = AFTER_HELP)]
+#[command(name = "bemu", version = bemu_version::LONG, after_long_help = AFTER_HELP)]
 pub struct Args {
     /// The model, its ROMs: the 464 and 664 have 64K, the 6128 128K; the 664 and 6128 a disc
     /// interface. The CPC+ (464plus, 6128plus, gx4000) has its ASIC (CRTC 3) and a cartridge.
