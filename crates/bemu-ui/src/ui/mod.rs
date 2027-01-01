@@ -10,12 +10,14 @@
 //! the web page (`bemu-web/`, its input forwarded from the page): [`Gui::run`] takes egui's input and
 //! gives what to draw, [`Painter`] draws it with wgpu after the picture.
 
+mod arcade_stick;
 mod basic;
 mod basic_arrows;
 mod basic_changes;
 mod breakpoints;
 mod chips;
 mod code_views;
+mod cpc_keyboard;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 mod assembler;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
@@ -32,6 +34,7 @@ mod source_editor;
 mod tabs;
 mod compare;
 mod find;
+mod gx_pad;
 mod csl_log;
 mod monitor;
 mod catart;
@@ -1109,9 +1112,11 @@ impl Gui {
         self.windows.input.joysticks
     }
 
-    /// The CPC keys currently held down by the virtual keyboard (mouse held on a key).
+    /// The CPC keys currently held down by the virtual keyboard (mouse held on a key), and P by
+    /// the GX4000's pause button.
     pub fn virtual_keys_held(&self) -> Vec<CpcKey> {
-        self.windows.input.keys_held.clone()
+        let input = &self.windows.input;
+        input.keys_held.iter().copied().chain(input.pause.then_some(CpcKey::P)).collect()
     }
 
     /// Whether Ctrl is being used as a mouse modifier on the virtual Shift key.
@@ -2647,6 +2652,16 @@ mod tests {
         gui.close_view(ViewKey::of(View::Keyboard).into());
         assert!(gui.virtual_keys_held().is_empty());
         assert!(!gui.virtual_keyboard_ctrl_click());
+    }
+
+    #[test]
+    fn closing_the_joystick_window_releases_the_pause_button() {
+        let mut gui = Gui::new();
+        gui.handle(&HostRequest::Open(View::Joystick));
+        gui.windows.input.pause = true;
+        assert_eq!(gui.virtual_keys_held(), [CpcKey::P]);
+        gui.close_view(ViewKey::of(View::Joystick).into());
+        assert!(gui.virtual_keys_held().is_empty());
     }
 
     #[test]

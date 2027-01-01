@@ -873,7 +873,7 @@ impl View {
             View::Licences => I::window("help-licences", "Third-party licences")
                 .resizable(640.0, 560.0),
             View::Joystick => I::window("joystick-simulated-window", "Joystick"),
-            View::Keyboard => I::window("keyboard-view", "Keyboard").resizable(820.0, 300.0),
+            View::Keyboard => I::window("keyboard-view", "Keyboard").resizable(820.0, 400.0),
             View::Multiface => I::window("multiface-window", "Multiface II"),
             View::MirageImager => I::window("imager-window", "Mirage Imager"),
             View::C4Cpc => I::window("c4cpc-window", "C4CPC").resizable(400.0, 460.0),

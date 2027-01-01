@@ -20,6 +20,8 @@ pub struct VirtualInput {
     pub joysticks: Joysticks,
     /// CPC matrix keys held by the virtual keyboard.
     pub(crate) keys_held: Vec<CpcKey>,
+    /// The pause button of the GX4000 held (the P key).
+    pub(crate) pause: bool,
     /// Ctrl is a mouse modifier while Ctrl-clicking a virtual Shift key, not CPC input.
     pub(crate) ctrl_click: bool,
     /// The Keyboard shortcuts window waits for the chord of this command.

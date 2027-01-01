@@ -5,9 +5,12 @@
 use serde_json::Value;
 
 use super::code_views::Link;
+use super::arcade_stick::{self, Controller};
+use super::gx_pad;
 use super::widgets;
 use super::window::{Cx, ViewWindow, VirtualInput};
 use bemu_commands::commands::{self, Arg, CommandBus, CommandTarget, View};
+use bemu_base::model::CpcModel;
 use bemu_input::joystick::{JoystickState, Joysticks};
 use bemu_input::keyboard::CpcKey;
 
@@ -1747,35 +1750,6 @@ pub(super) fn preferences(ui: &mut egui::Ui, target: &dyn CommandTarget, bus: &m
         });
 }
 
-/// The drawn joystick's colours: its own (it pictures an object), whatever the visuals.
-mod stick_colours {
-    use egui::Color32;
-
-    pub(super) const CASE: Color32 = Color32::from_rgb(39, 38, 45);
-    pub(super) const RIM: Color32 = Color32::from_rgb(94, 92, 102);
-    /// A direction held, the knob while it is moved, a fire button down.
-    pub(super) const ACCENT: Color32 = Color32::from_rgb(255, 202, 79);
-    pub(super) const KNOB: Color32 = Color32::from_gray(180);
-    pub(super) const SHADOW: Color32 = Color32::BLACK;
-    pub(super) const FIRE: Color32 = Color32::from_rgb(135, 49, 48);
-    pub(super) const FIRE_HOVERED: Color32 = Color32::from_rgb(170, 72, 67);
-    pub(super) const FIRE_TEXT: Color32 = Color32::WHITE;
-}
-
-/// The drawn keyboard's colours, the website's: a dark case, pale keys with a raised edge, a
-/// key held lit.
-mod key_colours {
-    use egui::Color32;
-
-    pub(super) const CASE: Color32 = Color32::from_rgb(32, 22, 36);
-    pub(super) const KEY: Color32 = Color32::from_rgb(207, 205, 199);
-    pub(super) const EDGE: Color32 = Color32::from_rgb(141, 139, 134);
-    pub(super) const RIM: Color32 = Color32::from_rgb(242, 240, 234);
-    pub(super) const TEXT: Color32 = Color32::from_rgb(38, 38, 38);
-    pub(super) const LIT: Color32 = Color32::from_rgb(255, 242, 122);
-    pub(super) const HOVERED: Color32 = Color32::from_rgb(224, 222, 216);
-}
-
 fn joystick_direction(offset: egui::Vec2, dead_zone: f32) -> (i8, i8) {
     if offset.length() <= dead_zone {
         return (0, 0);
@@ -1803,7 +1777,7 @@ fn joystick_direction(offset: egui::Vec2, dead_zone: f32) -> (i8, i8) {
     (x, y)
 }
 
-fn joystick_controls(ui: &mut egui::Ui, capture_id: egui::Id) -> JoystickState {
+fn joystick_controls(ui: &mut egui::Ui, capture_id: egui::Id, controller: &Controller) -> JoystickState {
     let mut stick = JoystickState::default();
     let focused = ui.input(|input| input.focused);
     let (primary_down, primary_pressed, secondary_down) = ui.input(|input| {
@@ -1813,114 +1787,50 @@ fn joystick_controls(ui: &mut egui::Ui, capture_id: egui::Id) -> JoystickState {
             input.pointer.secondary_down(),
         )
     });
-    ui.horizontal(|ui| {
-        let size = egui::vec2(210.0, 210.0);
-        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
-        let center = rect.center();
-        let radius = 95.0;
-        let dead_zone = 18.0;
-        let captured = ui.ctx().data_mut(|data| {
-            let captured = focused
-                && primary_down
-                && (data.get_temp::<bool>(capture_id).unwrap_or(false)
-                    || (primary_pressed && response.is_pointer_button_down_on()));
-            data.insert_temp(capture_id, captured);
-            captured
-        });
-        let pointer = if captured {
-            ui.input(|input| input.pointer.hover_pos())
-        } else {
-            response.interact_pointer_pos()
-        };
-        let active = focused && (captured || response.clicked()) && pointer.is_some();
-        let offset = if active {
-            pointer.map_or(egui::Vec2::ZERO, |pos| pos - center)
-        } else {
-            egui::Vec2::ZERO
-        };
-        (stick.x, stick.y) = joystick_direction(offset, dead_zone);
-        // Fire 2 (bit 4): the button of a one-button joystick
-        stick.fire[1] = active && secondary_down;
+    let (rect, _) = ui.allocate_exact_size(controller.size, egui::Sense::hover());
+    let round = |center, radius| egui::Rect::from_center_size(center, egui::Vec2::splat(2.0 * radius));
+    let sense = egui::Sense::click_and_drag();
 
-        let painter = ui.painter();
-        let (case, rim, accent) = (stick_colours::CASE, stick_colours::RIM, stick_colours::ACCENT);
-        painter.circle_filled(center, radius, case);
-        painter.circle_stroke(center, radius, egui::Stroke::new(3.0_f32, rim));
-        painter.circle_stroke(center, dead_zone, egui::Stroke::new(1.0_f32, rim));
-        for (dir, selected) in [
-            (egui::vec2(0.0, -1.0), stick.y < 0),
-            (egui::vec2(1.0, 0.0), stick.x > 0),
-            (egui::vec2(0.0, 1.0), stick.y > 0),
-            (egui::vec2(-1.0, 0.0), stick.x < 0),
-        ] {
-            let tip = center + dir * 82.0;
-            let base = center + dir * 66.0;
-            let side = egui::vec2(-dir.y, dir.x) * 8.0;
-            painter.add(egui::Shape::convex_polygon(
-                vec![tip, base + side, base - side],
-                if selected { accent } else { rim },
-                egui::Stroke::NONE,
-            ));
-        }
-        let knob_offset = if offset.length() > radius - 30.0 {
-            offset.normalized() * (radius - 30.0)
-        } else {
-            offset
-        };
-        let knob = center + knob_offset;
-        painter.circle_filled(knob + egui::vec2(0.0, 3.0), 24.0, stick_colours::SHADOW);
-        painter.circle_filled(
-            knob,
-            24.0,
-            if active {
-                accent
-            } else {
-                stick_colours::KNOB
-            },
-        );
-        painter.circle_stroke(knob, 24.0, egui::Stroke::new(2.0_f32, rim));
-
-        ui.add_space(16.0);
-        ui.vertical(|ui| {
-            ui.add_space(10.0);
-            ui.label("FIRE");
-            ui.add_space(8.0);
-            for (index, pressed) in stick.fire.iter_mut().enumerate() {
-                let (rect, response) =
-                    ui.allocate_exact_size(egui::vec2(150.0, 46.0), egui::Sense::click_and_drag());
-                *pressed |= focused
-                    && (response.clicked()
-                        || (primary_down
-                            && response.is_pointer_button_down_on()
-                            && response
-                                .interact_pointer_pos()
-                                .is_some_and(|p| rect.contains(p))));
-                let painter = ui.painter();
-                painter.rect_filled(
-                    rect,
-                    egui::CornerRadius::same(18),
-                    if *pressed {
-                        accent
-                    } else if response.hovered() {
-                        stick_colours::FIRE_HOVERED
-                    } else {
-                        stick_colours::FIRE
-                    },
-                );
-                painter.text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    format!("FIRE {}", index + 1),
-                    egui::FontId::proportional(15.0),
-                    if *pressed { case } else { stick_colours::FIRE_TEXT },
-                );
-            }
-        });
+    let center = rect.min + controller.stick.to_vec2();
+    let response = ui.interact(round(center, controller.reach), capture_id.with("stick"), sense);
+    let captured = ui.ctx().data_mut(|data| {
+        let captured = focused
+            && primary_down
+            && (data.get_temp::<bool>(capture_id).unwrap_or(false)
+                || (primary_pressed && response.is_pointer_button_down_on()));
+        data.insert_temp(capture_id, captured);
+        captured
     });
+    let pointer = if captured {
+        ui.input(|input| input.pointer.hover_pos())
+    } else {
+        response.interact_pointer_pos()
+    };
+    let active = focused && (captured || response.clicked()) && pointer.is_some();
+    let offset = pointer.filter(|_| active).map_or(egui::Vec2::ZERO, |pos| pos - center);
+    (stick.x, stick.y) = joystick_direction(offset, arcade_stick::DEAD_ZONE);
+    // Fire 2 (bit 4): the button of a one-button joystick
+    stick.fire[1] = active && secondary_down;
+
+    let mut hovered = None;
+    // (the third one is not on a CPC joystick)
+    for (index, pressed) in stick.fire.iter_mut().take(controller.fires.len()).enumerate() {
+        let button = round(rect.min + controller.fires[index].to_vec2(), controller.button);
+        let response = ui.interact(button, capture_id.with(index), sense);
+        *pressed |= focused
+            && (response.clicked()
+                || (primary_down
+                    && response.is_pointer_button_down_on()
+                    && response.interact_pointer_pos().is_some_and(|p| button.contains(p))));
+        if response.hovered() {
+            hovered = Some(index);
+        }
+    }
+    (controller.paint)(ui.painter(), rect, stick, offset, hovered);
     stick
 }
 
-fn simulated_joystick_controls(ui: &mut egui::Ui, enabled: [bool; 2]) -> Joysticks {
+fn simulated_joystick_controls(ui: &mut egui::Ui, enabled: [bool; 2], controller: &Controller) -> Joysticks {
     let mut sticks = [JoystickState::default(); 2];
     ui.horizontal_top(|ui| {
         for (index, enabled) in enabled.into_iter().enumerate() {
@@ -1929,7 +1839,7 @@ fn simulated_joystick_controls(ui: &mut egui::Ui, enabled: [bool; 2]) -> Joystic
                 ui.vertical(|ui| {
                     if enabled {
                         ui.strong(format!("Joystick {}", index + 1));
-                        sticks[index] = joystick_controls(ui, capture_id);
+                        sticks[index] = joystick_controls(ui, capture_id, controller);
                     } else {
                         ui.ctx().data_mut(|data| data.remove::<bool>(capture_id));
                     }
@@ -1944,13 +1854,24 @@ fn simulated_joystick_controls(ui: &mut egui::Ui, enabled: [bool; 2]) -> Joystic
     }
 }
 
-/// The simulated joystick window: mouse-controlled stick and three fire buttons.
+/// The pause button of a GX4000: whether the mouse holds it.
+fn pause_button(ui: &mut egui::Ui) -> bool {
+    ui.add_space(8.0);
+    let (rect, response) = ui.allocate_exact_size(gx_pad::PAUSE, egui::Sense::click_and_drag());
+    // (a fast click is over before the frame is drawn)
+    let held = ui.input(|input| input.focused) && (response.is_pointer_button_down_on() || response.clicked());
+    gx_pad::paint_pause(ui.painter(), rect, held, response.hovered());
+    response.on_hover_text("Pause: the P key");
+    held
+}
+
+/// The simulated joystick window: mouse-controlled stick and two fire buttons.
 fn simulated_joystick(ui: &mut egui::Ui, target: &dyn CommandTarget, input: &mut VirtualInput) {
     use bemu_input::joystick::JoystickSource;
     let settings = match target.settings() {
         Some(s) => s,
         None => {
-            input.joysticks = simulated_joystick_controls(ui, [false, false]);
+            input.joysticks = simulated_joystick_controls(ui, [false, false], &arcade_stick::ARCADE_STICK);
             ui.label("No settings");
             return;
         }
@@ -1963,20 +1884,14 @@ fn simulated_joystick(ui: &mut egui::Ui, target: &dyn CommandTarget, input: &mut
     ui.label("Click or drag the stick. Right-click while holding it for Fire 2.");
     super::widgets::rule(ui);
 
-    input.joysticks = simulated_joystick_controls(ui, [joy0_sim, joy1_sim]);
+    let model = target.motherboard().model();
+    let controller = if model.is_plus() { &gx_pad::PAD } else { &arcade_stick::ARCADE_STICK };
+    input.joysticks = simulated_joystick_controls(ui, [joy0_sim, joy1_sim], controller);
+    input.pause = model == CpcModel::Gx4000 && pause_button(ui);
 }
 
-/// The virtual keyboard, scaled to the window while retaining the website keyboard's proportions.
-fn keyboard_view(
-    ui: &mut egui::Ui,
-    target: &dyn CommandTarget,
-    input: &mut VirtualInput,
-    shift_latched: &mut bool,
-) {
-    // Reset the virtual keys held this frame; rebuilt below from mouse-over + button down.
-    input.keys_held.clear();
-    input.ctrl_click = false;
-
+/// The virtual keyboard: the one of the machine, as it is on it ([`super::cpc_keyboard`]).
+fn keyboard_view(ui: &mut egui::Ui, target: &dyn CommandTarget, input: &mut VirtualInput, shift: &mut LatchedShift) {
     let mb = target.motherboard();
     let matrix = mb.keyboard();
 
@@ -1984,309 +1899,31 @@ fn keyboard_view(
     ui.label("Click a key to press it. Ctrl-click Shift to latch it for the next key.");
     super::widgets::rule(ui);
 
-    // Key widths use quarter-key units so the CPC's uneven modifier widths line up.
-    struct K {
-        label: &'static str,
-        key: CpcKey,
-        width: u32,
-        rows: u32,
-    }
-
-    // Main block from the CPC 6128 layout in bnd_website/emulator/emulator.js.
-    macro_rules! key {
-        ($label:literal, $key:ident, $width:literal) => {
-            Some(K {
-                label: $label,
-                key: CpcKey::$key,
-                width: $width,
-                rows: 1,
-            })
-        };
-        ($label:literal, $key:ident, $width:literal, $rows:literal) => {
-            Some(K {
-                label: $label,
-                key: CpcKey::$key,
-                width: $width,
-                rows: $rows,
-            })
-        };
-    }
-
-    // Each row spans 15 key widths (60 quarter units).
-    let rows: [Vec<Option<K>>; 5] = [
-        // ESC, digits and editing keys.
-        vec![
-            key!("ESC", Esc, 4),
-            key!("!\n1", Digit1, 4),
-            key!("\"\n2", Digit2, 4),
-            key!("#\n3", Digit3, 4),
-            key!("$\n4", Digit4, 4),
-            key!("%\n5", Digit5, 4),
-            key!("&\n6", Digit6, 4),
-            key!("'\n7", Digit7, 4),
-            key!("(\n8", Digit8, 4),
-            key!(")\n9", Digit9, 4),
-            key!("_\n0", Digit0, 4),
-            key!("=\n-", Minus, 4),
-            key!("£\n^", Caret, 4),
-            key!("CLR", Clr, 4),
-            key!("DEL", Del, 4),
-        ],
-        // Typing row; return occupies two rows.
-        vec![
-            key!("TAB", Tab, 6),
-            key!("Q", Q, 4),
-            key!("W", W, 4),
-            key!("E", E, 4),
-            key!("R", R, 4),
-            key!("T", T, 4),
-            key!("Y", Y, 4),
-            key!("U", U, 4),
-            key!("I", I, 4),
-            key!("O", O, 4),
-            key!("P", P, 4),
-            key!("|\n@", At, 4),
-            key!("{\n[", OpenBracket, 4),
-            key!("RETURN", Return, 6, 2),
-        ],
-        // Home row.
-        vec![
-            key!("CAPS\nLOCK", CapsLock, 7),
-            key!("A", A, 4),
-            key!("S", S, 4),
-            key!("D", D, 4),
-            key!("F", F, 4),
-            key!("G", G, 4),
-            key!("H", H, 4),
-            key!("J", J, 4),
-            key!("K", K, 4),
-            key!("L", L, 4),
-            key!("*\n:", Colon, 4),
-            key!("+\n;", Semicolon, 4),
-            key!("}\n]", CloseBracket, 4),
-        ],
-        // Bottom letter row.
-        vec![
-            key!("SHIFT", Shift, 9),
-            key!("Z", Z, 4),
-            key!("X", X, 4),
-            key!("C", C, 4),
-            key!("V", V, 4),
-            key!("B", B, 4),
-            key!("N", N, 4),
-            key!("M", M, 4),
-            key!("<\n,", Comma, 4),
-            key!(">\n.", Dot, 4),
-            key!("?\n/", Slash, 4),
-            key!("`\n\\", Backslash, 4),
-            key!("SHIFT", Shift, 7),
-        ],
-        // Modifiers and space bar.
-        vec![
-            key!("CONTROL", Control, 9),
-            key!("COPY", Copy, 7),
-            key!("SPACE", Space, 32),
-            key!("ENTER", Return, 12),
-        ],
-    ];
-
-    let primary_pressed = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
-    let control_down = ui.input(|i| i.modifiers.ctrl);
-    let board_padding = 8.0;
-    let blocks_gap = 12.0;
-    let row_gap = 3.0;
-    let key_height_ratio = 0.74;
-    // 18 keys wide: smaller ones in a pane too narrow for them
-    let key_width = if widgets::in_pane(ui) {
-        ((ui.available_width() - 2.0 * board_padding - blocks_gap) / 18.0).clamp(18.0, 40.0)
+    let board = super::cpc_keyboard::Board::of(mb.model());
+    let padding = egui::Vec2::splat(8.0);
+    // smaller keys in a pane too narrow for them
+    let unit = if widgets::in_pane(ui) {
+        ((ui.available_width() - 2.0 * padding.x) / board.size.x).clamp(18.0, 40.0)
     } else {
         40.0
     };
-    let key_height = key_width * key_height_ratio;
-    let quarter_width = key_width / 4.0;
-    let board_size = egui::vec2(
-        board_padding * 2.0 + key_width * 18.0 + blocks_gap,
-        board_padding * 2.0 + key_height * 5.0 + row_gap * 4.0,
-    );
-    let (rect, _response) = ui.allocate_exact_size(board_size, egui::Sense::hover());
-    let painter = ui.painter();
+    let (rect, response) = ui.allocate_exact_size(board.size * unit + 2.0 * padding, egui::Sense::click_and_drag());
+    let origin = rect.min + padding;
+    let on_board = |at: egui::Pos2| ((at - origin) / unit).to_pos2();
 
-    use key_colours::{CASE as case, EDGE as key_edge, HOVERED as key_hover, KEY as key_bg, LIT as key_lit, TEXT as key_text};
-    painter.rect_filled(rect, egui::CornerRadius::same(8), case);
+    let control_down = ui.input(|i| i.modifiers.ctrl);
+    let (pressed_now, pressed_at) = ui.input(|i| (i.pointer.button_pressed(egui::PointerButton::Primary), i.pointer.press_origin()));
+    // (held where the button went down, wherever the mouse is moved meanwhile)
+    let held = pressed_at
+        .filter(|_| response.is_pointer_button_down_on())
+        .and_then(|at| board.at(on_board(at)))
+        .map(|placed| placed.key);
+    input.ctrl_click = held == Some(CpcKey::Shift) && control_down;
+    input.keys_held = shift.hold(held, pressed_now, control_down);
 
-    if *shift_latched {
-        input.keys_held.push(CpcKey::Shift);
-    }
-    let mut paint_key =
-        |key_rect: egui::Rect, key: CpcKey, key_id: u32, label: &str, tall: bool| {
-            let response = ui.interact(
-                key_rect,
-                egui::Id::unique(("virtual-key", key_id)),
-                egui::Sense::click_and_drag(),
-            );
-            let lit = matrix.is_pressed(key) || input.keys_held.contains(&key);
-            let hovered = response.hovered();
-            let fill = if lit {
-                key_lit
-            } else if hovered {
-                key_hover
-            } else {
-                key_bg
-            };
-            painter.rect_filled(
-                key_rect.translate(egui::vec2(0.0, 2.0)),
-                egui::CornerRadius::same(3),
-                key_edge,
-            );
-            painter.rect_filled(key_rect, egui::CornerRadius::same(3), fill);
-            painter.rect_stroke(
-                key_rect,
-                egui::CornerRadius::same(3),
-                egui::Stroke::new(1.0_f32, key_colours::RIM),
-                egui::epaint::StrokeKind::Inside,
-            );
-
-            let font_size = (key_height * if tall { 0.24 } else { 0.30 }).clamp(7.0, 13.0);
-            let text_color = key_text;
-            if let Some((dx, dy)) = match label {
-                "up" => Some((0.0, -1.0)),
-                "down" => Some((0.0, 1.0)),
-                "left" => Some((-1.0, 0.0)),
-                "right" => Some((1.0, 0.0)),
-                _ => None,
-            } {
-                let center = key_rect.center();
-                let scale = key_height * 0.25;
-                let tip = egui::pos2(center.x + dx * scale, center.y + dy * scale);
-                let shaft_start = egui::pos2(center.x - dx * scale, center.y - dy * scale);
-                let wing_a = egui::pos2(
-                    tip.x - dx * scale * 0.7 - dy * scale * 0.7,
-                    tip.y - dy * scale * 0.7 + dx * scale * 0.7,
-                );
-                let wing_b = egui::pos2(
-                    tip.x - dx * scale * 0.7 + dy * scale * 0.7,
-                    tip.y - dy * scale * 0.7 - dx * scale * 0.7,
-                );
-                let arrow_stroke = egui::Stroke::new(2.0_f32, text_color);
-                painter.line_segment([shaft_start, tip], arrow_stroke);
-                painter.line_segment([tip, wing_a], arrow_stroke);
-                painter.line_segment([tip, wing_b], arrow_stroke);
-            } else if let Some((top, bottom)) = label.split_once('\n') {
-                let offset = key_height * 0.20;
-                painter.text(
-                    egui::pos2(key_rect.center().x, key_rect.center().y - offset),
-                    egui::Align2::CENTER_CENTER,
-                    top,
-                    egui::FontId::proportional(font_size),
-                    text_color,
-                );
-                painter.text(
-                    egui::pos2(key_rect.center().x, key_rect.center().y + offset),
-                    egui::Align2::CENTER_CENTER,
-                    bottom,
-                    egui::FontId::proportional(font_size),
-                    text_color,
-                );
-            } else {
-                painter.text(
-                    key_rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    label,
-                    egui::FontId::proportional(font_size),
-                    text_color,
-                );
-            }
-
-            if primary_pressed && hovered && key == CpcKey::Shift && control_down {
-                *shift_latched = !*shift_latched;
-                if !*shift_latched {
-                    input.keys_held.retain(|held| *held != CpcKey::Shift);
-                }
-            } else if primary_pressed && hovered && !control_down && *shift_latched {
-                *shift_latched = false;
-            }
-
-            if response.is_pointer_button_down_on() && key == CpcKey::Shift && control_down {
-                input.ctrl_click = true;
-            }
-
-            if response.is_pointer_button_down_on() && !(key == CpcKey::Shift && control_down)
-                && !input.keys_held.contains(&key) {
-                    input.keys_held.push(key);
-                }
-        };
-
-    let main_left = rect.left() + board_padding;
-    let main_top = rect.top() + board_padding;
-    let mut key_id = 0;
-    for (row_index, row) in rows.iter().enumerate() {
-        let mut quarter_column = 0u32;
-        for key in row.iter() {
-            let Some(k) = key else {
-                quarter_column += 4;
-                continue;
-            };
-            let key_rect = egui::Rect::from_min_size(
-                egui::pos2(
-                    main_left + quarter_column as f32 * quarter_width,
-                    main_top + row_index as f32 * (key_height + row_gap),
-                ),
-                egui::vec2(
-                    k.width as f32 * quarter_width - 2.0,
-                    k.rows as f32 * key_height + (k.rows - 1) as f32 * row_gap - 2.0,
-                ),
-            );
-            paint_key(key_rect, k.key, key_id, k.label, k.rows > 1);
-            key_id += 1;
-
-            quarter_column += k.width;
-        }
-    }
-
-    let keypad_labels = [
-        [
-            ("f7", CpcKey::Keypad7),
-            ("f8", CpcKey::Keypad8),
-            ("f9", CpcKey::Keypad9),
-        ],
-        [
-            ("f4", CpcKey::Keypad4),
-            ("f5", CpcKey::Keypad5),
-            ("f6", CpcKey::Keypad6),
-        ],
-        [
-            ("f1", CpcKey::Keypad1),
-            ("f2", CpcKey::Keypad2),
-            ("f3", CpcKey::Keypad3),
-        ],
-        [
-            ("f0", CpcKey::Keypad0),
-            ("up", CpcKey::CursorUp),
-            (".", CpcKey::KeypadDot),
-        ],
-        [
-            ("left", CpcKey::CursorLeft),
-            ("down", CpcKey::CursorDown),
-            ("right", CpcKey::CursorRight),
-        ],
-    ];
-    let keypad_left = main_left + key_width * 15.0 + blocks_gap;
-    for (row, keys) in keypad_labels.iter().enumerate() {
-        for (column, (label, key)) in keys.iter().enumerate() {
-            let key_rect = egui::Rect::from_min_size(
-                egui::pos2(
-                    keypad_left + column as f32 * key_width,
-                    main_top + row as f32 * (key_height + row_gap),
-                ),
-                egui::vec2(key_width - 2.0, key_height - 2.0),
-            );
-            paint_key(key_rect, *key, key_id, label, false);
-            key_id += 1;
-        }
-    }
-    if *shift_latched && !input.keys_held.contains(&CpcKey::Shift) {
-        input.keys_held.push(CpcKey::Shift);
-    }
+    ui.painter().rect_filled(rect, egui::CornerRadius::same(8), board.case());
+    let lit = |key| matrix.is_pressed(key) || input.keys_held.contains(&key);
+    board.paint(ui.painter(), origin, unit, mb.keyboard_layout(), lit, response.hover_pos().map(on_board));
 }
 
 /// The simulated joysticks: what the window's sticks say goes to the machine (see
@@ -2300,30 +1937,88 @@ impl ViewWindow for Joystick {
     }
     fn closed(&mut self, input: &mut VirtualInput) {
         input.joysticks = Joysticks::default();
+        input.pause = false;
     }
 }
 
 /// The virtual keyboard, and its Shift latched by a Ctrl-click.
 #[derive(Default)]
 pub(super) struct Keyboard {
-    shift_latched: bool,
+    shift: LatchedShift,
+}
+
+/// Shift latched by a Ctrl-click, for the next key.
+#[derive(Default)]
+struct LatchedShift {
+    on: bool,
+    /// The key it was for is held: it goes with it.
+    serves: bool,
+}
+
+impl LatchedShift {
+    /// The CPC's keys down, the mouse holding `held`, since this frame if `pressed`. With Ctrl,
+    /// Shift is latched or let go, and another key leaves it latched.
+    fn hold(&mut self, held: Option<CpcKey>, pressed: bool, control: bool) -> Vec<CpcKey> {
+        let latches = held == Some(CpcKey::Shift) && control;
+        if self.serves && (held.is_none() || pressed) {
+            *self = Self::default();
+        }
+        if pressed && latches {
+            self.on = !self.on;
+        } else if pressed && held.is_some() && !control {
+            self.serves = self.on;
+        }
+        let mut down: Vec<_> = held.filter(|_| !latches).into_iter().collect();
+        if self.on && !down.contains(&CpcKey::Shift) {
+            down.push(CpcKey::Shift);
+        }
+        down
+    }
 }
 
 impl ViewWindow for Keyboard {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
-        keyboard_view(ui, cx.target, cx.input, &mut self.shift_latched);
+        keyboard_view(ui, cx.target, cx.input, &mut self.shift);
     }
     /// Its keys are let go (a Shift latched would stay held on the CPC).
     fn closed(&mut self, input: &mut VirtualInput) {
         input.keys_held.clear();
         input.ctrl_click = false;
-        self.shift_latched = false;
+        self.shift = LatchedShift::default();
+    }
+}
+
+#[cfg(test)]
+mod keyboard_tests {
+    use super::*;
+
+    #[test]
+    fn a_shift_latched_goes_with_the_next_key() {
+        use CpcKey::{Shift, A, B};
+        let mut shift = LatchedShift::default();
+        assert_eq!(shift.hold(Some(A), true, false), [A]);
+        assert_eq!(shift.hold(None, false, false), []);
+        // latched as the button goes down, not again while it is held
+        assert_eq!(shift.hold(Some(Shift), true, true), [Shift]);
+        assert_eq!(shift.hold(Some(Shift), false, true), [Shift]);
+        assert_eq!(shift.hold(None, false, false), [Shift]);
+        // with a key as long as it is held, then gone; Ctrl keeps it
+        assert_eq!(shift.hold(Some(B), true, true), [B, Shift]);
+        assert_eq!(shift.hold(None, false, true), [Shift]);
+        assert_eq!(shift.hold(Some(A), true, false), [A, Shift]);
+        assert_eq!(shift.hold(Some(A), false, false), [A, Shift]);
+        assert_eq!(shift.hold(None, false, false), []);
+        // Ctrl-clicked twice: let go
+        shift.hold(Some(Shift), true, true);
+        assert_eq!(shift.hold(Some(Shift), true, true), []);
     }
 }
 
 #[cfg(test)]
 mod joystick_tests {
     use super::*;
+
+    use super::arcade_stick::ARCADE_STICK as STICK;
 
     fn frame(ctx: &egui::Context, events: Vec<egui::Event>, focused: bool) -> JoystickState {
         let input = egui::RawInput {
@@ -2340,7 +2035,7 @@ mod joystick_tests {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
                 .show(root, |ui| {
-                    stick = joystick_controls(ui, egui::Id::unique("test-stick"))
+                    stick = joystick_controls(ui, egui::Id::unique("test-stick"), &STICK)
                 });
         })
         .textures_delta
@@ -2382,7 +2077,7 @@ mod joystick_tests {
                             "Click or drag the stick. Right-click while holding it for Fire 2.",
                         );
                         crate::ui::widgets::rule(ui);
-                        sticks = simulated_joystick_controls(ui, enabled);
+                        sticks = simulated_joystick_controls(ui, enabled, &STICK);
                     });
             });
         });
@@ -2392,7 +2087,7 @@ mod joystick_tests {
             .iter()
             .filter_map(|shape| match &shape.shape {
                 egui::Shape::Circle(circle)
-                    if circle.radius == 95.0 && circle.fill != egui::Color32::TRANSPARENT =>
+                    if circle.radius == STICK.reach =>
                 {
                     Some(circle.center)
                 }
@@ -2403,14 +2098,10 @@ mod joystick_tests {
             .shapes
             .iter()
             .filter_map(|shape| match &shape.shape {
-                egui::Shape::Rect(rect)
-                    if rect.fill == stick_colours::FIRE
-                        || rect.fill == stick_colours::FIRE_HOVERED
-                        || rect.fill == stick_colours::ACCENT =>
-                {
-                    assert!(shape.clip_rect.contains(rect.rect.min));
-                    assert!(shape.clip_rect.contains(rect.rect.max));
-                    Some(rect.rect)
+                egui::Shape::Circle(circle) if circle.radius == STICK.button && circle.fill.is_opaque() => {
+                    let rect = circle.visual_bounding_rect();
+                    assert!(shape.clip_rect.contains_rect(rect));
+                    Some(rect)
                 }
                 _ => None,
             })
@@ -2423,14 +2114,14 @@ mod joystick_tests {
         let ctx = egui::Context::default();
         let (_, centers, buttons) = two_stick_frame(&ctx, vec![], [true, true]);
         assert_eq!(centers.len(), 2);
-        assert_eq!(buttons.len(), 6);
+        assert_eq!(buttons.len(), 4);
         for center in &centers {
-            assert!(center.x >= 95.0 && center.x + 95.0 < 840.0);
-            assert!(center.y >= 95.0 && center.y + 95.0 < 340.0);
+            assert!(center.x >= STICK.reach && center.x + STICK.reach < 840.0);
+            assert!(center.y >= STICK.reach && center.y + STICK.reach < 340.0);
         }
-        assert!(centers[1].x - centers[0].x > 210.0);
+        assert!(centers[1].x - centers[0].x >= STICK.size.x);
 
-        let left = centers[0] + egui::vec2(-70.0, 0.0);
+        let left = centers[0] + egui::vec2(-40.0, 0.0);
         let (sticks, _, _) = two_stick_frame(
             &ctx,
             vec![egui::Event::PointerMoved(left), button(left, true)],
@@ -2441,7 +2132,7 @@ mod joystick_tests {
         two_stick_frame(&ctx, vec![button(left, false)], [true, true]);
         two_stick_frame(&ctx, vec![], [true, true]);
 
-        let right = centers[1] + egui::vec2(70.0, 0.0);
+        let right = centers[1] + egui::vec2(40.0, 0.0);
         let (sticks, _, _) = two_stick_frame(
             &ctx,
             vec![egui::Event::PointerMoved(right), button(right, true)],
@@ -2455,7 +2146,7 @@ mod joystick_tests {
         assert_eq!(sticks, Joysticks::default());
         two_stick_frame(&ctx, vec![button(right, false)], [true, true]);
         two_stick_frame(&ctx, vec![], [true, true]);
-        let fire = buttons[4].center();
+        let fire = buttons[3].center();
         let (sticks, _, _) = two_stick_frame(
             &ctx,
             vec![egui::Event::PointerMoved(fire), button(fire, true)],
@@ -2470,7 +2161,7 @@ mod joystick_tests {
         let ctx = egui::Context::default();
         let (_, centers, _) = two_stick_frame(&ctx, vec![], [false, true]);
         assert_eq!(centers.len(), 1);
-        let up = centers[0] + egui::vec2(0.0, -70.0);
+        let up = centers[0] + egui::vec2(0.0, -40.0);
         let (sticks, _, _) = two_stick_frame(
             &ctx,
             vec![egui::Event::PointerMoved(up), button(up, true)],
@@ -2483,7 +2174,7 @@ mod joystick_tests {
     #[test]
     fn joystick_drag_tracks_direction_and_releases() {
         let ctx = egui::Context::default();
-        let center = egui::pos2(105.0, 105.0);
+        let center = STICK.stick;
         frame(&ctx, vec![], true);
         let stick = frame(
             &ctx,
@@ -2491,7 +2182,7 @@ mod joystick_tests {
             true,
         );
         assert_eq!((stick.x, stick.y), (0, 0));
-        let diagonal = egui::pos2(175.0, 35.0);
+        let diagonal = center + egui::vec2(70.0, -70.0);
         let stick = frame(&ctx, vec![egui::Event::PointerMoved(diagonal)], true);
         assert_eq!((stick.x, stick.y), (1, -1));
         let stick = frame(
@@ -2517,7 +2208,7 @@ mod joystick_tests {
             true,
         );
         assert!(!stick.fire[1]);
-        let outside = egui::pos2(300.0, 105.0);
+        let outside = center + egui::vec2(200.0, 0.0);
         let stick = frame(&ctx, vec![egui::Event::PointerMoved(outside)], true);
         assert_eq!((stick.x, stick.y), (1, 0));
         let stick = frame(&ctx, vec![button(outside, false)], true);
@@ -2547,7 +2238,7 @@ mod joystick_tests {
     #[test]
     fn joystick_quick_click_and_focus_loss_are_momentary() {
         let ctx = egui::Context::default();
-        let up = egui::pos2(105.0, 35.0);
+        let up = STICK.stick - egui::vec2(0.0, 40.0);
         frame(&ctx, vec![], true);
         let stick = frame(
             &ctx,
@@ -2566,9 +2257,34 @@ mod joystick_tests {
     }
 
     #[test]
+    fn the_pause_button_is_held_as_long_as_the_mouse_holds_it() {
+        let ctx = egui::Context::default();
+        let draw = |events, focused| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 300.0))),
+                focused,
+                events,
+                ..Default::default()
+            };
+            let mut held = false;
+            let draw = |root: &mut egui::Ui| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(root, |ui| held = pause_button(ui));
+            };
+            ctx.run_ui(input, draw).textures_delta.clear();
+            held
+        };
+        let at = (gx_pad::PAUSE / 2.0).to_pos2();
+        assert!(!draw(vec![], true));
+        assert!(draw(vec![egui::Event::PointerMoved(at), button(at, true)], true));
+        assert!(draw(vec![], true));
+        draw(vec![button(at, false)], true);
+        assert!(!draw(vec![], true));
+    }
+
+    #[test]
     fn joystick_fire_button_is_momentary() {
         let ctx = egui::Context::default();
-        let fire = egui::pos2(315.0, 60.0);
+        let fire = STICK.fires[0];
         frame(&ctx, vec![], true);
         let stick = frame(
             &ctx,
