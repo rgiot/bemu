@@ -353,7 +353,7 @@ impl DebugServer {
         json!({
             "protocolVersion": version,
             "capabilities": { "tools": {}, "resources": {} },
-            "serverInfo": { "name": "bemu", "title": "bemu, the Amstrad CPC emulator", "version": env!("CARGO_PKG_VERSION") },
+            "serverInfo": { "name": "bemu", "title": "bemu, the Amstrad CPC emulator", "version": bemu_version::NAME },
             "instructions": INSTRUCTIONS,
         })
     }

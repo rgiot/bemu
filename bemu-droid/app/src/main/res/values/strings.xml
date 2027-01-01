@@ -1,4 +1,327 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">bemu</string>
+    <string name="app_name" translatable="false">bemu</string>
+    <string name="pause">Pause</string>
+    <string name="menu">Menu</string>
+    <string name="resume">Resume</string>
+    <string name="open_file">Open a file</string>
+    <string name="catalogues">Find online</string>
+    <string name="keyboard">Keyboard</string>
+    <string name="fast_forward">Fast forward</string>
+    <string name="fast_speed">Fast ×%1$s</string>
+    <string name="discs">Discs</string>
+    <string name="controls_edit">Move the controls</string>
+    <string name="screenshot">Share the picture</string>
+    <string name="screenshot_none">No picture to share</string>
+    <string name="reset">Reset</string>
+    <string name="settings">Settings</string>
+    <string name="no_program">Amstrad CPC</string>
+    <string name="monitor">Monitor</string>
+    <string name="monitor_ctm">Colour</string>
+    <string name="monitor_gt65">Green</string>
+    <string name="monitor_mm12">Grey</string>
+    <string name="monitor_raw">None (raw pixels)</string>
+    <string name="model">Model</string>
+    <string name="crtc">CRTC</string>
+    <string name="crtc_auto">The model’s</string>
+    <string name="restart_title">Restart the CPC?</string>
+    <string name="restart_text">This change restarts the CPC. What the program running has not saved is lost.</string>
+    <string name="restart">Restart</string>
+    <string name="restart_waiting">Some changes wait for a restart of the CPC.</string>
+    <string name="cancel">Cancel</string>
+    <string name="done">Done</string>
+    <string name="back">Back</string>
+    <string name="edit_hint">Drag the controls. Touch one to change its size.</string>
+    <string name="smaller">Smaller</string>
+    <string name="bigger">Bigger</string>
+    <string name="add_key">Add a key</string>
+    <string name="remove_key">Remove</string>
+    <string name="defaults">Defaults</string>
+    <string name="section_display">Display</string>
+    <string name="section_sound">Sound and programs</string>
+    <string name="section_controls">Controls</string>
+    <string name="section_machine">Machine</string>
+    <string name="section_advanced">Advanced</string>
+    <string name="section_about">About</string>
+    <string name="version">bemu %1$s</string>
+    <string name="commit">Commit %1$s on GitHub</string>
+    <string name="commit_unknown">Built from an unknown commit</string>
+    <string name="orientation">Screen orientation</string>
+    <string name="orientation_auto">As the phone</string>
+    <string name="orientation_landscape">Landscape</string>
+    <string name="orientation_portrait">Portrait</string>
+    <string name="sound">Sound</string>
+    <string name="autorun">Start discs and tapes by themselves</string>
+    <string name="touch_joystick">Joystick on the screen</string>
+    <string name="vibrate">Vibrate when touched</string>
+    <string name="finger">A finger on the picture</string>
+    <string name="finger_none">Nothing</string>
+    <string name="finger_kempston">Kempston mouse</string>
+    <string name="finger_amx">AMX mouse</string>
+    <string name="finger_gunstick">Gunstick</string>
+    <string name="rom_language">Language of the CPC</string>
+    <string name="language_auto">As the phone</string>
+    <string name="extensions">Extensions</string>
+    <string name="m4">M4 board (SD card: the app’s m4sd folder)</string>
+    <string name="m4_wifi">M4 WiFi</string>
+    <string name="rulezcharge">RulezCharge (|RZ, needs the M4 and its WiFi)</string>
+    <string name="unidos">UniDOS</string>
+    <string name="playcity">PlayCity</string>
+    <string name="show_speed">Show the speed</string>
+    <string name="diagnostics">Performance diagnostics</string>
+    <string name="licences">Licences &amp; credits</string>
+    <string name="no_emulator">The emulator could not start</string>
+    <string name="copy">Copy</string>
+    <string name="copied">Copied</string>
+    <string name="close">Close</string>
+    <string name="crt_dropped">Monitor turned off</string>
+    <string name="crt_dropped_text">This phone is too slow to draw the monitor’s picture at the CPC’s speed: the raw pixels are shown instead. You can choose a monitor again in the menu.</string>
+    <string name="crt_keep">Keep the monitor</string>
+    <string name="more_discs">%1$d discs: change them with Menu, Discs</string>
+    <string name="in_drive">%1$s in drive A</string>
+    <string name="insert_disc">Insert a disc</string>
+    <string name="insert_hint">The disc goes in drive A and the CPC keeps running.</string>
+    <string name="browse_files">Browse files…</string>
+    <string name="drive_a">Drive A</string>
+    <string name="no_disc">No disc at hand.</string>
+    <string name="discs_hint">Tap a disc to put it in the drive. The CPC keeps running.</string>
+    <string name="disc_in">▶ %1$s (in the drive)</string>
+    <string name="turn_disc">Turn the disc over (side %1$s is up)</string>
+    <string name="insert_another">Insert another disc…</string>
+    <string name="side_up">Side %1$s is up</string>
+    <string name="search">Search</string>
+    <string name="library_empty">The programs you open appear here. Open a file from the phone (disc, tape, cartridge, snapshot, archive), or find a demo or a game online.</string>
+    <string name="more">More</string>
+    <string name="start_again">Start again</string>
+    <string name="start_original">Start with the original disc</string>
+    <string name="favourite">Add to favourites</string>
+    <string name="favourite_not">Remove from favourites</string>
+    <string name="remove">Delete</string>
+    <string name="remove_title">Delete %1$s?</string>
+    <string name="remove_text">The program and its saves are deleted from the app. The file you opened it from is not touched.</string>
+    <string name="home">Home</string>
+    <string name="save">Save</string>
+    <string name="load">Load</string>
+    <string name="save_title">Save in…</string>
+    <string name="load_title">Go back to…</string>
+    <string name="no_save">Nothing saved yet.</string>
+    <string name="slot_free">%1$d · free</string>
+    <string name="replace_title">Replace save %1$d?</string>
+    <string name="replace">Replace</string>
+    <string name="saved">Saved in %1$d</string>
+    <string name="not_restored">This save cannot be read any more</string>
+    <string name="demos">Demos</string>
+    <string name="games">Games</string>
+    <string name="joystick_show">Show the joystick</string>
+    <string name="joystick_hide">Hide the joystick</string>
+    <string name="nothing_found">Nothing found.</string>
+    <string name="get_key">Get a key</string>
+    <string name="watch">Watch</string>
+    <string name="play">Play</string>
+    <string name="no_download">No file to download.</string>
+    <string name="other_files">Other files (%1$d)</string>
+    <string name="web_page">This is a web page</string>
+    <string name="web_page_text">The site gives a web page, not a file that can be run here:\n%1$s</string>
+    <string name="open_browser">Open in the browser</string>
+    <string name="captcha">Type what the picture says</string>
+    <string name="language_tag">en</string>
+    <string name="field_value">%1$s: %2$s</string>
+    <string name="key_space">SPACE</string>
+    <string name="file">File</string>
+    <string name="downloads">%1$s downloads</string>
+    <string name="word_type">Type</string>
+    <string name="word_year">Year</string>
+    <string name="word_language">Language</string>
+    <string name="word_order">Order</string>
+    <string name="word_title">Title</string>
+    <string name="word_newest">Newest</string>
+    <string name="word_last_added">Last added</string>
+    <string name="word_all">All</string>
+    <string name="word_all_games">All games</string>
+    <string name="word_demo">Demo</string>
+    <string name="word_intro">Intro</string>
+    <string name="word_cracktro">Cracktro</string>
+    <string name="word_game">Game</string>
+    <string name="word_music">Music</string>
+    <string name="word_graphics">Graphics</string>
+    <string name="word_slideshow">Slideshow</string>
+    <string name="word_music_disk">Music disk</string>
+    <string name="word_diskmag">Disk magazine</string>
+    <string name="word_tool">Tool</string>
+    <string name="word_compilation">Compilation</string>
+    <string name="word_arcade">Arcade</string>
+    <string name="word_action">Action</string>
+    <string name="word_adventure">Adventure</string>
+    <string name="word_puzzle">Puzzle</string>
+    <string name="word_sports">Sports</string>
+    <string name="word_strategy">Strategy</string>
+    <string name="word_board">Board games</string>
+    <string name="word_educational">Educational</string>
+    <string name="word_cartridges">Cartridges</string>
+    <string name="word_type_ins">Type-ins</string>
+    <string name="word_english">English</string>
+    <string name="word_french">French</string>
+    <string name="word_spanish">Spanish</string>
+    <string name="word_german">German</string>
+    <string name="word_code">Code</string>
+    <string name="word_text">Text</string>
+    <string name="word_credits">Credits</string>
+    <string name="word_tags">Tags</string>
+    <string name="word_released_at">Released at</string>
+    <string name="word_also_known">Also known as</string>
+    <string name="word_platform">Platform game</string>
+    <string name="word_arcade_game">Arcade game</string>
+    <string name="word_other_game">Other game</string>
+    <string name="word_puzzle_game">Puzzle game</string>
+    <string name="word_board_game">Board game</string>
+    <string name="word_strategy_game">Strategy game</string>
+    <string name="word_sports_game">Sports game</string>
+    <string name="word_educational_game">Educational game</string>
+    <string name="word_simulation">Simulation</string>
+    <string name="word_cartridge_game">Cartridge game</string>
+    <string name="word_type_in_game">Type-in game</string>
+    <string name="word_text_adventure">Text adventure</string>
+    <string name="word_text_adventure_pictures">Text adventure with pictures</string>
+    <string name="word_graphic_adventure">Graphic adventure</string>
+    <string name="word_arcade_adventure">Arcade adventure</string>
+    <string name="word_space_shooter">Space shooter</string>
+    <string name="word_plane_shooter">Aerial shooter</string>
+    <string name="word_space_shooter_3d">3D space shooter</string>
+    <string name="word_shooter">Shooter</string>
+    <string name="word_beat_em_up">Beat ’em up</string>
+    <string name="word_target_shooting">Target shooting</string>
+    <string name="word_maze">Maze</string>
+    <string name="word_exploration">Exploration</string>
+    <string name="word_quiz">Quiz</string>
+    <string name="word_role_playing">Role-playing game</string>
+    <string name="word_business">Business simulation</string>
+    <string name="word_ball">Ball game</string>
+    <string name="word_car_racing">Car racing</string>
+    <string name="word_football">Football</string>
+    <string name="word_football_management">Football management</string>
+    <string name="word_misc_games">Several games</string>
+    <string name="word_map">Map</string>
+    <string name="word_music_composer">Music composer</string>
+    <string name="word_disc_utility">Disc utility</string>
+    <string name="word_art_package">Art package</string>
+    <string name="word_other_program">Other program</string>
+    <string name="word_documentation">Documentation</string>
+    <string name="word_emulator">Emulator</string>
+    <string name="word_cpc_emulator">CPC emulator</string>
+    <string name="word_windows_utility">Windows utility</string>
+    <string name="word_dos_utility">MS-DOS utility</string>
+    <string name="word_cheats">Cheats</string>
+    <string name="word_comic">Comic strip</string>
+    <string name="word_cartridge">Cartridge</string>
+    <string name="word_italian">Italian</string>
+    <string name="word_greek">Greek</string>
+    <string name="word_portuguese">Portuguese</string>
+    <string name="word_dutch">Dutch</string>
+    <string name="word_catalan">Catalan</string>
+    <string name="word_starts_with">Starts with</string>
+    <string name="word_memory">Memory</string>
+    <string name="word_problems">Problems</string>
+    <string name="word_basic_11">Needs BASIC 1.1 (664, 6128)</string>
+    <string name="word_only_128k">128K only</string>
+    <string name="word_only_cpm">CP/M Plus only</string>
+    <string name="word_saves_on_tape">Saves go to tape only</string>
+    <string name="word_not_464">Not on a 464</string>
+    <string name="word_not_664">Not on a 664</string>
+    <string name="word_not_464_664">Not on a 464 or a 664</string>
+    <string name="word_only_plus">CPC+ only</string>
+    <string name="word_not_plus">Not on a CPC+</string>
+    <string name="word_title_defaced">The title screen was altered</string>
+    <string name="word_not_emulators">Not on some emulators</string>
+    <string name="word_no_disc_saves">Cannot save to disc</string>
+    <string name="word_only_464">464 only</string>
+    <string name="word_only_6128">6128 only</string>
+    <string name="word_racing">Racing</string>
+    <string name="word_management">Management</string>
+    <string name="word_chess">Chess</string>
+    <string name="word_card_game">Card game</string>
+    <string name="word_fruit_machine">Fruit machine</string>
+    <string name="word_pinball">Pinball</string>
+    <string name="word_snake">Snake</string>
+    <string name="word_karate">Karate</string>
+    <string name="word_boxing">Boxing</string>
+    <string name="word_tennis">Tennis</string>
+    <string name="word_golf">Golf</string>
+    <string name="word_cricket">Cricket</string>
+    <string name="word_athletics">Athletics</string>
+    <string name="word_word_processor">Word processor</string>
+    <string name="word_database">Database</string>
+    <string name="word_spreadsheet">Spreadsheet</string>
+    <string name="word_assembler">Assembler</string>
+    <string name="word_editor">Editor</string>
+    <string name="word_inlay">Inlay</string>
+    <string name="word_clone">Clone of %1$s</string>
+    <string name="word_intro_bytes">Intro in %1$s bytes</string>
+    <string name="word_intro_kilobytes">Intro in %1$s KB</string>
+    <string name="word_bytes">%1$s bytes</string>
+    <string name="word_kilobytes">%1$s KB</string>
+    <string name="api_key">Demozoo API key</string>
+    <string name="key_needed">Demozoo asks for a free API key, which its site gives you.</string>
+    <string name="key_refused">Demozoo refused this key. Enter another one.</string>
+    <string name="failed">It did not work.</string>
+    <string name="failed_challenge">The site asks a browser check that the app cannot answer. Open the site in a browser to get the file.</string>
+    <string name="failed_network">The site cannot be reached. Check the connection of the phone.</string>
+    <string name="failed_site">The site answered with an error (HTTP %1$s).</string>
+    <string name="failed_answer">The site gave an answer that the app does not understand.</string>
+    <string name="failed_gone">The site no longer has this program. Search again.</string>
+    <string name="failed_too_big">The file cannot be read, or it is too big.</string>
+    <string name="failed_no_disc">There is no disc in this archive.</string>
+    <string name="failed_archive">There is nothing to open in this archive.</string>
+    <string name="failed_not_disc">This is not a disc: only a disc goes in the drive.</string>
+    <string name="failed_web_page">This is a web page, not a program.</string>
+    <string name="failed_unknown_file">This is not a file for the CPC: a disc, a tape, a cartridge, a snapshot or a program.</string>
+    <string name="failed_script">CSL scripts are only played by the desktop version.</string>
+    <string name="failed_song">Only YM songs are played here.</string>
+    <string name="failed_turn">There is no disc to turn over in drive A.</string>
+    <string name="failed_choice">Nothing was chosen in this file.</string>
+    <string name="failed_emulator">The emulator has stopped. Close the app and open it again.</string>
+    <string name="failed_downloads">(the downloads could not be read)</string>
+    <string name="group_cartridge">(cartridge, %1$sK)</string>
+    <string name="filter">Filter</string>
+    <string name="licences_intro">bemu’s source code is under the MIT or the Apache-2.0 licence. This app links the HxC floppy library (GPL-3.0), so the app itself is distributed under the GNU GPL, version 3. Its source: https://github.com/rgiot/bemu (and https://github.com/cpcsdk/rust.cpclib). Because of the ROMs’ terms and part of HxC, it must be given away, not sold. What follows is in the app and is not bemu’s own: each keeps its owners’ licence.</string>
+    <string name="credits">Credits: CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC Compendium, by Longshot (CC BY-NC-ND 4.0). Checked with the Shaker test suite, by Longshot (Logon System): https://shaker.logonsystem.eu</string>
+    <string name="licences_app">This app: GNU General Public License, version 3</string>
+    <string name="licences_roms">ROMs</string>
+    <string name="licences_c">C and Z80 code</string>
+    <string name="licences_rust">Rust libraries</string>
+    <string name="licences_android">Android libraries</string>
+    <string name="licences_other">Other</string>
+    <string name="licences_by">By %1$s</string>
+    <string name="licences_owner">Owner’s terms (see the text)</string>
+    <string name="bezel">The monitor around the picture (phone held sideways)</string>
+    <string-array name="report">
+        <item>"Draw submission is CPU time, not GPU execution time."</item>
+        <item>"Collecting measurements..."</item>
+        <item>"Updating measurements..."</item>
+        <item>"Emulator unavailable"</item>
+        <item>"Diagnostics unavailable"</item>
+        <item>"surface unavailable"</item>
+        <item>"CRT compute available: true"</item>
+        <item>"CRT compute available: false"</item>
+        <item>"Last picture:"</item>
+        <item>"not drawn yet"</item>
+        <item>"Draw on its thread:"</item>
+        <item>"Display requested:"</item>
+        <item>"frame skipping:"</item>
+        <item>"Draw attempts:"</item>
+        <item>"CPU emulation:"</item>
+        <item>"Draw submission:"</item>
+        <item>"Pacing wait:"</item>
+        <item>"Emulation:"</item>
+        <item>"Graphics:"</item>
+        <item>"Surface:"</item>
+        <item>"Sound:"</item>
+        <item>"requested, unavailable"</item>
+        <item>"on (buffer"</item>
+        <item>": off"</item>
+        <item>"frames/s"</item>
+        <item>"ms/picture"</item>
+        <item>"ms/frame"</item>
+        <item>"ms/attempt"</item>
+        <item>"% of 50.08 Hz"</item>
+    </string-array>
 </resources>

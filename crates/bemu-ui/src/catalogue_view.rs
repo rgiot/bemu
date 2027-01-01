@@ -1,5 +1,5 @@
-//! The windows of the online catalogues (Demozoo, Pouet, CPC Power, CPCRulez): one window for the
-//! four, a search form on top, the paged list of productions on the left, the sheet of the one
+//! The windows of the online catalogues (Demozoo, Pouet, CPC Power, CPCRulez, NVG): one window for the
+//! five, a search form on top, the paged list of productions on the left, the sheet of the one
 //! selected on the right (title, authors, screenshot, links) and a Run button that downloads the
 //! file and hands it to `file-open`, which puts it where it belongs.
 //!
@@ -41,6 +41,11 @@ pub(crate) fn cpc_power() -> Box<dyn ViewWindow> {
 /// The window of CPCRulez.
 pub(crate) fn cpc_rulez() -> Box<dyn ViewWindow> {
     Box::new(CatalogueView::new(Arc::new(cpclib_amstrad_database::rulez::CpcRulez::new(client()))))
+}
+
+/// The window of the archive of NVG.
+pub(crate) fn nvg() -> Box<dyn ViewWindow> {
+    Box::new(CatalogueView::new(Arc::new(cpclib_amstrad_database::nvg::Nvg::new(client()))))
 }
 
 /// What a request to the catalogue has become.

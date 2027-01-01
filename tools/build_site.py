@@ -11,6 +11,8 @@ commit it is made from is shown at the top of the page, so that a report says wh
 
 import argparse
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -57,10 +59,13 @@ def commit_link():
     commit = git("rev-parse", "HEAD")
     # (the lock files are the builds')
     changed = "+" if git("status", "--porcelain", "--untracked-files=no", "--", ".", ":!*Cargo.lock") else ""
+    # (the version, only when this commit is one; a shallow checkout has no tag but that of its run)
+    tags = [os.environ.get("GITHUB_REF", "").removeprefix("refs/tags/"), *git("tag", "--points-at", "HEAD").split()]
+    version = next((f"{tag} " for tag in tags if re.match(r"v\d", tag)), "")
     date = git("show", "-s", "--format=%cs", "HEAD")
     return (
         f'<a class="commit" href="https://github.com/rgiot/bemu/commit/{commit}" '
-        f'title="The commit this page and its emulator are built from, {date}">{commit[:8]}{changed}</a>'
+        f'title="The commit this page and its emulator are built from, {date}">{version}{commit[:8]}{changed}</a>'
     )
 
 

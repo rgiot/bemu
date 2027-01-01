@@ -19,8 +19,23 @@ bemu-droid/
 
 ## What it does
 
+- **The home screen** has every program you opened, with the picture it was left on. The last one is at the top.
+  - A program left (Menu > Home, another one opened, the app closed) is saved as it is, and a tap brings it back there, on
+    the machine it ran on. "Start again" starts it from the beginning, its discs as the game wrote them; "Start with the
+    original disc" forgets what was written.
+  - Menu > Save and Menu > Load keep four more saves for each program, even in the middle of a load.
+  - Favourites come first. Deleting a program deletes its saves, not the file it was opened from.
+- **Finds demos and games online**: Home > Find online lists those of Demozoo (with a free API key) and Pouet, the NVG archive,
+  CPCRulez and CPC Power, with their pictures. One button downloads and starts a program, and keeps it in the library. A demo starts
+  without the touch controls.
+- **The monitor around the picture**, as an option (Settings > Display), the phone held sideways: a CTM644. The picture is then
+  16% smaller.
+- **In English and in French**, as the phone, or as chosen for the app in Android's settings (Android 13). What the sites and the
+  CPC's programs say stays in their language. Texts: `app/src/main/res/values*/strings.xml`; `Words.kt` translates what the native
+  side and the catalogues answer.
+- **The pad of the GX4000** for a CPC+: its cross and its two buttons. A cartridge also gets the console's pause button (the P key).
 - **Opens discs, tapes, cartridges and snapshots**: `.dsk`, `.hfe`, `.cdt`/`.tzx`/`.wav`/`.voc`, `.cpr`/`.xpr`/`.cro` and `.sna`, plus zip, 7z
-  and tar.gz archives that hold them. You can open them with the Open button, with "Open with" from a file
+  and tar.gz archives that hold them. You can open them with Open a file on the home screen, with "Open with" from a file
   manager, or by sharing from another app. A cartridge switches the machine to a 6128+.
 - **Autorun** (on by default). Once the machine has booted, the medium starts by itself, as you would start it:
   - A disc gets `RUN"` of its menu or loader, or `|CPM` for a CP/M system disc.
@@ -28,36 +43,50 @@ bemu-droid/
   - A cartridge boots on its own.
 
   This is `bemu::autorun`, which the desktop also has (`--autorun`).
-- **Games on several discs**: the Discs button shows drive A's discs at hand. Tap one to put it in the drive:
+- **Games on several discs**: Menu > Discs shows drive A's discs at hand. Tap one to put it in the drive:
   the CPC keeps running and nothing is typed, as when a game asks for its next disc.
   - An archive that holds several discs brings them all: the first one is started, the others wait there.
   - "Insert another disc…" adds a disc from a file (or the discs of an archive) the same way.
   - A disc with two sides can be turned over, as in the CPC's 3" drive.
   - A disc taken out keeps what the game wrote on it. Reset starts the game again from its first disc.
-  - Open still restarts the CPC with the file chosen.
 - **The CTM644** (on by default): the colour monitor's picture is drawn by the GPU, using the same CRT model as the desktop
   and the web page. It needs Vulkan with compute shaders. Without them the picture is shown raw. If the phone is too
   slow, turn it off in the settings to get the raw picture, which is the cheapest. A CPC+ (or a cartridge) has its CM14.
-- **M4 board, RulezCharge, UniDOS** (all on by default). `|RZ`, or the toolbar's `|RZ` button, starts RulezCharge. It
+- **The menu** pauses the CPC and holds everything there is to do with the program running: save and load, the
+  keyboard, fast forward, the discs, the place of the controls, the picture shared with another app, reset, the settings,
+  the monitor, the model and the CRTC (0, 1A, 1B, 2, 3 or 4, for a demo that wants its own). Back opens it, as does the
+  Select button of a gamepad. What restarts the CPC asks first.
+- **Touch controls**: a stick, two fire buttons and a SPACE button, shown from the start, dimmed when left alone and hidden
+  while a gamepad is used. Menu > Move the controls places each one, changes its size, and adds a button for any key
+  of the CPC; portrait and landscape have their own places.
+  Without them (Menu > Hide the joystick, for this program; Settings > Joystick on the screen, for all), nothing but the picture stays on the screen, to watch a demo.
+- **Fast forward**: up to 8 times a CPC, as the phone can, without sound.
+- **M4 board, RulezCharge, UniDOS, PlayCity** (Settings > Advanced, all off by default). `|RZ` starts RulezCharge. It
   searches cpcrulez.fr and downloads games and demos onto the M4's SD card. On a `.dsk`, "Reset + Open .DSK" runs it.
   The SD card is the app's `m4sd` folder (`Android/data/org.bemu.droid/files/m4sd`), which you can see over USB.
   UniDOS sits above AMSDOS, and the M4's ROM goes in slot 127 so that drive A stays the floppy.
-- **The screen follows the phone's orientation**, and the emulation keeps running when it turns.
-  - In portrait, the picture is at the top and the joystick is at the bottom.
-  - In landscape, the picture is in the middle, the stick is on the left and the fire buttons are on the right.
-- **The CPC keyboard** (the Keyboard button) is drawn over the picture, translucent, because a phone screen has no
-  room for both.
+- **The screen follows the phone's orientation** (or keeps the one of the settings), and the emulation keeps running when
+  it turns. In portrait, the picture is at the top and the controls are below it; in landscape they are over its sides.
+- **The CPC keyboard** (the keyboard button, at the top) is drawn as the one of the machine chosen: the 464's dark keys with
+  green, red and blue ones, the 664's sky blue, the grey 6128, the CPC+; its keycaps follow the language of the ROMs.
+  In landscape it is whole, over the picture, which shows through; in portrait its two blocks are under the picture.
   - You can hold several keys at once.
-  - SHIFT and CTRL latch: they stay down until the next key.
-  - `Fn` shows the function keys (f0–f9) and the cursor keys.
-- **Hardware keyboards and gamepads**: a keyboard's keys map to the CPC's keys. A gamepad's d-pad and A/B buttons map to
-  the joystick.
-- **Performance diagnostics**: Settings > Performance diagnostics shows the selected graphics adapter and backend,
+  - SHIFT and CONTROL touched alone stay down for the next key; held, they serve every key until let go.
+- **Hardware keyboards and gamepads**: a keyboard's keys map to the CPC's keys. On a gamepad:
+
+  | Button | The CPC |
+  |---|---|
+  | D-pad, left stick | the joystick's directions |
+  | A / B | fire (the one of a one-button joystick) / the second fire |
+  | X / Y / Start / L1 | SPACE / ESC / RETURN / 1 |
+  | R1, held | fast forward |
+  | Select | the menu |
+- **Performance diagnostics**: Settings > Advanced > Performance diagnostics shows the selected graphics adapter and backend,
   emulation and draw rates, and average CPU-side emulation, draw submission and pacing times. Let it run for a few
   seconds, then use Copy to share the measurements. Draw attempts may not result in a presented frame, and draw
   submission time is CPU-side and does not measure GPU execution time.
 - **Live settings**: changing the monitor, sound, autorun, or touch vibration preserves the running CPC. Changing
-  the model, language, or expansion settings restarts it. Autorun changes apply the next time a medium is started.
+  the model, CRTC, language, or extensions restarts it, once confirmed. Autorun changes apply the next time a medium is started.
 
 ## Building
 
@@ -112,7 +141,8 @@ The CI (`.github/workflows/build.yml`) builds the app and tests it:
 
   `bemu-droid-debug.apk` is the `android-debug` artifact: it is not in the releases.
 - The `android-smoke` job installs the debug APK on an Android emulator and opens a disc as "Open with" would. It
-  checks that the disc starts by itself, in both orientations and back from the background, with no crash. Its
+  checks that the disc starts by itself, in both orientations and back from the background, that the menu, the settings
+  and fast forward answer, that a program left comes back (from the home screen, and once the app was ended), with no crash. Its
   screenshots and log are the `android-smoke` artifact. The emulator draws with GLES, so the picture is raw:
   the CTM needs a phone with Vulkan.
 - The `android-profile-symbols` artifact contains unstripped Rust libraries for profiling; use the symbols from the

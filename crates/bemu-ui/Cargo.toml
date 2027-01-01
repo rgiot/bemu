@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 bemu-base = { workspace = true }
+bemu-version = { workspace = true }
 bemu-media = { workspace = true }
 bemu-chips = { workspace = true }
 bemu-input = { workspace = true }

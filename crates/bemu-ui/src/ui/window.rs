@@ -20,6 +20,8 @@ pub struct VirtualInput {
     pub joysticks: Joysticks,
     /// CPC matrix keys held by the virtual keyboard.
     pub(crate) keys_held: Vec<CpcKey>,
+    /// The pause button of the GX4000 held (the P key).
+    pub(crate) pause: bool,
     /// Ctrl is a mouse modifier while Ctrl-clicking a virtual Shift key, not CPC input.
     pub(crate) ctrl_click: bool,
     /// The Keyboard shortcuts window waits for the chord of this command.
@@ -249,6 +251,8 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::CpcPower => crate::catalogue_view::cpc_power(),
         #[cfg(all(feature = "databases", not(target_arch = "wasm32")))]
         View::CpcRulez => crate::catalogue_view::cpc_rulez(),
+        #[cfg(all(feature = "databases", not(target_arch = "wasm32")))]
+        View::Nvg => crate::catalogue_view::nvg(),
         View::Memory => Box::new(Memory {
             id: format!("memory-{copy}"),
             window: MemoryWindow::default(),

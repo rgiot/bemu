@@ -1,0 +1,326 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pause">Pause</string>
+    <string name="menu">Menu</string>
+    <string name="resume">Reprendre</string>
+    <string name="open_file">Ouvrir un fichier</string>
+    <string name="catalogues">Chercher en ligne</string>
+    <string name="keyboard">Clavier</string>
+    <string name="fast_forward">Avance rapide</string>
+    <string name="fast_speed">Rapide ×%1$s</string>
+    <string name="discs">Disquettes</string>
+    <string name="controls_edit">Placer les commandes</string>
+    <string name="screenshot">Partager l’image</string>
+    <string name="screenshot_none">Pas d’image à partager</string>
+    <string name="reset">Redémarrer</string>
+    <string name="settings">Réglages</string>
+    <string name="no_program">Amstrad CPC</string>
+    <string name="monitor">Moniteur</string>
+    <string name="monitor_ctm">Couleur</string>
+    <string name="monitor_gt65">Vert</string>
+    <string name="monitor_mm12">Gris</string>
+    <string name="monitor_raw">Aucun (pixels bruts)</string>
+    <string name="model">Modèle</string>
+    <string name="crtc">CRTC</string>
+    <string name="crtc_auto">Celui du modèle</string>
+    <string name="restart_title">Redémarrer le CPC ?</string>
+    <string name="restart_text">Ce changement redémarre le CPC. Ce que le programme en cours n’a pas sauvegardé est perdu.</string>
+    <string name="restart">Redémarrer</string>
+    <string name="restart_waiting">Des changements attendent un redémarrage du CPC.</string>
+    <string name="cancel">Annuler</string>
+    <string name="done">Terminé</string>
+    <string name="back">Retour</string>
+    <string name="edit_hint">Faites glisser les commandes. Touchez-en une pour changer sa taille.</string>
+    <string name="smaller">Plus petit</string>
+    <string name="bigger">Plus grand</string>
+    <string name="add_key">Ajouter une touche</string>
+    <string name="remove_key">Retirer</string>
+    <string name="defaults">Par défaut</string>
+    <string name="section_display">Affichage</string>
+    <string name="section_sound">Son et programmes</string>
+    <string name="section_controls">Commandes</string>
+    <string name="section_machine">Machine</string>
+    <string name="section_advanced">Avancé</string>
+    <string name="section_about">À propos</string>
+    <string name="version">bemu %1$s</string>
+    <string name="commit">Commit %1$s sur GitHub</string>
+    <string name="commit_unknown">Construit depuis un commit inconnu</string>
+    <string name="orientation">Orientation de l’écran</string>
+    <string name="orientation_auto">Comme le téléphone</string>
+    <string name="orientation_landscape">Paysage</string>
+    <string name="orientation_portrait">Portrait</string>
+    <string name="sound">Son</string>
+    <string name="autorun">Lancer seuls les disquettes et les cassettes</string>
+    <string name="touch_joystick">Joystick à l’écran</string>
+    <string name="vibrate">Vibrer au toucher</string>
+    <string name="finger">Un doigt sur l’image</string>
+    <string name="finger_none">Rien</string>
+    <string name="finger_kempston">Souris Kempston</string>
+    <string name="finger_amx">Souris AMX</string>
+    <string name="finger_gunstick">Gunstick</string>
+    <string name="rom_language">Langue du CPC</string>
+    <string name="language_auto">Comme le téléphone</string>
+    <string name="extensions">Extensions</string>
+    <string name="m4">Carte M4 (carte SD : le dossier m4sd de l’application)</string>
+    <string name="m4_wifi">WiFi de la M4</string>
+    <string name="rulezcharge">RulezCharge (|RZ, avec la M4 et son WiFi)</string>
+    <string name="unidos">UniDOS</string>
+    <string name="playcity">PlayCity</string>
+    <string name="show_speed">Afficher la vitesse</string>
+    <string name="diagnostics">Mesures de performance</string>
+    <string name="licences">Licences et crédits</string>
+    <string name="no_emulator">L’émulateur n’a pas pu démarrer</string>
+    <string name="copy">Copier</string>
+    <string name="copied">Copié</string>
+    <string name="close">Fermer</string>
+    <string name="crt_dropped">Moniteur désactivé</string>
+    <string name="crt_dropped_text">Ce téléphone est trop lent pour dessiner l’image du moniteur à la vitesse du CPC : les pixels bruts sont affichés à la place. Vous pouvez choisir à nouveau un moniteur dans le menu.</string>
+    <string name="crt_keep">Garder le moniteur</string>
+    <string name="more_discs">%1$d disquettes : changez-en avec Menu, Disquettes</string>
+    <string name="in_drive">%1$s dans le lecteur A</string>
+    <string name="insert_disc">Insérer une disquette</string>
+    <string name="insert_hint">La disquette va dans le lecteur A et le CPC continue.</string>
+    <string name="browse_files">Parcourir les fichiers…</string>
+    <string name="drive_a">Lecteur A</string>
+    <string name="no_disc">Aucune disquette.</string>
+    <string name="discs_hint">Touchez une disquette pour la mettre dans le lecteur. Le CPC continue.</string>
+    <string name="disc_in">▶ %1$s (dans le lecteur)</string>
+    <string name="turn_disc">Retourner la disquette (face %1$s dessus)</string>
+    <string name="insert_another">Insérer une autre disquette…</string>
+    <string name="side_up">Face %1$s dessus</string>
+    <string name="search">Chercher</string>
+    <string name="library_empty">Les programmes que vous ouvrez apparaissent ici. Ouvrez un fichier du téléphone (disquette, cassette, cartouche, instantané, archive), ou cherchez une démo ou un jeu en ligne.</string>
+    <string name="more">Plus</string>
+    <string name="start_again">Relancer</string>
+    <string name="start_original">Relancer avec la disquette d’origine</string>
+    <string name="favourite">Ajouter aux favoris</string>
+    <string name="favourite_not">Retirer des favoris</string>
+    <string name="remove">Supprimer</string>
+    <string name="remove_title">Supprimer %1$s ?</string>
+    <string name="remove_text">Le programme et ses sauvegardes sont supprimés de l’application. Le fichier d’origine n’est pas touché.</string>
+    <string name="home">Accueil</string>
+    <string name="save">Sauver</string>
+    <string name="load">Charger</string>
+    <string name="save_title">Sauver dans…</string>
+    <string name="load_title">Revenir à…</string>
+    <string name="no_save">Aucune sauvegarde.</string>
+    <string name="slot_free">%1$d · libre</string>
+    <string name="replace_title">Remplacer la sauvegarde %1$d ?</string>
+    <string name="replace">Remplacer</string>
+    <string name="saved">Sauvé dans %1$d</string>
+    <string name="not_restored">Cette sauvegarde ne peut plus être lue</string>
+    <string name="demos">Démos</string>
+    <string name="games">Jeux</string>
+    <string name="joystick_show">Montrer le joystick</string>
+    <string name="joystick_hide">Cacher le joystick</string>
+    <string name="nothing_found">Rien trouvé.</string>
+    <string name="get_key">Obtenir une clé</string>
+    <string name="watch">Regarder</string>
+    <string name="play">Jouer</string>
+    <string name="no_download">Aucun fichier à télécharger.</string>
+    <string name="other_files">Autres fichiers (%1$d)</string>
+    <string name="web_page">C’est une page web</string>
+    <string name="web_page_text">Le site donne une page web, pas un fichier à lancer ici :\n%1$s</string>
+    <string name="open_browser">Ouvrir dans le navigateur</string>
+    <string name="captcha">Tapez ce que dit l’image</string>
+    <string name="language_tag">fr</string>
+    <string name="field_value">%1$s : %2$s</string>
+    <string name="key_space">ESPACE</string>
+    <string name="file">Fichier</string>
+    <string name="downloads">%1$s téléchargements</string>
+    <string name="word_type">Type</string>
+    <string name="word_year">Année</string>
+    <string name="word_language">Langue</string>
+    <string name="word_order">Ordre</string>
+    <string name="word_title">Titre</string>
+    <string name="word_newest">Les plus récents</string>
+    <string name="word_last_added">Derniers ajouts</string>
+    <string name="word_all">Tout</string>
+    <string name="word_all_games">Tous les jeux</string>
+    <string name="word_demo">Démo</string>
+    <string name="word_intro">Intro</string>
+    <string name="word_cracktro">Cracktro</string>
+    <string name="word_game">Jeu</string>
+    <string name="word_music">Musique</string>
+    <string name="word_graphics">Graphismes</string>
+    <string name="word_slideshow">Diaporama</string>
+    <string name="word_music_disk">Disquette musicale</string>
+    <string name="word_diskmag">Magazine sur disquette</string>
+    <string name="word_tool">Utilitaire</string>
+    <string name="word_compilation">Compilation</string>
+    <string name="word_arcade">Arcade</string>
+    <string name="word_action">Action</string>
+    <string name="word_adventure">Aventure</string>
+    <string name="word_puzzle">Réflexion</string>
+    <string name="word_sports">Sport</string>
+    <string name="word_strategy">Stratégie</string>
+    <string name="word_board">Jeux de société</string>
+    <string name="word_educational">Éducatif</string>
+    <string name="word_cartridges">Cartouches</string>
+    <string name="word_type_ins">Listings à taper</string>
+    <string name="word_english">Anglais</string>
+    <string name="word_french">Français</string>
+    <string name="word_spanish">Espagnol</string>
+    <string name="word_german">Allemand</string>
+    <string name="word_code">Code</string>
+    <string name="word_text">Textes</string>
+    <string name="word_credits">Auteurs</string>
+    <string name="word_tags">Mots-clés</string>
+    <string name="word_released_at">Présenté à</string>
+    <string name="word_also_known">Autres titres</string>
+    <string name="word_platform">Jeu de plateformes</string>
+    <string name="word_arcade_game">Jeu d’arcade</string>
+    <string name="word_other_game">Autre jeu</string>
+    <string name="word_puzzle_game">Jeu de réflexion</string>
+    <string name="word_board_game">Jeu de société</string>
+    <string name="word_strategy_game">Jeu de stratégie</string>
+    <string name="word_sports_game">Jeu de sport</string>
+    <string name="word_educational_game">Jeu éducatif</string>
+    <string name="word_simulation">Simulation</string>
+    <string name="word_cartridge_game">Jeu en cartouche</string>
+    <string name="word_type_in_game">Jeu à taper</string>
+    <string name="word_text_adventure">Aventure textuelle</string>
+    <string name="word_text_adventure_pictures">Aventure textuelle illustrée</string>
+    <string name="word_graphic_adventure">Aventure graphique</string>
+    <string name="word_arcade_adventure">Aventure et action</string>
+    <string name="word_space_shooter">Tir spatial</string>
+    <string name="word_plane_shooter">Tir aérien</string>
+    <string name="word_space_shooter_3d">Tir spatial en 3D</string>
+    <string name="word_shooter">Jeu de tir</string>
+    <string name="word_beat_em_up">Combat</string>
+    <string name="word_target_shooting">Tir sur cible</string>
+    <string name="word_maze">Labyrinthe</string>
+    <string name="word_exploration">Exploration</string>
+    <string name="word_quiz">Quiz</string>
+    <string name="word_role_playing">Jeu de rôle</string>
+    <string name="word_business">Simulation de gestion</string>
+    <string name="word_ball">Jeu de balle</string>
+    <string name="word_car_racing">Course automobile</string>
+    <string name="word_football">Football</string>
+    <string name="word_football_management">Gestion d’un club de football</string>
+    <string name="word_misc_games">Plusieurs jeux</string>
+    <string name="word_map">Carte</string>
+    <string name="word_music_composer">Composition musicale</string>
+    <string name="word_disc_utility">Utilitaire de disquette</string>
+    <string name="word_art_package">Logiciel de dessin</string>
+    <string name="word_other_program">Autre programme</string>
+    <string name="word_documentation">Documentation</string>
+    <string name="word_emulator">Émulateur</string>
+    <string name="word_cpc_emulator">Émulateur de CPC</string>
+    <string name="word_windows_utility">Utilitaire pour Windows</string>
+    <string name="word_dos_utility">Utilitaire pour MS-DOS</string>
+    <string name="word_cheats">Triches</string>
+    <string name="word_comic">Bande dessinée</string>
+    <string name="word_cartridge">Cartouche</string>
+    <string name="word_italian">Italien</string>
+    <string name="word_greek">Grec</string>
+    <string name="word_portuguese">Portugais</string>
+    <string name="word_dutch">Néerlandais</string>
+    <string name="word_catalan">Catalan</string>
+    <string name="word_starts_with">Pour lancer</string>
+    <string name="word_memory">Mémoire</string>
+    <string name="word_problems">Problèmes</string>
+    <string name="word_basic_11">Demande le BASIC 1.1 (664, 6128)</string>
+    <string name="word_only_128k">Seulement avec 128 Ko</string>
+    <string name="word_only_cpm">Seulement sous CP/M Plus</string>
+    <string name="word_saves_on_tape">Les sauvegardes ne vont que sur cassette</string>
+    <string name="word_not_464">Pas sur un 464</string>
+    <string name="word_not_664">Pas sur un 664</string>
+    <string name="word_not_464_664">Ni sur un 464, ni sur un 664</string>
+    <string name="word_only_plus">Seulement sur un CPC+</string>
+    <string name="word_not_plus">Pas sur un CPC+</string>
+    <string name="word_title_defaced">L’écran de titre a été modifié</string>
+    <string name="word_not_emulators">Pas sur certains émulateurs</string>
+    <string name="word_no_disc_saves">Pas de sauvegarde sur disquette</string>
+    <string name="word_only_464">Seulement sur un 464</string>
+    <string name="word_only_6128">Seulement sur un 6128</string>
+    <string name="word_racing">Course</string>
+    <string name="word_management">Gestion</string>
+    <string name="word_chess">Échecs</string>
+    <string name="word_card_game">Jeu de cartes</string>
+    <string name="word_fruit_machine">Machine à sous</string>
+    <string name="word_pinball">Flipper</string>
+    <string name="word_snake">Serpent</string>
+    <string name="word_karate">Karaté</string>
+    <string name="word_boxing">Boxe</string>
+    <string name="word_tennis">Tennis</string>
+    <string name="word_golf">Golf</string>
+    <string name="word_cricket">Cricket</string>
+    <string name="word_athletics">Athlétisme</string>
+    <string name="word_word_processor">Traitement de texte</string>
+    <string name="word_database">Base de données</string>
+    <string name="word_spreadsheet">Tableur</string>
+    <string name="word_assembler">Assembleur</string>
+    <string name="word_editor">Éditeur</string>
+    <string name="word_inlay">Jaquette</string>
+    <string name="word_clone">Clone de %1$s</string>
+    <string name="word_intro_bytes">Intro en %1$s octets</string>
+    <string name="word_intro_kilobytes">Intro en %1$s Ko</string>
+    <string name="word_bytes">%1$s octets</string>
+    <string name="word_kilobytes">%1$s Ko</string>
+    <string name="api_key">Clé d’API de Demozoo</string>
+    <string name="key_needed">Demozoo demande une clé d’API gratuite, que son site vous donne.</string>
+    <string name="key_refused">Demozoo a refusé cette clé. Entrez-en une autre.</string>
+    <string name="failed">Cela n’a pas fonctionné.</string>
+    <string name="failed_challenge">Le site demande une vérification du navigateur à laquelle l’application ne peut pas répondre. Ouvrez le site dans un navigateur pour obtenir le fichier.</string>
+    <string name="failed_network">Le site est injoignable. Vérifiez la connexion du téléphone.</string>
+    <string name="failed_site">Le site a répondu par une erreur (HTTP %1$s).</string>
+    <string name="failed_answer">Le site a donné une réponse que l’application ne comprend pas.</string>
+    <string name="failed_gone">Le site n’a plus ce programme. Relancez la recherche.</string>
+    <string name="failed_too_big">Le fichier est illisible ou trop gros.</string>
+    <string name="failed_no_disc">Il n’y a pas de disquette dans cette archive.</string>
+    <string name="failed_archive">Il n’y a rien à ouvrir dans cette archive.</string>
+    <string name="failed_not_disc">Ce n’est pas une disquette : seule une disquette va dans le lecteur.</string>
+    <string name="failed_web_page">C’est une page web, pas un programme.</string>
+    <string name="failed_unknown_file">Ce fichier n’est pas pour le CPC : il faut une disquette, une cassette, une cartouche, un instantané ou un programme.</string>
+    <string name="failed_script">Les scripts CSL ne sont joués que par la version pour ordinateur.</string>
+    <string name="failed_song">Seules les musiques YM sont jouées ici.</string>
+    <string name="failed_turn">Il n’y a pas de disquette à retourner dans le lecteur A.</string>
+    <string name="failed_choice">Rien n’a été choisi dans ce fichier.</string>
+    <string name="failed_emulator">L’émulateur s’est arrêté. Fermez l’application et rouvrez-la.</string>
+    <string name="failed_downloads">(les téléchargements n’ont pas pu être lus)</string>
+    <string name="group_cartridge">(cartouche, %1$s Ko)</string>
+    <string name="filter">Filtrer</string>
+    <string name="licences_intro">Le code source de bemu est sous licence MIT ou Apache-2.0. Cette application contient la bibliothèque de disquettes HxC (GPL-3.0) : elle est donc distribuée sous la GNU GPL, version 3. Son code source : https://github.com/rgiot/bemu (et https://github.com/cpcsdk/rust.cpclib). À cause des conditions des ROM et d’une partie de HxC, elle doit être donnée, pas vendue. Ce qui suit est dans l’application sans être de bemu : chaque élément garde la licence de ses auteurs, dans sa langue d’origine.</string>
+    <string name="credits">Crédits : émulation du CRTC et du Gate Array fondée sur les spécifications de l’Amstrad CPC CRTC Compendium, de Longshot (CC BY-NC-ND 4.0). Vérifiée avec la suite de tests Shaker, de Longshot (Logon System) : https://shaker.logonsystem.eu</string>
+    <string name="licences_app">Cette application : GNU General Public License, version 3</string>
+    <string name="licences_roms">ROM</string>
+    <string name="licences_c">Code C et Z80</string>
+    <string name="licences_rust">Bibliothèques Rust</string>
+    <string name="licences_android">Bibliothèques Android</string>
+    <string name="licences_other">Autres</string>
+    <string name="licences_by">Par %1$s</string>
+    <string name="licences_owner">Conditions de l’auteur (voir le texte)</string>
+    <string name="bezel">Le moniteur autour de l’image (téléphone à l’horizontale)</string>
+    <string-array name="report">
+        <item>"L’envoi du dessin est mesuré sur le processeur, pas sur la puce graphique."</item>
+        <item>"Mesures en cours…"</item>
+        <item>"Mise à jour des mesures…"</item>
+        <item>"Émulateur indisponible"</item>
+        <item>"Mesures indisponibles"</item>
+        <item>"surface indisponible"</item>
+        <item>"Calcul du moniteur possible : oui"</item>
+        <item>"Calcul du moniteur possible : non"</item>
+        <item>"Dernière image :"</item>
+        <item>"pas encore dessinée"</item>
+        <item>"Dessin sur son fil :"</item>
+        <item>"Affichage demandé :"</item>
+        <item>"images sautées :"</item>
+        <item>"Dessins tentés :"</item>
+        <item>"Émulation (processeur) :"</item>
+        <item>"Envoi du dessin :"</item>
+        <item>"Attente du rythme :"</item>
+        <item>"Émulation :"</item>
+        <item>"Graphismes :"</item>
+        <item>"Surface :"</item>
+        <item>"Son :"</item>
+        <item>"demandé, indisponible"</item>
+        <item>"actif (tampon"</item>
+        <item>": coupé"</item>
+        <item>"images/s"</item>
+        <item>"ms/image"</item>
+        <item>"ms/image"</item>
+        <item>"ms/essai"</item>
+        <item>" % de 50.08 Hz"</item>
+    </string-array>
+</resources>

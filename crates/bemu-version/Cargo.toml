@@ -1,0 +1,9 @@
+# What a build of bemu is called: the commit it was made from, and its version when that commit is
+# a release's. Alone, for a commit to have only its few users compiled again.
+[package]
+name = "bemu-version"
+version.workspace = true
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Part of bemu, an emulator of the Amstrad CPC. What a build of bemu is called: its commit, and its version when that commit is a release's."
+repository.workspace = true

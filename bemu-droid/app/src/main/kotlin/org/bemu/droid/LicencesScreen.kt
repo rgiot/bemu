@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -92,12 +93,12 @@ private fun loadComponents(context: Context): List<Component> {
         }
 }
 
-private fun kindTitle(kind: String) = when (kind) {
-    "rom" -> "ROMs"
-    "c-library" -> "C and Z80 code"
-    "crate" -> "Rust libraries"
-    "android" -> "Android libraries"
-    else -> "Other"
+private fun kindTitle(kind: String): Int = when (kind) {
+    "rom" -> R.string.licences_roms
+    "c-library" -> R.string.licences_c
+    "crate" -> R.string.licences_rust
+    "android" -> R.string.licences_android
+    else -> R.string.licences_other
 }
 
 /**
@@ -122,22 +123,16 @@ fun LicencesScreen(onClose: () -> Unit) {
                 .padding(12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Licences & credits", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f))
-                TextButton(onClick = onClose) { Text("Close") }
+                Text(stringResource(R.string.licences), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f))
+                TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
             }
             Text(
-                "bemu's source code is under the MIT or the Apache-2.0 licence. This app links the HxC " +
-                    "floppy library (GPL-3.0), so the app itself is distributed under the GNU GPL, version 3. " +
-                    "Its source: https://github.com/rgiot/bemu (and https://github.com/cpcsdk/rust.cpclib). " +
-                    "Because of the ROMs' terms and part of HxC, it must be given away, not sold. " +
-                    "What follows is in the app and is not bemu's own: each keeps its owners' licence.",
+                stringResource(R.string.licences_intro),
                 color = Color(0xFFDDDDDD),
                 fontSize = 13.sp,
             )
             Text(
-                "Credits: CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC " +
-                    "Compendium, by Longshot (CC BY-NC-ND 4.0). Checked with the Shaker test suite, by Longshot " +
-                    "(Logon System): https://shaker.logonsystem.eu",
+                stringResource(R.string.credits),
                 color = Color(0xFFDDDDDD),
                 fontSize = 13.sp,
                 modifier = Modifier.padding(top = 6.dp),
@@ -145,7 +140,7 @@ fun LicencesScreen(onClose: () -> Unit) {
             OutlinedTextField(
                 value = filter,
                 onValueChange = { filter = it },
-                label = { Text("Filter") },
+                label = { Text(stringResource(R.string.filter)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
             )
@@ -154,10 +149,11 @@ fun LicencesScreen(onClose: () -> Unit) {
                 f.isEmpty() || it.name.lowercase().contains(f) || it.license.lowercase().contains(f) ||
                     (it.owner ?: "").lowercase().contains(f)
             }
+            val owners = stringResource(R.string.licences_owner)
             LazyColumn(Modifier.fillMaxSize()) {
                 item {
                     Entry(
-                        title = "This app — GNU General Public License, version 3",
+                        title = stringResource(R.string.licences_app),
                         expanded = "gpl" in open,
                         onToggle = { open = if ("gpl" in open) open - "gpl" else open + "gpl" },
                     ) { LicenceText(gpl) }
@@ -168,7 +164,7 @@ fun LicencesScreen(onClose: () -> Unit) {
                         kind = component.kind
                         item(key = "kind-$kind") {
                             Text(
-                                kindTitle(component.kind),
+                                stringResource(kindTitle(component.kind)),
                                 color = Color(0xFFFFD24D),
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(top = 10.dp, bottom = 4.dp),
@@ -178,12 +174,13 @@ fun LicencesScreen(onClose: () -> Unit) {
                     val key = "${component.kind}/${component.name}/${component.version}"
                     item(key = key) {
                         val version = if (component.version.isEmpty()) "" else " ${component.version}"
+                        val licence = if (component.license.startsWith("Owner's terms")) owners else component.license
                         Entry(
-                            title = "${component.name}$version — ${component.license}",
+                            title = "${component.name}$version — $licence",
                             expanded = key in open,
                             onToggle = { open = if (key in open) open - key else open + key },
                         ) {
-                            component.owner?.let { Text("By $it", color = Color(0xFFBBBBBB), fontSize = 12.sp) }
+                            component.owner?.let { Text(stringResource(R.string.licences_by, it), color = Color(0xFFBBBBBB), fontSize = 12.sp) }
                             component.url?.let { Text(it, color = Color(0xFF80B0FF), fontSize = 12.sp) }
                             component.note?.let { Text(it, color = Color(0xFFBBBBBB), fontSize = 12.sp) }
                             component.texts.forEach { (title, text) ->

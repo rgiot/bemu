@@ -412,6 +412,17 @@ pub extern "system" fn Java_org_bemu_droid_Native_turnDisc(mut env: JNIEnv, _thi
     jstring(&mut env, &disc_answer(answer.recv()))
 }
 
+/// `machine(handle)`: the machine that runs, `{"model": "6128plus", "console": true}`.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_machine(mut env: JNIEnv, _this: JObject, handle: jlong) -> jni::sys::jstring {
+    let answer = unsafe { self::handle(handle) }.and_then(|handle| {
+        let (reply, answer) = channel();
+        handle.send(Command::Machine(reply));
+        answer.recv().ok()
+    });
+    jstring(&mut env, answer.as_deref().unwrap_or("{}"))
+}
+
 /// `discs(handle): String` — the discs at hand for drive A: `{"discs": [{"name", "in_drive"}],
 /// "side": null | "A" | "B"}` (the side up of a disc that can be turned over).
 #[no_mangle]
@@ -430,6 +441,26 @@ pub extern "system" fn Java_org_bemu_droid_Native_reset(_env: JNIEnv, _this: JOb
     if let Some(handle) = unsafe { self::handle(handle) } {
         handle.send(Command::Reset);
     }
+}
+
+/// `fast(handle, on)`: as fast as the phone can (at most 8 times a CPC), without sound.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_fast(_env: JNIEnv, _this: JObject, handle: jlong, on: jboolean) {
+    if let Some(handle) = unsafe { self::handle(handle) } {
+        handle.send(Command::Fast(on != JNI_FALSE));
+    }
+}
+
+/// `picture(handle): byte[]` — the picture shown, without the monitor, as a PNG; null when there
+/// is none.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_picture(mut env: JNIEnv, _this: JObject, handle: jlong) -> jobject {
+    let picture = unsafe { self::handle(handle) }.and_then(|handle| {
+        let (reply, answer) = channel();
+        handle.send(Command::Picture(reply));
+        answer.recv().ok().flatten()
+    });
+    picture.map_or(std::ptr::null_mut(), |png| jbytes(&mut env, &png))
 }
 
 /// `configure(handle, settingsJson): String?` — null, or why the settings were refused.
@@ -532,6 +563,67 @@ pub extern "system" fn Java_org_bemu_droid_Native_save(mut env: JNIEnv, _this: J
     match answer.recv() {
         Ok(Err(e)) => jstring(&mut env, &e),
         _ => std::ptr::null_mut(),
+    }
+}
+
+/// `saveTo(handle, folder): String?` — the machine saved in `folder` with its picture
+/// (`picture.png`): null, or why it could not be.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_saveTo(mut env: JNIEnv, _this: JObject, handle: jlong, folder: JString) -> jni::sys::jstring {
+    let Some(handle) = (unsafe { self::handle(handle) }) else {
+        return jstring(&mut env, "no emulator");
+    };
+    let folder = string(&mut env, &folder);
+    let (reply, answer) = channel();
+    handle.send(Command::SaveTo(folder.into(), reply));
+    match answer.recv() {
+        Ok(Ok(())) => std::ptr::null_mut(),
+        Ok(Err(e)) => jstring(&mut env, &e),
+        Err(_) => jstring(&mut env, "the emulator stopped"),
+    }
+}
+
+/// `loadFrom(handle, folder, restart): String` — the machine saved in `folder` back, or with
+/// `restart` its medium started again: `"ok:"` and the settings of the machine (JSON), or
+/// `"error:"` and why (the machine is left as it was).
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_loadFrom(
+    mut env: JNIEnv,
+    _this: JObject,
+    handle: jlong,
+    folder: JString,
+    restart: jboolean,
+) -> jni::sys::jstring {
+    let Some(handle) = (unsafe { self::handle(handle) }) else {
+        return jstring(&mut env, "error:no emulator");
+    };
+    let folder = string(&mut env, &folder);
+    let (reply, answer) = channel();
+    handle.input.release_keys();
+    handle.send(Command::LoadFrom(folder.into(), restart != JNI_FALSE, reply));
+    jstring(&mut env, &disc_answer(answer.recv()))
+}
+
+/// `afresh(handle, settingsJson): String?` — a CPC as the settings say, with nothing in it: null,
+/// or why it could not be (the machine is left as it was).
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_afresh(mut env: JNIEnv, _this: JObject, handle: jlong, settings: JString) -> jni::sys::jstring {
+    let Some(handle) = (unsafe { self::handle(handle) }) else {
+        return jstring(&mut env, "no emulator");
+    };
+    let settings = string(&mut env, &settings);
+    let error = match Config::from_json(&settings) {
+        Ok(config) => {
+            let (reply, answer) = channel();
+            handle.input.release_keys();
+            handle.send(Command::Afresh(config, reply));
+            answer.recv().unwrap_or(Ok(())).err()
+        }
+        Err(e) => Some(e),
+    };
+    match error {
+        Some(e) => jstring(&mut env, &e),
+        None => std::ptr::null_mut(),
     }
 }
 

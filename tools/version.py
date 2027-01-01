@@ -6,13 +6,17 @@
     tools/version.py --check         fails when a program has another one
     tools/version.py --check v1.0.0  fails too when it is not this tag's
 
-and the version of cpclib, which bemu is built with and takes from crates.io:
+and the version of cpclib, which bemu is built with and takes from crates.io, or at a commit:
 
     tools/version.py --cpclib        says the one of the lockfiles (what is built)
-    tools/version.py --cpclib 0.12.1 asks for it in every Cargo.toml, and writes the lockfiles
+    tools/version.py --cpclib 0.12.1 asks crates.io for it in every Cargo.toml (not a commit any
+                                     more), and writes the lockfiles
+    tools/version.py --cpclib-commit the commit of cpclib bemu takes (nothing when crates.io has it)
+    tools/version.py --cpclib-patch  the cargo configuration that puts the commit of cpclib bemu
+                                     takes in the place of crates.io's (nothing when it takes that)
 
 (`--check` fails too when the Cargo.toml files do not ask for the same one, or when the lockfiles
-do not hold one version of it, from crates.io.)
+do not hold one version of it, from crates.io or from the commit asked. A tag wants crates.io's.)
 
 The workspace's Cargo.toml holds bemu's version, and every dependency of its crates
 (`[workspace.dependencies]`): a crate takes one with `name = { workspace = true }`, and `--check`
@@ -56,6 +60,7 @@ CPCLIB = re.compile(
 LOCKED = re.compile(r'^name = "(cpclib(?:-[a-z0-9-]+)?)"\nversion = "([^"]+)"\n(source = "([^"]*)"\n)?', re.MULTILINE)
 
 # a crate of cpclib asked for at a commit, in a Cargo.toml: `cpclib-cro = { ..., git = "URL", rev = "SHA" }`
+FROM_COMMIT = re.compile(r', git = "[^"]*/rust\.cpclib", rev = "[0-9a-f]{40}"')
 AT_COMMIT = re.compile(r'^cpclib-[a-z0-9-]+ = \{[^}\n]*\bgit = "([^"]+)", rev = "([0-9a-f]{40})"', re.MULTILINE)
 
 
@@ -131,7 +136,7 @@ def cpclib_asked():
 def cpclib_locked(for_a_tag=False):
     """(the version of cpclib in the lockfiles, what is wrong with them).
 
-    A commit of cpclib that Cargo.toml asks for by its `rev` (a crate that is not on crates.io yet) is
+    A commit of cpclib that Cargo.toml asks for by its `rev` (a version that is not on crates.io) is
     let through, but not `for_a_tag`: a release is made of what crates.io has."""
     asked = [] if for_a_tag else AT_COMMIT.findall((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
     known = ("registry+", *(f"git+{url}?rev={rev}#" for url, rev in asked))
@@ -150,12 +155,24 @@ def cpclib_locked(for_a_tag=False):
     return (versions.pop() if len(versions) == 1 else None), wrong
 
 
+def cpclib_patch():
+    """What `cargo package` needs to find cpclib: a package keeps only the version it asks for, which
+    crates.io does not have when bemu takes a commit."""
+    sources = {f"git+{url}?rev={rev}#": (url, rev) for url, rev in AT_COMMIT.findall((ROOT / "Cargo.toml").read_text(encoding="utf-8"))}
+    lines = []
+    for name, _, _, source in LOCKED.findall((ROOT / "Cargo.lock").read_text(encoding="utf-8")):
+        for start, (url, rev) in sources.items():
+            if source.startswith(start):
+                lines.append(f'{name} = {{ git = "{url}", rev = "{rev}" }}')
+    return "\n".join(["[patch.crates-io]", *lines]) if lines else ""
+
+
 def write_cpclib(version):
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         sys.exit(f"{version}: not a version of cpclib (1.2.3)")
     for path in dict.fromkeys(manifests()):
         text = path.read_text(encoding="utf-8")
-        changed = CPCLIB.sub(lambda found: found[0][: found.start(1) - found.start()] + version + '"', text)
+        changed = CPCLIB.sub(lambda found: found[0][: found.start(1) - found.start()] + version + '"', FROM_COMMIT.sub("", text))
         if changed != text:
             path.write_text(changed, encoding="utf-8")
     for folder in LOCKS:
@@ -198,6 +215,10 @@ def main(arguments):
         if wrong:
             sys.exit("\n".join(wrong))
         print(locked)
+    elif arguments == ["--cpclib-commit"]:
+        print(next((rev for _, rev in AT_COMMIT.findall((ROOT / "Cargo.toml").read_text(encoding="utf-8"))), ""))
+    elif arguments == ["--cpclib-patch"]:
+        print(cpclib_patch())
     elif len(arguments) == 2 and arguments[0] == "--cpclib" and not arguments[1].startswith("-"):
         write_cpclib(arguments[1])
     elif len(arguments) == 1 and not arguments[0].startswith("-"):

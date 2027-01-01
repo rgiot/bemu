@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- what the app can hand to another one: the pictures it shares -->
+<paths>
+    <cache-path name="pictures" path="pictures/" />
+</paths>

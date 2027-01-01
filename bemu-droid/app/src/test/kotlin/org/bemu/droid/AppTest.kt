@@ -49,12 +49,12 @@ class SettingsTest {
         // the extensions are off by default: a change is turning them off from on
         val settings = Settings(m4 = true, m4Wifi = true, rulezcharge = true, unidos = true)
         val live = listOf(
-            settings.copy(ctm = false), settings.copy(audio = false),
+            settings.copy(monitor = "raw"), settings.copy(joystick = false), settings.copy(audio = false),
             settings.copy(autorun = false), settings.copy(vibrate = false),
             settings.copy(languageChoice = "en"),
         )
         val hardware = listOf(
-            settings.copy(model = "464"), settings.copy(languageChoice = "fr"),
+            settings.copy(model = "464"), settings.copy(crtc = "0"), settings.copy(languageChoice = "fr"),
             settings.copy(m4 = false), settings.copy(m4Wifi = false),
             settings.copy(rulezcharge = false), settings.copy(unidos = false),
             settings.copy(playcity = true),
@@ -66,8 +66,9 @@ class SettingsTest {
     @Test
     fun theSettingsAreSavedAndReadBack() {
         val s = Settings(
-            model = "464", languageChoice = "fr", ctm = false, m4 = true, m4Wifi = true, rulezcharge = true,
-            unidos = true, playcity = true, vibrate = false,
+            model = "464", languageChoice = "fr", crtc = "1B", monitor = "gt65", m4 = true, m4Wifi = true, rulezcharge = true,
+            unidos = true, playcity = true, vibrate = false, joystick = false, speed = true,
+            landscape = ControlLayout.LANDSCAPE.with(ControlLayout.FIRE, Spot(0.5f, 0.25f, 1.5f)).plusKey("P", 27),
         )
         assertEquals(s, Settings.fromPrefsJson(s.toPrefsJson()))
         // the settings of the first version ("language" saved as English by default, "display"):
@@ -77,7 +78,12 @@ class SettingsTest {
         assertEquals(Settings.AUTO, old!!.languageChoice)
         assertEquals("fr", old.language(Locale.FRANCE))
         assertEquals("en", old.language(Locale.US))
-        assertEquals(false, old.ctm)
+        assertEquals("raw", old.monitor)
+        // the one before this one: the CTM or not
+        assertEquals("raw", Settings.fromPrefsJson("""{"ctm":false,"m4":true}""")!!.monitor)
+        assertEquals("ctm", Settings.fromPrefsJson("""{"ctm":true}""")!!.monitor)
+        // (an extension already chosen is kept)
+        assertEquals(true, Settings.fromPrefsJson("""{"ctm":false,"m4":true}""")!!.m4)
     }
 
     @Test
@@ -88,6 +94,9 @@ class SettingsTest {
             setOf("model", "language", "display", "m4", "m4Wifi", "rulezcharge", "unidos", "playcity", "autorun", "audio", "mouse"),
             keys,
         )
+        val chosen = org.json.JSONObject(Settings(crtc = "1B", monitor = "mm12").toEngineJson(Locale.US))
+        assertEquals("1B", chosen.getString("crtc"))
+        assertEquals("mm12", chosen.getString("display"))
     }
 }
 
@@ -109,6 +118,83 @@ class KeyboardTest {
         // the named keys keep their names; a key without a legend its label
         assertEquals("RET", keycapText(CpcKey("RET", 18), legends))
         assertEquals("Z", keycapText(CpcKey("Z", 71), legends))
+    }
+
+    @Test
+    fun aFingerPressesTheKeyItIsOnOrNearlyTouches() {
+        val board = boardsOf("6128").wide
+        assertEquals(67, board.at(2f, 1.5f)!!.key.number)
+        // RETURN takes two rows, and its lower half is narrower: ] is beside it
+        assertEquals(Keys.RETURN, board.at(13.6f, 1.5f)!!.key.number)
+        assertEquals(19, board.at(13.6f, 2.6f)!!.key.number)
+        assertEquals(Keys.RETURN, board.at(14.5f, 2.6f)!!.key.number)
+        // between the blocks: the nearer one
+        assertEquals(79, board.at(15.05f, 0.5f)!!.key.number)
+        assertEquals(10, board.at(15.13f, 0.5f)!!.key.number)
+        // the corner of the 664's square belongs to the side it is nearer to
+        val square = boardsOf("664").side
+        assertEquals("↑", square.at(0.6f, 0.7f)?.key?.label)
+        assertEquals("←", square.at(0.2f, 1.1f)?.key?.label)
+        assertEquals("COPY", square.at(1.5f, 2f)?.key?.label)
+        // no key is over another one, on any machine, and each has every key of the matrix
+        for (boards in Settings.MODELS.map(::boardsOf)) {
+            for (board in listOf(boards.main, boards.side, boards.wide)) {
+                for (a in board.keys) {
+                    val (x, y) = a.x + a.key.width / 2 to a.y + if (a.isSide) a.height / 2 else 0.5f
+                    assertEquals(a, board.keys.single { it.distance(x, y) == 0f })
+                    assertEquals(true, a.right <= board.width + 0.001f && a.bottom <= board.height)
+                }
+            }
+            assertEquals((0..71).toSet() + 79, boards.wide.keys.map { it.key.number }.toSet())
+            assertEquals(
+                boards.wide.keys.map { it.key.number }.sorted(),
+                (boards.main.keys + boards.side.keys).map { it.key.number }.sorted(),
+            )
+        }
+    }
+
+    private val told = mutableListOf<String>()
+    private val held = HeldKeys { number, down -> told += "$number${if (down) "+" else "-"}" }
+
+    @Test
+    fun shiftTouchedStaysDownForTheNextKey() {
+        held.press(1, Keys.SHIFT)
+        held.release(1)
+        assertEquals(setOf(Keys.SHIFT), held.down)
+        held.press(2, 69)
+        held.release(2)
+        assertEquals(listOf("21+", "69+", "69-", "21-"), told)
+        assertEquals(emptySet<Int>(), held.down)
+    }
+
+    @Test
+    fun shiftHeldServesEveryKeyUntilItIsLetGo() {
+        held.press(1, Keys.SHIFT)
+        for (finger in 2L..3L) {
+            held.press(finger, 69)
+            held.release(finger)
+        }
+        held.release(1)
+        assertEquals(listOf("21+", "69+", "69-", "69+", "69-", "21-"), told)
+    }
+
+    @Test
+    fun shiftTouchedTwiceComesUp() {
+        repeat(2) {
+            held.press(1, Keys.SHIFT)
+            held.release(1)
+        }
+        assertEquals("21-", told.last())
+        assertEquals(emptySet<Int>(), held.down)
+    }
+
+    @Test
+    fun aKeyboardThatGoesLetsEverythingGo() {
+        held.press(1, Keys.CONTROL)
+        held.release(1)
+        held.press(2, 69)
+        held.releaseAll()
+        assertEquals(setOf("23-", "69-"), told.takeLast(2).toSet())
     }
 
     @Test
@@ -141,7 +227,304 @@ class DiscsTest {
 
     @Test
     fun aDiscChangeIsSaidPlainly() {
-        assertEquals("Game (disc 2).dsk in drive A", discMessage("ok:Game (disc 2).dsk"))
-        assertEquals("notes.txt: not a disc", discMessage("error:notes.txt: not a disc"))
+        assertEquals(Said(R.string.in_drive, listOf("Game (disc 2).dsk")), discMessage("ok:Game (disc 2).dsk"))
+        assertEquals(Said(R.string.failed_not_disc), discMessage("error:notes.txt: not a disc (only a disc goes in the drive of a running machine)"))
+    }
+}
+
+class ControlLayoutTest {
+    @Test
+    fun aControlStaysOnTheScreenAndCanAlwaysBeTouched() {
+        val spot = Spot(0.9f, 0.1f).moved(0.5f, -0.5f)
+        assertEquals(Spot(1f, 0f), spot)
+        assertEquals(Spot.MAX_SCALE, spot.resized(100f).scale)
+        assertEquals(Spot.MIN_SCALE, spot.resized(0.001f).scale)
+    }
+
+    @Test
+    fun keysAreAddedOnceMovedAndRemoved() {
+        val layout = ControlLayout.LANDSCAPE.copy(keys = emptyList()).plusKey("P", 27).plusKey("Q", 67)
+        assertEquals(layout, layout.plusKey("P", 27))
+        val moved = layout.with(ControlLayout.KEY + 1, Spot(0.2f, 0.3f))
+        assertEquals(Spot(0.2f, 0.3f), moved.spot(ControlLayout.KEY + 1))
+        assertEquals(listOf("Q"), moved.without(ControlLayout.KEY).keys.map { it.label })
+        // the stick and the fire buttons cannot be removed
+        assertEquals(moved, moved.without(ControlLayout.STICK))
+    }
+
+    @Test
+    fun aDamagedLayoutIsRepaired() {
+        val saved = org.json.JSONObject("""{"stick":{"x":7,"y":-2,"scale":0},"keys":[{"label":"?","number":200}]}""")
+        val layout = ControlLayout.fromJson(saved, ControlLayout.PORTRAIT)
+        assertEquals(Spot(1f, 0f, Spot.MIN_SCALE), layout.stick)
+        assertEquals(ControlLayout.PORTRAIT.fire, layout.fire)
+        assertEquals(emptyList<KeyButton>(), layout.keys)
+    }
+
+    @Test
+    fun everyKeyOfTheCpcCanBeAButton() {
+        // the 80 numbers of the matrix but the joystick's own line (72 to 78)
+        assertEquals((0..71).toSet() + 79, ALL_KEYS.map { it.number }.toSet())
+    }
+}
+
+class GamepadTest {
+    @Test
+    fun theMainButtonIsTheOneOfAOneButtonJoystick() {
+        assertEquals(PadAction.Joy(Joystick.FIRE2), padAction(android.view.KeyEvent.KEYCODE_BUTTON_A))
+        assertEquals(PadAction.Panel, padAction(android.view.KeyEvent.KEYCODE_BUTTON_SELECT))
+        assertEquals(null, padAction(android.view.KeyEvent.KEYCODE_VOLUME_UP))
+    }
+
+    @Test
+    fun theStickAndTheHatBothGiveDirections() {
+        assertEquals(0, axisBits(0.2f, -0.2f, 0f, 0f))
+        assertEquals(Joystick.RIGHT, axisBits(1f, 0f, 0f, 0f))
+        assertEquals(Joystick.UP, axisBits(0f, 0f, 0f, -1f))
+        assertEquals(Joystick.LEFT or Joystick.DOWN, axisBits(-0.8f, 0.8f, 0f, 0f))
+    }
+
+    @Test
+    fun aThumbTakenOffByTheScreenReleasesTheStick() {
+        val sent = mutableListOf<Int>()
+        val state = JoystickState(sent::add)
+        state.release()
+        assertEquals(emptyList<Int>(), sent)
+        state.directions(Joystick.UP)
+        state.fire(Joystick.FIRE2, true)
+        state.release()
+        assertEquals(listOf(Joystick.UP, Joystick.UP or Joystick.FIRE2, 0), sent)
+    }
+}
+
+class LibraryTest {
+    private val root = java.nio.file.Files.createTempDirectory("library").toFile()
+    private val library = Library(java.io.File(root, "library"))
+
+    @org.junit.After
+    fun clean() {
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun aProgramIsThereOnceWhateverItsName() {
+        val gryzor = library.add("../Gryzor_(1987).dsk", byteArrayOf(1, 2), now = 10)
+        assertEquals("Gryzor (1987)", gryzor.title)
+        assertEquals("Gryzor_(1987).dsk", gryzor.file)
+        library.add("klax.zip", byteArrayOf(3), now = 20)
+        assertEquals(listOf("klax", "Gryzor (1987)"), library.programs().map { it.title })
+        // opened again under another name: the same one, the last opened
+        library.favourite(gryzor, true)
+        val again = library.add("copy.dsk", byteArrayOf(1, 2), now = 30)
+        assertEquals(gryzor.id, again.id)
+        assertEquals(true, again.favourite)
+        assertEquals(listOf("Gryzor (1987)", "klax"), library.programs().map { it.title })
+        assertEquals(byteArrayOf(1, 2).toList(), again.medium.readBytes().toList())
+        library.remove(again)
+        assertEquals(listOf("klax"), library.programs().map { it.title })
+        assertEquals(null, library.find(gryzor.id))
+    }
+
+    @Test
+    fun theRecentFilesOfTheVersionsBeforeArePrograms() {
+        val recent = java.io.File(root, "recent").apply { mkdirs() }
+        java.io.File(recent, "old.dsk").apply { writeBytes(byteArrayOf(1)) }.setLastModified(1_000_000)
+        java.io.File(recent, "new.cdt").apply { writeBytes(byteArrayOf(2)) }.setLastModified(2_000_000)
+        library.migrate(recent)
+        assertEquals(listOf("new" to 2_000_000L, "old" to 1_000_000L), library.programs().map { it.title to it.played })
+        assertEquals(false, recent.exists())
+        library.migrate(recent)
+        assertEquals(2, library.programs().size)
+    }
+
+    @Test
+    fun aDamagedProgramIsNotShownAndTheSearchPutsFavouritesFirst() {
+        val a = library.add("Rick Dangerous.dsk", byteArrayOf(1), now = 1)
+        val b = library.add("Rick Dangerous 2.dsk", byteArrayOf(2), now = 2)
+        library.add("Turrican.dsk", byteArrayOf(3), now = 3)
+        library.favourite(a, true)
+        assertEquals(listOf(a.id, b.id), Library.search(library.programs(), "danger RICK").map { it.id })
+        java.io.File(b.folder, "meta.json").writeText("{")
+        assertEquals(2, library.programs().size)
+    }
+
+    @Test
+    fun aProgramSavedComesBackOnItsMachineAndTheChoiceOfTheUserStays() {
+        val chosen = Settings(model = "6128plus", monitor = "gt65", m4 = true)
+        val own = chosen.withMachineOf(
+            """{"model":"464","crtc":1,"language":"en","display":"raw","m4":false,"audio":false}""", Locale.US,
+        )
+        assertEquals(chosen.copy(model = "464", crtc = "1", m4 = false), own)
+        assertEquals("1B", chosen.withMachineOf("""{"model":"464","crtc":"1B"}""", Locale.US).crtc)
+        assertEquals(Settings.AUTO, chosen.withMachineOf("""{"crtc":null}""", Locale.US).crtc)
+        assertEquals("fr", chosen.withMachineOf("""{"language":"fr"}""", Locale.US).languageChoice)
+        assertEquals(chosen, own.withMachineOf(chosen))
+    }
+}
+
+/** What the online catalogues answer. */
+class CatalogueTest {
+    @Test
+    fun theAnswersAreRead() {
+        val form = parseForm("""{"name": "Demozoo", "fields": [{"key": "type", "label": "Type", "kind": "choice",
+            "choices": [{"value": "", "label": "all"}, {"value": "1", "label": "demo"}]}],
+            "secret": {"name": "demozoo", "what": "key", "help_url": "https://x", "set": false}}""").value!!
+        assertEquals(listOf("" to "all", "1" to "demo"), form.fields.single().choices)
+        assertEquals(false, form.secret!!.set)
+        val page = parsePage("""{"entries": [{"id": "1", "title": "Batman Forever", "authors": "Batman Group", "kind": "demo",
+            "date": "2011"}], "number": 0, "more": true, "total": null}""").value!!
+        assertEquals(Entry("1", "Batman Forever", "Batman Group", "demo", "2011"), page.entries.single())
+        assertEquals(null, page.total)
+        assertEquals("$NEEDS_KEY a key", parsePage("""{"error": "$NEEDS_KEY a key"}""").error)
+        assertEquals(null, parseSheet("no json").value)
+        val sheet = parseSheet("""{"title": "T", "authors": ["A"], "links": [{"label": "", "url": "http://x/t.dsk"}], "screenshot": null}""").value!!
+        assertEquals("t.dsk", sheet.links.single().name)
+        assertEquals(null, sheet.screenshot)
+        assertEquals("t.zip", (parseFollowed("""{"type": "file", "name": "t.zip", "token": 3}""") as Followed.File).name)
+        assertEquals("gone", (parseFollowed("""{"error": "gone"}""") as Followed.Failed).error)
+    }
+
+    @Test
+    fun aDemoIsWatchedAGameIsPlayed() {
+        assertEquals(true, isWatched(Shelf.DEMOS, "Demo, 64K Intro"))
+        assertEquals(false, isWatched(Shelf.DEMOS, "Game"))
+        assertEquals(false, isWatched(Shelf.GAMES, ""))
+        val root = java.nio.file.Files.createTempDirectory("library").toFile()
+        val library = Library(root)
+        val demo = library.add("bf.dsk", byteArrayOf(1), about = About("Batman Forever", watched = true))
+        assertEquals("Batman Forever", library.find(demo.id)!!.title)
+        assertEquals(false, library.find(demo.id)!!.joystick)
+        library.joystick(demo, true)
+        assertEquals(true, library.find(demo.id)!!.joystick)
+        // a file opened from the phone: as the settings say
+        assertEquals(null, library.find(library.add("gryzor.dsk", byteArrayOf(2)).id)!!.joystick)
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun aCartridgeChoosesItsMachine() {
+        val running = Running.parse("""{"model": "6128plus", "console": true}""", "6128")
+        assertEquals(Running("6128plus", true), running)
+        assertEquals(true, running.gxPad)
+        assertEquals(false, Running.parse("{}", "464").gxPad)
+    }
+}
+
+/** The app speaks one language at a time. */
+class WordsTest {
+    private val main = java.io.File("src/main")
+
+    private fun texts(folder: String): Map<String, String> {
+        val document = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(java.io.File(main, "res/$folder/strings.xml"))
+        val strings = document.getElementsByTagName("string")
+        return (0 until strings.length).map { strings.item(it) as org.w3c.dom.Element }
+            .filter { it.getAttribute("translatable") != "false" }
+            .associate { it.getAttribute("name") to it.textContent }
+    }
+
+    private fun report(folder: String): List<String> {
+        val items = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(java.io.File(main, "res/$folder/strings.xml")).getElementsByTagName("item")
+        return (0 until items.length).map { items.item(it).textContent.removeSurrounding("\"") }
+    }
+
+    @Test
+    fun everyTextIsInBothLanguages() {
+        val english = texts("values")
+        val french = texts("values-fr")
+        assertEquals(english.keys, french.keys)
+        val holes = Regex("""%\d\$[sd]""")
+        english.forEach { (name, text) ->
+            assertEquals(name, holes.findAll(text).map { it.value }.toSet(), holes.findAll(french.getValue(name)).map { it.value }.toSet())
+        }
+        assertEquals(REPORT, report("values"))
+        assertEquals(REPORT.size, report("values-fr").size)
+    }
+
+    /** No text written in the code, but for names. */
+    @Test
+    fun theScreensHaveNoTextOfTheirOwn() {
+        val names = setOf("BASIC", "bemu")
+        val literal = Regex("""(?:\bText\(|\bToolButton2\(|makeText\([^,]*,|title = |label = )\s*"([^"]*)"""")
+        val found = java.io.File(main, "kotlin").walk().filter { it.extension == "kt" }.flatMap { file ->
+            literal.findAll(file.readText()).map { it.groupValues[1].replace(Regex("""\$\{[^}]*\}|\$\w+"""), "") }
+                .filter { text -> text !in names && text.contains(Regex("[A-Za-z]{3}")) }.map { "${file.name}: $it" }
+        }.toList()
+        // (a label for the tools, not for the user)
+        assertEquals(listOf("PlayerScreen.kt: controls"), found)
+    }
+
+    @Test
+    fun theWordsOfTheCataloguesAreKnown() {
+        // those of the filters of Demozoo, Pouet and NVG
+        listOf("all", "demo", "intro", "cracktro", "game", "music disk", "diskmag", "tool", "music", "graphics", "All", "Disk mag",
+            "Slideshow", "256 bytes", "4k", "Type", "Year", "Language", "Order", "All games", "Board games", "Type-ins", "Newest",
+            "Last added to NVG", "Everything").forEach { assertEquals(it, true, wordOf(it) != null) }
+        assertEquals(Said(R.string.word_intro_kilobytes, listOf("64")), wordOf("64K Intro"))
+        assertEquals(Said(R.string.word_intro_bytes, listOf("256")), wordOf("256b intro"))
+        assertEquals(null, wordOf("Batman Forever"))
+        // NVG's genres, in one word of the app or in several
+        assertEquals(listOf(Said(R.string.word_platform), Said(R.string.word_shooter)), genres("Platform game/shoot-'em-up"))
+        assertEquals(listOf(Said(R.string.word_text_adventure_pictures)), genres("Text adventure with graphics (GAC)"))
+        assertEquals(listOf(Said(R.string.word_racing)), genres("Motorbike racing"))
+        assertEquals(listOf(Said(R.string.word_clone, listOf("Pac-Man"))), genres("Pac-Man clone"))
+        listOf("Starts with", "Memory", "Problems", "Italian", "128K only").forEach { assertEquals(it, true, wordOf(it) != null) }
+        assertEquals(R.string.failed_gone, reasonOf("games/a.zip: not in the index of NVG").text)
+    }
+
+    @Test
+    fun theErrorsAreTold() {
+        mapOf(
+            "needs-key: Demozoo needs an API key (get one at https://demozoo.org/account/)" to R.string.key_needed,
+            "needs-key: Demozoo refused the API key (https://x: HTTP 401)" to R.string.key_refused,
+            "https://x: Dns Failed" to R.string.failed_network,
+            "error:game.zip: nothing to open in this archive" to R.string.failed_archive,
+            "error:notes.txt: not a disc, a cartridge, a snapshot, a tape or an AMSDOS file" to R.string.failed_unknown_file,
+            "error:no disc to turn over in drive A" to R.string.failed_turn,
+            "something else" to R.string.failed,
+        ).forEach { (error, text) -> assertEquals(error, Said(text), reasonOf(error)) }
+        assertEquals(Said(R.string.failed_site, listOf("503")), reasonOf("https://x: HTTP 503"))
+    }
+
+    @Test
+    fun theMeasurementsAreInFrench() {
+        val report = "Graphics: Mali-G78 (Vulkan)\nEmulation: 50.1 frames/s (100% of 50.08 Hz)\nCPU emulation: 3.2 ms/frame\nSound: off"
+        assertEquals(
+            "Graphismes : Mali-G78 (Vulkan)\nÉmulation : 50,1 images/s (100 % de 50,08 Hz)\nÉmulation (processeur) : 3,2 ms/image\nSon : coupé",
+            translated(report, report("values-fr"), ',').replace('\u00a0', ' '),
+        )
+        assertEquals(report, translated(report, REPORT, '.'))
+    }
+}
+
+class BezelTest {
+    @Test
+    fun theMonitorFillsTheHeightAndThePictureStays4By3() {
+        val bezel = Bezel.fit(2000f, 900f)!!
+        assertEquals(4f / 3f, bezel.screen.width / bezel.screen.height, 0.001f)
+        assertEquals(1000f, bezel.screen.center.x, 0.1f)
+        assertEquals(900f, bezel.cabinet.height, 0.1f)
+        assertEquals(true, bezel.cabinet.left >= 0f && bezel.cabinet.right <= 2000f)
+        // no room on the sides of a 4:3 screen: the picture alone
+        assertEquals(null, Bezel.fit(1200f, 1000f))
+    }
+
+    @Test
+    fun itIsAnOptionAndIsKept() {
+        assertEquals(false, Settings().bezel)
+        assertEquals(true, Settings.fromPrefsJson(Settings(bezel = true).toPrefsJson())!!.bezel)
+        // (the settings of a version before)
+        assertEquals(false, Settings.fromPrefsJson(Settings().toPrefsJson().replace("\"bezel\"", "\"before\""))!!.bezel)
+    }
+}
+
+class BuiltTest {
+    @Test
+    fun aBuildHasTheNameOfAVersionOnlyWithItsTag() {
+        val commit = BuildConfig.COMMIT
+        assertEquals(commit, true, commit.isEmpty() || Regex("[0-9a-f]{40}").matches(commit))
+        val name = BuildConfig.TAG.ifEmpty { commit.take(8).ifEmpty { "unknown build" } }
+        assertEquals(name, BuildConfig.VERSION_NAME)
     }
 }

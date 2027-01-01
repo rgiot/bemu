@@ -10,6 +10,9 @@ use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use cpclib_bndbuild::cpclib_common::clap::Parser;
+use cpclib_bndbuild::BndBuildArgs;
+
 use crate::cpclib_tools::Tool;
 use crate::language_server::in_path;
 use crate::tool_output::plain;
@@ -30,15 +33,15 @@ pub fn asked() -> Option<i32> {
     args.next().filter(|first| first == ASKED)?;
     let args: Vec<_> = std::iter::once(name).chain(args).collect();
     let run = move || {
-        let matches = match cpclib_bndbuild::build_args_parser().try_get_matches_from(args) {
-            Ok(matches) => matches,
+        let args = match BndBuildArgs::try_parse_from(args) {
+            Ok(args) => args,
             Err(e) => {
                 let _ = e.print();
                 return e.exit_code();
             }
         };
         let observer = cpclib_bndbuild::event::BndBuilderObserverRc::new_default();
-        match cpclib_bndbuild::process_matches_with_observer(&matches, observer) {
+        match cpclib_bndbuild::process_with_observer(&args, observer) {
             Ok(()) => 0,
             Err(e) => {
                 eprintln!("Failure\n{e}");

@@ -1,4 +1,4 @@
-//! The online catalogues (Demozoo, Pouet, CPC Power, CPCRulez) for the app, as JSON: what
+//! The online catalogues (Demozoo, Pouet, CPC Power, CPCRulez, NVG) for the app, as JSON: what
 //! `jni_api` gives Kotlin. One HTTP client, one instance of each catalogue, created when first
 //! used. Plain Rust (the calls block: the app calls them off its main thread); no lock is held
 //! across a network call.
@@ -23,11 +23,12 @@ const KEPT: usize = 6;
 type Make = fn(Arc<Client>) -> Arc<dyn Catalogue>;
 
 /// The catalogues, by the name Kotlin uses.
-const NAMES: [(&str, Make); 4] = [
+const NAMES: [(&str, Make); 5] = [
     ("demozoo", |c| Arc::new(cpclib_amstrad_database::demozoo_api::DemozooApi::new(c))),
     ("pouet", |c| Arc::new(cpclib_amstrad_database::pouet_api::PouetApi::new(c))),
     ("power", |c| Arc::new(cpclib_amstrad_database::power::CpcPower::new(c))),
     ("rulez", |c| Arc::new(cpclib_amstrad_database::rulez::CpcRulez::new(c))),
+    ("nvg", |c| Arc::new(cpclib_amstrad_database::nvg::Nvg::new(c))),
 ];
 
 #[derive(Default)]
@@ -103,7 +104,7 @@ fn sheet_json(sheet: &Sheet) -> Value {
 }
 
 impl Catalogues {
-    /// The catalogue `name` (`demozoo`, `pouet`, `power`, `rulez`).
+    /// The catalogue `name` (`demozoo`, `pouet`, `power`, `rulez`, `nvg`).
     fn get(&self, name: &str) -> Result<Arc<dyn Catalogue>, String> {
         let (key, make) = NAMES
             .iter()
