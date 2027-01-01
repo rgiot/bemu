@@ -32,7 +32,7 @@ Software (`xml_disk/packer/lzw.c`) whose licence forbids revenue-bearing use.
 
 Everything bemu's binaries contain and is not its author's, with its licence text, is listed in
 [crates/bemu-ui/licenses.json](crates/bemu-ui/licenses.json). The desktop window and the web page show it
-in Help > Third-party licences, and the Android app in Settings > Licences.
+in Help > Third-party licences, and the Android app in Settings > Licences & credits.
 `tools/licenses.py` writes that file from Cargo's dependency graph (the crates linked into each
 build) and from [third_party/extra.json](third_party/extra.json) (what Cargo does not know). The CI
 checks that it is up to date.
@@ -68,6 +68,20 @@ of these files as they are.
 
 Anyone who owns one of these and does not want it here can ask for its removal. Each sits behind
 a Cargo feature (`os-unidos`, `os-parados`, `os-symbos`, `app-orgams`, `app-hxc`, `app-catrun`, `ext-m4`, `ext-m4-wifi`, `ext-multiface`, `ext-speech`, `ext-ulifac`, `ext-vortex`), so a build can also leave it out.
+
+### The Amstrad CPC CRTC Compendium, Shaker, CSL and SSM
+
+CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC Compendium, by Longshot (CC BY-NC-ND 4.0).
+
+- **The Compendium** (ACCC in the sources) is a document, not a part of bemu's programs: `doc/` has it as
+  published, unmodified, under [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/): its author is to
+  be credited, it may not be used for profit, and a modified version may not be distributed. bemu's sources quote
+  its section numbers; they are written from its specifications and stay under bemu's licence. Its last version is on
+  <https://shaker.logonsystem.eu>.
+- **Shaker**, the test suite of the CRTC and the Gate Array, by Longshot (Logon System), and its CSL scripts
+  (`validation/Shaker_CSL/`) are on the same site. They are test data: bemu's programs do not contain them, its
+  web site runs them.
+- **The CSL and SSM standards** are specified by Longshot (Logon System).
 
 ### The disc drive's sounds
 

@@ -1,4 +1,7 @@
 //! The kinds of Gate Array: the 40010, and what the others change of it.
+//!
+//! CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC Compendium,
+//! by Longshot (CC BY-NC-ND 4.0).
 
 use super::*;
 

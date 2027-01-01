@@ -1,5 +1,8 @@
 //! The CPC+'s part of the picture: the pens on their way, the sprites in front of them, the
 //! splits.
+//!
+//! CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC Compendium,
+//! by Longshot (CC BY-NC-ND 4.0).
 
 use super::*;
 

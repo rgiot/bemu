@@ -102,7 +102,7 @@ private fun kindTitle(kind: String): Int = when (kind) {
 }
 
 /**
- * Settings > Licences: the app's licence, then everything in it that is not bemu's own (the ROMs,
+ * Settings > Licences & credits: the app's licence, its credits, then everything in it that is not bemu's own (the ROMs,
  * the libraries), each with its licence's text.
  */
 @Composable
@@ -130,6 +130,12 @@ fun LicencesScreen(onClose: () -> Unit) {
                 stringResource(R.string.licences_intro),
                 color = Color(0xFFDDDDDD),
                 fontSize = 13.sp,
+            )
+            Text(
+                stringResource(R.string.credits),
+                color = Color(0xFFDDDDDD),
+                fontSize = 13.sp,
+                modifier = Modifier.padding(top = 6.dp),
             )
             OutlinedTextField(
                 value = filter,

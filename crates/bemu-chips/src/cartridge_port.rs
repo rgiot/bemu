@@ -9,6 +9,8 @@ use std::any::Any;
 pub enum CartridgeAnswer {
     /// Nothing the Z80 sees.
     Nothing,
+    /// The Z80 gets this byte in place of the one that was there, for this read only.
+    Byte(u8),
     /// It has written these bytes in the cartridge's memory, each run from an address of it
     /// (page * &4000 + offset): they are there from the next read on.
     Write(Vec<(u32, Vec<u8>)>),
@@ -19,9 +21,15 @@ pub enum CartridgeAnswer {
 
 /// What is in the CPC+'s cartridge slot beside the memory the Z80 reads ([`Cartridge`]).
 pub trait CartridgeDevice: Any {
-    /// The Z80 has read `offset` (0-&3FFF) of the cartridge's page `page`. It has the byte
-    /// that was there: the answer is for the reads that follow.
-    fn read(&mut self, page: u8, offset: u16) -> CartridgeAnswer;
+    /// The Z80 has read `offset` (0-&3FFF) of page `page` of `cartridge`, what is in the
+    /// cartridge's memory. It has the byte that was there: the answer is for the reads that
+    /// follow (but [`CartridgeAnswer::Byte`]).
+    fn read(&mut self, page: u8, offset: u16, cartridge: &Cartridge) -> CartridgeAnswer;
+
+    /// The reads are its own for now: they are no command for the groups of a CRO.
+    fn keeps_the_reads(&self) -> bool {
+        false
+    }
 
     /// The machine is switched on: what the cartridge's memory holds then.
     fn power_on(&mut self) -> Result<Cartridge, String>;

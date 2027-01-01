@@ -69,7 +69,7 @@
     <string name="playcity">PlayCity</string>
     <string name="show_speed">Show the speed</string>
     <string name="diagnostics">Performance diagnostics</string>
-    <string name="licences">Licences</string>
+    <string name="licences">Licences &amp; credits</string>
     <string name="no_emulator">The emulator could not start</string>
     <string name="copy">Copy</string>
     <string name="copied">Copied</string>
@@ -283,6 +283,7 @@
     <string name="group_cartridge">(cartridge, %1$sK)</string>
     <string name="filter">Filter</string>
     <string name="licences_intro">bemu’s source code is under the MIT or the Apache-2.0 licence. This app links the HxC floppy library (GPL-3.0), so the app itself is distributed under the GNU GPL, version 3. Its source: https://github.com/rgiot/bemu (and https://github.com/cpcsdk/rust.cpclib). Because of the ROMs’ terms and part of HxC, it must be given away, not sold. What follows is in the app and is not bemu’s own: each keeps its owners’ licence.</string>
+    <string name="credits">Credits: CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC Compendium, by Longshot (CC BY-NC-ND 4.0). Checked with the Shaker test suite, by Longshot (Logon System): https://shaker.logonsystem.eu</string>
     <string name="licences_app">This app: GNU General Public License, version 3</string>
     <string name="licences_roms">ROMs</string>
     <string name="licences_c">C and Z80 code</string>

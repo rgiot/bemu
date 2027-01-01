@@ -775,7 +775,7 @@
   "id": "shaker-a",
   "title": "Shaker 27, module A",
   "category": "CRTC tests",
-  "description": "Logon System's CRTC test suite, its screens stepped through by a script: VRAM updates, R0 and R13 timing, the Gate Array's pixels, inks and modes. A module is long: it runs for many minutes.",
+  "description": "The CRTC and Gate Array test suite by Longshot (Logon System), its screens stepped through by a script: VRAM updates, R0 and R13 timing, the Gate Array's pixels, inks and modes. A module is long: it runs for many minutes.",
   "files": [
    "validation/Shaker_CSL/shaker27.dsk"
   ],
@@ -799,7 +799,7 @@
   "id": "shaker-b",
   "title": "Shaker 27, module B",
   "category": "CRTC tests",
-  "description": "Logon System's CRTC test suite, its screens stepped through by a script: Interlace, R5, telling CRTC 1A from 1B, the interrupt's delay. A module is long: it runs for many minutes.",
+  "description": "The CRTC and Gate Array test suite by Longshot (Logon System), its screens stepped through by a script: Interlace, R5, telling CRTC 1A from 1B, the interrupt's delay. A module is long: it runs for many minutes.",
   "files": [
    "validation/Shaker_CSL/shaker27.dsk"
   ],
@@ -823,7 +823,7 @@
   "id": "shaker-c",
   "title": "Shaker 27, module C",
   "category": "CRTC tests",
-  "description": "Logon System's CRTC test suite, its screens stepped through by a script: The last line, the frame parity, the added line. A module is long: it runs for many minutes.",
+  "description": "The CRTC and Gate Array test suite by Longshot (Logon System), its screens stepped through by a script: The last line, the frame parity, the added line. A module is long: it runs for many minutes.",
   "files": [
    "validation/Shaker_CSL/shaker27.dsk"
   ],
@@ -847,7 +847,7 @@
   "id": "shaker-d",
   "title": "Shaker 27, module D",
   "category": "CRTC tests",
-  "description": "Logon System's CRTC test suite, its screens stepped through by a script: C-SYNC, the Gate Array's HSYNC and VSYNC. A module is long: it runs for many minutes.",
+  "description": "The CRTC and Gate Array test suite by Longshot (Logon System), its screens stepped through by a script: C-SYNC, the Gate Array's HSYNC and VSYNC. A module is long: it runs for many minutes.",
   "files": [
    "validation/Shaker_CSL/shaker27.dsk"
   ],
@@ -871,7 +871,7 @@
   "id": "shaker-e",
   "title": "Shaker 27, module E",
   "category": "CRTC tests",
-  "description": "Logon System's CRTC test suite, its screens stepped through by a script: R5 stories, C4 and C9 logic. A module is long: it runs for many minutes.",
+  "description": "The CRTC and Gate Array test suite by Longshot (Logon System), its screens stepped through by a script: R5 stories, C4 and C9 logic. A module is long: it runs for many minutes.",
   "files": [
    "validation/Shaker_CSL/shaker27.dsk"
   ],

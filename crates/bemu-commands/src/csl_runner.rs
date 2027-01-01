@@ -17,7 +17,8 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
 use cpclib_csl::{
-    CrtcModel as CslCrtc, CslInstruction, Drive, KeyElement, SpecialKey, parse_csl_with_rich_errors,
+    parse_csl_with_rich_errors, CrtcModel as CslCrtc, CslError, CslInstruction, CslScript, Drive,
+    KeyElement, ResetType, SpecialKey,
 };
 
 use crate::commands::{
@@ -49,6 +50,11 @@ const DISC_CHANGE_US: u64 = 500_000;
 const SSM_WAIT_RELEASE: u16 = 0x0000;
 /// SSM code asking for a screenshot named by `screenshot_name`.
 const SSM_NAMED_SCREENSHOT: u16 = 0xfffe;
+/// SSM code asking for a snapshot named by `snapshot_name`.
+const SSM_NAMED_SNAPSHOT: u16 = 0xffff;
+
+/// The last version of the CSL standard the runner knows.
+const CSL_VERSION: &str = "1.6";
 
 /// Default `wait_ssm0000`/`wait_ssm`/`wait_driveonoff` timeout, in emulated
 /// microseconds: an unattended multi-hour run must not hang forever on a
@@ -99,9 +105,41 @@ fn numbered(script: &cpclib_csl::CslScript, text: &str) -> VecDeque<(usize, CslI
     lines.collect()
 }
 
+/// The script `text`, and a note if it has instructions newer than its `csl_version`: played all the
+/// same (the scripts of the Shaker say 1.0 and use `wait_ssm`, of the 1.5).
+fn parse(text: &str, name: Option<String>) -> Result<(CslScript, Option<String>), CslError> {
+    let error = match parse_csl_with_rich_errors(text, name.clone()) {
+        Ok(script) => return Ok((script, None)),
+        Err(error) => error,
+    };
+    let declared = text
+        .lines()
+        .find_map(|line| line.trim_start().strip_prefix("csl_version "))
+        .and_then(|version| version.split_whitespace().next());
+    match declared {
+        // (of the same length: the instructions stay where they are in the text)
+        Some(version)
+            if error.message.contains("requires CSL version")
+                && version.len() == CSL_VERSION.len() =>
+        {
+            let newer = text.replacen(
+                &format!("csl_version {version}"),
+                &format!("csl_version {CSL_VERSION}"),
+                1,
+            );
+            let script = parse_csl_with_rich_errors(&newer, name)?;
+            Ok((
+                script,
+                Some(format!("played as CSL {CSL_VERSION}: {}", error.message)),
+            ))
+        }
+        _ => Err(error),
+    }
+}
+
 /// What is wrong in the script `text`: the line, from 1, and why.
 pub fn check(text: &str) -> Result<(), (usize, String)> {
-    let parsed = parse_csl_with_rich_errors(text, None);
+    let parsed = parse(text, None);
     parsed.map(drop).map_err(|error| (error.line_col().0, error.message))
 }
 
@@ -533,6 +571,9 @@ pub struct CslRunner {
     line: usize,
     /// The text of the script, whose lines [`Self::script`] has.
     text: std::sync::Arc<str>,
+    /// Its file, and its `csl_version`, for an error.
+    name: String,
+    version: Option<String>,
     waiting: Option<Wait>,
     key_events: VecDeque<KeyEvent>,
     /// When the last scheduled key event is over, in T-states of this machine.
@@ -622,6 +663,8 @@ impl CslRunner {
             hidden: None,
             script: VecDeque::new(),
             text: "".into(),
+            name: "script".into(),
+            version: None,
             line: 0,
             waiting: None,
             key_events: VecDeque::new(),
@@ -859,9 +902,13 @@ impl CslRunner {
     /// from `base_dir`.
     pub fn start_text(&mut self, text: &str, base_dir: impl Into<PathBuf>) -> Result<(), String> {
         self.base_dir = base_dir.into();
-        let script = parse_csl_with_rich_errors(text, None).map_err(|e| e.to_string())?;
+        let (script, note) = parse(text, None).map_err(|e| e.to_string())?;
+        if let Some(note) = note {
+            self.note(note);
+        }
         self.script = numbered(&script, text);
         self.text = text.into();
+        (self.name, self.version) = ("script".into(), None);
         self.waiting = None;
         Ok(())
     }
@@ -869,11 +916,15 @@ impl CslRunner {
     /// The script `name` (from `dir`) replaces what is left of the one playing.
     fn load_script(&mut self, name: &str, dir: &Path) -> Result<(), String> {
         let (path, text) = self.files.script(dir, name)?;
-        let script = parse_csl_with_rich_errors(&text, Some(path.display().to_string()))
+        let (script, note) = parse(&text, Some(path.display().to_string()))
             .map_err(|e| format!("{}: {e}", path.display()))?;
+        if let Some(note) = note {
+            self.note(note);
+        }
         self.base_dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
         self.script = numbered(&script, &text);
         self.text = text.into();
+        (self.name, self.version) = (path.display().to_string(), None);
         self.waiting = None;
         Ok(())
     }
@@ -907,7 +958,8 @@ impl CslRunner {
                             self.log.set_playing(Some(Playing { text: self.text.clone(), line }));
                         }
                         let noted = self.report.ignored.len();
-                        self.execute(&instruction)?;
+                        self.execute(&instruction)
+                            .map_err(|error| self.located(&instruction, &error))?;
                         // told as they happen, not only in the report at the end
                         for note in self.report.ignored.iter().skip(noted) {
                             self.log.push(self.elapsed_us(), format!("note: {note}"));
@@ -1011,6 +1063,17 @@ impl CslRunner {
         }
     }
 
+    /// What the standard asks to tell when a script stops: its name, the line, the instruction, the
+    /// reason, the version of the script and the one supported.
+    fn located(&self, instruction: &CslInstruction, error: &str) -> String {
+        let (name, line, instruction) = (&self.name, self.line, instruction.to_string());
+        let error = error
+            .strip_prefix(&format!("{instruction}: "))
+            .unwrap_or(error);
+        let version = self.version.as_deref().unwrap_or("no csl_version");
+        format!("{name}, line {line}: {instruction}: {error} ({version}; bemu plays up to {CSL_VERSION})")
+    }
+
     /// A note of the report, printed too when verbose.
     fn note(&mut self, note: String) {
         if self.verbose {
@@ -1025,7 +1088,8 @@ impl CslRunner {
     fn execute(&mut self, instruction: &CslInstruction) -> Result<(), String> {
         use CslInstruction::*;
         match instruction {
-            CslVersion(_) | Comment(_) | Empty => {}
+            CslVersion(_) => self.version = Some(instruction.to_string()),
+            Comment(_) | Empty => {}
             InstructionWithComment(inner, _) => return self.execute(inner),
             // the CRTC comes with its machine: 3 is a CPC+'s ASIC, the others are a CPC's. Another
             // variant of the chip fitted (1A, 1B) is fitted at once: Shaker's module B goes from
@@ -1166,6 +1230,25 @@ impl CslRunner {
                     + DISC_CHANGE_US as usize * T_STATES_PER_UNIT;
                 self.waiting = Some(self::Wait::Until(target));
             }
+            // taken as the VSYNC starts
+            Screenshot {
+                wait_vsync: true,
+                scale,
+            } => {
+                self.script.push_front((
+                    self.line,
+                    Screenshot {
+                        wait_vsync: false,
+                        scale: *scale,
+                    },
+                ));
+                self.waiting = Some(self::Wait::VsyncOff);
+            }
+            Snapshot { wait_vsync: true } => {
+                self.script
+                    .push_front((self.line, Snapshot { wait_vsync: false }));
+                self.waiting = Some(self::Wait::VsyncOff);
+            }
             DiskDir(dir) => self.base_dir = resolve(&self.base_dir, dir.as_str()),
             ScreenshotName(name) => self.screenshot_name = Some(name.as_str().to_owned()),
             ScreenshotDir(dir) => {
@@ -1199,6 +1282,7 @@ impl CslRunner {
                     instruction,
                     DiskInsert { .. } | TapeInsert(_) | SnapshotLoad(_) | KeyFromFile(_)
                 );
+                let played = self.elapsed_us();
                 for command in self.commands_of(instruction)? {
                     let id = command.id;
                     match command.execute(self) {
@@ -1213,7 +1297,12 @@ impl CslRunner {
                         Err(error) => self.note(format!("{instruction}: {error}")),
                     }
                 }
-                if matches!(instruction, SnapshotLoad(_)) {
+                if matches!(instruction, Reset(ResetType::Soft)) {
+                    // the same machine goes on, maybe with its clock from 0
+                    let counted = self.elapsed_us() - self.elapsed_before_reset_us;
+                    self.elapsed_before_reset_us = played.saturating_sub(counted);
+                }
+                if matches!(instruction, SnapshotLoad(_) | Reset(ResetType::Soft)) {
                     // the snapshot's keyboard, not the keys typed before
                     self.key_events.clear();
                     self.keys_busy_until = 0;
@@ -1235,7 +1324,7 @@ impl CslRunner {
             .map_err(|e| e.to_string())
         };
         Ok(match instruction {
-            Reset(_) => return self.reset_commands(),
+            Reset(kind) => return self.reset_commands(*kind),
             DiskInsert { drive, filename } => {
                 // `games.zip#side b.dsk`: the archive is the file to find
                 let (path, _) = split_disc_spec(filename.as_str());
@@ -1289,30 +1378,22 @@ impl CslRunner {
                     }),
                 )?]
             }
-            Snapshot { .. } => {
-                let stem = self.snapshot_name.clone().unwrap_or_else(|| "bemu".into());
-                let file = self.numbered(stem.trim_end_matches(".sna"), "sna");
-                let dir = self
-                    .snapshot_dir
-                    .clone()
-                    .unwrap_or_else(|| self.base_dir.clone());
-                let arg = if self.files.on_disk() {
-                    Arg::Path(dir.join(file))
-                } else {
-                    Arg::Text(file)
-                };
-                vec![command("snapshot-save", Some(arg))?]
+            Snapshot { .. } => vec![self.snapshot_command("bemu")?],
+            SnapshotVersion(version) => {
+                if *version == cpclib_csl::SnapshotVersion::V1 {
+                    self.note("snapshot_version 1: not written, a version 3 instead".to_owned());
+                }
+                vec![command(
+                    match version {
+                        cpclib_csl::SnapshotVersion::V2 => "snapshot-version-2",
+                        // the V1 one is not written any more: the closest
+                        cpclib_csl::SnapshotVersion::V1 | cpclib_csl::SnapshotVersion::V3 => {
+                            "snapshot-version-3"
+                        }
+                    },
+                    None,
+                )?]
             }
-            SnapshotVersion(version) => vec![command(
-                match version {
-                    cpclib_csl::SnapshotVersion::V2 => "snapshot-version-2",
-                    // the V1 one is not written any more: the closest
-                    cpclib_csl::SnapshotVersion::V1 | cpclib_csl::SnapshotVersion::V3 => {
-                        "snapshot-version-3"
-                    }
-                },
-                None,
-            )?],
             // named by the runner (see the request)
             Screenshot { scale, .. } => {
                 // the zoom for the request the command makes
@@ -1328,7 +1409,7 @@ impl CslRunner {
                 Some(Arg::Text(format!(
                     "{press_delay} {} {}",
                     delay_after_key.unwrap_or(*press_delay),
-                    delay_after_cr.unwrap_or(*press_delay)
+                    delay_after_cr.or(*delay_after_key).unwrap_or(*press_delay)
                 ))),
             )?],
             KeyOutput(output) => vec![command(
@@ -1362,10 +1443,26 @@ impl CslRunner {
         })
     }
 
+    /// The command that saves a snapshot, named by `snapshot_name`, or else `name`.
+    fn snapshot_command(&mut self, name: &str) -> Result<Command, String> {
+        let stem = self
+            .snapshot_name
+            .clone()
+            .unwrap_or_else(|| name.to_owned());
+        let file = self.numbered(stem.trim_end_matches(".sna"), "sna");
+        let dir = self.snapshot_dir.as_ref().unwrap_or(&self.base_dir);
+        let arg = if self.files.on_disk() {
+            Arg::Path(dir.join(file))
+        } else {
+            Arg::Text(file)
+        };
+        Command::with_arg("snapshot-save", arg).map_err(|e| e.to_string())
+    }
+
     /// `reset`: the machine the script chose (`cpc_model`, `crtc_select`, `gate_array`,
     /// `memory_exp`, `rom_config`) set with the commands of the Machine menu, then switched off
-    /// and on (Machine > Power cycle).
-    fn reset_commands(&mut self) -> Result<Vec<Command>, String> {
+    /// and on (Machine > Power cycle), or reset with its memory kept (`reset soft`).
+    fn reset_commands(&mut self, kind: ResetType) -> Result<Vec<Command>, String> {
         use cpclib_csl::MemoryExpansion::*;
         let mut ids: Vec<String> = Vec::new();
         let mb = &self.motherboard;
@@ -1418,7 +1515,11 @@ impl CslRunner {
             };
             commands.push(Command::with_arg(command, arg).map_err(|e| e.to_string())?);
         }
-        commands.push(Command::new("machine-reset-hard").map_err(|e| e.to_string())?);
+        let reset = match kind {
+            ResetType::Hard => "machine-reset-hard",
+            ResetType::Soft => "machine-reset-soft",
+        };
+        commands.push(Command::new(reset).map_err(|e| e.to_string())?);
         Ok(commands)
     }
 
@@ -1565,6 +1666,19 @@ impl CslRunner {
             self.report.ssm_codes.push(code);
             match code {
                 SSM_WAIT_RELEASE => {}
+                SSM_NAMED_SNAPSHOT => {
+                    let name = format!("BEMU_{}_{code:04X}", self.crtc.number());
+                    self.log
+                        .push(self.elapsed_us(), format!("SSM 0x{code:04X}: snapshot"));
+                    let saved = self
+                        .snapshot_command(&name)
+                        .and_then(|command| command.execute(self).map_err(|e| e.to_string()));
+                    if let Err(error) = saved {
+                        self.note(format!("snapshot {code:04X}: {error}"));
+                    }
+                }
+                // the other FFxx are reserved: marks for other tools, no picture
+                0xff00.. if code != SSM_NAMED_SCREENSHOT => {}
                 // one frame later the picture is the same: the Shaker
                 // programs draw once then spin
                 code => {
@@ -1572,9 +1686,9 @@ impl CslRunner {
                         .then(|| self.screenshot_name.clone())
                         .flatten();
                     if let Err(error) = self.screenshot(Some(code), name.as_deref(), None) {
-                        self.report
-                            .ignored
-                            .push(format!("screenshot {code:04X}: {error}"));
+                        let note = format!("screenshot {code:04X}: {error}");
+                        self.log.push(self.elapsed_us(), format!("note: {note}"));
+                        self.note(note);
                     }
                 }
             }

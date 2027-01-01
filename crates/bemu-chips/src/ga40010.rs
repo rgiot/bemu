@@ -33,6 +33,9 @@
 //! the ASICs of the cost-down CPC and of the CPC+) are this chip with another [`GaKind`]: its
 //! constants are all a Gate Array changes, each FITTED (not drawn on the schematic) and saying
 //! where its value comes from. `Ga<K>` is built once per kind with them as constants.
+//!
+//! CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC Compendium,
+//! by Longshot (CC BY-NC-ND 4.0).
 
 mod characters;
 mod kinds;

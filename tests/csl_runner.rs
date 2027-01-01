@@ -187,6 +187,131 @@ fn wait_ssm_returns_as_soon_as_its_own_code_is_raised() {
     assert!(report.ignored.is_empty(), "{:?}", report.ignored);
 }
 
+/// The reserved codes: FFFE is a screenshot and FFFF a snapshot, named by the script or by the
+/// code, and the others are for other tools: no picture.
+#[test]
+fn the_reserved_ssm_codes_do_what_the_standard_says() {
+    let dir = scratch_dir("ssm_reserved");
+    let play = |code: u16, names: &str| {
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut runner = CslRunner::new(&dir);
+        load_one_ssm_pair(&mut runner, code);
+        let report = runner
+            .run_text(
+                &format!("csl_version 1.5\n{names}wait_ssm 0x{code:04X}\n"),
+                &dir,
+            )
+            .unwrap();
+        assert_eq!(report.ssm_codes, vec![code]);
+        assert!(report.ignored.is_empty(), "{:?}", report.ignored);
+        let mut files: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        files.sort();
+        files
+    };
+    let names = "screenshot_name 'picture'\nsnapshot_name 'state'\n";
+    assert_eq!(play(0xfffe, ""), ["BEMU_0_FFFE.png"]);
+    assert_eq!(play(0xfffe, names), ["picture.png"]);
+    assert_eq!(play(0xffff, ""), ["BEMU_0_FFFF.sna"]);
+    assert_eq!(play(0xffff, names), ["state.sna"]);
+    for marks in [0xfffd, 0xfffc, 0xff12, 0x0000] {
+        assert!(play(marks, names).is_empty(), "{marks:04X}");
+    }
+    assert_eq!(
+        play(0x02e3, names),
+        ["BEMU_0_02E3.png"],
+        "the name is for FFFE"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `reset soft` keeps the memory (the firmware clears the 64K it uses) and the time played.
+#[test]
+fn a_soft_reset_keeps_the_extra_memory() {
+    for (reset, kept) in [("soft", true), ("hard", false)] {
+        let mut runner = CslRunner::new(scratch_dir("reset"));
+        runner.motherboard_mut().write_bank_byte(5, 0x1234, 0xa5);
+        let script = format!("csl_version 1.0\nwait 10000\nreset {reset}\nwait 1000\n");
+        let report = runner.run_text(&script, ".").unwrap();
+        assert!(
+            (11_000..11_100).contains(&report.elapsed_us),
+            "{reset}: {}",
+            report.elapsed_us
+        );
+        assert_eq!(
+            runner.motherboard().read_bank_byte(5, 0x1234) == Some(0xa5),
+            kept,
+            "{reset}"
+        );
+    }
+}
+
+/// `screenshot vsync` and `snapshot vsync` wait for the VSYNC to start.
+#[test]
+fn a_picture_waits_for_the_vsync() {
+    let dir = scratch_dir("vsync");
+    for what in ["screenshot", "snapshot"] {
+        let mut runner = CslRunner::new(&dir);
+        let script = format!("csl_version 1.0\nreset\nwait 1000000\n{what} vsync\n");
+        runner.run_text(&script, &dir).unwrap();
+        assert!(runner.motherboard().crtc_vsync(), "{what}");
+        let before = runner.elapsed_us();
+        runner
+            .run_text(&script.replace("reset\nwait 1000000\n", ""), &dir)
+            .unwrap();
+        let frame = runner.elapsed_us() - before;
+        assert!(
+            (19_900..20_050).contains(&frame),
+            "{what}: the next one, {frame} µs later"
+        );
+    }
+}
+
+/// A script that stops says where, on what and why, with its version and the one supported.
+#[test]
+fn an_error_says_where_the_script_stopped() {
+    let mut runner = CslRunner::new(scratch_dir("error"));
+    let error = runner
+        .run_text(
+            "; a\ncsl_version 1.1\nsnapshot_load 'none.sna'\n",
+            "/nowhere",
+        )
+        .unwrap_err();
+    assert!(
+        error.starts_with("script, line 3: snapshot_load 'none.sna': /nowhere/none.sna: "),
+        "{error}"
+    );
+    assert!(
+        error.ends_with("(csl_version 1.1; bemu plays up to 1.6)"),
+        "{error}"
+    );
+}
+
+/// A script that says 1.0 and waits for a code (CSL 1.5), as the Shaker's: played, with a note.
+#[test]
+fn an_instruction_newer_than_the_script_is_played() {
+    let script = "; a\ncsl_version 1.0\nwait_ssm 0x0102\n";
+    assert_eq!(bemu::csl_runner::check(script), Ok(()));
+    let mut runner = CslRunner::new(scratch_dir("newer"));
+    runner.set_wait_timeout_us(10_000);
+    let report = runner.run_text(script, ".").unwrap();
+    assert!(
+        report.ignored[0].starts_with("played as CSL 1.6: "),
+        "{:?}",
+        report.ignored
+    );
+    assert!(
+        report.ignored[1].contains("SSM code 0102"),
+        "{:?}",
+        report.ignored
+    );
+    // another error is still one
+    assert!(runner.run_text("csl_version 1.0\nwat 1\n", ".").is_err());
+}
+
 #[test]
 fn wait_ssm_gives_up_on_a_code_that_never_comes() {
     let mut runner = CslRunner::new(scratch_dir("wait_ssm_miss"));

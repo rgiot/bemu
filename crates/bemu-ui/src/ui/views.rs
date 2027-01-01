@@ -1464,6 +1464,12 @@ pub(super) fn about(ui: &mut egui::Ui, cx: &mut Cx) {
     ui.label("An Amstrad CPC, CPC+ and GX4000 emulator.");
     ui.label(env!("CARGO_PKG_AUTHORS"));
     ui.label(super::licences::BUILD_LICENCE);
+    ui.separator();
+    ui.strong("Credits");
+    ui.label(super::licences::COMPENDIUM);
+    ui.label(super::licences::SHAKER);
+    ui.hyperlink(super::licences::SHAKER_PAGE);
+    ui.separator();
     widgets::command_button(ui, cx.target, cx.bus, name!("help-licences"), "Third-party licences");
 }
 

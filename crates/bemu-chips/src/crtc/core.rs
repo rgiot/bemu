@@ -1,6 +1,9 @@
 //! The state every CRTC has: the 6845 counter chain, the registers, the pins, the video
 //! pointers and the BORDER/sync bookkeeping that the chips share. What a chip does with it
 //! (and its own extra state) lives in `type0.rs`, `type1.rs`, `type2.rs` and `asic.rs`.
+//!
+//! CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC Compendium,
+//! by Longshot (CC BY-NC-ND 4.0).
 
 use super::model::{DisplaySkew, Registers};
 use super::CrtcPin;

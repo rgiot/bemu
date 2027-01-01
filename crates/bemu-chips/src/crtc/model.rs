@@ -6,6 +6,9 @@
 //! line states, adjustment, interlace counting), its own BORDER and VSYNC rules and its own
 //! register side effects, with its own extra state. [`super::Crtc`] drives the character clock
 //! and calls the chip at each of those points.
+//!
+//! CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC Compendium,
+//! by Longshot (CC BY-NC-ND 4.0).
 
 use std::fmt::Debug;
 

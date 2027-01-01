@@ -8,6 +8,9 @@
 //! References: the "Arnold V" specification issue 1.5 (Amstrad, 1990), Kevin Thacker's
 //! "Extra CPC Plus Hardware Information" (tests on a real 6128+), Quasar CPC's ASIC articles
 //! (OffseT, SNN, Zik).
+//!
+//! CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC Compendium,
+//! by Longshot (CC BY-NC-ND 4.0).
 
 use bemu_base::chip::{Chip, PinsBuffer, ReadAddressChip, ReadDataChip};
 use bemu_base::shortcut::Shortcuts;
