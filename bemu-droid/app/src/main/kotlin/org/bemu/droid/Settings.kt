@@ -54,6 +54,30 @@ data class Settings(
     fun language(locale: Locale = phoneLocale()): String =
         if (languageChoice == AUTO) languageFor(locale) else languageChoice
 
+    /** These settings on the machine of [other]: what [requiresRestart] compares. */
+    fun withMachineOf(other: Settings) = copy(
+        model = other.model, crtc = other.crtc, languageChoice = other.languageChoice, m4 = other.m4, m4Wifi = other.m4Wifi,
+        rulezcharge = other.rulezcharge, unidos = other.unidos, playcity = other.playcity,
+    )
+
+    /** These settings on the machine of a program saved ([json]: the emulator's settings, as [toEngineJson]). */
+    fun withMachineOf(json: String, locale: Locale = phoneLocale()): Settings = try {
+        val o = JSONObject(json)
+        val language = o.optString("language", language(locale))
+        copy(
+            model = o.optString("model", model),
+            crtc = if (o.isNull("crtc")) AUTO else CRTCS.find { it.equals(o.get("crtc").toString().removeSuffix("A"), true) } ?: AUTO,
+            languageChoice = if (language == language(locale)) languageChoice else language,
+            m4 = o.optBoolean("m4"),
+            m4Wifi = o.optBoolean("m4Wifi"),
+            rulezcharge = o.optBoolean("rulezcharge"),
+            unidos = o.optBoolean("unidos"),
+            playcity = o.optBoolean("playcity"),
+        )
+    } catch (e: Exception) {
+        this
+    }
+
     /** What the emulator is configured with. */
     fun toEngineJson(locale: Locale = phoneLocale()): String = JSONObject()
         .put("model", model)

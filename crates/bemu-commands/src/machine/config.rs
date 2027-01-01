@@ -117,6 +117,19 @@ impl Config {
             || self.playcity != other.playcity
     }
 
+    /// This machine with the picture, the sound, the mouse and the autorun of `host`.
+    pub(crate) fn on_the_host_of(self, host: &Self) -> Self {
+        Self {
+            precision: host.precision.clone(),
+            display: host.display.clone(),
+            curvature: host.curvature,
+            autorun: host.autorun,
+            audio: host.audio,
+            mouse: host.mouse.clone(),
+            ..self
+        }
+    }
+
     /// The machine, `model` replacing the configured one (a cartridge needs a CPC+), with its
     /// expansions and ROMs; `sd`: the M4's SD card folder.
     pub fn build(&self, model: Option<CpcModel>, #[allow(unused_variables)] sd: &std::path::Path) -> Result<Motherboard, String> {

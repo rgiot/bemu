@@ -13,7 +13,6 @@
     <string name="screenshot_none">Pas d’image à partager</string>
     <string name="reset">Redémarrer</string>
     <string name="settings">Réglages</string>
-    <string name="quit">Quitter</string>
     <string name="no_program">Amstrad CPC</string>
     <string name="monitor">Moniteur</string>
     <string name="monitor_ctm">Couleur</string>
@@ -76,9 +75,6 @@
     <string name="in_drive">%1$s dans le lecteur A</string>
     <string name="insert_disc">Insérer une disquette</string>
     <string name="insert_hint">La disquette va dans le lecteur A et le CPC continue.</string>
-    <string name="open_hint">Le CPC redémarre avec le fichier. Pour la disquette suivante d’un jeu, utilisez Disquettes.</string>
-    <string name="recent">Récents</string>
-    <string name="browse">Parcourir</string>
     <string name="browse_files">Parcourir les fichiers…</string>
     <string name="drive_a">Lecteur A</string>
     <string name="no_disc">Aucune disquette.</string>
@@ -87,4 +83,25 @@
     <string name="turn_disc">Retourner la disquette (face %1$s dessus)</string>
     <string name="insert_another">Insérer une autre disquette…</string>
     <string name="side_up">Face %1$s dessus</string>
+    <string name="search">Chercher</string>
+    <string name="library_empty">Les programmes que vous ouvrez apparaissent ici. Ouvrez un fichier du téléphone (disquette, cassette, cartouche, snapshot, archive), ou cherchez une démo ou un jeu en ligne.</string>
+    <string name="more">Plus</string>
+    <string name="start_again">Relancer</string>
+    <string name="start_original">Relancer avec la disquette d’origine</string>
+    <string name="favourite">Ajouter aux favoris</string>
+    <string name="favourite_not">Retirer des favoris</string>
+    <string name="remove">Supprimer</string>
+    <string name="remove_title">Supprimer %1$s ?</string>
+    <string name="remove_text">Le programme et ses sauvegardes sont supprimés de l’application. Le fichier d’origine n’est pas touché.</string>
+    <string name="home">Accueil</string>
+    <string name="save">Sauver</string>
+    <string name="load">Charger</string>
+    <string name="save_title">Sauver dans…</string>
+    <string name="load_title">Revenir à…</string>
+    <string name="no_save">Aucune sauvegarde.</string>
+    <string name="slot_free">%1$d · libre</string>
+    <string name="replace_title">Remplacer la sauvegarde %1$d ?</string>
+    <string name="replace">Remplacer</string>
+    <string name="saved">Sauvé dans %1$d</string>
+    <string name="not_restored">Cette sauvegarde ne peut plus être lue</string>
 </resources>

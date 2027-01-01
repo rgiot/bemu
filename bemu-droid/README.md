@@ -19,8 +19,14 @@ bemu-droid/
 
 ## What it does
 
+- **The home screen** has every program you opened, with the picture it was left on. The last one is at the top.
+  - A program left (Menu > Home, another one opened, the app closed) is saved as it is, and a tap brings it back there, on
+    the machine it ran on. "Start again" starts it from the beginning, its discs as the game wrote them; "Start with the
+    original disc" forgets what was written.
+  - Menu > Save and Menu > Load keep four more saves for each program, even in the middle of a load.
+  - Favourites come first. Deleting a program deletes its saves, not the file it was opened from.
 - **Opens discs, tapes, cartridges and snapshots**: `.dsk`, `.hfe`, `.cdt`/`.tzx`/`.wav`/`.voc`, `.cpr`/`.xpr`/`.cro` and `.sna`, plus zip, 7z
-  and tar.gz archives that hold them. You can open them with Menu > Open a file, with "Open with" from a file
+  and tar.gz archives that hold them. You can open them with Open a file on the home screen, with "Open with" from a file
   manager, or by sharing from another app. A cartridge switches the machine to a 6128+.
 - **Autorun** (on by default). Once the machine has booted, the medium starts by itself, as you would start it:
   - A disc gets `RUN"` of its menu or loader, or `|CPM` for a CP/M system disc.
@@ -34,11 +40,10 @@ bemu-droid/
   - "Insert another disc…" adds a disc from a file (or the discs of an archive) the same way.
   - A disc with two sides can be turned over, as in the CPC's 3" drive.
   - A disc taken out keeps what the game wrote on it. Reset starts the game again from its first disc.
-  - Open a file still restarts the CPC with the file chosen.
 - **The CTM644** (on by default): the colour monitor's picture is drawn by the GPU, using the same CRT model as the desktop
   and the web page. It needs Vulkan with compute shaders. Without them the picture is shown raw. If the phone is too
   slow, turn it off in the settings to get the raw picture, which is the cheapest. A CPC+ (or a cartridge) has its CM14.
-- **The menu** pauses the CPC and holds everything there is to do with the program running: open a file, find one online, the
+- **The menu** pauses the CPC and holds everything there is to do with the program running: save and load, the
   keyboard, fast forward, the discs, the place of the controls, the picture shared with another app, reset, the settings,
   the monitor, the model and the CRTC (0, 1A, 1B, 2, 3 or 4, for a demo that wants its own). Back opens it, as does the
   Select button of a gamepad. What restarts the CPC asks first.
@@ -128,7 +133,7 @@ The CI (`.github/workflows/build.yml`) builds the app and tests it:
   `bemu-droid-debug.apk` is the `android-debug` artifact: it is not in the releases.
 - The `android-smoke` job installs the debug APK on an Android emulator and opens a disc as "Open with" would. It
   checks that the disc starts by itself, in both orientations and back from the background, that the menu, the settings
-  and fast forward answer, with no crash. Its
+  and fast forward answer, that a program left comes back (from the home screen, and once the app was ended), with no crash. Its
   screenshots and log are the `android-smoke` artifact. The emulator draws with GLES, so the picture is raw:
   the CTM needs a phone with Vulkan.
 - The `android-profile-symbols` artifact contains unstripped Rust libraries for profiling; use the symbols from the

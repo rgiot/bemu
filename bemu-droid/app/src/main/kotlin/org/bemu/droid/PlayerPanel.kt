@@ -36,8 +36,8 @@ import androidx.compose.ui.unit.dp
 /** What the panel's tiles do: the activity's. */
 interface PanelActions {
     fun resume()
-    fun open()
-    fun catalogues()
+    fun save()
+    fun load()
     fun showKeyboard()
     fun fastForward()
     fun discs()
@@ -45,7 +45,8 @@ interface PanelActions {
     fun sharePicture()
     fun reset()
     fun settings()
-    fun quit()
+    /** To the home screen, the program kept as it is. */
+    fun home()
     fun apply(settings: Settings)
 }
 
@@ -93,8 +94,10 @@ fun PlayerPanel(program: String?, discs: Boolean, settings: Settings, actions: P
                 ) {
                     val tile = Modifier.weight(1f).widthIn(min = 76.dp)
                     Tile(R.string.resume, tile, main = true, onClick = actions::resume)
-                    Tile(R.string.open_file, tile, onClick = actions::open)
-                    Tile(R.string.catalogues, tile, onClick = actions::catalogues)
+                    if (program != null) {
+                        Tile(R.string.save, tile, onClick = actions::save)
+                        Tile(R.string.load, tile, onClick = actions::load)
+                    }
                     Tile(R.string.keyboard, tile, onClick = actions::showKeyboard)
                     Tile(R.string.fast_forward, tile, onClick = actions::fastForward)
                     if (discs) Tile(R.string.discs, tile, onClick = actions::discs)
@@ -102,7 +105,7 @@ fun PlayerPanel(program: String?, discs: Boolean, settings: Settings, actions: P
                     Tile(R.string.screenshot, tile, onClick = actions::sharePicture)
                     Tile(R.string.reset, tile, onClick = { restart = actions::reset })
                     Tile(R.string.settings, tile, onClick = actions::settings)
-                    Tile(R.string.quit, tile, onClick = actions::quit)
+                    Tile(R.string.home, tile, onClick = actions::home)
                 }
                 Choice(stringResource(R.string.monitor), monitorChoices(), settings.monitor) {
                     apply(settings.copy(monitor = it))

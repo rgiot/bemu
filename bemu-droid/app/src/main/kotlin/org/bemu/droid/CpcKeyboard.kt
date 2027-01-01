@@ -178,6 +178,7 @@ private fun DrawScope.drawKey(key: PlacedKey, unit: Size, cap: Cap, down: Boolea
     val small = minOf(unit.width, unit.height)
     val gap = small * 0.035f
     val sunk = if (down) small * 0.05f else 0f
+    if (key.isSide) return drawSide(key, unit, cap, down, sunk)
     fun shape(side: Float, above: Float, below: Float, radius: Float, shift: Float): Path {
         val left = key.x * unit.width + gap + side
         val right = key.right * unit.width - gap - side
@@ -213,6 +214,27 @@ private fun DrawScope.drawKey(key: PlacedKey, unit: Size, cap: Cap, down: Boolea
     )
     drawPath(top, lerp(lit, Color.White, 0.35f), style = Stroke(gap * 0.5f))
     drawLegend(key, unit, if (down) Color.Black else cap.ink, text, small, sunk, measurer)
+}
+
+/** A cursor key of the 664: a side of a square, cut slanting at both ends, COPY in the middle. */
+private fun DrawScope.drawSide(key: PlacedKey, unit: Size, cap: Cap, down: Boolean, sunk: Float) {
+    /** The point [out] from the middle, [along] the side. */
+    fun point(out: Float, along: Float, up: Float = 0f) = Offset(
+        (key.hubX + key.sideX * out - key.sideY * along) * unit.width,
+        (key.hubY + key.sideY * out + key.sideX * along) * unit.height - up,
+    )
+    fun path(points: List<Offset>) = Path().apply { points.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) } }
+    fun quad(near: Float, far: Float, cut: Float, up: Float) =
+        path(listOf(point(near, cut - near, up), point(far, cut - far, up), point(far, far - cut, up), point(near, near - cut, up)))
+            .apply { close() }
+    val small = minOf(unit.width, unit.height)
+    val lift = small * 0.05f - sunk
+    drawPath(quad(0.53f, 1.47f, 0.03f, 0f), lerp(cap.top, Color.Black, 0.42f))
+    val lit = if (down) lerp(cap.top, Color(0xFFFFD24D), 0.55f) else cap.top
+    val top = quad(0.62f, 1.33f, 0.1f, lift)
+    drawPath(top, lit)
+    drawPath(top, lerp(lit, Color.White, 0.35f), style = Stroke(small * 0.02f))
+    drawPath(path(listOf(point(0.93f, -0.22f, lift), point(1.05f, 0f, lift), point(0.93f, 0.22f, lift))), cap.ink, style = Stroke(small * 0.05f))
 }
 
 /** The slanted f of the function keys. */

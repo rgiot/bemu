@@ -131,11 +131,16 @@ class KeyboardTest {
         // between the blocks: the nearer one
         assertEquals(79, board.at(15.05f, 0.5f)!!.key.number)
         assertEquals(10, board.at(15.13f, 0.5f)!!.key.number)
+        // the corner of the 664's square belongs to the side it is nearer to
+        val square = boardsOf("664").side
+        assertEquals("↑", square.at(0.6f, 0.7f)?.key?.label)
+        assertEquals("←", square.at(0.2f, 1.1f)?.key?.label)
+        assertEquals("COPY", square.at(1.5f, 2f)?.key?.label)
         // no key is over another one, on any machine, and each has every key of the matrix
         for (boards in Settings.MODELS.map(::boardsOf)) {
             for (board in listOf(boards.main, boards.side, boards.wide)) {
                 for (a in board.keys) {
-                    val (x, y) = a.x + a.key.width / 2 to a.y + 0.5f
+                    val (x, y) = a.x + a.key.width / 2 to a.y + if (a.isSide) a.height / 2 else 0.5f
                     assertEquals(a, board.keys.single { it.distance(x, y) == 0f })
                     assertEquals(true, a.right <= board.width + 0.001f && a.bottom <= board.height)
                 }
@@ -289,5 +294,70 @@ class GamepadTest {
         state.fire(Joystick.FIRE2, true)
         state.release()
         assertEquals(listOf(Joystick.UP, Joystick.UP or Joystick.FIRE2, 0), sent)
+    }
+}
+
+class LibraryTest {
+    private val root = java.nio.file.Files.createTempDirectory("library").toFile()
+    private val library = Library(java.io.File(root, "library"))
+
+    @org.junit.After
+    fun clean() {
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun aProgramIsThereOnceWhateverItsName() {
+        val gryzor = library.add("../Gryzor_(1987).dsk", byteArrayOf(1, 2), now = 10)
+        assertEquals("Gryzor (1987)", gryzor.title)
+        assertEquals("Gryzor_(1987).dsk", gryzor.file)
+        library.add("klax.zip", byteArrayOf(3), now = 20)
+        assertEquals(listOf("klax", "Gryzor (1987)"), library.programs().map { it.title })
+        // opened again under another name: the same one, the last opened
+        library.favourite(gryzor, true)
+        val again = library.add("copy.dsk", byteArrayOf(1, 2), now = 30)
+        assertEquals(gryzor.id, again.id)
+        assertEquals(true, again.favourite)
+        assertEquals(listOf("Gryzor (1987)", "klax"), library.programs().map { it.title })
+        assertEquals(byteArrayOf(1, 2).toList(), again.medium.readBytes().toList())
+        library.remove(again)
+        assertEquals(listOf("klax"), library.programs().map { it.title })
+        assertEquals(null, library.find(gryzor.id))
+    }
+
+    @Test
+    fun theRecentFilesOfTheVersionsBeforeArePrograms() {
+        val recent = java.io.File(root, "recent").apply { mkdirs() }
+        java.io.File(recent, "old.dsk").apply { writeBytes(byteArrayOf(1)) }.setLastModified(1_000_000)
+        java.io.File(recent, "new.cdt").apply { writeBytes(byteArrayOf(2)) }.setLastModified(2_000_000)
+        library.migrate(recent)
+        assertEquals(listOf("new" to 2_000_000L, "old" to 1_000_000L), library.programs().map { it.title to it.played })
+        assertEquals(false, recent.exists())
+        library.migrate(recent)
+        assertEquals(2, library.programs().size)
+    }
+
+    @Test
+    fun aDamagedProgramIsNotShownAndTheSearchPutsFavouritesFirst() {
+        val a = library.add("Rick Dangerous.dsk", byteArrayOf(1), now = 1)
+        val b = library.add("Rick Dangerous 2.dsk", byteArrayOf(2), now = 2)
+        library.add("Turrican.dsk", byteArrayOf(3), now = 3)
+        library.favourite(a, true)
+        assertEquals(listOf(a.id, b.id), Library.search(library.programs(), "danger RICK").map { it.id })
+        java.io.File(b.folder, "meta.json").writeText("{")
+        assertEquals(2, library.programs().size)
+    }
+
+    @Test
+    fun aProgramSavedComesBackOnItsMachineAndTheChoiceOfTheUserStays() {
+        val chosen = Settings(model = "6128plus", monitor = "gt65", m4 = true)
+        val own = chosen.withMachineOf(
+            """{"model":"464","crtc":1,"language":"en","display":"raw","m4":false,"audio":false}""", Locale.US,
+        )
+        assertEquals(chosen.copy(model = "464", crtc = "1", m4 = false), own)
+        assertEquals("1B", chosen.withMachineOf("""{"model":"464","crtc":"1B"}""", Locale.US).crtc)
+        assertEquals(Settings.AUTO, chosen.withMachineOf("""{"crtc":null}""", Locale.US).crtc)
+        assertEquals("fr", chosen.withMachineOf("""{"language":"fr"}""", Locale.US).languageChoice)
+        assertEquals(chosen, own.withMachineOf(chosen))
     }
 }

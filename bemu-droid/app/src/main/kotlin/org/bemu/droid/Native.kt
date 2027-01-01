@@ -22,6 +22,22 @@ object Native {
     /** The machine saved (settings, medium, snapshot), to come back if Android ends the app: null, or why not. */
     external fun save(handle: Long): String?
 
+    /**
+     * The machine saved in [folder], with its picture ([Program.picture]): null, or why not. Unlike
+     * [save], it comes back whatever the settings then are.
+     */
+    external fun saveTo(handle: Long, folder: String): String?
+
+    /**
+     * The machine saved in [folder] back or, with [restart], its medium started again on a CPC of
+     * the settings, its discs as they were written: "ok:" and the settings of the machine (JSON),
+     * or "error:" and why (the machine is then as it was).
+     */
+    external fun loadFrom(handle: Long, folder: String, restart: Boolean): String
+
+    /** A CPC as [settings] (JSON) say, with nothing in it: null, or why not. */
+    external fun afresh(handle: Long, settings: String): String?
+
     external fun destroy(handle: Long)
 
     /** Drawn in [surface]; null when it is destroyed (returns once nothing draws in it). */

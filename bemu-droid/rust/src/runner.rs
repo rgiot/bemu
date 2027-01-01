@@ -25,6 +25,9 @@ const FRAME: Duration = Duration::from_micros(19_968);
 const FAST_FRAMES: u32 = 4;
 const FAST_MOST: u32 = 8;
 
+/// The picture of a machine saved, beside it.
+const PICTURE_FILE: &str = "picture.png";
+
 pub enum Command {
     /// The surface to draw in (none: it is gone, drop everything drawn in it); answered once done.
     Surface(Option<NativeWindow>, Sender<()>),
@@ -53,6 +56,13 @@ pub enum Command {
     KeepCrt,
     /// The machine saved (the app going to the background); answered once written.
     Save(Sender<Result<(), String>>),
+    /// The machine saved in a folder of the library, with its picture ([`PICTURE_FILE`]).
+    SaveTo(PathBuf, Sender<Result<(), String>>),
+    /// The machine saved in a folder back; `true`: its medium started again instead (see
+    /// `Machine::load_state`). The settings of the machine now there, as JSON.
+    LoadFrom(PathBuf, bool, Sender<Result<String, String>>),
+    /// A CPC as these settings say, with nothing in it.
+    Afresh(Config, Sender<Result<(), String>>),
     TypeText(String),
     Quit,
 }
@@ -223,6 +233,14 @@ impl Runner {
         }
     }
 
+    /// The machine was replaced by another.
+    fn another_machine(&mut self) {
+        self.update_audio();
+        self.next_frame = Instant::now();
+        self.governor.reset();
+        self.reset_performance();
+    }
+
     /// The last picture drawn again: a machine paused draws nothing by itself when its surface or
     /// its monitor changes.
     fn redraw(&mut self) {
@@ -372,6 +390,35 @@ impl Runner {
                 if let Err(e) = &result {
                     log::warn!("the machine could not be saved: {e}");
                 }
+                let _ = reply.send(result);
+            }
+            Command::SaveTo(dir, reply) => {
+                // (first: a picture is frames run, and the machine saved is the one shown)
+                let picture = self.picture();
+                let result = self.machine.save_state(&dir).and_then(|()| {
+                    let path = dir.join(PICTURE_FILE);
+                    match picture {
+                        Some(png) => std::fs::write(&path, png).map_err(|e| format!("{}: {e}", path.display())),
+                        None => Ok(drop(std::fs::remove_file(path))),
+                    }
+                });
+                if let Err(e) = &result {
+                    log::warn!("the machine could not be saved: {e}");
+                }
+                let _ = reply.send(result);
+            }
+            Command::LoadFrom(dir, restart, reply) => {
+                let result = self.machine.load_state(&dir, restart);
+                if let Err(e) = &result {
+                    log::warn!("{}: {e}", dir.display());
+                }
+                self.another_machine();
+                let config = serde_json::to_string(&self.machine.config).unwrap_or_default();
+                let _ = reply.send(result.map(|()| config));
+            }
+            Command::Afresh(config, reply) => {
+                let result = self.machine.start_afresh(config);
+                self.another_machine();
                 let _ = reply.send(result);
             }
             Command::TypeText(text) => self.machine.type_text(&text),

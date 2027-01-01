@@ -215,6 +215,12 @@ struct SavedState {
     in_drive: Option<usize>,
     #[serde(default)]
     turned_over: bool,
+    /// The program is the medium's: see [`Machine::load_state`].
+    #[serde(default)]
+    of_medium: bool,
+    /// Its autorun was not typed yet.
+    #[serde(default)]
+    typing: bool,
 }
 
 /// The name of a file of an archive, without its folders.
@@ -298,6 +304,8 @@ pub struct Machine {
     others: Vec<Disc>,
     /// Which of the discs at hand is in drive A.
     in_drive: Option<usize>,
+    /// The program running came from the medium: a power on starts it again.
+    of_medium: bool,
     audio: Option<AudioConfig>,
 }
 
@@ -314,8 +322,18 @@ impl Machine {
             medium: None,
             others: Vec::new(),
             in_drive: None,
+            of_medium: false,
             audio: None,
         })
+    }
+
+    /// Another CPC just bought, as `config` says: no medium, no disc at hand. The picture, the
+    /// sound and the mouse stay as they are.
+    pub fn start_afresh(&mut self, config: Config) -> Result<(), String> {
+        let mut machine = Self::new(config.on_the_host_of(&self.config), self.sd.clone())?;
+        machine.set_audio(self.audio);
+        *self = machine;
+        Ok(())
     }
 
     /// The sound wanted (none: silent).
@@ -419,9 +437,14 @@ impl Machine {
                 bemu_snapshot::snapshot::load_sna_bytes(&mut self.motherboard, &bytes)
                     .map_err(|e| format!("{name}: {e}"))?;
                 self.typist = None;
+                self.of_medium = false;
                 return Ok(None);
             }
-            Kind::Amsdos => return self.start_program(name, &bytes),
+            Kind::Amsdos => {
+                let typed = self.start_program(name, &bytes)?;
+                self.of_medium = false;
+                return Ok(typed);
+            }
             Kind::Script => return Err(format!("{name}: CSL scripts are played by the desktop emulator")),
             Kind::Song => return Err(format!("{name}: only YM songs are played here")),
         };
@@ -436,7 +459,10 @@ impl Machine {
         let old_others = std::mem::replace(&mut self.others, others);
         let was_in_drive = self.in_drive.take();
         match self.power_on() {
-            Ok(typed) => Ok(typed),
+            Ok(typed) => {
+                self.of_medium = true;
+                Ok(typed)
+            }
             Err(e) => {
                 self.medium = old;
                 self.others = old_others;
@@ -614,6 +640,7 @@ impl Machine {
         match image {
             Ok(image) => {
                 image.start(&mut self.motherboard);
+                self.of_medium = false;
                 Ok(None)
             }
             // a song that cannot be played: what was in the machine is in it again
@@ -710,6 +737,8 @@ impl Machine {
                 .collect(),
             in_drive: self.in_drive,
             turned_over: self.motherboard.fdc().disc_side(FdcDrive::A) != 0,
+            of_medium: self.of_medium,
+            typing: self.typing(),
         };
         let write = |name: &str, bytes: &[u8]| {
             // a state half written is never read
@@ -735,12 +764,46 @@ impl Machine {
     /// The machine saved in `dir` by [`Self::save_state`], if it was saved with `config` (other
     /// settings: a new machine instead), restored as it was, without its autorun.
     pub fn restore(config: Config, sd: PathBuf, dir: &Path) -> Option<Self> {
-        let state: SavedState = serde_json::from_slice(&std::fs::read(dir.join(STATE_FILE)).ok()?).ok()?;
-        if state.config != config {
-            return None;
+        let state = Self::saved(dir).filter(|state| state.config == config)?;
+        Self::restored(state, config, sd, dir)
+    }
+
+    /// What `dir` says of the machine saved in it.
+    fn saved(dir: &Path) -> Option<SavedState> {
+        serde_json::from_slice(&std::fs::read(dir.join(STATE_FILE)).ok()?).ok()
+    }
+
+    /// Become the machine saved in `dir`, which had its own model, ROMs and expansions; the
+    /// picture, the sound and the mouse stay the host's. This machine is left as it is if it
+    /// cannot be.
+    ///
+    /// With `restart`, this machine's settings instead and the medium started again: its discs as
+    /// the CPC wrote them (a machine saved before its autorun was typed starts again too: nothing
+    /// was running). Refused when the program saved was not the medium's (a snapshot, an
+    /// AMSDOS file, a song): a power on would start something else.
+    pub fn load_state(&mut self, dir: &Path, restart: bool) -> Result<(), String> {
+        let state = Self::saved(dir).ok_or_else(|| "nothing saved here".to_owned())?;
+        let host = self.config.clone();
+        let hardware = if restart { host.clone() } else { state.config.clone() };
+        let config = hardware.on_the_host_of(&host);
+        let start = restart || state.typing;
+        if start && !(state.of_medium && state.medium.is_some()) {
+            return Err("this program does not start from its medium".to_owned());
         }
+        let mut machine = Self::restored(state, config, self.sd.clone(), dir)
+            .ok_or_else(|| "the machine saved cannot be read".to_owned())?;
+        if start {
+            machine.reset()?;
+        }
+        machine.set_audio(self.audio);
+        *self = machine;
+        Ok(())
+    }
+
+    fn restored(state: SavedState, config: Config, sd: PathBuf, dir: &Path) -> Option<Self> {
         let sna = std::fs::read(dir.join(SNAPSHOT_FILE)).ok()?;
         let mut machine = Self::new(config, sd).ok()?;
+        machine.of_medium = state.of_medium;
         if let Some((name, kind)) = state.medium {
             machine.medium = Some(Medium {
                 kind: kind_of(&kind)?,
@@ -1032,6 +1095,111 @@ mod tests {
         assert!(Machine::restore(other, sd(), &dir).is_none());
         Machine::forget_state(&dir);
         assert!(Machine::restore(Config::default(), sd(), &dir).is_none());
+    }
+
+    /// Saved in the middle of a load, the machine goes on as the one that was not.
+    fn goes_on_as_if_never_saved(machine: &mut Machine, name: &str) -> Machine {
+        let dir = sd().join(name);
+        Machine::forget_state(&dir);
+        machine.save_state(&dir).unwrap();
+        let mut loaded = Machine::new(Config::default(), sd()).unwrap();
+        loaded.load_state(&dir, false).unwrap();
+        let input = Input::default();
+        for _ in 0..500 {
+            machine.run_frame_hidden(&input);
+            loaded.run_frame_hidden(&input);
+        }
+        assert_eq!(loaded.motherboard.pc(), machine.motherboard.pc());
+        for bank in 0..4 {
+            let differs = (0..0x4000).find(|&at| loaded.motherboard.read_bank_byte(bank, at) != machine.motherboard.read_bank_byte(bank, at));
+            assert_eq!(differs, None, "bank {bank}");
+        }
+        loaded
+    }
+
+    #[test]
+    fn a_machine_saved_while_its_disc_is_read_goes_on() {
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        machine.load("game.dsk", game_disc()).unwrap();
+        let input = Input::default();
+        let reading = (0..500).any(|_| {
+            machine.run_frame_hidden(&input);
+            !machine.typing() && machine.motherboard.fdc().motor() && machine.motherboard.fdc().phase_name() == "execution"
+        });
+        assert!(reading, "the disc is read");
+        assert_ne!(machine.motherboard.read_bank_byte(2, 0x1000), Some(0x42), "not loaded yet");
+        let loaded = goes_on_as_if_never_saved(&mut machine, "state-reading");
+        assert_eq!(loaded.motherboard.read_bank_byte(2, 0x1000), Some(0x42), "GAME.BIN ran");
+    }
+
+    #[test]
+    fn a_machine_saved_while_its_tape_plays_goes_on() {
+        let data: Vec<u8> = (0..4000u32).map(|i| (i * 7) as u8 | 1).collect();
+        let tape = bemu_media::tape::cdt_of_binary("GAME", 0x4000, 0x4000, &data, 2000);
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        machine.load("game.cdt", tape).unwrap();
+        let input = Input::default();
+        let last = |machine: &Machine| machine.motherboard.read_bank_byte(1, 3999) == Some(data[3999]);
+        let begun = (0..4000).any(|_| {
+            machine.run_frame_hidden(&input);
+            machine.motherboard.read_bank_byte(1, 1000) == Some(data[1000])
+        });
+        assert!(begun && !last(&machine), "half loaded");
+        let loaded = goes_on_as_if_never_saved(&mut machine, "state-tape");
+        assert!(loaded.motherboard.tape_deck().unwrap().position_seconds() > 1.0);
+        // (the head moved on: the rest is read)
+        let mut loaded = loaded;
+        assert!((0..3000).any(|_| { loaded.run_frame_hidden(&input); last(&loaded) }), "the whole tape is read");
+    }
+
+    #[test]
+    fn a_program_saved_comes_back_on_its_own_machine_or_starts_again_with_its_disc_as_written() {
+        let dir = sd().join("state-slot");
+        Machine::forget_state(&dir);
+        let old = Config { model: "664".to_owned(), ..Config::default() };
+        let mut machine = Machine::new(old, sd()).unwrap();
+        machine.load("game.dsk", game_disc()).unwrap();
+        // left before its autorun: nothing runs yet, it is started
+        machine.save_state(&dir).unwrap();
+        let mut other = Machine::new(Config { display: "gt65".to_owned(), ..Config::default() }, sd()).unwrap();
+        other.load_state(&dir, false).unwrap();
+        assert!(other.typing(), "started");
+        assert_eq!(other.config.model, "664");
+
+        run_seconds(&mut machine, 7);
+        save(&mut machine, b"SAVED");
+        machine.motherboard.write_bank_byte(1, 0x0123, 0x99);
+        machine.save_state(&dir).unwrap();
+        let mut other = Machine::new(Config { display: "gt65".to_owned(), ..Config::default() }, sd()).unwrap();
+        other.load_state(&dir, false).unwrap();
+        assert_eq!(other.motherboard.model(), CpcModel::Cpc664, "its machine");
+        assert_eq!(other.config.display, "gt65", "this host's monitor");
+        assert_eq!(other.motherboard.read_bank_byte(1, 0x0123), Some(0x99));
+        assert!(!other.typing());
+
+        // started again: the settings of now, the disc as the game wrote it
+        let mut again = Machine::new(Config::default(), sd()).unwrap();
+        again.load_state(&dir, true).unwrap();
+        assert_eq!(again.motherboard.model(), CpcModel::Cpc6128);
+        assert!(again.typing(), "its autorun");
+        assert_eq!(saved(&again), *b"SAVED");
+
+        // a snapshot is not what a power on starts
+        let sna = bemu_snapshot::snapshot::save_sna_bytes(&again.motherboard).unwrap();
+        again.load("game.sna", sna).unwrap();
+        again.save_state(&dir).unwrap();
+        assert!(other.load_state(&dir, true).is_err());
+        assert!(other.load_state(&dir, false).is_ok());
+        // another CPC: nothing of the program stays
+        let mut bare = Machine::new(Config::default(), sd()).unwrap();
+        bare.load("game.dsk", game_disc()).unwrap();
+        bare.start_afresh(Config { model: "464".to_owned(), ..Config::default() }).unwrap();
+        assert_eq!(bare.motherboard.model(), CpcModel::Cpc464);
+        assert!(bare.discs().discs.is_empty() && !bare.typing());
+        // nothing there: the machine is left as it is
+        Machine::forget_state(&dir);
+        assert!(other.load_state(&dir, false).is_err());
+        assert!(other.motherboard.fdc().image(FdcDrive::A).is_some());
     }
 
     #[test]

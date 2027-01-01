@@ -86,12 +86,41 @@ adb shell input keyevent KEYCODE_BACK
 sleep 2
 tap "Fast forward"
 
+# the menu's save, the home screen, and back to the program as it was left
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+tap Save
+sleep 2
+tap "1 · free"
+sleep 2
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+tap Home
+sleep 3
+adb exec-out screencap -p > "$out/home.png"
+tap Resume
+sleep 4
+adb exec-out screencap -p > "$out/resumed.png"
+adb logcat -d -s bemu:I | grep -q "back $name: ok:" || { echo "the program did not come back"; adb logcat -d > "$out/logcat.txt"; exit 1; }
+
 # the background (the machine saved), then back
 adb shell input keyevent KEYCODE_HOME
 sleep 3
 adb shell am start -W -n "$package/.MainActivity"
 sleep 5
 alive || { echo "the app died coming back"; adb logcat -d > "$out/logcat.txt"; exit 1; }
+
+# the app ended, then opened by the user: its home screen has the program, which comes back
+adb shell input keyevent KEYCODE_HOME
+sleep 3
+adb shell am force-stop "$package"
+adb shell am start -W -n "$package/.MainActivity"
+sleep 5
+tap Resume
+sleep 4
+alive || { echo "the app died with a program saved"; adb logcat -d > "$out/logcat.txt"; exit 1; }
+adb exec-out screencap -p > "$out/reopened.png"
+[ "$(adb logcat -d -s bemu:I | grep -c "back $name: ok:")" = 2 ] || { echo "the program did not come back once reopened"; adb logcat -d > "$out/logcat.txt"; exit 1; }
 
 adb logcat -d > "$out/logcat.txt"
 echo "--- the app's log"

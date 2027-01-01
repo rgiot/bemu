@@ -555,6 +555,67 @@ pub extern "system" fn Java_org_bemu_droid_Native_save(mut env: JNIEnv, _this: J
     }
 }
 
+/// `saveTo(handle, folder): String?` — the machine saved in `folder` with its picture
+/// (`picture.png`): null, or why it could not be.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_saveTo(mut env: JNIEnv, _this: JObject, handle: jlong, folder: JString) -> jni::sys::jstring {
+    let Some(handle) = (unsafe { self::handle(handle) }) else {
+        return jstring(&mut env, "no emulator");
+    };
+    let folder = string(&mut env, &folder);
+    let (reply, answer) = channel();
+    handle.send(Command::SaveTo(folder.into(), reply));
+    match answer.recv() {
+        Ok(Ok(())) => std::ptr::null_mut(),
+        Ok(Err(e)) => jstring(&mut env, &e),
+        Err(_) => jstring(&mut env, "the emulator stopped"),
+    }
+}
+
+/// `loadFrom(handle, folder, restart): String` — the machine saved in `folder` back, or with
+/// `restart` its medium started again: `"ok:"` and the settings of the machine (JSON), or
+/// `"error:"` and why (the machine is left as it was).
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_loadFrom(
+    mut env: JNIEnv,
+    _this: JObject,
+    handle: jlong,
+    folder: JString,
+    restart: jboolean,
+) -> jni::sys::jstring {
+    let Some(handle) = (unsafe { self::handle(handle) }) else {
+        return jstring(&mut env, "error:no emulator");
+    };
+    let folder = string(&mut env, &folder);
+    let (reply, answer) = channel();
+    handle.input.release_keys();
+    handle.send(Command::LoadFrom(folder.into(), restart != JNI_FALSE, reply));
+    jstring(&mut env, &disc_answer(answer.recv()))
+}
+
+/// `afresh(handle, settingsJson): String?` — a CPC as the settings say, with nothing in it: null,
+/// or why it could not be (the machine is left as it was).
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_afresh(mut env: JNIEnv, _this: JObject, handle: jlong, settings: JString) -> jni::sys::jstring {
+    let Some(handle) = (unsafe { self::handle(handle) }) else {
+        return jstring(&mut env, "no emulator");
+    };
+    let settings = string(&mut env, &settings);
+    let error = match Config::from_json(&settings) {
+        Ok(config) => {
+            let (reply, answer) = channel();
+            handle.input.release_keys();
+            handle.send(Command::Afresh(config, reply));
+            answer.recv().unwrap_or(Ok(())).err()
+        }
+        Err(e) => Some(e),
+    };
+    match error {
+        Some(e) => jstring(&mut env, &e),
+        None => std::ptr::null_mut(),
+    }
+}
+
 /// `takeCrtDropped(handle): Boolean`: whether the phone was found too slow for the CRT since the
 /// last call (the picture is raw now: the app says so).
 #[no_mangle]

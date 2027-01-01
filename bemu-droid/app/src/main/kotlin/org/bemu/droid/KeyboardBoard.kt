@@ -1,5 +1,6 @@
 package org.bemu.droid
 
+import kotlin.math.abs
 import kotlin.math.hypot
 
 /** A key: its label, the firmware's key number (matrix line * 8 + bit), its width in key units. */
@@ -15,21 +16,38 @@ object Keys {
     const val ONE = 64
 }
 
-/** Where a key is on its board, in key units. [step]: its lower half starts that much further right (RETURN). */
+/**
+ * Where a key is on its board, in key units. [step]: its lower half starts that much further right
+ * (RETURN). ([sideX], [sideY]): a cursor key of the 664, a side of the square around COPY, which way
+ * it is from there.
+ */
 data class PlacedKey(
     val key: CpcKey,
     val x: Float,
     val y: Float,
     val height: Float = 1f,
     val step: Float = 0f,
+    val sideX: Int = 0,
+    val sideY: Int = 0,
 ) {
+    val isSide get() = sideX != 0 || sideY != 0
+
+    /** The middle of the square it is a side of. */
+    val hubX get() = x + key.width / 2 - sideX
+    val hubY get() = y + height / 2 - sideY
+
     val right get() = x + key.width
     val bottom get() = y + height
 
     /** How far ([px], [py]) is from it, in key units: 0 on it. */
     fun distance(px: Float, py: Float): Float {
         val left = if (py > y + height / 2) x + step else x
-        return hypot(maxOf(left - px, px - right, 0f), maxOf(y - py, py - bottom, 0f))
+        val beside = hypot(maxOf(left - px, px - right, 0f), maxOf(y - py, py - bottom, 0f))
+        if (!isSide) return beside
+        // (the corners of the square: the side they are nearer to)
+        val along = (px - hubX) * sideX + (py - hubY) * sideY
+        val across = abs((px - hubX) * sideY + (py - hubY) * sideX)
+        return beside + maxOf(across - along, 0f)
     }
 }
 
@@ -97,22 +115,40 @@ private val BOARDS_6128: CpcBoards = run {
 
 /**
  * The 464 and the 664: a big ENTER, CTRL after the space bar, the cursor keys in a cross around
- * COPY. The cross is above the numeric pad on the machine, where a phone has its picture: beside it.
+ * COPY ([square]: the four sides of a square, as on the 664). They are above the numeric pad on the
+ * machine, where a phone has its picture: beside it.
  */
-private val BOARDS_464: CpcBoards = run {
+private fun oldBoards(square: Boolean): CpcBoards {
     val main = letters("ENTER", 1.25f, 2f) + row(4f, 3.25f, CpcKey("", Keys.SPACE, 9f), CpcKey("CTRL", Keys.CONTROL))
     fun pad(x: Float, y: Float) = functions(x, y) + row(y + 3, x, CpcKey("f0", 15), CpcKey("f.", 7), CpcKey("ENTER", 6))
-    fun cross(x: Float, y: Float) = row(y, x + 1, CpcKey("↑", 0)) +
-        row(y + 1, x, CpcKey("←", 8), CpcKey("COPY", 9), CpcKey("→", 1)) + row(y + 2, x + 1, CpcKey("↓", 2))
-    CpcBoards(
+    fun cross(x: Float, y: Float) = if (square) {
+        listOf(
+            PlacedKey(CpcKey("↑", 0, 3f), x, y, sideY = -1),
+            PlacedKey(CpcKey("←", 8), x, y, height = 3f, sideX = -1),
+            PlacedKey(CpcKey("COPY", 9), x + 1, y + 1),
+            PlacedKey(CpcKey("→", 1), x + 2, y, height = 3f, sideX = 1),
+            PlacedKey(CpcKey("↓", 2, 3f), x, y + 2, sideY = 1),
+        )
+    } else {
+        row(y, x + 1, CpcKey("↑", 0)) + row(y + 1, x, CpcKey("←", 8), CpcKey("COPY", 9), CpcKey("→", 1)) +
+            row(y + 2, x + 1, CpcKey("↓", 2))
+    }
+    return CpcBoards(
         KeyBoard(main, 15.25f, 5f),
         KeyBoard(cross(0f, 0.5f) + pad(3.5f, 0f), 6.5f, 4f),
         KeyBoard(main + pad(15.55f, 1f) + cross(18.8f, 1f), 21.8f, 5f),
     )
 }
 
+private val BOARDS_464 = oldBoards(square = false)
+private val BOARDS_664 = oldBoards(square = true)
+
 /** The keyboard of [model] (a GX4000, which has none, gets its sisters'). */
-fun boardsOf(model: String): CpcBoards = if (model == "464" || model == "664") BOARDS_464 else BOARDS_6128
+fun boardsOf(model: String): CpcBoards = when (model) {
+    "464" -> BOARDS_464
+    "664" -> BOARDS_664
+    else -> BOARDS_6128
+}
 
 /** Every key once: what a button over the game can be. */
 val ALL_KEYS: List<CpcKey> = BOARDS_6128.wide.keys.map { if (it.key.number == Keys.SPACE) CpcKey("SPACE", Keys.SPACE) else it.key }
