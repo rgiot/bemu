@@ -179,12 +179,15 @@ struct Folder(Utf8PathBuf);
 
 impl Folder {
     fn new() -> Result<Self, String> {
+        // (numbered: two sources assembled at once may see the same time, and would share a folder)
+        static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let base = std::env::temp_dir().join(format!(
-            "bemu-asm-{}-{}",
+            "bemu-asm-{}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos())
+                .map_or(0, |d| d.as_nanos()),
+            COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&base).map_err(|e| format!("{}: {e}", base.display()))?;
         Utf8PathBuf::from_path_buf(base)
@@ -354,6 +357,18 @@ mod test {
         let made = assemble(&source("basm", " org &4000\n nop\n ld l,(ix+0)\n"));
         assert_eq!(made.program.unwrap().bytes, [0x00, 0xdd, 0x6e, 0x00]);
         assert!(made.said.iter().all(|said| said.line.is_none()), "{:?}", made.said);
+    }
+
+    /// Sources assembled at the same time each have a folder.
+    #[test]
+    fn each_source_has_its_folder() {
+        let made = || (0..200).map(|_| Folder::new().unwrap()).collect::<Vec<_>>();
+        let folders: Vec<Folder> = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..8).map(|_| scope.spawn(made)).collect();
+            threads.into_iter().flat_map(|thread| thread.join().unwrap()).collect()
+        });
+        let names: std::collections::BTreeSet<_> = folders.iter().map(|folder| folder.0.clone()).collect();
+        assert_eq!(names.len(), folders.len());
     }
 
     /// The other files of its folder are found.
