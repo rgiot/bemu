@@ -1,4 +1,4 @@
-# The Shaker's CSL scripts in bemu: what fails, and why
+# The Shaker's CSL scripts: what they give, and their weak points
 
 The [Shaker](https://shaker.logonsystem.eu), by Longshot (Logon System), tests a CRTC and a Gate
 Array with five programs, the modules A to E. A CSL script per module and per CRTC (0 to 4) starts
@@ -28,33 +28,17 @@ What was found on the way:
 
 | Where | What | Verdict |
 |---|---|---|
-| E, CRTC 1, key 2 | 0401 and 0402 were black | bemu bug, fixed |
-| A, B, C, E with `csl_version 1.0` | bemu refused the script | ambiguity; bemu now plays it |
+| A, B, C, E with `csl_version 1.0` | they use `wait_ssm`, which is newer | to be written 1.5 |
 | D, CRTC 2, key H | 030F can be lost, by the moment the key falls | fragile wait; passes |
 | D, comments | name codes the program does not send | comments out of date; no effect |
 
 ## Details
 
-### R4 or R9 written on C0=R0, CRTC 1 (bemu bug, fixed)
+### `csl_version` lower than an instruction needs
 
-The test "VMA UPDATE ON SPEC ADJ FROM C4=0 WHEN R4=0" has R4=0 and R5=8. Page 2 writes R4=1, and page
-3 writes R9=15, on C0=R0 of the last line of the frame. bemu put off the lines of R5, as it rightly
-does for a write made earlier on that line; the picture rolled, and 0401 and 0402 were black.
-
-The Compendium, chapter 11.2.4 (CRTC 1), gives the rule: on C0=R0 it is too late, the additional
-lines start all the same and count with the new values; with an R4 above 0, C4=1 no longer shows
-R12/R13. Both pages now say "YOU'VE WON THIS STAGE".
-
-Fixed in `crates/bemu-chips/src/crtc/type1.rs`; the unit test is
-`test_crtc1_r4_r9_written_on_the_last_c0`. Of the 2248 pictures, four changed: 0401, 0402, 03FB and
-03FC, all in module E on CRTC 1. The 2244 others are the same pixel for pixel.
-
-### `csl_version` lower than an instruction needs (ambiguity)
-
-`wait_ssm` came with CSL 1.5. A script that says `csl_version 1.0` and uses it was refused. The
-standard says that `csl_version` should not be mandatory, and that it is there to explain an error when an
-instruction is not known; it does not say to refuse an instruction the player does know. bemu now
-plays the script and notes it in the log. The scripts of this folder say 1.5.
+`wait_ssm` came with CSL 1.5, so a script that uses it should not say `csl_version 1.0`: a player may
+refuse it. The standard leaves this open: `csl_version` is not mandatory, and is there to explain an
+error when an instruction is not known. The scripts of this folder say 1.5.
 
 ### Module D, CRTC 2, screen 030F: a key held 90 ms (fragile wait)
 
@@ -82,19 +66,7 @@ report them missing.
 
 ### 009C of one colour
 
-In module A, test AP, 009C is a picture of one colour on CRTC 1, 3 and 4. The program asks for it, and it
-was so before the fix above.
-
-## What changed in bemu's script player
-
-- `csl_version`: see above.
-- A picture that an SSM code asks for and that cannot be taken is now reported; it was ignored.
-- The reserved codes FFxx no longer take a picture; `reset soft`, `screenshot vsync` and
-  `snapshot vsync` are played. The Shaker's scripts do not use them.
-
-Nothing in bemu stretches a wait. Known differences from the standard that remain: without
-`key_delay`, bemu types slower than the standard's defaults; `wait_ssm` and `wait_driveonoff` give up
-after 300 s.
+In module A, test AP, 009C is a picture of one colour on CRTC 1, 3 and 4. The program asks for it.
 
 ## To reproduce
 
