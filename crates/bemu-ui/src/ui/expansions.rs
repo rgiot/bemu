@@ -402,18 +402,39 @@ mod test {
         assert_eq!(facts(&mb, "Kempston mouse").unwrap()[0].0, "X, Y");
     }
 
-    /// Every submenu of the cards has its facts (all the features in).
+    /// Every submenu of the cards has its facts, and a build has the cards of its features, no other.
     #[test]
     fn the_windows_are_the_menus() {
-        let names: Vec<&str> = cards().map(|(_, name, _)| name).filter(|name| *name != NETWORK_PLAY).collect();
-        for name in ["Printer", "PlayCity", "C4CPC", "PicoGX", "Multiface II", "Kempston mouse", "M4", "Booster",
-            "Dandanator", "Willy", "Nova", "Albireo", "Digiblaster", "AmDrum", "X-MEM", "X-MASS", "MultiPlay",
-            "SSA-1", "DK'Tronics speech", "Techni-Musique speech", "Play2CPC", "Mirage Imager", "Hackit", "Vortex RAM", "ULIfAC", "Virtual Net 96", "Link cable"] {
-            assert!(names.contains(&name), "{name}");
-        }
-        assert!(names.len() == 27, "a card with no facts: {names:?}");
+        let cards_of: [(bool, &[&str]); 18] = [
+            (true, &["Printer", "Kempston mouse", "MultiPlay"]),
+            (cfg!(feature = "ext-playcity"), &["PlayCity"]),
+            (cfg!(feature = "ext-play2cpc"), &["Play2CPC"]),
+            (cfg!(feature = "ext-digiblaster"), &["Digiblaster", "AmDrum"]),
+            (cfg!(feature = "ext-speech"), &["SSA-1", "DK'Tronics speech", "Techni-Musique speech"]),
+            (cfg!(feature = "ext-willy"), &["Willy"]),
+            (cfg!(feature = "ext-c4cpc"), &["C4CPC"]),
+            (cfg!(feature = "ext-picogx"), &["PicoGX"]),
+            (cfg!(feature = "ext-dandanator"), &["Dandanator"]),
+            (cfg!(feature = "ext-albireo"), &["Albireo"]),
+            (cfg!(feature = "ext-m4"), &["M4"]),
+            (cfg!(feature = "ext-xmem"), &["X-MEM", "X-MASS"]),
+            (cfg!(feature = "ext-nova"), &["Nova"]),
+            (cfg!(feature = "ext-vortex"), &["Vortex RAM"]),
+            (cfg!(feature = "ext-ulifac"), &["ULIfAC"]),
+            (cfg!(feature = "ext-multiface"), &["Multiface II", "Mirage Imager", "Hackit"]),
+            (cfg!(feature = "ext-link"), &["Virtual Net 96", "Link cable"]),
+            (cfg!(feature = "ext-booster"), &["Booster"]),
+        ];
+        assert_eq!(cards_of.iter().map(|(_, names)| names.len()).sum::<usize>(), 27);
+        let mut expected: Vec<&str> = cards_of.iter().filter(|(built, _)| *built).flat_map(|(_, names)| *names).copied().collect();
+        let mut names: Vec<&str> = cards().map(|(_, name, _)| name).filter(|name| *name != NETWORK_PLAY).collect();
+        expected.sort_unstable();
+        names.sort_unstable();
+        assert_eq!(names, expected, "a card with no facts, or not of this build");
         // those of a submenu too
-        let serial = cards().find(|(_, name, _)| *name == "ULIfAC").unwrap().2.into_iter().find(|(submenu, _)| *submenu == Some("Serial port"));
-        assert!(serial.unwrap().1.iter().any(|spec| spec.id == "ulifac-serial-wifi"));
+        if cfg!(feature = "ext-ulifac") {
+            let serial = cards().find(|(_, name, _)| *name == "ULIfAC").unwrap().2.into_iter().find(|(submenu, _)| *submenu == Some("Serial port"));
+            assert!(serial.unwrap().1.iter().any(|spec| spec.id == "ulifac-serial-wifi"));
+        }
     }
 }

@@ -471,7 +471,7 @@ fn generate_openapi() -> Value {
     let mut api = OpenApi {
         info: Info {
             title: "bemu debug API".to_owned(),
-            version: env!("CARGO_PKG_VERSION").to_owned(),
+            version: bemu_version::NAME.to_owned(),
             ..Info::default()
         },
         ..OpenApi::default()

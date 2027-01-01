@@ -193,7 +193,7 @@ Every window can be docked beside the picture, and every shortcut chosen. Saved 
 | | |
 |:---:|:---:|
 | <img src="doc/screenshots/ui/states.webp" width="400"><br>*Saved states* | <img src="doc/screenshots/ui/pokes.webp" width="400"><br>*Pokes, and their finder* |
-| <img src="doc/screenshots/ui/keyboard-view.webp" width="400"><br>*The CPC's keyboard* | <img src="doc/screenshots/ui/joystick-simulated-window.webp" width="400"><br>*A joystick for the mouse* |
+| <img src="doc/screenshots/ui/keyboard-view.webp" width="400"><br>*The keyboard of each CPC, here the 464 and the 6128+* | <img src="doc/screenshots/ui/joystick-simulated-window.webp" width="400"><br>*A joystick for the mouse: an arcade stick, or the pad and the pause button of a GX4000* |
 | <img src="doc/screenshots/ui/keys.webp" width="400"><br>*What each key of the host presses* | <img src="doc/screenshots/ui/palette.webp" width="400"><br>*Every command, by its name* |
 | <img src="doc/screenshots/ui/machine.webp" width="400"><br>*Machine settings* | <img src="doc/screenshots/ui/machine-roms.webp" width="400"><br>*The ROM of each slot* |
 | <img src="doc/screenshots/ui/preferences.webp" width="340"><br>*Preferences* | <img src="doc/screenshots/ui/help-shortcuts.webp" width="400"><br>*Every shortcut can be changed* |
@@ -313,7 +313,7 @@ git clone https://github.com/rgiot/bemu.git
 cd bemu && cargo run --release
 ```
 
-[cpclib](https://github.com/cpcsdk/rust.cpclib), which bemu is built with, comes from crates.io. To try a change of cpclib before it is released, check it out next to bemu under the name `rust.cpcdemotools` and build with `cargo --config .cargo/cpclib-local.toml run --release`.
+[cpclib](https://github.com/cpcsdk/rust.cpclib), which bemu is built with, is taken at a commit of its repository (`rev`, in `Cargo.toml`). To try another state of cpclib, check it out next to bemu under the name `rust.cpcdemotools` and build with `cargo --config .cargo/cpclib-local.toml run --release`.
 
 On Linux, install the development packages of ALSA, udev, X11, xkbcommon and Wayland first.
 

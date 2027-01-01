@@ -749,6 +749,7 @@ views! {
     Pouet,
     CpcPower,
     CpcRulez,
+    Nvg,
     /// Two states of the machine compared (now, a bookmark of its past, a snapshot file).
     Compare,
     /// A source assembled into the machine's memory.
@@ -873,7 +874,7 @@ impl View {
             View::Licences => I::window("help-licences", "Third-party licences")
                 .resizable(640.0, 560.0),
             View::Joystick => I::window("joystick-simulated-window", "Joystick"),
-            View::Keyboard => I::window("keyboard-view", "Keyboard").resizable(820.0, 300.0),
+            View::Keyboard => I::window("keyboard-view", "Keyboard").resizable(820.0, 400.0),
             View::Multiface => I::window("multiface-window", "Multiface II"),
             View::MirageImager => I::window("imager-window", "Mirage Imager"),
             View::C4Cpc => I::window("c4cpc-window", "C4CPC").resizable(400.0, 460.0),
@@ -891,6 +892,9 @@ impl View {
                 .copies()
                 .resizable(1000.0, 700.0),
             View::CpcRulez => I::window("cpc-rulez-open", "CPC-Rulez")
+                .copies()
+                .resizable(1000.0, 700.0),
+            View::Nvg => I::window("nvg-open", "NVG")
                 .copies()
                 .resizable(1000.0, 700.0),
         }

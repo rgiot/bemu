@@ -561,7 +561,7 @@ impl DebugServer {
             ok: true,
             emu: self.emu(motherboard),
             frontend: "bemu".to_owned(),
-            version: env!("CARGO_PKG_VERSION").to_owned(),
+            version: bemu_version::NAME.to_owned(),
             features: FEATURES.iter().map(|f| (*f).to_owned()).collect(),
         }
     }

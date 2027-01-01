@@ -17,6 +17,9 @@ mkdir -p "$out"
 adb wait-for-device
 adb install -r -g "$apk"
 adb logcat -c
+# Android's own "Viewing full screen, Got it", shown over the first full screen app, takes the focus
+# and the Back key
+adb shell settings put secure immersive_mode_confirmations confirmed
 
 # the disc in the app's files, opened as a file manager's "Open with" would
 name=$(basename "$disc")
@@ -44,12 +47,109 @@ sleep 8
 alive || { echo "the app died on rotation"; adb logcat -d > "$out/logcat.txt"; exit 1; }
 adb exec-out screencap -p > "$out/landscape.png"
 
+# a swipe on the middle of the screen, from $1 to $2 (percents of its height)
+swipe() {
+    local size
+    size=$(tr '>' '\n' < "$out/screen.xml" | sed -n 's/.*bounds="\[0,0\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2/p' | head -n 1)
+    [ -n "$size" ] || return 0
+    # shellcheck disable=SC2086
+    set -- "$1" "$2" $size
+    adb shell input swipe $(($3 / 2)) $(($4 * $1 / 100)) $(($3 / 2)) $(($4 * $2 / 100)) 400
+}
+
+# the element whose text is $1, touched, scrolled to if it is out of the screen (the CPC waits
+# behind the menu and the settings: the screen is still, which uiautomator asks)
+tap() {
+    local bounds
+    for try in 1 2 3 4 5 6 7 8; do
+        adb shell rm -f /sdcard/screen.xml
+        adb shell uiautomator dump /sdcard/screen.xml > "$out/dump.txt" 2>&1 || true
+        adb shell cat /sdcard/screen.xml > "$out/screen.xml" 2>/dev/null || true
+        bounds=$(tr '>' '\n' < "$out/screen.xml" | grep -F "text=\"$1\"" \
+            | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' | head -n 1) || true
+        if [ -n "$bounds" ]; then
+            # shellcheck disable=SC2086
+            set -- $bounds
+            adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+            return
+        fi
+        case $try in
+            3 | 4 | 5) swipe 70 30 ;;
+            6 | 7) swipe 30 70 ;;
+        esac
+        sleep 2
+    done
+    echo "\"$1\" is not on the screen, which says:"
+    tr '>' '\n' < "$out/screen.xml" | sed -n 's/.* text="\([^"][^"]*\)".*bounds="\([^"]*\)".*/  \1 \2/p'
+    cat "$out/dump.txt"
+    focus
+    adb exec-out screencap -p > "$out/failed.png"
+    adb logcat -d > "$out/logcat.txt"
+    grep -E " (bemu|AndroidRuntime|ActivityTaskManager|ActivityManager) " "$out/logcat.txt" | grep -iE "bemu|ANR" | tail -n 40 || true
+    exit 1
+}
+
+# the window the keys go to
+focus() { adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp" || true; }
+
+# Back opens the menu; the settings, back to the game; fast forward
+echo "before the Back key:"
+focus
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+adb exec-out screencap -p > "$out/menu.png"
+tap Settings
+sleep 2
+adb exec-out screencap -p > "$out/settings.png"
+tap Green
+tap "The monitor around the picture (phone held sideways)"
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+tap "Fast forward"
+sleep 4
+alive || { echo "the app died running fast"; adb logcat -d > "$out/logcat.txt"; exit 1; }
+adb exec-out screencap -p > "$out/fast.png"
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+tap "Fast forward"
+
+# the menu's save, the home screen, and back to the program as it was left
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+tap Save
+sleep 2
+tap "1 · free"
+sleep 2
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+tap Home
+sleep 3
+adb exec-out screencap -p > "$out/home.png"
+tap Resume
+sleep 4
+adb exec-out screencap -p > "$out/resumed.png"
+adb logcat -d -s bemu:I | grep -q "back $name: ok:" || { echo "the program did not come back"; adb logcat -d > "$out/logcat.txt"; exit 1; }
+
 # the background (the machine saved), then back
 adb shell input keyevent KEYCODE_HOME
 sleep 3
 adb shell am start -W -n "$package/.MainActivity"
 sleep 5
 alive || { echo "the app died coming back"; adb logcat -d > "$out/logcat.txt"; exit 1; }
+
+# the app ended, then opened by the user: its home screen has the program, which comes back
+adb shell input keyevent KEYCODE_HOME
+sleep 3
+adb shell am force-stop "$package"
+adb shell am start -W -n "$package/.MainActivity"
+sleep 5
+tap Resume
+sleep 4
+alive || { echo "the app died with a program saved"; adb logcat -d > "$out/logcat.txt"; exit 1; }
+adb exec-out screencap -p > "$out/reopened.png"
+[ "$(adb logcat -d -s bemu:I | grep -c "back $name: ok:")" = 2 ] || { echo "the program did not come back once reopened"; adb logcat -d > "$out/logcat.txt"; exit 1; }
 
 adb logcat -d > "$out/logcat.txt"
 echo "--- the app's log"

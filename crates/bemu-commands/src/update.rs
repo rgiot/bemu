@@ -186,8 +186,7 @@ pub fn run(channel: Channel, say: &mut dyn FnMut(String)) -> Result<String, Stri
         // (a build that knows its commit and is not that release's was told apart above; one
         // that does not is compared by its version)
         return Ok(format!(
-            "bemu {} is not older than the release {}{built}: left as it is (--update latest takes the build of master)",
-            env!("CARGO_PKG_VERSION"),
+            "this build of bemu is not older than the release {}{built}: left as it is (--update latest takes the build of master)",
             found.tag
         ));
     }

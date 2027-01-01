@@ -22,6 +22,22 @@ object Native {
     /** The machine saved (settings, medium, snapshot), to come back if Android ends the app: null, or why not. */
     external fun save(handle: Long): String?
 
+    /**
+     * The machine saved in [folder], with its picture ([Program.picture]): null, or why not. Unlike
+     * [save], it comes back whatever the settings then are.
+     */
+    external fun saveTo(handle: Long, folder: String): String?
+
+    /**
+     * The machine saved in [folder] back or, with [restart], its medium started again on a CPC of
+     * the settings, its discs as they were written: "ok:" and the settings of the machine (JSON),
+     * or "error:" and why (the machine is then as it was).
+     */
+    external fun loadFrom(handle: Long, folder: String, restart: Boolean): String
+
+    /** A CPC as [settings] (JSON) say, with nothing in it: null, or why not. */
+    external fun afresh(handle: Long, settings: String): String?
+
     external fun destroy(handle: Long)
 
     /** Drawn in [surface]; null when it is destroyed (returns once nothing draws in it). */
@@ -45,6 +61,12 @@ object Native {
     external fun insert(handle: Long, name: String, bytes: ByteArray): String
 
     /**
+     * The machine that runs, which a cartridge may have chosen: {"model": "6128plus", "console": a
+     * cartridge is played, as on a GX4000}. See [Running].
+     */
+    external fun machine(handle: Long): String
+
+    /**
      * The discs at hand for drive A (the disc started, the other discs of its archive, those
      * inserted since): {"discs": [{"name", "in_drive"}], "side": null | "A" | "B"} (the side up of
      * a disc that can be turned over). See [DiscsAtHand].
@@ -58,6 +80,12 @@ object Native {
     external fun turnDisc(handle: Long): String
 
     external fun reset(handle: Long)
+
+    /** As fast as the phone can (at most 8 times a CPC) and silent, or back to a CPC's speed. */
+    external fun fast(handle: Long, on: Boolean)
+
+    /** The picture shown, without the monitor, as a PNG (also while paused); null when there is none. */
+    external fun picture(handle: Long): ByteArray?
 
     /** New settings (JSON): null, or why they were refused. */
     external fun configure(handle: Long, settings: String): String?

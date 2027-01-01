@@ -20,6 +20,14 @@ use crate::performance::Performance;
 /// A frame of the CPC: 50.08 Hz.
 const FRAME: Duration = Duration::from_micros(19_968);
 
+/// Fast forward: one frame drawn in this many, and no faster than this many times a CPC (a game
+/// is not followed any more, and the phone heats for nothing).
+const FAST_FRAMES: u32 = 4;
+const FAST_MOST: u32 = 8;
+
+/// The picture of a machine saved, beside it.
+const PICTURE_FILE: &str = "picture.png";
+
 pub enum Command {
     /// The surface to draw in (none: it is gone, drop everything drawn in it); answered once done.
     Surface(Option<NativeWindow>, Sender<()>),
@@ -36,14 +44,27 @@ pub enum Command {
     ChangeDisc(usize, Sender<Result<String, String>>),
     /// The disc of drive A turned over: the side now up.
     TurnDisc(Sender<Result<char, String>>),
+    /// The machine that runs (JSON, see `Native.machine`).
+    Machine(Sender<String>),
     /// The discs at hand (JSON, see `Native.discs`).
     Discs(Sender<String>),
     Reset,
+    /// Fast forward, without sound, or back to the speed of a CPC.
+    Fast(bool),
+    /// The picture now shown, without the monitor, as a PNG (none: the CRTC makes none).
+    Picture(Sender<Option<Vec<u8>>>),
     Configure(Config, Sender<Result<(), String>>),
     /// The user keeps the CRT, too slow as it is.
     KeepCrt,
     /// The machine saved (the app going to the background); answered once written.
     Save(Sender<Result<(), String>>),
+    /// The machine saved in a folder of the library, with its picture ([`PICTURE_FILE`]).
+    SaveTo(PathBuf, Sender<Result<(), String>>),
+    /// The machine saved in a folder back; `true`: its medium started again instead (see
+    /// `Machine::load_state`). The settings of the machine now there, as JSON.
+    LoadFrom(PathBuf, bool, Sender<Result<String, String>>),
+    /// A CPC as these settings say, with nothing in it.
+    Afresh(Config, Sender<Result<(), String>>),
     TypeText(String),
     Quit,
 }
@@ -111,6 +132,9 @@ struct Runner {
     window: Option<NativeWindow>,
     size: (u32, u32),
     paused: bool,
+    fast: bool,
+    /// Since when the speed of the fast forward is measured, and the frames run since.
+    fast_measure: (Instant, u32),
     audio: Option<AudioOut>,
     next_frame: Instant,
     performance: Performance,
@@ -133,6 +157,8 @@ impl Runner {
             window: None,
             size: (1, 1),
             paused: false,
+            fast: false,
+            fast_measure: (Instant::now(), 0),
             audio: None,
             next_frame: Instant::now(),
             performance: Performance::default(),
@@ -201,8 +227,69 @@ impl Runner {
                 }
                 continue;
             }
-            self.frame();
+            if self.fast {
+                self.fast_frames();
+            } else {
+                self.frame();
+            }
         }
+    }
+
+    /// The machine was replaced by another.
+    fn another_machine(&mut self) {
+        self.update_audio();
+        self.next_frame = Instant::now();
+        self.governor.reset();
+        self.reset_performance();
+    }
+
+    /// The last picture drawn again: a machine paused draws nothing by itself when its surface or
+    /// its monitor changes.
+    fn redraw(&mut self) {
+        if self.paused && self.window.is_some() {
+            let (mode, warp) = self.machine.display();
+            self.gfx.show(None, mode, warp);
+        }
+    }
+
+    /// Some frames as fast as the phone runs them, the last one drawn, their sound dropped.
+    fn fast_frames(&mut self) {
+        let start = Instant::now();
+        self.machine.motherboard.set_fallback(bemu::motherboard::Fallback::Accelerated);
+        for _ in 1..FAST_FRAMES {
+            self.machine.run_frame_hidden(&self.input);
+        }
+        let picture = self.machine.run_frame(&self.input);
+        self.machine.take_audio();
+        self.frames += u64::from(FAST_FRAMES);
+        let (mode, warp) = self.machine.display();
+        self.gfx.show(picture, mode, warp);
+        self.input.set_placed(self.gfx.placed());
+        if let Some(wait) = (FRAME * FAST_FRAMES / FAST_MOST).checked_sub(start.elapsed()) {
+            std::thread::sleep(wait);
+        }
+        self.fast_measure.1 += FAST_FRAMES;
+        let (since, frames) = self.fast_measure;
+        if since.elapsed() >= Duration::from_secs(1) {
+            let speed = (FRAME * frames).as_secs_f64() / since.elapsed().as_secs_f64();
+            if let Ok(mut diagnostics) = self.input.diagnostics.lock() {
+                *diagnostics = format!("Fast forward: {speed:.1}");
+            }
+            self.fast_measure = (Instant::now(), 0);
+        }
+    }
+
+    /// The picture shown, as a PNG. The machine keeps none: a frame more is run for it (two when
+    /// the first ends without a picture), its sound dropped.
+    fn picture(&mut self) -> Option<Vec<u8>> {
+        let picture = (0..3).find_map(|_| self.machine.run_frame(&self.input))?;
+        self.machine.take_audio();
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(picture)
+            .write_to(&mut png, image::ImageOutputFormat::Png)
+            .map_err(|e| log::warn!("no picture: {e}"))
+            .ok()?;
+        Some(png)
     }
 
     /// `false` to quit.
@@ -226,12 +313,14 @@ impl Runner {
                 self.governor.reset();
                 self.update_audio();
                 self.reset_performance();
+                self.redraw();
                 let _ = done.send(());
             }
             Command::Resize(width, height) => {
                 self.size = (width, height);
                 self.gfx.resize(self.size);
                 self.reset_performance();
+                self.redraw();
             }
             Command::Pause(paused) => {
                 self.paused = paused;
@@ -261,6 +350,10 @@ impl Runner {
             Command::TurnDisc(reply) => {
                 let _ = reply.send(self.machine.turn_disc_over());
             }
+            Command::Machine(reply) => {
+                let (model, console) = self.machine.running();
+                let _ = reply.send(serde_json::json!({ "model": model.name(), "console": console }).to_string());
+            }
             Command::Discs(reply) => {
                 let _ = reply.send(serde_json::to_string(&self.machine.discs()).unwrap_or_default());
             }
@@ -270,6 +363,17 @@ impl Runner {
                 }
                 self.reset_performance();
             }
+            Command::Fast(fast) => {
+                self.fast = fast;
+                self.fast_measure = (Instant::now(), 0);
+                self.machine.motherboard.set_fallback(bemu::motherboard::Fallback::None);
+                self.next_frame = Instant::now();
+                self.governor.reset();
+                self.reset_performance();
+            }
+            Command::Picture(reply) => {
+                let _ = reply.send(self.picture());
+            }
             Command::Configure(config, reply) => {
                 let result = self.machine.configure(config);
                 if result.is_ok() {
@@ -277,6 +381,7 @@ impl Runner {
                     self.next_frame = Instant::now();
                     self.governor.reset();
                     self.reset_performance();
+                    self.redraw();
                 }
                 let _ = reply.send(result);
             }
@@ -291,6 +396,35 @@ impl Runner {
                 if let Err(e) = &result {
                     log::warn!("the machine could not be saved: {e}");
                 }
+                let _ = reply.send(result);
+            }
+            Command::SaveTo(dir, reply) => {
+                // (first: a picture is frames run, and the machine saved is the one shown)
+                let picture = self.picture();
+                let result = self.machine.save_state(&dir).and_then(|()| {
+                    let path = dir.join(PICTURE_FILE);
+                    match picture {
+                        Some(png) => std::fs::write(&path, png).map_err(|e| format!("{}: {e}", path.display())),
+                        None => Ok(drop(std::fs::remove_file(path))),
+                    }
+                });
+                if let Err(e) = &result {
+                    log::warn!("the machine could not be saved: {e}");
+                }
+                let _ = reply.send(result);
+            }
+            Command::LoadFrom(dir, restart, reply) => {
+                let result = self.machine.load_state(&dir, restart);
+                if let Err(e) = &result {
+                    log::warn!("{}: {e}", dir.display());
+                }
+                self.another_machine();
+                let config = serde_json::to_string(&self.machine.config).unwrap_or_default();
+                let _ = reply.send(result.map(|()| config));
+            }
+            Command::Afresh(config, reply) => {
+                let result = self.machine.start_afresh(config);
+                self.another_machine();
                 let _ = reply.send(result);
             }
             Command::TypeText(text) => self.machine.type_text(&text),

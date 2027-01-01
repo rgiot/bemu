@@ -16,6 +16,10 @@ android {
         targetSdk = 35
         versionCode = 1000001
         versionName = "1.0.0-rc1"
+        // (that line is the release's: a build between two releases is named by its commit)
+        versionName = builtTag().ifEmpty { builtCommit().take(8).ifEmpty { "unknown build" } }
+        buildConfigField("String", "COMMIT", "\"${builtCommit()}\"")
+        buildConfigField("String", "TAG", "\"${builtTag()}\"")
         ndk {
             // the ABIs rust/build-android.sh builds (BEMU_ABIS to change them)
             abiFilters += abis()
@@ -56,6 +60,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     testOptions {
@@ -147,4 +152,19 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // the real org.json for the JVM tests (android.jar only has stubs)
     testImplementation("org.json:json:20240303")
+}
+
+/** What git answers, empty without it. */
+fun git(vararg args: String): String = runCatching {
+    providers.exec { commandLine("git", *args); isIgnoreExitValue = true }.standardOutput.asText.get().trim()
+}.getOrDefault("")
+
+/** The commit built: what the run says (a pull request has a merge checked out), else git. */
+fun builtCommit(): String = providers.environmentVariable("BEMU_BUILT_FROM").orNull?.ifEmpty { null } ?: git("rev-parse", "HEAD")
+
+/** The tag of the version that commit is (`v1.0.0`, not `latest`), else empty. */
+fun builtTag(): String {
+    val run = providers.environmentVariable("GITHUB_REF").orNull.orEmpty().removePrefix("refs/tags/")
+    val here = if (builtCommit() == git("rev-parse", "HEAD")) git("tag", "--points-at", "HEAD", "--sort=-version:refname").lines() else emptyList()
+    return (listOf(run) + here).firstOrNull { Regex("v\\d.*").matches(it) }.orEmpty()
 }

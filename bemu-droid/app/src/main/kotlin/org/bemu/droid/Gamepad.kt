@@ -1,0 +1,46 @@
+package org.bemu.droid
+
+import android.view.KeyEvent
+
+/** What a button of a gamepad does. */
+sealed class PadAction {
+    /** A direction or a fire button ([Joystick]), while held. */
+    data class Joy(val bit: Int) : PadAction()
+
+    /** A key of the CPC (the firmware's number), while held. */
+    data class Key(val number: Int) : PadAction()
+
+    /** The CPC runs fast while held. */
+    data object Fast : PadAction()
+
+    /** The panel opened or closed. */
+    data object Panel : PadAction()
+}
+
+/**
+ * The action of a gamepad's button: A, the main one, is Fire 2 (the button of a one-button
+ * joystick); X, Y, Start and L1 are the keys games ask for most (space, escape, return and 1).
+ */
+fun padAction(keyCode: Int): PadAction? = when (keyCode) {
+    KeyEvent.KEYCODE_DPAD_UP -> PadAction.Joy(Joystick.UP)
+    KeyEvent.KEYCODE_DPAD_DOWN -> PadAction.Joy(Joystick.DOWN)
+    KeyEvent.KEYCODE_DPAD_LEFT -> PadAction.Joy(Joystick.LEFT)
+    KeyEvent.KEYCODE_DPAD_RIGHT -> PadAction.Joy(Joystick.RIGHT)
+    KeyEvent.KEYCODE_BUTTON_A -> PadAction.Joy(Joystick.FIRE2)
+    KeyEvent.KEYCODE_BUTTON_B -> PadAction.Joy(Joystick.FIRE1)
+    KeyEvent.KEYCODE_BUTTON_X -> PadAction.Key(Keys.SPACE)
+    KeyEvent.KEYCODE_BUTTON_Y -> PadAction.Key(Keys.ESCAPE)
+    KeyEvent.KEYCODE_BUTTON_START -> PadAction.Key(Keys.RETURN)
+    KeyEvent.KEYCODE_BUTTON_L1 -> PadAction.Key(Keys.ONE)
+    KeyEvent.KEYCODE_BUTTON_R1 -> PadAction.Fast
+    KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_MODE -> PadAction.Panel
+    else -> null
+}
+
+/**
+ * The directions of an analogue stick at ([x], [y]) and of a hat (the d-pad of many pads) at
+ * ([hatX], [hatY]), each from -1 to 1. The stick's dead zone is wide: a worn stick does not come
+ * back to its middle.
+ */
+fun axisBits(x: Float, y: Float, hatX: Float, hatY: Float): Int =
+    stickBits(x, y, 1.4f) or stickBits(hatX, hatY, 1f)
