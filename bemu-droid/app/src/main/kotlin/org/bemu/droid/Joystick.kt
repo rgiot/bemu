@@ -98,9 +98,10 @@ fun Stick(onDirections: (Int) -> Unit, modifier: Modifier = Modifier) {
     ) { drawStick(knob, bits) }
 }
 
-private val RUBBER = Color(0xFF34363E)
-private val HOLE = Color(0xFF15161A)
+private val CASE = Color(0xFF2C2B34)
+private val STEEL = Color(0xFFB0B2BA)
 private val ACCENT = Color(0xFFFFCA4F)
+private val RED = Color(0xFFD83228)
 
 private fun Color.light(by: Float) = lerp(this, if (by < 0) Color.Black else Color.White, abs(by))
 
@@ -108,60 +109,70 @@ private fun Color.light(by: Float) = lerp(this, if (by < 0) Color.Black else Col
 private fun DrawScope.disc(top: Color, bottom: Color, radius: Float, middle: Offset) =
     drawCircle(Brush.verticalGradient(listOf(top, bottom), middle.y - radius, middle.y + radius), radius, middle)
 
-/** The analogue stick of a game pad, its thumb at [knob] from the middle, the directions of [bits] lit. */
+/** An arcade stick: a ball on a steel shaft, the thumb at [knob] from the middle, the directions of [bits] lit. */
 fun DrawScope.drawStick(knob: Offset, bits: Int) {
     val radius = min(size.width, size.height) / 2f
-    drawCircle(Color(0xB0202228), radius * 0.98f)
+    drawCircle(CASE.copy(alpha = 0.6f), radius * 0.98f)
     drawCircle(Color(0x99C8CAD2), radius * 0.98f, style = Stroke(radius * 0.025f))
-    disc(Color(0xE0000000), Color(0xB0101014), radius * 0.72f, center)
     listOf(Joystick.RIGHT, Joystick.DOWN, Joystick.LEFT, Joystick.UP).forEachIndexed { quarter, bit ->
         rotate(quarter * 90f) {
             val tip = center + Offset(radius * 0.92f, 0f)
             val arrow = Path().apply {
                 moveTo(tip.x, tip.y)
-                lineTo(tip.x - radius * 0.1f, tip.y - radius * 0.1f)
-                lineTo(tip.x - radius * 0.1f, tip.y + radius * 0.1f)
+                lineTo(tip.x - radius * 0.12f, tip.y - radius * 0.11f)
+                lineTo(tip.x - radius * 0.12f, tip.y + radius * 0.11f)
                 close()
             }
             drawPath(arrow, if (bits and bit != 0) ACCENT else Color(0x99FFFFFF))
         }
     }
-    val cap = radius * 0.5f
-    val at = center + knob * 0.42f
-    drawLine(HOLE.light(0.08f), center, center + knob * 0.3f, radius * 0.4f, StrokeCap.Round)
-    drawCircle(Color(0x80000000), cap, at + Offset(0f, cap * 0.16f))
-    disc(RUBBER.light(0.4f), RUBBER.light(-0.2f), cap, at)
-    disc(RUBBER.light(0.06f), RUBBER.light(-0.25f), cap * 0.95f, at)
-    // (grooves around the rim)
-    repeat(40) { step ->
-        rotate(step * 9f, at) {
-            drawLine(HOLE, at + Offset(cap * 0.82f, 0f), at + Offset(cap * 0.93f, 0f), cap * 0.035f)
-        }
-    }
-    disc(RUBBER.light(-0.45f), RUBBER.light(0.12f), cap * 0.74f, at)
-    if (bits != 0) drawCircle(ACCENT, cap * 0.78f, at, style = Stroke(cap * 0.05f))
+    // the dust washer slides with the shaft over its hole
+    val washer = center + knob * 0.12f
+    drawCircle(Color(0xE0000000), radius * 0.48f)
+    disc(CASE.light(0.1f), CASE.light(-0.3f), radius * 0.43f, washer)
+    val ball = radius * 0.42f
+    val at = center + knob * 0.48f
+    drawCircle(Color(0x66000000), ball, center + knob * 0.4f + Offset(ball * 0.25f, ball * 0.45f))
+    drawLine(STEEL.light(-0.4f), washer, at, radius * 0.19f, StrokeCap.Round)
+    drawLine(STEEL, washer, at, radius * 0.1f, StrokeCap.Round)
+    // the ball, lit from the upper left
+    val lit = at - Offset(ball * 0.32f, ball * 0.4f)
+    drawCircle(
+        Brush.radialGradient(
+            0f to Color.White,
+            0.08f to RED.light(0.6f),
+            0.3f to RED.light(0.15f),
+            0.65f to RED,
+            1f to RED.light(-0.5f),
+            center = lit,
+            radius = ball * 1.45f,
+        ),
+        ball,
+        at,
+    )
 }
 
-/** A round button of a game pad, its plastic [colour] while it is [held]. */
+/** An arcade button of a [colour]: a ring, and a plunger hollow in the middle that goes into it when [held]. */
 fun DrawScope.drawFire(colour: Color, held: Boolean) {
-    val radius = min(size.width, size.height) / 2f
-    drawCircle(Color(0xC0101014), radius * 0.98f)
-    drawCircle(Color(0x99C8CAD2), radius * 0.96f, style = Stroke(radius * 0.05f))
-    val plastic = if (held) colour else lerp(RUBBER, colour, 0.16f)
-    val cap = radius * 0.82f
-    val at = center - Offset(0f, if (held) 0f else radius * 0.07f)
-    drawCircle(plastic.light(-0.55f), cap, center + Offset(0f, radius * 0.05f))
-    disc(plastic.light(0.45f), plastic.light(0.05f), cap, at)
-    disc(plastic.light(0.16f), plastic.light(-0.14f), cap * 0.94f, at)
+    val radius = min(size.width, size.height) / 2f * 0.96f
+    drawCircle(Color(0x66000000), radius, center + Offset(0f, radius * 0.04f))
+    disc(colour.light(0.25f), colour.light(-0.35f), radius, center)
+    drawCircle(colour.light(-0.75f), radius * 0.8f)
+    val plastic = if (held) colour.light(0.35f) else colour
+    val plunger = radius * 0.74f
+    val at = center - Offset(0f, if (held) 0f else radius * 0.1f)
+    if (!held) drawCircle(colour.light(-0.5f), plunger, center + Offset(0f, radius * 0.02f))
+    drawCircle(plastic.light(0.35f), plunger, at)
+    disc(plastic.light(-0.2f), plastic.light(0.1f), plunger * 0.95f, at)
 }
 
 /** The colour of a fire button: the first one red, the second one green. */
-fun fireColour(label: String) = if (label == "1") Color(0xFFFF5C50) else Color(0xFF58D678)
+fun fireColour(label: String) = if (label == "1") RED else Color(0xFF35B05C)
 
 /** What is printed on a fire button. */
 @Composable
 fun FireLabel(label: String, held: Boolean) =
-    Text(label, color = if (held) HOLE else fireColour(label), fontSize = 24.sp, fontWeight = FontWeight.Bold)
+    Text(label, color = if (held) Color(0xFF141418) else Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
 
 /** A fire button: held while touched. */
 @Composable
