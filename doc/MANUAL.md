@@ -658,7 +658,8 @@ read from a file in the machine's memory. The assembler is chosen among those of
 built in, the others (rasm, sjasmplus, vasm...) are downloaded the first time, and compiled for some.
 "Assemble" writes the program at its first `ORG`, or at the address given; "Run" starts it too, at
 its `RUN` address or its first byte, "Reset first" on a machine that has just booted. "Symbols" gives
-its labels to the debugger. A message that names a line leads to it when clicked. The text comes back
+its labels to the debugger. A message that names a line leads to it when clicked. Ctrl (Cmd on a Mac)
+and a click on the name of an included file (`include "lib.asm"`) open it. The text comes back
 at the next session, saved in a file or not. Orgams sources are not assembled here.
 The line of the instruction the machine is at is over a background, kept in view when the machine stops,
 found again after the text is edited; when it is in another file (an `INCLUDE`), "Go to it" opens that
@@ -679,7 +680,8 @@ Enter types the one chosen, Escape closes the list; once a word is whole, Enter 
 The listing of the BASIC window has its colours too; the instructions of the Disassembly and History
 windows have theirs without it.
 Tools > cpclib's tools > Download when needed turns this off, for cpclib-lsp and bndbuild; "Download
-now" does it at once. The release has them for Windows, Linux and macOS, on x86-64 and ARM64.
+now" does it at once. "Use bemu's cpclib-lsp", in the same menu, uses the one downloaded even when this
+machine has its own: an older one may not know CSL scripts. The release has them for Windows, Linux and macOS, on x86-64 and ARM64.
 
 The Build window (Code > Build, desktop only) has a bndbuild project
 (`bndbuild.yml`, `*.bnd`, `*.build`): its text, with cpclib-lsp's colours and errors as in the

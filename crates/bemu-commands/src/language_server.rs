@@ -6,6 +6,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 
 use serde_json::{json, Value};
@@ -145,9 +146,33 @@ pub(crate) fn in_path(name: &str) -> Option<PathBuf> {
         .find(|program| program.is_file())
 }
 
-/// The server of the `PATH` (see [`in_path`]), else the one downloaded.
+/// Whether the server is the one downloaded, whatever this machine has (Tools > cpclib's tools).
+static OWN: AtomicBool = AtomicBool::new(false);
+
+pub fn use_own(own: bool) {
+    OWN.store(own, Ordering::Relaxed);
+}
+
+pub fn is_own() -> bool {
+    OWN.load(Ordering::Relaxed)
+}
+
+/// The server of this machine (see [`in_path`]), else the one downloaded; that one only when it is
+/// the one wanted ([`use_own`]).
 pub fn find() -> Option<PathBuf> {
-    in_path("cpclib-lsp").or_else(|| crate::cpclib_tools::Tool::Lsp.downloaded())
+    first(
+        is_own(),
+        || in_path("cpclib-lsp"),
+        || crate::cpclib_tools::Tool::Lsp.downloaded(),
+    )
+}
+
+fn first(
+    own: bool,
+    machine: impl FnOnce() -> Option<PathBuf>,
+    downloaded: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    (!own).then(machine).flatten().or_else(downloaded)
 }
 
 impl Server {
@@ -666,6 +691,19 @@ fn message(text: &str) -> String {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn the_server_is_the_one_wanted() {
+        let (machine, ours) = (Some(PathBuf::from("machine")), Some(PathBuf::from("ours")));
+        let found = |own, machine: &Option<PathBuf>, ours: &Option<PathBuf>| {
+            first(own, || machine.clone(), || ours.clone())
+        };
+        assert_eq!(found(false, &machine, &ours), machine);
+        assert_eq!(found(false, &None, &ours), ours);
+        assert_eq!(found(true, &machine, &ours), ours);
+        // (to be downloaded: the machine's is not what was asked)
+        assert_eq!(found(true, &machine, &None), None);
+    }
 
     #[test]
     fn tokens_are_placed_in_their_lines() {

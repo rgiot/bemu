@@ -188,7 +188,8 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
 pub fn absent(id: &str) -> bool {
     if matches!(id, "view-assembler" | "assembler-open" | "assembler-save" | "assembler-language-server"
         | "view-build" | "build-project-open" | "build-project-save" | "build-target" | "build-target-open"
-        | "view-csl-script" | "view-basic-editor" | "csl-open" | "csl-save" | "basic-open" | "basic-save" | "cpclib-tools-download" | "cpclib-tools-automatically-toggle") {
+        | "view-csl-script" | "view-basic-editor" | "csl-open" | "csl-save" | "basic-open" | "basic-save" | "cpclib-tools-download" | "cpclib-tools-automatically-toggle"
+        | "cpclib-lsp-own-toggle") {
         return !cfg!(all(feature = "assembler", not(target_arch = "wasm32")));
     }
     if matches!(id, "view-states" | "state-keep" | "state-delete" | "view-media") {

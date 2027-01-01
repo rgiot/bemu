@@ -72,6 +72,8 @@ mod server {
         server: Option<Server>,
         /// It was looked for since the window is open.
         asked: bool,
+        /// Which one it is was looked for so (see [`language_server::is_own`]).
+        own: bool,
         /// The one chosen (`None`: the one of the `PATH`).
         program: Option<std::path::PathBuf>,
     }
@@ -89,6 +91,10 @@ mod server {
 
         /// The program is `text`.
         pub fn update(&mut self, ctx: &egui::Context, text: &str) {
+            let own = language_server::is_own();
+            if std::mem::replace(&mut self.own, own) != own && self.program.is_none() {
+                self.closed();
+            }
             if !self.asked {
                 self.asked = true;
                 let ctx = ctx.clone();
