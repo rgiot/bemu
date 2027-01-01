@@ -2,6 +2,7 @@
 //! (its source map), and puts it in the snapshots it makes (the `SRCL` chunk, whose format is
 //! `RawSourceMap::snapshot_chunk`'s, in cpclib-asm).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The code of the snapshot chunk.
@@ -60,6 +61,22 @@ impl SourceLines {
             .filter(|row| address - row.address < row.len)
             .find(|row| read(row.address) == row.first)
             .map(|row| (self.files[usize::from(row.file)].as_str(), row.line as usize))
+    }
+
+    /// The lines with code of the files `is` says, each with the first of its instructions wherever
+    /// it is assembled: once, or at each use of its macro (one after the other, they are one place).
+    pub fn starts(&self, is: impl Fn(&str) -> bool) -> BTreeMap<usize, Vec<Row>> {
+        let of: Vec<bool> = self.files.iter().map(|file| is(file)).collect();
+        let mut starts: BTreeMap<usize, Vec<Row>> = BTreeMap::new();
+        let mut ends = BTreeMap::new();
+        for row in self.rows.iter().filter(|row| of[usize::from(row.file)]) {
+            let line = row.line as usize;
+            let end = u32::from(row.address) + u32::from(row.len);
+            if ends.insert((row.file, line), end) != Some(row.address.into()) {
+                starts.entry(line).or_default().push(*row);
+            }
+        }
+        starts
     }
 
     /// The files found in `folder` are the ones there.
@@ -155,9 +172,18 @@ impl SourceLines {
 /// Whether `named`, a file of [`SourceLines`], is `file` (`None`: a source in no file).
 pub fn is_file(named: &str, file: Option<&Path>) -> bool {
     match file {
-        Some(file) => file.ends_with(named),
+        Some(file) => file.ends_with(named) || is_same(Path::new(named), file),
         None => named == UNSAVED,
     }
+}
+
+/// Whether the two files are one, by way of a link (a Mac's `/var` is `/private/var`).
+fn is_same(one: &Path, other: &Path) -> bool {
+    one.is_absolute()
+        && one.file_name() == other.file_name()
+        && one
+            .canonicalize()
+            .is_ok_and(|one| other.canonicalize().is_ok_and(|other| one == other))
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -221,6 +247,41 @@ mod test {
         assert_eq!(lines.at(0x3FFF, memory), None);
         // another program there
         assert_eq!(lines.at(0x4000, |_| 0), None);
+    }
+
+    /// A line of several instructions starts at its first one; a macro's, at each use.
+    #[test]
+    fn a_line_has_its_addresses() {
+        let row = |file, line, address| Row {
+            file,
+            line,
+            address,
+            len: 1,
+            page: 0,
+            first: 0,
+        };
+        let lines = SourceLines::new(
+            vec!["main.asm".into(), "end.asm".into()],
+            vec![
+                row(0, 4, 0x4002),
+                row(0, 4, 0x4001),
+                row(1, 4, 0x4000),
+                row(0, 9, 0x4003),
+                row(0, 4, 0x4004),
+            ],
+        );
+        let starts = lines.starts(|file| file == "main.asm");
+        let starts: Vec<_> = starts
+            .iter()
+            .map(|(line, rows)| {
+                (
+                    *line,
+                    rows.iter().map(|row| row.address).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        assert_eq!(starts, [(4, vec![0x4001, 0x4004]), (9, vec![0x4003])]);
+        assert!(lines.starts(|_| false).is_empty());
     }
 
     /// The chunk basm makes of `inc a : dec a`, then `ret` of a file included.

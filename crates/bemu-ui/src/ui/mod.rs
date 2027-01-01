@@ -29,6 +29,8 @@ mod script;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 mod basic_editor;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+mod source_breaks;
+#[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 mod source_editor;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 mod tabs;
@@ -2543,6 +2545,113 @@ mod tests {
         assert_eq!(target.1.symbols().address_of("here"), Some(0x8000));
         let saved = &gui.windows.get(key).save()["tabs"][0];
         assert_eq!((saved["file"].as_str(), saved["text"].as_str()), (Some("a.asm"), None));
+    }
+
+    /// The margins of a source and of the file it includes, clicked before they are assembled, its
+    /// tab being behind the other's: both stop the program the first time it runs.
+    #[cfg(feature = "assembler")]
+    #[test]
+    fn breakpoints_are_put_beside_the_sources() {
+        let mut target = Target(
+            Motherboard::default(),
+            bemu_commands::commands::debugger(),
+            HostSettings::default(),
+        );
+        let (mut bus, mut gui) = (CommandBus::default(), Gui::new());
+        let folder = std::env::temp_dir().join(format!("bemu-breakpoints-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut time = 0.0;
+        for (name, text, line) in [
+            ("lib.asm", "; what main calls\nlib\n xor a\n ret\n", 1),
+            (
+                "main.asm",
+                " org &8000\n call lib\n ret\n include \"lib.asm\"\n",
+                3,
+            ),
+            // (the tab it has)
+            (
+                "main.asm",
+                " org &8000\n call lib\n ret\n include \"lib.asm\"\n",
+                0,
+            ),
+        ] {
+            let file = folder.join(name);
+            std::fs::write(&file, text).unwrap();
+            gui.handle(&HostRequest::OpenSource {
+                view: View::Assembler,
+                file,
+                text: text.into(),
+                line: None,
+            });
+            if line > 0 {
+                let (_, source) = gui
+                    .windows
+                    .sources(View::Assembler)
+                    .find(|(_, source)| source.text == text)
+                    .unwrap();
+                source.break_clicked = Some(line);
+            }
+            for _ in 0..2 {
+                time += 0.02;
+                frame(&mut gui, &target, &mut bus, time);
+                bus.run(&mut target);
+            }
+        }
+        assert_eq!(target.1.exec_breakpoint_count(), 0);
+        gui.windows
+            .assembler(ViewKey::of(View::Assembler))
+            .assemble_now(&gui.ctx);
+        while target.0.read_byte(0x8000) != 0xcd && time < 30.0 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            time += 0.02;
+            frame(&mut gui, &target, &mut bus, time);
+            bus.run(&mut target);
+        }
+        // `ret` of main, `xor a` of lib for its comment
+        assert_eq!(
+            target.1.exec_breakpoints_mapped(&target.0),
+            [0x8003, 0x8004]
+        );
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// The `BREAKPOINT`s of a source stop at each use of its macro, and go when they are taken out.
+    #[cfg(feature = "assembler")]
+    #[test]
+    fn the_breakpoints_written_in_a_source_are_set() {
+        let mut target = Target(
+            Motherboard::default(),
+            bemu_commands::commands::debugger(),
+            HostSettings::default(),
+        );
+        let (mut bus, mut gui) = (CommandBus::default(), Gui::new());
+        let key = ViewKey::of(View::Assembler);
+        let text = " org &8000\n macro two\n breakpoint\n inc a\n dec a\n endm\n two (void)\n nop\n two (void)\n ret\n";
+        gui.handle(&HostRequest::OpenSource {
+            view: View::Assembler,
+            file: "b.asm".into(),
+            text: text.into(),
+            line: None,
+        });
+        let mut time = 0.0;
+        for (text, last, expected) in [
+            (text.to_owned(), 0x8005, vec![0x8000, 0x8003]),
+            (text.replace(" nop\n", " nop\n nop\n"), 0x8006, vec![0x8000, 0x8004]),
+            (text.replace(" breakpoint\n", "").replace(" nop\n", ""), 0x8004, vec![]),
+        ] {
+            gui.windows.sources(View::Assembler).next().unwrap().1.text = text;
+            (0x8000..0x8010).for_each(|at| target.0.write_base_ram(at, 0));
+            frame(&mut gui, &target, &mut bus, time);
+            gui.windows.assembler(key).assemble_now(&gui.ctx);
+            let end = time + 30.0;
+            while target.0.read_byte(last) != 0xc9 && time < end {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                time += 0.02;
+                frame(&mut gui, &target, &mut bus, time);
+                bus.run(&mut target);
+            }
+            assert_eq!(target.1.exec_breakpoints_mapped(&target.0), expected);
+        }
     }
 
     /// A file is in one tab only, of any window; a tab may have a window of its own.

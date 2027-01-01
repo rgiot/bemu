@@ -8,6 +8,18 @@ struct File {
     /// The memory once the program is there, in base 64.
     #[serde(default)]
     image: String,
+    #[serde(default)]
+    breakpoints: Vec<MapBreakpoint>,
+}
+
+/// A `BREAKPOINT` of the source, or a label named `BRK...`.
+#[derive(serde::Deserialize)]
+struct MapBreakpoint {
+    address: u16,
+    page: u8,
+    kind: serde_json::Value,
+    /// More than an address: a condition, a size...
+    details: Option<serde_json::Value>,
 }
 
 #[derive(serde::Deserialize)]
@@ -31,7 +43,7 @@ pub fn read(bytes: &[u8]) -> Option<SourceLines> {
     if bytes.first() != Some(&b'{') {
         return SourceLines::from_chunk(bytes);
     }
-    let File { map, image } = serde_json::from_slice(bytes).ok()?;
+    let File { map, image, .. } = serde_json::from_slice(bytes).ok()?;
     let image = base64(&image);
     let rows = map
         .rows
@@ -46,6 +58,22 @@ pub fn read(bytes: &[u8]) -> Option<SourceLines> {
         })
         .collect();
     Some(SourceLines::new(map.files, rows))
+}
+
+/// The breakpoints the source asks for in the source map `bytes`, each an address and its RAM page,
+/// and how many others are not an address alone.
+pub fn breakpoints(bytes: &[u8]) -> (Vec<(u16, u8)>, usize) {
+    let Ok(file) = serde_json::from_slice::<File>(bytes) else {
+        return Default::default();
+    };
+    let (plain, others): (Vec<_>, Vec<_>) = file
+        .breakpoints
+        .into_iter()
+        .partition(|at| at.kind == "Execution" && at.details.is_none());
+    (
+        plain.iter().map(|at| (at.address, at.page)).collect(),
+        others.len(),
+    )
 }
 
 fn base64(text: &str) -> Vec<u8> {

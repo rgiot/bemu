@@ -431,7 +431,7 @@ Debug,Set PC…,,,debug-set-pc,,Jump: set the program counter,Asks the address,i
 Debug,,,,,,,,sep,,
 Debug,Breakpoints,Add execution breakpoint…,,breakpoint-add,,"Stop when the PC reaches an address or symbol (label, label+n, Bnn:hhhh)",Asks the address,inp,,
 Debug,Breakpoints,Toggle breakpoint…,,breakpoint-toggle,,"Add the execution breakpoint at an address, or remove it if there is one",Asks the address; the disassembly's breakpoint column,inp,Emu+F9,
-Debug,Breakpoints,Remove breakpoint…,,breakpoint-remove,,Remove an execution breakpoint (address or symbol) or memory / I/O breakpoint #N,Asks the address or #N,inp,,
+Debug,Breakpoints,Remove breakpoint…,,breakpoint-remove,,Remove an execution breakpoint (address or symbol or Bnn:hhhh) or memory / I/O breakpoint #N,Asks the address or #N,inp,,
 Debug,Breakpoints,,,,,,,sep,,
 Debug,Breakpoints,Add memory / I/O breakpoint…,,breakpoint-add-advanced,,"Stop, watch or count on a memory or I/O access, with mask / value / condition",Dialog,inp,,
 Debug,Breakpoints,Add raster breakpoint…,,breakpoint-add-raster,,Stop when the beam reaches a position,"Click on the picture where (a CRT's curve undone), or type LINE,NOP; the breakpoint's form tweaks it after",inp,,

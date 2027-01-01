@@ -29,6 +29,11 @@ pub struct SourceEditor {
     /// The lines the machine is at, from 1: over a background, kept in view when `follow` says so.
     pub at: BTreeSet<usize>,
     pub follow: bool,
+    /// The breakpoints of its lines, from 1, whether the debugger has each (`None`: it has no
+    /// column for them).
+    pub breakpoints: Option<BTreeMap<usize, bool>>,
+    /// The line whose breakpoint was clicked.
+    pub break_clicked: Option<usize>,
     /// Whether it is typed in.
     pub focused: bool,
     /// The line followed last.
@@ -82,6 +87,40 @@ enum Colours {
     None(String),
 }
 
+/// The width of the breakpoints' column.
+const BREAKPOINTS: f32 = 16.0;
+
+/// The breakpoint of a line in its `column`, `set` in the debugger, waiting for a program or not
+/// there (`None`); whether it was clicked.
+fn breakpoint(ui: &egui::Ui, column: egui::Rect, id: egui::Id, set: Option<&bool>) -> bool {
+    let response = ui.interact(column, id, egui::Sense::click());
+    let (center, color) = (column.center(), theme::breakpoint(ui.visuals()));
+    let radius = (column.height().min(column.width()) * 0.35).min(5.0);
+    match set {
+        Some(true) => {
+            ui.painter().circle_filled(center, radius, color);
+        }
+        Some(false) => {
+            ui.painter()
+                .circle_stroke(center, radius, egui::Stroke::new(1.5_f32, color));
+        }
+        None if response.hovered() => {
+            ui.painter()
+                .circle_filled(center, radius, color.gamma_multiply(0.4));
+        }
+        None => {}
+    }
+    response
+        .on_hover_text(match set {
+            Some(true) => "Remove the breakpoint",
+            Some(false) => {
+                "This breakpoint waits for its line to be assembled (by basm). Click to remove it"
+            }
+            None => "Add a breakpoint",
+        })
+        .clicked()
+}
+
 /// The word of `text` its byte `at` is in, or ends.
 fn word_at(text: &str, at: usize) -> &str {
     let is_not = |c: char| !(c.is_ascii_alphanumeric() || "_.@$".contains(c));
@@ -126,18 +165,38 @@ fn included_at(text: &str, at: usize) -> Option<&str> {
     None
 }
 
+/// How many lines `was` and `now` have the same at their start, and after that at their end.
+fn same_lines(was: &[&str], now: &[&str]) -> (usize, usize) {
+    let above = was
+        .iter()
+        .zip(now)
+        .take_while(|(was, now)| was == now)
+        .count();
+    let under = was[above..].iter().rev().zip(now[above..].iter().rev());
+    (above, under.take_while(|(was, now)| was == now).count())
+}
+
 /// Where line `line` of the text `was`, from 1, is in `now`, edited since. `None`: it was changed.
 pub(super) fn moved(was: &str, now: &str, line: usize) -> Option<usize> {
     if was == now {
         return Some(line);
     }
     let (was, now): (Vec<&str>, Vec<&str>) = (was.lines().collect(), now.lines().collect());
-    let above = was.iter().zip(&now).take_while(|(was, now)| was == now).count();
+    let (above, under) = same_lines(&was, &now);
     if line <= above {
         return Some(line);
     }
-    let under = was[above..].iter().rev().zip(now[above..].iter().rev()).take_while(|(was, now)| was == now).count();
     (line <= was.len() && line > was.len() - under).then(|| line + now.len() - was.len())
+}
+
+/// [`moved`], a line changed being still a line: `None` only when it was taken out.
+pub(super) fn kept(was: &str, now: &str, line: usize) -> Option<usize> {
+    moved(was, now, line).or_else(|| {
+        let (was, now): (Vec<&str>, Vec<&str>) = (was.lines().collect(), now.lines().collect());
+        let (_, under) = same_lines(&was, &now);
+        // (it is after the lines that are the same above)
+        (line <= now.len() - under).then_some(line)
+    })
 }
 
 impl SourceEditor {
@@ -150,6 +209,8 @@ impl SourceEditor {
             checked: true,
             at: BTreeSet::new(),
             follow: false,
+            breakpoints: None,
+            break_clicked: None,
             focused: false,
             followed: None,
             language,
@@ -465,7 +526,17 @@ impl SourceEditor {
         let glyph = ui.fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
         // the lines of BASIC have numbers of their own
         let numbered = self.language != Language::Basic;
-        let gutter = if numbered { glyph * digits as f32 + 10.0 } else { 10.0 };
+        let dots = if self.breakpoints.is_some() {
+            BREAKPOINTS
+        } else {
+            0.0
+        };
+        let gutter = dots
+            + if numbered {
+                glyph * digits as f32 + 10.0
+            } else {
+                10.0
+            };
         let go = self.go.take();
         let first = self.at.first().copied();
         let follow = first.filter(|_| self.follow && go.is_none() && first != self.followed);
@@ -605,6 +676,21 @@ impl SourceEditor {
                                 if let Some((_, said)) = said {
                                     let line = egui::Rect::from_x_y_ranges(left - gutter..=clip.right(), rect.y_range());
                                     ui.interact(line, id.with(number), egui::Sense::hover()).on_hover_text_at_pointer(said);
+                                }
+                                if let Some(breakpoints) = &self.breakpoints {
+                                    let at = egui::pos2(left - gutter + 6.0, rect.top());
+                                    let column = egui::Rect::from_min_size(
+                                        at,
+                                        egui::vec2(dots, rect.height()),
+                                    );
+                                    if breakpoint(
+                                        ui,
+                                        column,
+                                        id.with(("breakpoint", number)),
+                                        breakpoints.get(&number),
+                                    ) {
+                                        self.break_clicked = Some(number);
+                                    }
                                 }
                                 let mark = if numbered {
                                     number.to_string()
@@ -1270,6 +1356,35 @@ mod test {
             }
             self.key(egui::Key::Tab, egui::Modifiers::NONE);
         }
+    }
+
+    /// A click beside a line gives the line, and moves nothing in the text.
+    #[test]
+    fn a_breakpoint_is_clicked_beside_its_line() {
+        let mut typist = Typist::new(Language::Basm, " nop\n nop\n ret");
+        typist.editor.server = Colours::Missing;
+        let plain = typist.editor.sheet.as_ref().unwrap().rect.left();
+        typist.editor.breakpoints = Some([(2, true), (3, false)].into());
+        typist.frame(Vec::new());
+        let sheet = typist.editor.sheet.as_ref().unwrap().rect;
+        assert_eq!(sheet.left(), plain + BREAKPOINTS);
+        let font = egui::TextStyle::Monospace.resolve(&typist.ctx.style_of(egui::Theme::Dark));
+        let row = typist.ctx.fonts_mut(|fonts| fonts.row_height(&font));
+        for line in 1..=3 {
+            let pos = egui::pos2(6.0, sheet.top() + 2.0 + row * (line as f32 - 0.5));
+            typist.frame(vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                let button = egui::PointerButton::Primary;
+                typist.frame(vec![egui::Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers: Default::default(),
+                }]);
+            }
+            assert_eq!(typist.editor.break_clicked.take(), Some(line));
+        }
+        assert!(!typist.editor.changed);
     }
 
     /// Ctrl (Cmd) and a click on the name of an include give its file; a plain click does not.

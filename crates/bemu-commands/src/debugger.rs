@@ -4,8 +4,8 @@
 
 #[cfg(feature = "debug")]
 pub use bemu_debug_server::debug_server::{
-    Back, BackRun, Beam, CommandArg, CommandFailure, CommandInfo, CommandRunner, DebugServer, FormRefusal,
-    RanInstruction, DEFAULT_PORT,
+    location_name, Back, BackRun, Beam, CommandArg, CommandFailure, CommandInfo, CommandRunner,
+    DebugServer, FormRefusal, RanInstruction, DEFAULT_PORT,
 };
 #[cfg(feature = "debug")]
 pub use bemu_debug_server::rewind;

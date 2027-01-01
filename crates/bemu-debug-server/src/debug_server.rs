@@ -58,6 +58,7 @@ use basic::*;
 pub use beam::*;
 // (not the API's of that name)
 use beam::RasterBreakpoint;
+pub use breakpoints::location_name;
 use breakpoints::*;
 pub use expressions::*;
 pub use hub::*;

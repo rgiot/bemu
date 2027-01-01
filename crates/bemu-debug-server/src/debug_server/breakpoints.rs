@@ -85,7 +85,8 @@ impl DebugServer {
 
     /// `POST /api/z80_bp`: CPU addresses are resolved against the live
     /// mapping, `Bnn:hhhh` (hex 16K bank, hex offset carrying into the next
-    /// banks) and the deprecated `Cnn:hhhh` (decimal bank) name a RAM byte.
+    /// banks) and the deprecated `Cnn:hhhh` (decimal bank) name a RAM byte, `LOWER:hhhh` and
+    /// `UPPERnn:hhhh` a ROM's.
     pub(super) fn set_breakpoints(&mut self, request: &ApiRequest, motherboard: &Motherboard) -> ApiResult {
         let query: ExecBreakpointsQuery = query_as(request)?;
         let (breakpoints, resolved, warnings) = self.parse_exec_breakpoints(request, motherboard)?;
@@ -150,7 +151,11 @@ impl DebugServer {
         let mut warnings = Vec::new();
         let text = request.text();
         for entry in text.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+            let rom = entry
+                .split_once(':')
+                .and_then(|(rom, offset)| rom_location(rom, offset));
             let location = match entry.split_once(':') {
+                _ if rom.is_some() => rom.expect("a ROM"),
                 Some((bank, offset)) if bank.starts_with(['B', 'b', 'C', 'c']) => {
                     let decimal = bank.starts_with(['C', 'c']);
                     if decimal {
@@ -347,6 +352,11 @@ impl DebugServer {
         found
     }
 
+    /// The execution breakpoints, mapped or not.
+    pub fn exec_breakpoints(&self) -> impl Iterator<Item = PhysicalAddress> + '_ {
+        self.exec_breakpoints.iter().copied()
+    }
+
     /// How many execution breakpoints there are, mapped or not.
     pub fn exec_breakpoint_count(&self) -> usize {
         self.exec_breakpoints.len()
@@ -369,12 +379,24 @@ pub(super) fn kind_name(kind: BreakpointKind) -> &'static str {
 }
 
 /// `B04:0200`, `LOWER:0038`, `UPPER07:0006`.
-pub(super) fn location_name(location: PhysicalAddress) -> String {
+pub fn location_name(location: PhysicalAddress) -> String {
     match location {
         PhysicalAddress::Ram { bank, offset } => format!("B{bank:02X}:{offset:04X}"),
         PhysicalAddress::LowerRom { offset } => format!("LOWER:{offset:04X}"),
         PhysicalAddress::UpperRom { rom, offset } => format!("UPPER{rom:02X}:{offset:04X}"),
     }
+}
+
+/// The byte of a ROM that [`location_name`] names `rom:offset`.
+fn rom_location(rom: &str, offset: &str) -> Option<PhysicalAddress> {
+    let hex =
+        |text: &str| bemu_base::numbers::parse_in(text, 16).and_then(|n| u16::try_from(n).ok());
+    let offset = hex(offset).filter(|offset| *offset < 0x4000)?;
+    if rom == "LOWER" {
+        return Some(PhysicalAddress::LowerRom { offset });
+    }
+    let rom = u8::try_from(hex(rom.strip_prefix("UPPER")?)?).ok()?;
+    Some(PhysicalAddress::UpperRom { rom, offset })
 }
 
 /// `None` for a breakpoint on an event: the API's types (cpclib's) have no such kind, the monitor
