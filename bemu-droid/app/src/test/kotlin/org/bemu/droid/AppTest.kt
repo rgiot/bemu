@@ -227,8 +227,8 @@ class DiscsTest {
 
     @Test
     fun aDiscChangeIsSaidPlainly() {
-        assertEquals("Game (disc 2).dsk in drive A", discMessage("ok:Game (disc 2).dsk", "%1\$s in drive A"))
-        assertEquals("notes.txt: not a disc", discMessage("error:notes.txt: not a disc", "%1\$s in drive A"))
+        assertEquals(Said(R.string.in_drive, listOf("Game (disc 2).dsk")), discMessage("ok:Game (disc 2).dsk"))
+        assertEquals(Said(R.string.failed_not_disc), discMessage("error:notes.txt: not a disc (only a disc goes in the drive of a running machine)"))
     }
 }
 
@@ -359,5 +359,134 @@ class LibraryTest {
         assertEquals(Settings.AUTO, chosen.withMachineOf("""{"crtc":null}""", Locale.US).crtc)
         assertEquals("fr", chosen.withMachineOf("""{"language":"fr"}""", Locale.US).languageChoice)
         assertEquals(chosen, own.withMachineOf(chosen))
+    }
+}
+
+/** What the online catalogues answer. */
+class CatalogueTest {
+    @Test
+    fun theAnswersAreRead() {
+        val form = parseForm("""{"name": "Demozoo", "fields": [{"key": "type", "label": "Type", "kind": "choice",
+            "choices": [{"value": "", "label": "all"}, {"value": "1", "label": "demo"}]}],
+            "secret": {"name": "demozoo", "what": "key", "help_url": "https://x", "set": false}}""").value!!
+        assertEquals(listOf("" to "all", "1" to "demo"), form.fields.single().choices)
+        assertEquals(false, form.secret!!.set)
+        val page = parsePage("""{"entries": [{"id": "1", "title": "Batman Forever", "authors": "Batman Group", "kind": "demo",
+            "date": "2011"}], "number": 0, "more": true, "total": null}""").value!!
+        assertEquals(Entry("1", "Batman Forever", "Batman Group", "demo", "2011"), page.entries.single())
+        assertEquals(null, page.total)
+        assertEquals("$NEEDS_KEY a key", parsePage("""{"error": "$NEEDS_KEY a key"}""").error)
+        assertEquals(null, parseSheet("no json").value)
+        val sheet = parseSheet("""{"title": "T", "authors": ["A"], "links": [{"label": "", "url": "http://x/t.dsk"}], "screenshot": null}""").value!!
+        assertEquals("t.dsk", sheet.links.single().name)
+        assertEquals(null, sheet.screenshot)
+        assertEquals("t.zip", (parseFollowed("""{"type": "file", "name": "t.zip", "token": 3}""") as Followed.File).name)
+        assertEquals("gone", (parseFollowed("""{"error": "gone"}""") as Followed.Failed).error)
+    }
+
+    @Test
+    fun aDemoIsWatchedAGameIsPlayed() {
+        assertEquals(true, isWatched(Shelf.DEMOS, "Demo, 64K Intro"))
+        assertEquals(false, isWatched(Shelf.DEMOS, "Game"))
+        assertEquals(false, isWatched(Shelf.GAMES, ""))
+        val root = java.nio.file.Files.createTempDirectory("library").toFile()
+        val library = Library(root)
+        val demo = library.add("bf.dsk", byteArrayOf(1), about = About("Batman Forever", watched = true))
+        assertEquals("Batman Forever", library.find(demo.id)!!.title)
+        assertEquals(false, library.find(demo.id)!!.joystick)
+        library.joystick(demo, true)
+        assertEquals(true, library.find(demo.id)!!.joystick)
+        // a file opened from the phone: as the settings say
+        assertEquals(null, library.find(library.add("gryzor.dsk", byteArrayOf(2)).id)!!.joystick)
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun aCartridgeChoosesItsMachine() {
+        val running = Running.parse("""{"model": "6128plus", "console": true}""", "6128")
+        assertEquals(Running("6128plus", true), running)
+        assertEquals(true, running.gxPad)
+        assertEquals(false, Running.parse("{}", "464").gxPad)
+    }
+}
+
+/** The app speaks one language at a time. */
+class WordsTest {
+    private val main = java.io.File("src/main")
+
+    private fun texts(folder: String): Map<String, String> {
+        val document = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(java.io.File(main, "res/$folder/strings.xml"))
+        val strings = document.getElementsByTagName("string")
+        return (0 until strings.length).map { strings.item(it) as org.w3c.dom.Element }
+            .filter { it.getAttribute("translatable") != "false" }
+            .associate { it.getAttribute("name") to it.textContent }
+    }
+
+    private fun report(folder: String): List<String> {
+        val items = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder()
+            .parse(java.io.File(main, "res/$folder/strings.xml")).getElementsByTagName("item")
+        return (0 until items.length).map { items.item(it).textContent.removeSurrounding("\"") }
+    }
+
+    @Test
+    fun everyTextIsInBothLanguages() {
+        val english = texts("values")
+        val french = texts("values-fr")
+        assertEquals(english.keys, french.keys)
+        val holes = Regex("""%\d\$[sd]""")
+        english.forEach { (name, text) ->
+            assertEquals(name, holes.findAll(text).map { it.value }.toSet(), holes.findAll(french.getValue(name)).map { it.value }.toSet())
+        }
+        assertEquals(REPORT, report("values"))
+        assertEquals(REPORT.size, report("values-fr").size)
+    }
+
+    /** No text written in the code, but for names. */
+    @Test
+    fun theScreensHaveNoTextOfTheirOwn() {
+        val names = setOf("BASIC", "bemu")
+        val literal = Regex("""(?:\bText\(|\bToolButton2\(|makeText\([^,]*,|title = |label = )\s*"([^"]*)"""")
+        val found = java.io.File(main, "kotlin").walk().filter { it.extension == "kt" }.flatMap { file ->
+            literal.findAll(file.readText()).map { it.groupValues[1].replace(Regex("""\$\{[^}]*\}|\$\w+"""), "") }
+                .filter { text -> text !in names && text.contains(Regex("[A-Za-z]{3}")) }.map { "${file.name}: $it" }
+        }.toList()
+        // (a label for the tools, not for the user)
+        assertEquals(listOf("PlayerScreen.kt: controls"), found)
+    }
+
+    @Test
+    fun theWordsOfTheCataloguesAreKnown() {
+        // those of the filters of Demozoo, Pouet and NVG
+        listOf("all", "demo", "intro", "cracktro", "game", "music disk", "diskmag", "tool", "music", "graphics", "All", "Disk mag",
+            "Slideshow", "256 bytes", "4k", "Type", "Year", "Language", "Order", "All games", "Board games", "Type-ins", "Newest",
+            "Last added to NVG", "Everything").forEach { assertEquals(it, true, wordOf(it) != null) }
+        assertEquals(Said(R.string.word_intro_kilobytes, listOf("64")), wordOf("64K Intro"))
+        assertEquals(Said(R.string.word_intro_bytes, listOf("256")), wordOf("256b intro"))
+        assertEquals(null, wordOf("Batman Forever"))
+    }
+
+    @Test
+    fun theErrorsAreTold() {
+        mapOf(
+            "needs-key: Demozoo needs an API key (get one at https://demozoo.org/account/)" to R.string.key_needed,
+            "needs-key: Demozoo refused the API key (https://x: HTTP 401)" to R.string.key_refused,
+            "https://x: Dns Failed" to R.string.failed_network,
+            "error:game.zip: nothing to open in this archive" to R.string.failed_archive,
+            "error:notes.txt: not a disc, a cartridge, a snapshot, a tape or an AMSDOS file" to R.string.failed_unknown_file,
+            "error:no disc to turn over in drive A" to R.string.failed_turn,
+            "something else" to R.string.failed,
+        ).forEach { (error, text) -> assertEquals(error, Said(text), reasonOf(error)) }
+        assertEquals(Said(R.string.failed_site, listOf("503")), reasonOf("https://x: HTTP 503"))
+    }
+
+    @Test
+    fun theMeasurementsAreInFrench() {
+        val report = "Graphics: Mali-G78 (Vulkan)\nEmulation: 50.1 frames/s (100% of 50.08 Hz)\nCPU emulation: 3.2 ms/frame\nSound: off"
+        assertEquals(
+            "Graphismes : Mali-G78 (Vulkan)\nÉmulation : 50,1 images/s (100 % de 50,08 Hz)\nÉmulation (processeur) : 3,2 ms/image\nSon : coupé",
+            translated(report, report("values-fr"), ',').replace('\u00a0', ' '),
+        )
+        assertEquals(report, translated(report, REPORT, '.'))
     }
 }

@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -69,7 +70,7 @@ fun TouchControls(
         }
         layout.keys.forEach { key ->
             At(key.spot, sizes.key, maxWidth, maxHeight) {
-                KeyPad(key.label, onHeld = { onKey(key.number, it) }, modifier = Modifier.fillMaxSize())
+                KeyPad(LocalContext.current.resources.keyName(key.label), onHeld = { onKey(key.number, it) }, modifier = Modifier.fillMaxSize())
             }
         }
     }
@@ -197,7 +198,7 @@ fun ControlsEditor(layout: ControlLayout, default: ControlLayout, onLayout: (Con
                         ControlLayout.STICK -> {}
                         ControlLayout.FIRE -> FireLabel("1", false)
                         ControlLayout.FIRE_2 -> FireLabel("2", false)
-                        else -> KeyPadLabel(layout.keys[id - ControlLayout.KEY].label, false)
+                        else -> KeyPadLabel(LocalContext.current.resources.keyName(layout.keys[id - ControlLayout.KEY].label), false)
                     }
                 }
             }
@@ -252,7 +253,7 @@ fun ControlsEditor(layout: ControlLayout, default: ControlLayout, onLayout: (Con
                                 onLayout(more)
                                 selected = ControlLayout.KEY + more.keys.indexOfFirst { it.number == key.number }
                             },
-                            label = { Text(label) },
+                            label = { Text(LocalContext.current.resources.keyName(label)) },
                         )
                     }
                 }

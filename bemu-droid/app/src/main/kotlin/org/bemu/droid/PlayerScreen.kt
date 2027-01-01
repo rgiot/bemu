@@ -54,6 +54,9 @@ import kotlinx.coroutines.delay
 /** What the playing screen shows over the picture. */
 data class PlayerView(
     val settings: Settings,
+    val running: Running,
+    /** The joystick is wanted on the screen (not for a demo that is watched). */
+    val joystick: Boolean = true,
     /** The CPC's keyboard is there. */
     val keyboard: Boolean = false,
     /** The touch controls are being placed. */
@@ -90,10 +93,10 @@ private const val LIT_MILLIS = 4000L
 @Composable
 fun PlayerScreen(view: PlayerView, actions: PlayerActions, picture: @Composable (Modifier) -> Unit) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val stick = view.settings.joystick && !view.gamepad && !view.keyboard && !view.editing
+    val stick = view.joystick && !view.gamepad && !view.keyboard && !view.editing
     val layout = if (landscape) view.settings.landscape else view.settings.portrait
     val joystick = remember { JoystickState(actions::joystick) }
-    val model = view.settings.model
+    val (model, console) = view.running
 
     // (gone while a thumb was on it, it would stay pushed)
     LaunchedEffect(stick) { if (!stick) joystick.release() }
@@ -126,21 +129,21 @@ fun PlayerScreen(view: PlayerView, actions: PlayerActions, picture: @Composable 
         val above = !landscape && (stick || view.keyboard || view.editing)
         picture(if (above) Modifier.fillMaxWidth().aspectRatio(4f / 3f) else Modifier.fillMaxSize())
         if (view.keyboard && landscape) {
-            CpcKeyboardOverlay(view.settings.model, onKey = actions::key, modifier = Modifier.fillMaxSize())
+            CpcKeyboardOverlay(model, onKey = actions::key, modifier = Modifier.fillMaxSize())
         } else if (view.keyboard) {
             Column(Modifier.fillMaxSize()) {
                 Spacer(Modifier.fillMaxWidth().aspectRatio(4f / 3f))
-                CpcKeyboard(view.settings.model, onKey = actions::key, modifier = Modifier.fillMaxWidth().weight(1f).padding(4.dp))
+                CpcKeyboard(model, onKey = actions::key, modifier = Modifier.fillMaxWidth().weight(1f).padding(4.dp))
             }
         }
-        if (stick) TouchControls(layout, joystick, actions::key, alpha, gx = hasGxPad(model))
+        if (stick) TouchControls(layout, joystick, actions::key, alpha, gx = view.running.gxPad)
         if (view.editing) {
             ControlsEditor(
                 layout = layout,
                 default = if (landscape) ControlLayout.LANDSCAPE else ControlLayout.PORTRAIT,
                 onLayout = { actions.layout(landscape, it) },
                 onDone = actions::controlsPlaced,
-                gx = hasGxPad(model),
+                gx = view.running.gxPad,
             )
         } else if (alpha > 0f) {
             Column(Modifier.fillMaxWidth()) {
@@ -152,7 +155,7 @@ fun PlayerScreen(view: PlayerView, actions: PlayerActions, picture: @Composable 
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // (also with a gamepad in hand: the button is on the console)
-                    if (model == "gx4000") PauseButton(onHeld = { actions.key(Keys.P, it) })
+                    if (console) PauseButton(onHeld = { actions.key(Keys.P, it) })
                     RoundButton(
                         stringResource(R.string.keyboard),
                         onClick = { if (view.keyboard) actions.hideKeyboard() else actions.showKeyboard() },
@@ -176,9 +179,6 @@ fun PlayerScreen(view: PlayerView, actions: PlayerActions, picture: @Composable 
         }
     }
 }
-
-/** Whether the joystick of [model] is the pad sold with the CPC+ and the GX4000. */
-fun hasGxPad(model: String) = model == "gx4000" || model.endsWith("plus")
 
 /** The pause button of a GX4000, held while touched. */
 @Composable

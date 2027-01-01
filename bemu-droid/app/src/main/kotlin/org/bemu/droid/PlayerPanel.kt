@@ -42,6 +42,8 @@ interface PanelActions {
     fun fastForward()
     fun discs()
     fun editControls()
+    /** The joystick on the screen or not, for the program running. */
+    fun showJoystick(shown: Boolean)
     fun sharePicture()
     fun reset()
     fun settings()
@@ -53,10 +55,10 @@ interface PanelActions {
 /**
  * The panel over the game, the CPC paused behind it: everything there is to do with the program
  * running ([program]: its name). [discs]: the drive has a use
- * (a cartridge or a snapshot has no disc).
+ * (a cartridge or a snapshot has no disc). [joystick]: the one of the screen is shown.
  */
 @Composable
-fun PlayerPanel(program: String?, discs: Boolean, settings: Settings, actions: PanelActions) {
+fun PlayerPanel(program: String?, discs: Boolean, joystick: Boolean, settings: Settings, actions: PanelActions) {
     /** A change that restarts the CPC, until it is confirmed. */
     var restart by remember { mutableStateOf<(() -> Unit)?>(null) }
     fun apply(new: Settings) {
@@ -101,7 +103,8 @@ fun PlayerPanel(program: String?, discs: Boolean, settings: Settings, actions: P
                     Tile(R.string.keyboard, tile, onClick = actions::showKeyboard)
                     Tile(R.string.fast_forward, tile, onClick = actions::fastForward)
                     if (discs) Tile(R.string.discs, tile, onClick = actions::discs)
-                    Tile(R.string.controls_edit, tile, onClick = actions::editControls)
+                    Tile(if (joystick) R.string.joystick_hide else R.string.joystick_show, tile) { actions.showJoystick(!joystick) }
+                    if (joystick) Tile(R.string.controls_edit, tile, onClick = actions::editControls)
                     Tile(R.string.screenshot, tile, onClick = actions::sharePicture)
                     Tile(R.string.reset, tile, onClick = { restart = actions::reset })
                     Tile(R.string.settings, tile, onClick = actions::settings)

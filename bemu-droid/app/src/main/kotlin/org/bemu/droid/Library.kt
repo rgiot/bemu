@@ -16,6 +16,8 @@ data class Program(
     /** When it was last opened. */
     val played: Long,
     val favourite: Boolean = false,
+    /** The joystick on the screen, as chosen for this program; null: as the settings say. */
+    val joystick: Boolean? = null,
 ) {
     val id: String get() = folder.name
 
@@ -40,6 +42,9 @@ data class Program(
     }
 }
 
+/** What a catalogue says of a program: its [title], and whether it is [watched] (a demo) rather than played. */
+data class About(val title: String, val watched: Boolean)
+
 /**
  * The programs the user opened, each once (by what its file holds, whatever its name), in
  * folders of [root]. Called from several threads.
@@ -53,16 +58,19 @@ class Library(private val root: File) {
     @Synchronized
     fun find(id: String): Program? = read(File(root, id))
 
-    /** The program of the file [name], put in the library if it is not there; opened [now]. */
+    /**
+     * The program of the file [name], put in the library if it is not there; opened [now]. [about]:
+     * what the catalogue it comes from says of it.
+     */
     @Synchronized
-    fun add(name: String, bytes: ByteArray, now: Long = System.currentTimeMillis()): Program {
+    fun add(name: String, bytes: ByteArray, now: Long = System.currentTimeMillis(), about: About? = null): Program {
         // a name from another app: never a path
         val file = name.substringAfterLast('/').substringAfterLast('\\').ifBlank { "file" }
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
         val folder = File(root, digest.take(16).joinToString("") { "%02x".format(it) })
         read(folder)?.let { return write(it.copy(played = now)) }
         folder.mkdirs()
-        val program = Program(folder, file, titleOf(file), now)
+        val program = Program(folder, file, about?.title?.ifBlank { null } ?: titleOf(file), now, joystick = false.takeIf { about?.watched == true })
         whole(program.medium) { it.writeBytes(bytes) }
         return write(program)
     }
@@ -71,6 +79,10 @@ class Library(private val root: File) {
     fun favourite(program: Program, favourite: Boolean) {
         read(program.folder)?.let { write(it.copy(favourite = favourite)) }
     }
+
+    @Synchronized
+    fun joystick(program: Program, joystick: Boolean): Program? =
+        read(program.folder)?.let { write(it.copy(joystick = joystick)) }
 
     @Synchronized
     fun opened(program: Program, now: Long = System.currentTimeMillis()) {
@@ -97,7 +109,8 @@ class Library(private val root: File) {
     private fun read(folder: File): Program? = try {
         val o = JSONObject(File(folder, META).readText())
         val file = o.getString("file")
-        Program(folder, file, o.optString("title", titleOf(file)), o.optLong("played"), o.optBoolean("favourite"))
+        val joystick = if (o.has("joystick")) o.getBoolean("joystick") else null
+        Program(folder, file, o.optString("title", titleOf(file)), o.optLong("played"), o.optBoolean("favourite"), joystick)
             .takeIf { it.medium.isFile }
     } catch (e: Exception) {
         null
@@ -109,6 +122,7 @@ class Library(private val root: File) {
             .put("title", program.title)
             .put("played", program.played)
             .put("favourite", program.favourite)
+            .putOpt("joystick", program.joystick)
         whole(File(program.folder, META)) { it.writeText(meta.toString()) }
         return program
     }

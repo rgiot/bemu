@@ -1,7 +1,6 @@
 package org.bemu.droid
 
 import android.graphics.BitmapFactory
-import android.text.format.DateUtils
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -52,6 +51,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.text.DateFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -295,7 +296,7 @@ fun SlotsDialog(program: Program, saving: Boolean, onSlot: (Int) -> Unit, onClos
                     ) {
                         Picture(Program.picture(folder), "$number", Modifier.width(88.dp))
                         Text(
-                            if (used) "$number · ${DateUtils.getRelativeTimeSpanString(Program.savedAt(folder))}"
+                            if (used) "$number · ${DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, LocalContext.current.resources.spoken()).format(Program.savedAt(folder))}"
                             else stringResource(R.string.slot_free, number),
                         )
                     }

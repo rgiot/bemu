@@ -25,6 +25,13 @@ bemu-droid/
     original disc" forgets what was written.
   - Menu > Save and Menu > Load keep four more saves for each program, even in the middle of a load.
   - Favourites come first. Deleting a program deletes its saves, not the file it was opened from.
+- **Finds demos and games online**: Home > Find online lists those of Demozoo (with a free API key) and Pouet, CPCRulez and
+  CPC Power, with their pictures. One button downloads and starts a program, and keeps it in the library. A demo starts
+  without the touch controls.
+- **In English and in French**, as the phone, or as chosen for the app in Android's settings (Android 13). What the sites and the
+  CPC's programs say stays in their language. Texts: `app/src/main/res/values*/strings.xml`; `Words.kt` translates what the native
+  side and the catalogues answer.
+- **The pad of the GX4000** for a CPC+: its cross and its two buttons. A cartridge also gets the console's pause button (the P key).
 - **Opens discs, tapes, cartridges and snapshots**: `.dsk`, `.hfe`, `.cdt`/`.tzx`/`.wav`/`.voc`, `.cpr`/`.xpr`/`.cro` and `.sna`, plus zip, 7z
   and tar.gz archives that hold them. You can open them with Open a file on the home screen, with "Open with" from a file
   manager, or by sharing from another app. A cartridge switches the machine to a 6128+.
@@ -50,7 +57,7 @@ bemu-droid/
 - **Touch controls**: a stick, two fire buttons and a SPACE button, shown from the start, dimmed when left alone and hidden
   while a gamepad is used. Menu > Move the controls places each one, changes its size, and adds a button for any key
   of the CPC; portrait and landscape have their own places.
-  Without them (Settings > Joystick on the screen), nothing but the picture stays on the screen, to watch a demo.
+  Without them (Menu > Hide the joystick, for this program; Settings > Joystick on the screen, for all), nothing but the picture stays on the screen, to watch a demo.
 - **Fast forward**: up to 8 times a CPC, as the phone can, without sound.
 - **M4 board, RulezCharge, UniDOS, PlayCity** (Settings > Advanced, all off by default). `|RZ` starts RulezCharge. It
   searches cpcrulez.fr and downloads games and demos onto the M4's SD card. On a `.dsk`, "Reset + Open .DSK" runs it.

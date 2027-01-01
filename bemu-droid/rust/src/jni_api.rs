@@ -412,6 +412,17 @@ pub extern "system" fn Java_org_bemu_droid_Native_turnDisc(mut env: JNIEnv, _thi
     jstring(&mut env, &disc_answer(answer.recv()))
 }
 
+/// `machine(handle)`: the machine that runs, `{"model": "6128plus", "console": true}`.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_machine(mut env: JNIEnv, _this: JObject, handle: jlong) -> jni::sys::jstring {
+    let answer = unsafe { self::handle(handle) }.and_then(|handle| {
+        let (reply, answer) = channel();
+        handle.send(Command::Machine(reply));
+        answer.recv().ok()
+    });
+    jstring(&mut env, answer.as_deref().unwrap_or("{}"))
+}
+
 /// `discs(handle): String` — the discs at hand for drive A: `{"discs": [{"name", "in_drive"}],
 /// "side": null | "A" | "B"}` (the side up of a disc that can be turned over).
 #[no_mangle]

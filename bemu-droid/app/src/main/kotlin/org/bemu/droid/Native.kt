@@ -61,6 +61,12 @@ object Native {
     external fun insert(handle: Long, name: String, bytes: ByteArray): String
 
     /**
+     * The machine that runs, which a cartridge may have chosen: {"model": "6128plus", "console": a
+     * cartridge is played, as on a GX4000}. See [Running].
+     */
+    external fun machine(handle: Long): String
+
+    /**
      * The discs at hand for drive A (the disc started, the other discs of its archive, those
      * inserted since): {"discs": [{"name", "in_drive"}], "side": null | "A" | "B"} (the side up of
      * a disc that can be turned over). See [DiscsAtHand].

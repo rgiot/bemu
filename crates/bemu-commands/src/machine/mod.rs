@@ -527,6 +527,14 @@ impl Machine {
         }
     }
 
+    /// The model that runs, which a cartridge may have chosen, and whether it is played as a console
+    /// (a cartridge in a CPC+): its pad, and its pause button.
+    pub fn running(&self) -> (CpcModel, bool) {
+        let model = self.motherboard.model();
+        let cartridge = self.medium.as_ref().is_some_and(|medium| medium.kind == MediaKind::Cartridge);
+        (model, model == CpcModel::Gx4000 || model.is_plus() && cartridge)
+    }
+
     /// The discs at hand for drive A: the disc started and the other discs of its archive, then
     /// those inserted since, with the one in the drive marked.
     pub fn discs(&self) -> Discs {
@@ -1208,6 +1216,12 @@ mod tests {
         assert!(machine.load("notes.txt", b"hello".to_vec()).is_err());
         assert!(machine.load("broken.dsk", b"MV - CPC garbage".to_vec()).is_err());
         assert!(!machine.motherboard.model().is_plus(), "the machine as it was");
+        assert_eq!(machine.running(), (CpcModel::Cpc6128, false));
+        // a cartridge of one bank
+        let mut cpr = b"RIFF\x0c\x40\0\0AMS!cb00\0\x40\0\0".to_vec();
+        cpr.resize(20 + 0x4000, 0);
+        machine.load("game.cpr", cpr).unwrap();
+        assert_eq!(machine.running(), (CpcModel::Cpc6128Plus, true), "played as on a GX4000");
     }
 
     /// "ctm" is the monitor sold with the machine.

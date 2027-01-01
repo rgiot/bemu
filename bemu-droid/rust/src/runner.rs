@@ -44,6 +44,8 @@ pub enum Command {
     ChangeDisc(usize, Sender<Result<String, String>>),
     /// The disc of drive A turned over: the side now up.
     TurnDisc(Sender<Result<char, String>>),
+    /// The machine that runs (JSON, see `Native.machine`).
+    Machine(Sender<String>),
     /// The discs at hand (JSON, see `Native.discs`).
     Discs(Sender<String>),
     Reset,
@@ -347,6 +349,10 @@ impl Runner {
             }
             Command::TurnDisc(reply) => {
                 let _ = reply.send(self.machine.turn_disc_over());
+            }
+            Command::Machine(reply) => {
+                let (model, console) = self.machine.running();
+                let _ = reply.send(serde_json::json!({ "model": model.name(), "console": console }).to_string());
             }
             Command::Discs(reply) => {
                 let _ = reply.send(serde_json::to_string(&self.machine.discs()).unwrap_or_default());

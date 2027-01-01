@@ -106,4 +106,130 @@
     <string name="replace">Replace</string>
     <string name="saved">Saved in %1$d</string>
     <string name="not_restored">This save cannot be read any more</string>
+    <string name="demos">Demos</string>
+    <string name="games">Games</string>
+    <string name="joystick_show">Show the joystick</string>
+    <string name="joystick_hide">Hide the joystick</string>
+    <string name="nothing_found">Nothing found.</string>
+    <string name="get_key">Get a key</string>
+    <string name="watch">Watch</string>
+    <string name="play">Play</string>
+    <string name="no_download">No file to download.</string>
+    <string name="other_files">Other files (%1$d)</string>
+    <string name="web_page">This is a web page</string>
+    <string name="web_page_text">The site gives a web page, not a file that can be run here:\n%1$s</string>
+    <string name="open_browser">Open in the browser</string>
+    <string name="captcha">Type what the picture says</string>
+    <string name="language_tag">en</string>
+    <string name="field_value">%1$s: %2$s</string>
+    <string name="key_space">SPACE</string>
+    <string name="file">File</string>
+    <string name="downloads">%1$s downloads</string>
+    <string name="word_type">Type</string>
+    <string name="word_year">Year</string>
+    <string name="word_language">Language</string>
+    <string name="word_order">Order</string>
+    <string name="word_title">Title</string>
+    <string name="word_newest">Newest</string>
+    <string name="word_last_added">Last added</string>
+    <string name="word_all">All</string>
+    <string name="word_all_games">All games</string>
+    <string name="word_demo">Demo</string>
+    <string name="word_intro">Intro</string>
+    <string name="word_cracktro">Cracktro</string>
+    <string name="word_game">Game</string>
+    <string name="word_music">Music</string>
+    <string name="word_graphics">Graphics</string>
+    <string name="word_slideshow">Slideshow</string>
+    <string name="word_music_disk">Music disk</string>
+    <string name="word_diskmag">Disk magazine</string>
+    <string name="word_tool">Tool</string>
+    <string name="word_compilation">Compilation</string>
+    <string name="word_arcade">Arcade</string>
+    <string name="word_action">Action</string>
+    <string name="word_adventure">Adventure</string>
+    <string name="word_puzzle">Puzzle</string>
+    <string name="word_sports">Sports</string>
+    <string name="word_strategy">Strategy</string>
+    <string name="word_board">Board games</string>
+    <string name="word_educational">Educational</string>
+    <string name="word_cartridges">Cartridges</string>
+    <string name="word_type_ins">Type-ins</string>
+    <string name="word_english">English</string>
+    <string name="word_french">French</string>
+    <string name="word_spanish">Spanish</string>
+    <string name="word_german">German</string>
+    <string name="word_code">Code</string>
+    <string name="word_text">Text</string>
+    <string name="word_credits">Credits</string>
+    <string name="word_tags">Tags</string>
+    <string name="word_released_at">Released at</string>
+    <string name="word_also_known">Also known as</string>
+    <string name="word_intro_bytes">Intro in %1$s bytes</string>
+    <string name="word_intro_kilobytes">Intro in %1$s KB</string>
+    <string name="word_bytes">%1$s bytes</string>
+    <string name="word_kilobytes">%1$s KB</string>
+    <string name="api_key">Demozoo API key</string>
+    <string name="key_needed">Demozoo asks for a free API key, which its site gives you.</string>
+    <string name="key_refused">Demozoo refused this key. Enter another one.</string>
+    <string name="failed">It did not work.</string>
+    <string name="failed_challenge">The site asks a browser check that the app cannot answer. Open the site in a browser to get the file.</string>
+    <string name="failed_network">The site cannot be reached. Check the connection of the phone.</string>
+    <string name="failed_site">The site answered with an error (HTTP %1$s).</string>
+    <string name="failed_answer">The site gave an answer that the app does not understand.</string>
+    <string name="failed_gone">The site no longer has this program. Search again.</string>
+    <string name="failed_too_big">The file cannot be read, or it is too big.</string>
+    <string name="failed_no_disc">There is no disc in this archive.</string>
+    <string name="failed_archive">There is nothing to open in this archive.</string>
+    <string name="failed_not_disc">This is not a disc: only a disc goes in the drive.</string>
+    <string name="failed_web_page">This is a web page, not a program.</string>
+    <string name="failed_unknown_file">This is not a file for the CPC: a disc, a tape, a cartridge, a snapshot or a program.</string>
+    <string name="failed_script">CSL scripts are only played by the desktop version.</string>
+    <string name="failed_song">Only YM songs are played here.</string>
+    <string name="failed_turn">There is no disc to turn over in drive A.</string>
+    <string name="failed_choice">Nothing was chosen in this file.</string>
+    <string name="failed_emulator">The emulator has stopped. Close the app and open it again.</string>
+    <string name="failed_downloads">(the downloads could not be read)</string>
+    <string name="group_cartridge">(cartridge, %1$sK)</string>
+    <string name="filter">Filter</string>
+    <string name="licences_intro">bemu’s source code is under the MIT or the Apache-2.0 licence. This app links the HxC floppy library (GPL-3.0), so the app itself is distributed under the GNU GPL, version 3. Its source: https://github.com/rgiot/bemu (and https://github.com/cpcsdk/rust.cpclib). Because of the ROMs’ terms and part of HxC, it must be given away, not sold. What follows is in the app and is not bemu’s own: each keeps its owners’ licence.</string>
+    <string name="licences_app">This app: GNU General Public License, version 3</string>
+    <string name="licences_roms">ROMs</string>
+    <string name="licences_c">C and Z80 code</string>
+    <string name="licences_rust">Rust libraries</string>
+    <string name="licences_android">Android libraries</string>
+    <string name="licences_other">Other</string>
+    <string name="licences_by">By %1$s</string>
+    <string name="licences_owner">Owner’s terms (see the text)</string>
+    <string-array name="report">
+        <item>"Draw submission is CPU time, not GPU execution time."</item>
+        <item>"Collecting measurements..."</item>
+        <item>"Updating measurements..."</item>
+        <item>"Emulator unavailable"</item>
+        <item>"Diagnostics unavailable"</item>
+        <item>"surface unavailable"</item>
+        <item>"CRT compute available: true"</item>
+        <item>"CRT compute available: false"</item>
+        <item>"Last picture:"</item>
+        <item>"not drawn yet"</item>
+        <item>"Draw on its thread:"</item>
+        <item>"Display requested:"</item>
+        <item>"frame skipping:"</item>
+        <item>"Draw attempts:"</item>
+        <item>"CPU emulation:"</item>
+        <item>"Draw submission:"</item>
+        <item>"Pacing wait:"</item>
+        <item>"Emulation:"</item>
+        <item>"Graphics:"</item>
+        <item>"Surface:"</item>
+        <item>"Sound:"</item>
+        <item>"requested, unavailable"</item>
+        <item>"on (buffer"</item>
+        <item>": off"</item>
+        <item>"frames/s"</item>
+        <item>"ms/picture"</item>
+        <item>"ms/frame"</item>
+        <item>"ms/attempt"</item>
+        <item>"% of 50.08 Hz"</item>
+    </string-array>
 </resources>

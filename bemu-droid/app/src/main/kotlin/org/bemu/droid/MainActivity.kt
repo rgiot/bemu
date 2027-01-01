@@ -46,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,9 +70,9 @@ fun ToolButton2(label: String, onClick: () -> Unit) {
     }
 }
 
-/** What a call that changes the disc of drive A answered ([Native.insert]...), for a toast; [done]: "%s in drive A". */
-fun discMessage(answer: String, done: String): String =
-    if (answer.startsWith("ok:")) done.format(answer.removePrefix("ok:")) else answer.removePrefix("error:")
+/** What a call that changes the disc of drive A answered ([Native.insert]...), for a toast. */
+fun discMessage(answer: String): Said =
+    if (answer.startsWith("ok:")) Said(R.string.in_drive, listOf(answer.removePrefix("ok:"))) else reasonOf(answer)
 
 /**
  * The app's one activity: the emulator (in Rust, see [Native]) on the screen, the media given to it
@@ -88,6 +89,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     @Volatile private var loading: Uri? = null
     /** The settings on the machine there is: a program saved comes back on its own. */
     private var settings by mutableStateOf(Settings())
+    private var running by mutableStateOf(Running("6128"))
     /** The settings the user chose, those of every program started. */
     private var chosen = Settings()
     /** The home screen is shown, the CPC waiting behind it. */
@@ -120,6 +122,8 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     private var fast by mutableStateOf(false)
     /** The program running; null: the CPC was only switched on. */
     private var program by mutableStateOf<Program?>(null)
+    /** The joystick is wanted on the screen: as chosen for the program, or for all of them. */
+    private val joystickShown: Boolean get() = program?.joystick ?: settings.joystick
     /** The app is in front. */
     private var resumed = false
     /** Something covers the game: the CPC waits, and the keys are not for it. */
@@ -184,6 +188,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                 home = true
             }
         }
+        seeMachine()
         setContent {
             val language = settings.language()
             val legends = remember(language) { parseKeyLegends(Native.keyLegends(language)) }
@@ -203,18 +208,18 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                         speed = ""
                         while (fast) {
                             delay(500)
-                            Native.diagnostics(handle).removePrefix("Fast forward: ").toFloatOrNull()?.let { speed = "$it" }
+                            Native.diagnostics(handle).removePrefix("Fast forward: ").toFloatOrNull()?.let { speed = "%.1f".format(resources.spoken(), it) }
                         }
                     }
                     PlayerScreen(
-                        PlayerView(settings, keyboard, editing, gamepad, if (fast) speed else null),
+                        PlayerView(settings, running, joystickShown, keyboard, editing, gamepad, if (fast) speed else null),
                         this,
                     ) { modifier -> EmulatorSurface(handle, settings.mouse != "none", modifier) }
                     if (settings.speed) SpeedOverlay(handle)
                     if (home) HomeScreen(programs, busy, this)
                     if (showPanel) {
                         val discs = remember { DiscsAtHand.parse(Native.discs(handle)).discs }
-                        PlayerPanel(program?.title, discs.isNotEmpty() || program == null, settings, this)
+                        PlayerPanel(program?.title, discs.isNotEmpty() || program == null, joystickShown, settings, this)
                     }
                 }
                 if (showDiscs) {
@@ -243,10 +248,10 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                     LicencesScreen(onClose = { showLicences = false })
                 }
                 if (showDiagnostics) {
-                    var report by remember { mutableStateOf("Collecting measurements...") }
+                    var report by remember { mutableStateOf("") }
                     LaunchedEffect(handle) {
                         while (true) {
-                            report = Native.diagnostics(handle)
+                            report = resources.report(Native.diagnostics(handle))
                             delay(1000)
                         }
                     }
@@ -286,7 +291,6 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                 }
                 if (showCatalogue) {
                     CatalogueScreen(
-                        autorun = settings.autorun,
                         onFile = ::loadDownloaded,
                         onClose = { showCatalogue = false },
                     )
@@ -395,7 +399,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
             }
             groupQuestion = android.app.AlertDialog.Builder(this)
                 .setTitle(name)
-                .setItems(groups.map { it.last() }.toTypedArray()) { _, index -> chosen = groups[index].first() }
+                .setItems(groups.map { resources.group(it.last()) }.toTypedArray()) { _, index -> chosen = groups[index].first() }
                 .setOnDismissListener {
                     groupQuestion = null
                     answered.countDown()
@@ -449,7 +453,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
             Log.i("bemu", "insert $name: $answer")
             runOnUiThread {
                 showPanel = false
-                Toast.makeText(this, discMessage(answer, getString(R.string.in_drive)), Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, resources.say(discMessage(answer)), Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -474,7 +478,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                 }
             }
         }
-        return uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+        return uri.lastPathSegment?.substringAfterLast('/') ?: getString(R.string.file)
     }
 
     /** The answer to the slow phone's notice: the raw picture saved in the settings, or the CTM kept. */
@@ -488,9 +492,10 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         val engine = new.toEngineJson()
         val error = if (engine == settings.toEngineJson()) null else Native.configure(handle, engine)
         if (error != null) {
-            Toast.makeText(this, error, Toast.LENGTH_LONG).show()
+            Toast.makeText(this, resources.reason(error), Toast.LENGTH_LONG).show()
         } else {
             keep(new)
+            seeMachine()
             applyOrientation()
         }
     }
@@ -507,6 +512,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         program = now
         leaving = false
         settings = machine
+        seeMachine()
         programs = library.programs()
         fast = false
         Native.fast(handle, false)
@@ -515,6 +521,11 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         showSettings = false
         showLicences = false
         showCatalogue = false
+    }
+
+    /** What runs now: a cartridge chooses its machine. */
+    private fun seeMachine() {
+        running = Running.parse(Native.machine(handle), settings.model)
     }
 
     // what the playing screen asks
@@ -575,8 +586,14 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         showPanel = false
         keyboard = false
         // (placed, they are wanted)
-        settings = settings.copy(joystick = true)
+        if (!joystickShown) showJoystick(true)
         editing = true
+    }
+
+    override fun showJoystick(shown: Boolean) {
+        showPanel = false
+        val running = program
+        if (running == null) keep(settings.copy(joystick = shown)) else program = library.joystick(running, shown) ?: running
     }
 
     override fun home() {
@@ -607,7 +624,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         if (!saving) return back(program, program.slot(slot))
         work {
             val error = Native.saveTo(handle, program.slot(slot).path)
-            runOnUiThread { Toast.makeText(this, error ?: getString(R.string.saved, slot), Toast.LENGTH_SHORT).show() }
+            runOnUiThread { Toast.makeText(this, error?.let(resources::reason) ?: getString(R.string.saved, slot), Toast.LENGTH_SHORT).show() }
         }
     }
 
@@ -645,7 +662,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     override fun basic() = work {
         val error = afresh()
         runOnUiThread {
-            if (error != null) Toast.makeText(this, error.removePrefix("error:"), Toast.LENGTH_LONG).show() else started(null, chosen)
+            if (error != null) Toast.makeText(this, resources.reason(error), Toast.LENGTH_LONG).show() else started(null, chosen)
         }
     }
 
@@ -658,7 +675,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                 task()
             } catch (e: Exception) {
                 Log.w("bemu", "$e")
-                runOnUiThread { Toast.makeText(this, e.message, Toast.LENGTH_LONG).show() }
+                runOnUiThread { Toast.makeText(this, R.string.failed, Toast.LENGTH_LONG).show() }
             }
             runOnUiThread { busy = false }
         }
@@ -690,13 +707,13 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
      * program that ran is saved first, and back if the file cannot be started. As [Native.load].
      */
     @Synchronized
-    private fun start(name: String, bytes: ByteArray): String {
+    private fun start(name: String, bytes: ByteArray, about: About? = null): String {
         val left = program
         left?.let(::leave)
         leaving = true
         val answer = afresh() ?: loadGroup(name, bytes)
         if (answer.startsWith("ok:")) {
-            val new = library.add(name, bytes)
+            val new = library.add(name, bytes, about = about)
             runOnUiThread { started(new, chosen) }
         } else {
             left?.let { Native.loadFrom(handle, it.auto.path, false) }
@@ -713,9 +730,9 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         val discs = if (answer.startsWith("ok:")) DiscsAtHand.parse(Native.discs(handle)).discs.size else 0
         runOnUiThread {
             val message = when {
-                answer.startsWith("error:") -> answer.removePrefix("error:")
+                answer.startsWith("error:") -> resources.reason(answer)
                 answer == "ok:" -> name
-                else -> "$name: ${plain(answer.removePrefix("ok:"))}"
+                else -> getString(R.string.field_value, name, plain(answer.removePrefix("ok:")))
             }
             if (!answer.startsWith("ok:") && program == null) home = true
             val more = if (discs > 1) "\n" + getString(R.string.more_discs, discs) else ""
@@ -800,7 +817,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         val done = { answer: String ->
             showDiscs = false
             showPanel = false
-            Toast.makeText(this, discMessage(answer, getString(R.string.in_drive)), Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, resources.say(discMessage(answer)), Toast.LENGTH_SHORT).show()
         }
         AlertDialog(
             onDismissRequest = { showDiscs = false },
@@ -828,7 +845,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                             showDiscs = false
                             showPanel = false
                             val message =
-                                if (answer.startsWith("ok:")) getString(R.string.side_up, answer.removePrefix("ok:")) else answer.removePrefix("error:")
+                                if (answer.startsWith("ok:")) getString(R.string.side_up, answer.removePrefix("ok:")) else resources.reason(answer)
                             Toast.makeText(this@MainActivity, message, Toast.LENGTH_SHORT).show()
                         }
                     }
@@ -875,8 +892,8 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
      * A file a catalogue gave, given to the emulator (called off the main thread): the same answer as
      * [Native.load] ("ok:" and what autorun types, or "error:" and why).
      */
-    private fun loadDownloaded(name: String, bytes: ByteArray): String {
-        val answer = start(name, bytes)
+    private fun loadDownloaded(name: String, bytes: ByteArray, about: About): String {
+        val answer = start(name, bytes, about)
         Log.i("bemu", "load $name: $answer")
         return answer
     }
@@ -995,13 +1012,14 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
 /** A small live reading of the emulation speed (frames/s, % of a real CPC, ms of CPU per frame). */
 @Composable
 fun SpeedOverlay(handle: Long) {
+    val words = LocalContext.current.resources
     var text by remember { mutableStateOf("") }
     LaunchedEffect(handle) {
         while (true) {
             val lines = Native.diagnostics(handle).lines()
             val speed = lines.firstOrNull { it.startsWith("Emulation:") }?.removePrefix("Emulation: ")
             val cpu = lines.firstOrNull { it.startsWith("CPU emulation:") }?.removePrefix("CPU emulation: ")
-            text = if (speed == null) "" else "$speed\n$cpu"
+            text = if (speed == null) "" else words.report("$speed\n$cpu")
             delay(1000)
         }
     }
