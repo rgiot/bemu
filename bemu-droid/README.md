@@ -53,11 +53,11 @@ bemu-droid/
   UniDOS sits above AMSDOS, and the M4's ROM goes in slot 127 so that drive A stays the floppy.
 - **The screen follows the phone's orientation** (or keeps the one of the settings), and the emulation keeps running when
   it turns. In portrait, the picture is at the top and the controls are below it; in landscape they are over its sides.
-- **The CPC keyboard** (the keyboard button, at the top) is under the picture in portrait. In landscape it is drawn over it,
-  translucent, because there is no room for both.
+- **The CPC keyboard** (the keyboard button, at the top) is drawn as the one of the machine chosen: the 464's dark keys with
+  green, red and blue ones, the 664's sky blue, the grey 6128, the CPC+; its keycaps follow the language of the ROMs.
+  In landscape it is whole, over the picture, which shows through; in portrait its two blocks are under the picture.
   - You can hold several keys at once.
-  - SHIFT and CTRL latch: they stay down until the next key.
-  - `Fn` shows the function keys (f0–f9) and the cursor keys.
+  - SHIFT and CONTROL touched alone stay down for the next key; held, they serve every key until let go.
 - **Hardware keyboards and gamepads**: a keyboard's keys map to the CPC's keys. On a gamepad:
 
   | Button | The CPC |

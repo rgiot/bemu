@@ -214,7 +214,7 @@ fun ControlsEditor(layout: ControlLayout, default: ControlLayout, onLayout: (Con
                 ) {
                     ALL_KEYS.forEach { key ->
                         // (one line: the character typed without Shift, or the capital of a letter)
-                        val label = keycapText(key, legends).lines().last()
+                        val label = if (key.label.length > 1) key.label.replace('\n', ' ') else keycapText(key, legends).lines().last()
                         AssistChip(
                             onClick = {
                                 adding = false

@@ -1,4 +1,4 @@
-//! The app's touch keyboard (app/src/main/kotlin/org/bemu/droid/CpcKeyboard.kt) sends the
+//! The app's touch keyboard (app/src/main/kotlin/org/bemu/droid/KeyboardBoard.kt) sends the
 //! firmware's key numbers: each character key's number must be the key that types its label on
 //! the UK firmware, so the Kotlin table and bemu's matrix cannot drift apart.
 
@@ -8,7 +8,7 @@ use bemu::keyboard::KeyboardLayout;
 fn the_touch_keys_are_where_the_firmware_types_their_labels() {
     let source = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../app/src/main/kotlin/org/bemu/droid/CpcKeyboard.kt"
+        "/../app/src/main/kotlin/org/bemu/droid/KeyboardBoard.kt"
     ))
     .unwrap();
     let mut checked = 0;

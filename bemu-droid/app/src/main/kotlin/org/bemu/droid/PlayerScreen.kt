@@ -123,11 +123,11 @@ fun PlayerScreen(view: PlayerView, actions: PlayerActions, picture: @Composable 
         val above = !landscape && (stick || view.keyboard || view.editing)
         picture(if (above) Modifier.fillMaxWidth().aspectRatio(4f / 3f) else Modifier.fillMaxSize())
         if (view.keyboard && landscape) {
-            CpcKeyboardOverlay(onKey = actions::key, modifier = Modifier.fillMaxSize())
+            CpcKeyboardOverlay(view.settings.model, onKey = actions::key, modifier = Modifier.fillMaxSize())
         } else if (view.keyboard) {
             Column(Modifier.fillMaxSize()) {
                 Spacer(Modifier.fillMaxWidth().aspectRatio(4f / 3f))
-                CpcKeyboard(onKey = actions::key, modifier = Modifier.fillMaxWidth().weight(1f).padding(4.dp))
+                CpcKeyboard(view.settings.model, onKey = actions::key, modifier = Modifier.fillMaxWidth().weight(1f).padding(4.dp))
             }
         }
         if (stick) TouchControls(layout, joystick, actions::key, alpha)

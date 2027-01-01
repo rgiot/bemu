@@ -121,6 +121,78 @@ class KeyboardTest {
     }
 
     @Test
+    fun aFingerPressesTheKeyItIsOnOrNearlyTouches() {
+        val board = boardsOf("6128").wide
+        assertEquals(67, board.at(2f, 1.5f)!!.key.number)
+        // RETURN takes two rows, and its lower half is narrower: ] is beside it
+        assertEquals(Keys.RETURN, board.at(13.6f, 1.5f)!!.key.number)
+        assertEquals(19, board.at(13.6f, 2.6f)!!.key.number)
+        assertEquals(Keys.RETURN, board.at(14.5f, 2.6f)!!.key.number)
+        // between the blocks: the nearer one
+        assertEquals(79, board.at(15.05f, 0.5f)!!.key.number)
+        assertEquals(10, board.at(15.13f, 0.5f)!!.key.number)
+        // no key is over another one, on any machine, and each has every key of the matrix
+        for (boards in Settings.MODELS.map(::boardsOf)) {
+            for (board in listOf(boards.main, boards.side, boards.wide)) {
+                for (a in board.keys) {
+                    val (x, y) = a.x + a.key.width / 2 to a.y + 0.5f
+                    assertEquals(a, board.keys.single { it.distance(x, y) == 0f })
+                    assertEquals(true, a.right <= board.width + 0.001f && a.bottom <= board.height)
+                }
+            }
+            assertEquals((0..71).toSet() + 79, boards.wide.keys.map { it.key.number }.toSet())
+            assertEquals(
+                boards.wide.keys.map { it.key.number }.sorted(),
+                (boards.main.keys + boards.side.keys).map { it.key.number }.sorted(),
+            )
+        }
+    }
+
+    private val told = mutableListOf<String>()
+    private val held = HeldKeys { number, down -> told += "$number${if (down) "+" else "-"}" }
+
+    @Test
+    fun shiftTouchedStaysDownForTheNextKey() {
+        held.press(1, Keys.SHIFT)
+        held.release(1)
+        assertEquals(setOf(Keys.SHIFT), held.down)
+        held.press(2, 69)
+        held.release(2)
+        assertEquals(listOf("21+", "69+", "69-", "21-"), told)
+        assertEquals(emptySet<Int>(), held.down)
+    }
+
+    @Test
+    fun shiftHeldServesEveryKeyUntilItIsLetGo() {
+        held.press(1, Keys.SHIFT)
+        for (finger in 2L..3L) {
+            held.press(finger, 69)
+            held.release(finger)
+        }
+        held.release(1)
+        assertEquals(listOf("21+", "69+", "69-", "69+", "69-", "21-"), told)
+    }
+
+    @Test
+    fun shiftTouchedTwiceComesUp() {
+        repeat(2) {
+            held.press(1, Keys.SHIFT)
+            held.release(1)
+        }
+        assertEquals("21-", told.last())
+        assertEquals(emptySet<Int>(), held.down)
+    }
+
+    @Test
+    fun aKeyboardThatGoesLetsEverythingGo() {
+        held.press(1, Keys.CONTROL)
+        held.release(1)
+        held.press(2, 69)
+        held.releaseAll()
+        assertEquals(setOf("23-", "69-"), told.takeLast(2).toSet())
+    }
+
+    @Test
     fun theAutorunTextIsShownPlainly() {
         assertEquals("RUN\"DISC", MainActivity.plain("RUN\"DISC\\(RET)"))
         assertEquals("|TAPE RUN\"", MainActivity.plain("|TAPE\\(RET)RUN\"\\(RET)\\(WAIT 1)\\(RET)"))
