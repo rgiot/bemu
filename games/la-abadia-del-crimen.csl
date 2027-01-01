@@ -1,0 +1,13 @@
+; la-abadia-del-crimen
+; abbeycri.zip
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'abbeycri.dsk'
+key_output '|CPM\(RET)'
+wait 25039872
+key_delay 2496000 19968 19968
+key_output ' '
+wait 27735552
+screenshot

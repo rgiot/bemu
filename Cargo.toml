@@ -74,25 +74,25 @@ bemu-version = { path = "crates/bemu-version", version = "=1.0.0-rc1" }
 # cpclib: one version for all (tools/version.py --cpclib writes it). Between two releases of bemu
 # it can be a commit of cpclib's master (`git` and `rev`); a release takes crates.io's, without them.
 # CI checks both
-bemu-api = { package = "cpclib-bemu-api", version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7" }
-cpclib = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7", default-features = false }
-cpclib-amstrad-database = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7" }
-cpclib-asm = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7", default-features = false }
-cpclib-bndbuild = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7", default-features = false }
-cpclib-chunks = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7" }
-cpclib-common = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7", default-features = false }
-cpclib-cpr = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7" }
-cpclib-cro = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7" }
-cpclib-crunchers = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7", default-features = false }
-cpclib-csl = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7" }
-cpclib-dap = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7", default-features = false }
-cpclib-amsdos = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7", default-features = false }
-cpclib-disc = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7", default-features = false }
-cpclib-parados = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7" }
-cpclib-macros = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7" }
-cpclib-ocr = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7" }
-cpclib-runner = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7", default-features = false }
-cpclib-tokens = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7", default-features = false }
+bemu-api = { package = "cpclib-bemu-api", version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453" }
+cpclib = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453", default-features = false }
+cpclib-amstrad-database = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453" }
+cpclib-asm = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453", default-features = false }
+cpclib-bndbuild = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453", default-features = false }
+cpclib-chunks = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453" }
+cpclib-common = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453", default-features = false }
+cpclib-cpr = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453" }
+cpclib-cro = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453" }
+cpclib-crunchers = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453", default-features = false }
+cpclib-csl = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453" }
+cpclib-dap = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453", default-features = false }
+cpclib-amsdos = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453", default-features = false }
+cpclib-disc = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453", default-features = false }
+cpclib-parados = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453" }
+cpclib-macros = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453" }
+cpclib-ocr = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453" }
+cpclib-runner = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453", default-features = false }
+cpclib-tokens = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453", default-features = false }
 # the others
 aide = "0.15.1"
 axum = { version = "0.8", default-features = false }

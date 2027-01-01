@@ -1,0 +1,23 @@
+; fantasy-world-dizzy
+; fantwdiz.zip
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'fantwdiz.dsk'
+key_output 'RUN"DIZZY3\(RET)'
+wait 15135744
+key_delay 199680 19968 19968
+key_output 'n'
+wait 6569472
+key_delay 2496000 19968 19968
+key_output ' '
+wait 6569472
+key_delay 199680 19968 19968
+key_output '1'
+wait 6569472
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 12180480
+screenshot

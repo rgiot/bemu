@@ -1,0 +1,27 @@
+; arkanoid
+; arkanoid.zip
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'arkanoid.dsk'
+key_output 'RUN"ARKANOID\(RET)'
+wait 21305856
+key_delay 199680 19968 19968
+key_output '1'
+wait 17152512
+key_delay 199680 19968 19968
+key_output '\(RET)'
+wait 18670080
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 12180480
+key_delay 199680 19968 19968
+key_output '1'
+wait 12160512
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 8186880
+screenshot

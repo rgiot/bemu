@@ -228,7 +228,7 @@ fn file_name(path: &str) -> String {
     path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned()
 }
 
-/// The disc images `bytes` holds: the file itself, or the discs of an archive in its order.
+/// The disc images `bytes` holds: the file itself, or the discs of an archive, the first first.
 fn discs_of(name: &str, bytes: Vec<u8>) -> Result<Vec<Disc>, String> {
     let entries = open_media::archive_entries(&bytes, &[]);
     if entries.is_empty() {
@@ -1372,7 +1372,8 @@ mod tests {
         // the discs of an archive: all at hand, the first in the drive; a name at hand is that disc
         save(&mut machine, b"SAVED");
         let archive = zip(&[("disc3.dsk", &data_disc()), ("DISC2.DSK", &data_disc())]);
-        assert_eq!(machine.insert("more.zip", archive).as_deref(), Ok("disc3.dsk"));
+        assert_eq!(machine.insert("more.zip", archive).as_deref(), Ok("disc2.dsk"));
+        machine.change_disc(2).unwrap();
         assert_eq!(
             names(&machine),
             [("game.dsk".to_owned(), false), ("disc2.dsk".to_owned(), false), ("disc3.dsk".to_owned(), true)]

@@ -1,0 +1,47 @@
+; defender-of-the-crown
+; defencro.zip
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'defencr0.dsk'
+key_output 'RUN"DEFENDER\(RET)'
+wait 13638144
+key_delay 2496000 19968 19968
+key_output ' '
+wait 23262720
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 27755520
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 17172480
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 17172480
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 17172480
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 23402496
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 17172480
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 17172480
+disk_insert 'defencr2.dsk'
+wait 1597440
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 31529472
+screenshot

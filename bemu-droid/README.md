@@ -28,6 +28,9 @@ bemu-droid/
 - **Finds demos and games online**: Home > Find online lists those of Demozoo (with a free API key) and Pouet, the NVG archive,
   CPCRulez and CPC Power, with their pictures. One button downloads and starts a program, and keeps it in the library. A demo starts
   without the touch controls.
+- **100 games checked**: Find online > Games starts with a list of bemu's own ([`games/`](../games/README.md)), each game with a picture
+  of it in bemu, and where its disc is. A game of that list, wherever its file comes from, brings the keys it asks for as buttons, and
+  holds keys for the stick when it reads no joystick. The buttons moved while it runs are kept for it alone.
 - **The monitor around the picture**, as an option (Settings > Display), the phone held sideways: a CTM644. The picture is then
   16% smaller.
 - **In English and in French**, as the phone, or as chosen for the app in Android's settings (Android 13). What the sites and the

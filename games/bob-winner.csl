@@ -1,0 +1,19 @@
+; bob-winner
+; bobwinne.zip
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'bobwinne.dsk'
+key_output 'RUN"BOB.BIN\(RET)'
+wait 26936832
+key_delay 199680 19968 19968
+key_output '2'
+wait 17152512
+key_delay 199680 19968 19968
+key_output 'n'
+wait 28234752
+key_delay 2496000 19968 19968
+key_output ' '
+wait 28494336
+screenshot

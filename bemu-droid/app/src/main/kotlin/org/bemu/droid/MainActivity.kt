@@ -40,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -97,6 +98,16 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     /** A program is being started, or one left being saved. */
     private var busy by mutableStateOf(false)
     private val library by lazy { Library(File(filesDir, "library")) }
+    private val games by lazy { Games.load(this) }
+    /** What is known of the program running. */
+    private val game: Game? by derivedStateOf { program?.let { games.find(it.title, it.file) } }
+    /** The settings with the touch controls of the program running: placed for it, or its game's keys added. */
+    private val played: Settings by derivedStateOf {
+        settings.copy(
+            landscape = program?.landscape ?: game?.on(settings.landscape, true) ?: settings.landscape,
+            portrait = program?.portrait ?: game?.on(settings.portrait, false) ?: settings.portrait,
+        )
+    }
     private var programs by mutableStateOf(emptyList<Program>())
     /** [program] was left and saved, the machine is another's already: not to be saved as its own. */
     @Volatile private var leaving = false
@@ -212,7 +223,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                         }
                     }
                     PlayerScreen(
-                        PlayerView(settings, running, joystickShown, keyboard, editing, gamepad, if (fast) speed else null),
+                        PlayerView(played, running, joystickShown, keyboard, editing, gamepad, if (fast) speed else null, game),
                         this,
                     ) { modifier -> EmulatorSurface(handle, settings.mouse != "none", modifier) }
                     if (settings.speed) SpeedOverlay(handle)
@@ -291,6 +302,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                 }
                 if (showCatalogue) {
                     CatalogueScreen(
+                        games,
                         onFile = ::loadDownloaded,
                         onClose = { showCatalogue = false },
                     )
@@ -545,7 +557,18 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         Native.releaseKeys(handle)
     }
 
-    override fun joystick(bits: Int) = Native.joystick(handle, bits)
+    /** The keys the joystick holds, for a game that reads none (see [Game.stick]). */
+    private var stickKeys = emptySet<Int>()
+
+    /** The joystick of the screen or of a gamepad: the game's, or the keys that stand for it. */
+    override fun joystick(bits: Int) {
+        val stick = game?.takeIf { it.stick.isNotEmpty() }
+        val keys = stick?.held(bits).orEmpty()
+        (stickKeys - keys).forEach { Native.key(handle, it, false) }
+        (keys - stickKeys).forEach { Native.key(handle, it, true) }
+        stickKeys = keys
+        Native.joystick(handle, if (stick == null) bits else 0)
+    }
 
     override fun key(number: Int, down: Boolean) = Native.key(handle, number, down)
 
@@ -559,11 +582,20 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
 
     override fun layout(landscape: Boolean, layout: ControlLayout) {
         // (saved once they are placed, not at each move of the finger)
+        program?.takeIf { game != null || it.landscape != null || it.portrait != null }?.let {
+            program = if (landscape) it.copy(landscape = layout) else it.copy(portrait = layout)
+            return
+        }
         settings = if (landscape) settings.copy(landscape = layout) else settings.copy(portrait = layout)
     }
 
     override fun controlsPlaced() {
         editing = false
+        // (a game with keys of its own has its own places)
+        program?.takeIf { it.landscape != null || it.portrait != null }?.let {
+            program = library.placed(it, it.landscape, it.portrait) ?: it
+            return
+        }
         keep(settings)
     }
 
@@ -916,7 +948,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         if (bits != stickBits) {
             stickBits = bits
             gamepad = true
-            Native.joystick(handle, padBits or stickBits)
+            joystick(padBits or stickBits)
         }
         return true
     }
@@ -941,7 +973,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         when (action) {
             is PadAction.Joy -> {
                 padBits = if (down) padBits or action.bit else padBits and action.bit.inv()
-                Native.joystick(handle, padBits or stickBits)
+                joystick(padBits or stickBits)
             }
             is PadAction.Key -> Native.key(handle, action.number, down)
             PadAction.Fast -> runFast(down)

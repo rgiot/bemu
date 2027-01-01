@@ -1,0 +1,20 @@
+; nemesis
+; nemesis.zip
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'nemesis.dsk'
+key_output 'RUN"NEMESIS\(RET)'
+wait 22783488
+key_delay 199680 19968 19968
+key_output 'n'
+wait 22803456
+key_delay 199680 19968 19968
+key_output '1'
+wait 6569472
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 17771520
+screenshot

@@ -1,0 +1,21 @@
+; kung-fu-master
+; kungfuma.zip
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'KUNGFUMA.DSK'
+key_output 'RUN"KUNGFU.BAS\(RET)'
+wait 34584576
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 17172480
+key_delay 2496000 19968 19968
+key_output 'j'
+wait 6569472
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 9784320
+screenshot

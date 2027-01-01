@@ -1,0 +1,22 @@
+; savage
+; savage.zip
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'savage.dsk'
+key_output 'RUN"SAVAGE\(RET)'
+wait 9345024
+key_delay 199680 19968 19968
+key_output '2'
+wait 6569472
+key_delay 199680 19968 19968
+key_output 'n'
+wait 6569472
+key_delay 199680 19968 19968
+key_output 'n'
+wait 21066240
+key_delay 2496000 19968 19968
+key_output ' '
+wait 8166912
+screenshot
