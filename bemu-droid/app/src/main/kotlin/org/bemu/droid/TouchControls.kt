@@ -30,7 +30,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -102,8 +109,7 @@ private fun KeyPad(label: String, onHeld: (Boolean) -> Unit, modifier: Modifier)
     var held by remember { mutableStateOf(false) }
     Box(
         modifier
-            .background(if (held) Color(0xCCFFD24D) else Color(0x66404048), RoundedCornerShape(12.dp))
-            .border(2.dp, Color(0x88FFFFFF), RoundedCornerShape(12.dp))
+            .drawBehind { drawKeyPad(held) }
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
                     held = true
@@ -116,15 +122,35 @@ private fun KeyPad(label: String, onHeld: (Boolean) -> Unit, modifier: Modifier)
             },
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            label,
-            color = if (held) Color.Black else Color.White,
-            fontSize = if (label.length > 2) 11.sp else 17.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-        )
+        KeyPadLabel(label, held)
     }
 }
+
+/** A dark keycap, its top smaller than its foot. */
+private fun DrawScope.drawKeyPad(held: Boolean) {
+    val side = size.minDimension
+    val plastic = if (held) Color(0xFFFFCA4F) else Color(0xFF34363E)
+    fun cap(inset: Float, lift: Float, radius: Float, top: Color, bottom: Color) = drawRoundRect(
+        Brush.verticalGradient(listOf(top, bottom)),
+        Offset(inset * side, inset * side - lift * side),
+        Size(size.width - 2 * inset * side, size.height - 2 * inset * side),
+        CornerRadius(radius * side),
+    )
+    val lift = if (held) 0.01f else 0.05f
+    cap(0f, 0f, 0.2f, Color(0x99C8CAD2), Color(0x99C8CAD2))
+    cap(0.025f, 0f, 0.18f, lerp(plastic, Color.Black, 0.35f), lerp(plastic, Color.Black, 0.65f))
+    cap(0.11f, lift, 0.14f, lerp(plastic, Color.White, 0.35f), lerp(plastic, Color.White, 0.1f))
+    cap(0.125f, lift, 0.13f, lerp(plastic, Color.White, 0.12f), plastic)
+}
+
+@Composable
+private fun KeyPadLabel(label: String, held: Boolean) = Text(
+    label,
+    color = if (held) Color.Black else Color(0xFFEDEDE6),
+    fontSize = if (label.length > 2) 10.sp else 17.sp,
+    fontWeight = FontWeight.Bold,
+    maxLines = 1,
+)
 
 /**
  * The same controls to be placed: dragged, made smaller or bigger, keys added and removed. Each
@@ -147,8 +173,16 @@ fun ControlsEditor(layout: ControlLayout, default: ControlLayout, onLayout: (Con
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .background(if (id == selected) Color(0x99FFD24D) else Color(0x66707080), RoundedCornerShape(16.dp))
-                        .border(2.dp, if (id == selected) Color(0xFFFFD24D) else Color.White, RoundedCornerShape(16.dp))
+                        .drawBehind {
+                            when (id) {
+                                ControlLayout.STICK -> drawStick(Offset.Zero, 0)
+                                ControlLayout.FIRE -> drawFire(fireColour("1"), false)
+                                ControlLayout.FIRE_2 -> drawFire(fireColour("2"), false)
+                                else -> drawKeyPad(false)
+                            }
+                        }
+                        .background(if (id == selected) Color(0x33FFCA4F) else Color.Transparent, RoundedCornerShape(16.dp))
+                        .border(2.dp, if (id == selected) Color(0xFFFFCA4F) else Color(0x66FFFFFF), RoundedCornerShape(16.dp))
                         .pointerInput(id) { detectTapGestures(onPress = { selected = id }) }
                         .pointerInput(id, width, height) {
                             detectDragGestures(onDragStart = { selected = id }) { change, by ->
@@ -158,17 +192,12 @@ fun ControlsEditor(layout: ControlLayout, default: ControlLayout, onLayout: (Con
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        when (id) {
-                            ControlLayout.STICK -> "✥"
-                            ControlLayout.FIRE -> "1"
-                            ControlLayout.FIRE_2 -> "2"
-                            else -> layout.keys[id - ControlLayout.KEY].label
-                        },
-                        color = Color.White,
-                        fontSize = if (id >= ControlLayout.KEY) 11.sp else 22.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
+                    when (id) {
+                        ControlLayout.STICK -> {}
+                        ControlLayout.FIRE -> FireLabel("1", false)
+                        ControlLayout.FIRE_2 -> FireLabel("2", false)
+                        else -> KeyPadLabel(layout.keys[id - ControlLayout.KEY].label, false)
+                    }
                 }
             }
         }
