@@ -71,8 +71,8 @@ bemu-roms = { path = "crates/bemu-roms", version = "=1.0.0-rc1" }
 bemu-snapshot = { path = "crates/bemu-snapshot", version = "=1.0.0-rc1" }
 bemu-ui = { path = "crates/bemu-ui", version = "=1.0.0-rc1", default-features = false }
 bemu-version = { path = "crates/bemu-version", version = "=1.0.0-rc1" }
-# cpclib: one version for all (tools/version.py --cpclib writes it). Taken at a commit until 0.15.1 is on
-# crates.io: then the `git` and `rev` go (a release of bemu is made of what crates.io has)
+# cpclib: one version for all (tools/version.py --cpclib writes it). Taken at a commit of its
+# master, not from crates.io (but a tag of bemu wants crates.io's: then the `git` and `rev` go)
 bemu-api = { package = "cpclib-bemu-api", version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7" }
 cpclib = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7", default-features = false }
 cpclib-amstrad-database = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7" }

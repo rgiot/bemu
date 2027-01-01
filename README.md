@@ -313,7 +313,7 @@ git clone https://github.com/rgiot/bemu.git
 cd bemu && cargo run --release
 ```
 
-[cpclib](https://github.com/cpcsdk/rust.cpclib), which bemu is built with, comes from crates.io. To try a change of cpclib before it is released, check it out next to bemu under the name `rust.cpcdemotools` and build with `cargo --config .cargo/cpclib-local.toml run --release`.
+[cpclib](https://github.com/cpcsdk/rust.cpclib), which bemu is built with, is taken at a commit of its repository (`rev`, in `Cargo.toml`). To try another state of cpclib, check it out next to bemu under the name `rust.cpcdemotools` and build with `cargo --config .cargo/cpclib-local.toml run --release`.
 
 On Linux, install the development packages of ALSA, udev, X11, xkbcommon and Wayland first.
 

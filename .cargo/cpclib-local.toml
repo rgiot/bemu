@@ -1,11 +1,11 @@
-# bemu built with a checkout of cpclib instead of the versions of crates.io that Cargo.toml asks for:
+# bemu built with a checkout of cpclib instead of the commit that Cargo.toml asks for:
 # to try a change of cpclib before it is released.
 #
 #     cargo --config .cargo/cpclib-local.toml build          (from bemu-web: ../.cargo/cpclib-local.toml)
 #
 # The checkout is next to bemu, under the name `rust.cpcdemotools`. Cargo takes it when it is at the
 # version of cpclib the lock file holds (tools/version.py --cpclib says it). At another one that
-# Cargo.toml accepts, Cargo says of each patch that it "was not used" and builds with crates.io's:
+# Cargo.toml accepts, Cargo says of each patch that it "was not used" and builds with the commit:
 # move the lock file to the checkout first, with
 #
 #     cargo --config .cargo/cpclib-local.toml update cpclib cpclib-asm ...    (the crates below)
@@ -14,8 +14,10 @@
 #
 # The crates of cpclib that bemu's builds link (those of Cargo.lock). A build that leaves some out
 # (the web's, Android's) says of each that its patch "was not used in the crate graph".
-[patch.crates-io]
+# (when Cargo.toml takes cpclib from crates.io, this is `[patch.crates-io]`)
+[patch."https://github.com/cpcsdk/rust.cpclib"]
 cpclib = { path = "../rust.cpcdemotools/cpclib" }
+cpclib-amsdos = { path = "../rust.cpcdemotools/cpclib-amsdos" }
 cpclib-amstrad-database = { path = "../rust.cpcdemotools/cpclib-amstrad-database" }
 cpclib-asm = { path = "../rust.cpcdemotools/cpclib-asm" }
 cpclib-asmfmt = { path = "../rust.cpcdemotools/cpclib-asmfmt" }
@@ -34,6 +36,8 @@ cpclib-chunks = { path = "../rust.cpcdemotools/cpclib-chunks" }
 cpclib-common = { path = "../rust.cpcdemotools/cpclib-common" }
 cpclib-cpr = { path = "../rust.cpcdemotools/cpclib-cpr" }
 cpclib-cprcli = { path = "../rust.cpcdemotools/cpclib-cprcli" }
+cpclib-cro = { path = "../rust.cpcdemotools/cpclib-cro" }
+cpclib-crocli = { path = "../rust.cpcdemotools/cpclib-crocli" }
 cpclib-crunch = { path = "../rust.cpcdemotools/cpclib-crunch" }
 cpclib-crunchers = { path = "../rust.cpcdemotools/cpclib-crunchers" }
 cpclib-csl = { path = "../rust.cpcdemotools/cpclib-csl" }
@@ -46,6 +50,7 @@ cpclib-imgconverter = { path = "../rust.cpcdemotools/cpclib-imgconverter" }
 cpclib-locomotive = { path = "../rust.cpcdemotools/cpclib-locomotive" }
 cpclib-macros = { path = "../rust.cpcdemotools/cpclib-macros" }
 cpclib-ocr = { path = "../rust.cpcdemotools/cpclib-ocr" }
+cpclib-parados = { path = "../rust.cpcdemotools/cpclib-parados" }
 cpclib-runner = { path = "../rust.cpcdemotools/cpclib-runner" }
 cpclib-sna = { path = "../rust.cpcdemotools/cpclib-sna" }
 cpclib-sprite-compiler = { path = "../rust.cpcdemotools/cpclib-sprite-compiler" }

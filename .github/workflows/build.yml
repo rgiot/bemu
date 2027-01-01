@@ -22,9 +22,10 @@ env:
   BEMU_BUILT_FROM: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
-  # What the run is made of. cpclib comes from crates.io, at the version of the lock files. Two
-  # jobs still read its repository (the files of its tests, its debug adapter): a v* tag takes the
-  # tag of that version there, so that it can be run again; the other runs take its last commit.
+  # What the run is made of. cpclib comes from crates.io, at the version of the lock files, or from
+  # the commit of its repository that Cargo.toml asks for. Two jobs also read that repository (the
+  # files of its tests, its debug adapter): at that commit, else at the tag of the version for a v*
+  # tag, so that it can be run again, and at its last commit for the other runs.
   source:
     name: Versions
     runs-on: ubuntu-24.04
@@ -43,7 +44,11 @@ jobs:
         run: |
           # the one of the lock files (the step above checked that they hold a single one)
           version=$(python3 tools/version.py --cpclib)
-          if [ -n "$TAG" ]; then
+          ref=$(python3 tools/version.py --cpclib-commit)
+          cpclib="cpclib $version of crates.io (https://github.com/cpcsdk/rust.cpclib/tree/v$version)"
+          if [ -n "$ref" ]; then
+            cpclib="cpclib $version (https://github.com/cpcsdk/rust.cpclib/tree/$ref)"
+          elif [ -n "$TAG" ]; then
             ref="v$version"
             git ls-remote --exit-code https://github.com/cpcsdk/rust.cpclib "refs/tags/$ref"
           else
@@ -53,10 +58,10 @@ jobs:
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
           mkdir -p source notes
           {
-            echo "bemu $(python3 tools/version.py) was built from:"
+            echo "bemu${TAG:+ $TAG} was built from:"
             echo
             echo "- https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA"
-            echo "- cpclib $version of crates.io (https://github.com/cpcsdk/rust.cpclib/tree/v$version)"
+            echo "- $cpclib"
           } | tee source/SOURCE.txt
       - name: The release's notes
         run: |
@@ -199,7 +204,7 @@ jobs:
           path: bemu
           persist-credentials: false
       # the files of cpclib's tests that bemu's read (a cartridge, songs): the build takes
-      # cpclib from crates.io and does not need this checkout
+      # cpclib by itself and does not need this checkout
       - uses: actions/checkout@v4
         with:
           repository: cpcsdk/rust.cpclib
@@ -445,7 +450,11 @@ jobs:
         # (bash named: with it, the failure of cargo is not hidden by tee)
         shell: bash
         run: |
-          cargo package --workspace 2>&1 | tee package.log
+          # (a package asks for cpclib by its version only: when bemu takes a commit of it, this
+          # is where that version is, as crates.io does not have it)
+          patch="$RUNNER_TEMP/cpclib.toml"
+          python3 tools/version.py --cpclib-patch > "$patch"
+          cargo package --workspace --config "$patch" 2>&1 | tee package.log
           # a program whose source is not in the package's `include`
           if grep "ignoring \(binary\|library\)" package.log; then exit 1; fi
 
