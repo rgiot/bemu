@@ -137,6 +137,14 @@ class JoystickState(private val send: (Int) -> Unit) {
     private var directions = 0
     private var fire = 0
 
+    /** Nothing held any more; told only if something was (a gamepad may hold its own). */
+    fun release() {
+        if (directions or fire == 0) return
+        directions = 0
+        fire = 0
+        send(0)
+    }
+
     fun directions(bits: Int) {
         directions = bits and Joystick.DIRECTIONS
         send(directions or fire)

@@ -59,6 +59,12 @@ object Native {
 
     external fun reset(handle: Long)
 
+    /** As fast as the phone can (at most 8 times a CPC) and silent, or back to a CPC's speed. */
+    external fun fast(handle: Long, on: Boolean)
+
+    /** The picture shown, without the monitor, as a PNG (also while paused); null when there is none. */
+    external fun picture(handle: Long): ByteArray?
+
     /** New settings (JSON): null, or why they were refused. */
     external fun configure(handle: Long, settings: String): String?
 

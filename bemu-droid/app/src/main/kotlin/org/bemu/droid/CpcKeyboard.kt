@@ -34,6 +34,10 @@ data class CpcKey(val label: String, val number: Int, val width: Float = 1f)
 object Keys {
     const val SHIFT = 21
     const val CONTROL = 23
+    const val SPACE = 47
+    const val RETURN = 18
+    const val ESCAPE = 66
+    const val ONE = 64
 }
 
 private val MAIN_ROWS = listOf(
@@ -70,6 +74,9 @@ private val FUNCTION_ROWS = listOf(
     listOf(CpcKey("f1", 13), CpcKey("f2", 14), CpcKey("f3", 5), CpcKey("←", 8), CpcKey("↓", 2), CpcKey("→", 1)),
     listOf(CpcKey("f0", 15), CpcKey("f.", 7), CpcKey("ENTER", 6), CpcKey("SHIFT", Keys.SHIFT), CpcKey("CTRL", Keys.CONTROL), CpcKey("SPACE", 47)),
 )
+
+/** Every key once: what a button over the game can be. */
+val ALL_KEYS: List<CpcKey> = (MAIN_ROWS + FUNCTION_ROWS).flatten().distinctBy { it.number }
 
 /**
  * The CPC's keyboard drawn over the picture, translucent: a phone's screen has no room for both.

@@ -11,15 +11,16 @@ import android.provider.OpenableColumns
 import android.util.Log
 import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.core.os.BundleCompat
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.statusBars
@@ -28,52 +29,34 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import androidx.core.content.IntentCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlin.concurrent.thread
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.File
 
 /** Small styled text button reused by the catalogue screen and the Open dialog. */
@@ -84,17 +67,17 @@ fun ToolButton2(label: String, onClick: () -> Unit) {
     }
 }
 
-/** What a call that changes the disc of drive A answered ([Native.insert]...), for a toast. */
-fun discMessage(answer: String): String =
-    if (answer.startsWith("ok:")) "${answer.removePrefix("ok:")} in drive A" else answer.removePrefix("error:")
+/** What a call that changes the disc of drive A answered ([Native.insert]...), for a toast; [done]: "%s in drive A". */
+fun discMessage(answer: String, done: String): String =
+    if (answer.startsWith("ok:")) done.format(answer.removePrefix("ok:")) else answer.removePrefix("error:")
 
 /**
  * The app's one activity: the emulator (in Rust, see [Native]) on the screen, the media given to it
  * from the file picker or from other apps ("Open with", "Share"), started by themselves.
  */
-class MainActivity : ComponentActivity(), Controls {
-    override var handle = 0L
-        private set
+class MainActivity : ComponentActivity(), PlayerActions, PanelActions {
+    private var handle = 0L
+
     /**
      * The file being given to the emulator, until it answered. Android may end the activity and
      * make a new one meanwhile (the emulator ended with it: the answer is "no emulator"): it is
@@ -108,29 +91,29 @@ class MainActivity : ComponentActivity(), Controls {
     private var showCatalogue by mutableStateOf(false)
     /** The phone was found too slow for the CTM: the app says so (once). */
     private var crtDropped by mutableStateOf(false)
-    /** A finger on the picture moves the CPC's mouse (or aims the Gunstick). */
-    override val mouse: Boolean
-        get() = settings.mouse != "none"
-    /** Whether a cartridge (CPR, XPR) is inserted: BemuScreen shows the joystick then. */
-    override var cartridgeLoaded: Boolean
-        get() = _cartridgeLoaded
-        set(value) {
-            _cartridgeLoaded = value
-        }
-    private var _cartridgeLoaded = false
+    /** The panel over the game: the CPC waits behind it. */
+    private var showPanel by mutableStateOf(false)
+    /** The CPC's keyboard is on the screen. */
+    private var keyboard by mutableStateOf(false)
+    /** The touch controls are being placed. */
+    private var editing by mutableStateOf(false)
+    /** A gamepad was used last, rather than the screen. */
+    private var gamepad by mutableStateOf(false)
+    /** The CPC runs as fast as the phone can. */
+    private var fast by mutableStateOf(false)
+    /** The name of the program running; null: the CPC was only switched on. */
+    private var program by mutableStateOf<String?>(null)
+    /** The app is in front. */
+    private var resumed = false
+    /** Something covers the game: the CPC waits, and the keys are not for it. */
+    private val covered: Boolean
+        get() = showPanel || showSettings || showLicences || showCatalogue || editing
     /** Whether the Open dialog (recent files + browser) is shown. */
     private var showOpenDialog by mutableStateOf(false)
     /** Whether the Discs dialog (drive A: the discs at hand) is shown. */
     private var showDiscs by mutableStateOf(false)
     /** Whether the Open dialog is shown to insert a disc in drive A (the CPC runs on). */
     private var showInsertDialog by mutableStateOf(false)
-    /**
-     * The screen's orientation, remembered: "landscape", "portrait" or "auto" (follows the device).
-     * A locked screen otherwise resets it to portrait on the next unlock, even though the phone has
-     * not turned: the activity is held in that orientation so the picture, the joystick and the
-     * keyboard keep their place.
-     */
-    private var orientation = "landscape"
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(::load)
@@ -157,9 +140,6 @@ class MainActivity : ComponentActivity(), Controls {
         }
         fullScreen()
         settings = Settings.load(this)
-        // the orientation, remembered: a locked screen otherwise resets it to portrait on the next
-        // unlock, even though the phone has not turned
-        orientation = settings.orientation
         applyOrientation()
         Licences.preload(this)
         val stateFolder = File(filesDir, "state")
@@ -168,15 +148,40 @@ class MainActivity : ComponentActivity(), Controls {
         if (savedInstanceState == null) stateFolder.deleteRecursively()
         handle = Native.create(this, settings.toEngineJson(), sdFolder.absolutePath, stateFolder.absolutePath)
         if (handle == 0L) {
-            Toast.makeText(this, "The emulator could not start", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, R.string.no_emulator, Toast.LENGTH_LONG).show()
         }
+        program = savedInstanceState?.getString(PROGRAM)
         setContent {
             val language = settings.language()
             val legends = remember(language) { parseKeyLegends(Native.keyLegends(language)) }
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            LaunchedEffect(covered) { if (resumed) Native.pause(handle, covered) }
+            MaterialTheme(colorScheme = BEMU_COLORS) {
+                // Back never leaves a program by surprise: it opens the panel, which has Quit
+                BackHandler {
+                    when {
+                        editing -> controlsPlaced()
+                        keyboard -> hideKeyboard()
+                        else -> showPanel = !showPanel
+                    }
+                }
                 CompositionLocalProvider(LocalVibrate provides settings.vibrate, LocalKeyLegends provides legends) {
-                    BemuScreen(this)
-                    SpeedOverlay(handle)
+                    var speed by remember { mutableStateOf("") }
+                    LaunchedEffect(fast) {
+                        speed = ""
+                        while (fast) {
+                            delay(500)
+                            Native.diagnostics(handle).removePrefix("Fast forward: ").toFloatOrNull()?.let { speed = "$it" }
+                        }
+                    }
+                    PlayerScreen(
+                        PlayerView(settings, keyboard, editing, gamepad, if (fast) speed else null),
+                        this,
+                    ) { modifier -> EmulatorSurface(handle, settings.mouse != "none", modifier) }
+                    if (settings.speed) SpeedOverlay(handle)
+                    if (showPanel) {
+                        val discs = remember { DiscsAtHand.parse(Native.discs(handle)).discs }
+                        PlayerPanel(program, discs.isNotEmpty() || program == null, settings, this)
+                    }
                 }
                 if (showDiscs) {
                     DiscsDialog()
@@ -188,17 +193,16 @@ class MainActivity : ComponentActivity(), Controls {
                     OpenDialog()
                 }
                 if (showSettings) {
-                    SettingsDialog(
-                        initial = settings,
-                        onApply = { applySettings(it) },
-                        onLicences = {
-                            showSettings = false
-                            showLicences = true
-                        },
+                    SettingsScreen(
+                        applied = settings,
+                        onApply = ::applySettings,
+                        onLicences = { showLicences = true },
                         onDiagnostics = {
+                            // (measured while the CPC runs: back to it)
+                            showSettings = false
                             showDiagnostics = true
                         },
-                        onDismiss = { showSettings = false },
+                        onClose = { showSettings = false },
                     )
                 }
                 if (showLicences) {
@@ -214,17 +218,17 @@ class MainActivity : ComponentActivity(), Controls {
                     }
                     AlertDialog(
                         onDismissRequest = { showDiagnostics = false },
-                        title = { Text("Performance diagnostics") },
+                        title = { Text(stringResource(R.string.diagnostics)) },
                         text = { Text(report, Modifier.verticalScroll(rememberScrollState())) },
                         confirmButton = {
                             TextButton(onClick = {
                                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 clipboard.setPrimaryClip(ClipData.newPlainText("bemu diagnostics", report))
-                                Toast.makeText(this, "Diagnostics copied", Toast.LENGTH_SHORT).show()
-                            }) { Text("Copy") }
+                                Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show()
+                            }) { Text(stringResource(R.string.copy)) }
                         },
                         dismissButton = {
-                            TextButton(onClick = { showDiagnostics = false }) { Text("Close") }
+                            TextButton(onClick = { showDiagnostics = false }) { Text(stringResource(R.string.close)) }
                         },
                     )
                 }
@@ -238,15 +242,12 @@ class MainActivity : ComponentActivity(), Controls {
                 if (crtDropped) {
                     AlertDialog(
                         onDismissRequest = { slowPhone(keepCrt = false) },
-                        title = { Text("CTM monitor turned off") },
+                        title = { Text(stringResource(R.string.crt_dropped)) },
                         text = {
-                            Text(
-                                "This phone is too slow to draw the CTM644's picture at the CPC's speed: " +
-                                    "the picture is now shown raw. You can turn the CTM on again in Settings.",
-                            )
+                            Text(stringResource(R.string.crt_dropped_text))
                         },
                         confirmButton = { TextButton(onClick = { slowPhone(keepCrt = false) }) { Text("OK") } },
-                        dismissButton = { TextButton(onClick = { slowPhone(keepCrt = true) }) { Text("Keep the CTM") } },
+                        dismissButton = { TextButton(onClick = { slowPhone(keepCrt = true) }) { Text(stringResource(R.string.crt_keep)) } },
                     )
                 }
                 if (showCatalogue) {
@@ -268,6 +269,7 @@ class MainActivity : ComponentActivity(), Controls {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         loading?.let { outState.putParcelable(PENDING_LOAD, it) }
+        outState.putString(PROGRAM, program)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -282,7 +284,10 @@ class MainActivity : ComponentActivity(), Controls {
         // picture, the orientation and the machine are otherwise lost
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyOrientation()
-        Native.pause(handle, false)
+        resumed = true
+        padBits = 0
+        stickBits = 0
+        Native.pause(handle, covered)
     }
 
     override fun onStop() {
@@ -293,6 +298,7 @@ class MainActivity : ComponentActivity(), Controls {
 
     override fun onPause() {
         window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        resumed = false
         Native.pause(handle, true)
         super.onPause()
     }
@@ -360,8 +366,6 @@ class MainActivity : ComponentActivity(), Controls {
         loading = uri
         thread(name = "bemu-load") {
             val name = displayName(uri)
-            // (a content URI's last segment is an opaque "msf:1234", not the name)
-            if (isCartridge(name)) runOnUiThread { cartridgeLoaded = true }
             val answer = try {
                 val bytes = contentResolver.openInputStream(uri)?.use(::readAtMost)
                 if (bytes == null) {
@@ -384,12 +388,13 @@ class MainActivity : ComponentActivity(), Controls {
             // a game of several discs: the others are one button away
             val discs = if (answer.startsWith("ok:")) DiscsAtHand.parse(Native.discs(handle)).discs.size else 0
             runOnUiThread {
+                if (answer.startsWith("ok:")) started(name)
                 val message = when {
                     answer.startsWith("error:") -> answer.removePrefix("error:")
                     answer == "ok:" -> name
                     else -> "$name: ${plain(answer.removePrefix("ok:"))}"
                 }
-                val more = if (discs > 1) "\n$discs discs: change them with Discs" else ""
+                val more = if (discs > 1) "\n" + getString(R.string.more_discs, discs) else ""
                 Toast.makeText(this, message + more, if (discs > 1) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
             }
         }
@@ -414,7 +419,10 @@ class MainActivity : ComponentActivity(), Controls {
                 "error:$name: ${e.message}"
             }
             Log.i("bemu", "insert $name: $answer")
-            runOnUiThread { Toast.makeText(this, discMessage(answer), Toast.LENGTH_SHORT).show() }
+            runOnUiThread {
+                showPanel = false
+                Toast.makeText(this, discMessage(answer, getString(R.string.in_drive)), Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -439,16 +447,6 @@ class MainActivity : ComponentActivity(), Controls {
             }
         }
         return uri.lastPathSegment?.substringAfterLast('/') ?: "file"
-    }
-
-    private fun isCartridge(name: String) = name.lowercase().let { it.endsWith(".cpr") || it.endsWith(".xpr") || it.endsWith(".cro") }
-
-    /** The compatible extensions the Open dialog offers. */
-    private fun isCompatible(name: String): Boolean {
-        val l = name.lowercase()
-        return l.endsWith(".dsk") || l.endsWith(".zip") || l.endsWith(".sna") || l.endsWith(".cpr") || l.endsWith(".xpr") || l.endsWith(".cro") ||
-            l.endsWith(".cdt") || l.endsWith(".tzx") || l.endsWith(".wav") || l.endsWith(".voc") || l.endsWith(".hfe") || l.endsWith(".7z") ||
-            l.endsWith(".rar") || l.endsWith(".gz") || l.endsWith(".tgz") || l.endsWith(".ym")
     }
 
     /**
@@ -486,23 +484,131 @@ class MainActivity : ComponentActivity(), Controls {
         if (keepCrt) {
             Native.keepCrt(handle)
         } else {
-            settings = settings.copy(ctm = false)
+            settings = settings.copy(monitor = "raw")
             settings.save(this)
         }
     }
 
+    /** Applied, and saved unless the emulator refuses them (it says why). */
     private fun applySettings(new: Settings) {
-        showSettings = false
-        val error = Native.configure(handle, new.toEngineJson())
+        val engine = new.toEngineJson()
+        val error = if (engine == settings.toEngineJson()) null else Native.configure(handle, engine)
         if (error != null) {
             Toast.makeText(this, error, Toast.LENGTH_LONG).show()
         } else {
             settings = new
             new.save(this)
+            applyOrientation()
         }
     }
 
-    // Controls
+    /** The program [name] runs: nothing over it. */
+    private fun started(name: String) {
+        program = name.substringBeforeLast('.').ifBlank { name }
+        showPanel = false
+        showSettings = false
+        showLicences = false
+        showCatalogue = false
+    }
+
+    // what the playing screen asks
+
+    override fun panel() {
+        showPanel = true
+    }
+
+    override fun showKeyboard() {
+        showPanel = false
+        Native.releaseKeys(handle)
+        keyboard = true
+    }
+
+    override fun hideKeyboard() {
+        keyboard = false
+        Native.releaseKeys(handle)
+    }
+
+    override fun joystick(bits: Int) = Native.joystick(handle, bits)
+
+    override fun key(number: Int, down: Boolean) = Native.key(handle, number, down)
+
+    override fun normalSpeed() = runFast(false)
+
+    private fun runFast(on: Boolean) {
+        if (fast == on) return
+        fast = on
+        Native.fast(handle, on)
+    }
+
+    override fun layout(landscape: Boolean, layout: ControlLayout) {
+        // (saved once they are placed, not at each move of the finger)
+        settings = if (landscape) settings.copy(landscape = layout) else settings.copy(portrait = layout)
+    }
+
+    override fun controlsPlaced() {
+        editing = false
+        settings.save(this)
+    }
+
+    override fun touched() {
+        gamepad = false
+    }
+
+    // what the panel asks
+
+    override fun resume() {
+        showPanel = false
+    }
+
+    override fun fastForward() {
+        showPanel = false
+        runFast(!fast)
+    }
+
+    override fun editControls() {
+        showPanel = false
+        keyboard = false
+        // (placed, they are wanted)
+        settings = settings.copy(joystick = true)
+        editing = true
+    }
+
+    override fun quit() = finish()
+
+    override fun apply(settings: Settings) = applySettings(settings)
+
+    /** The picture the CPC shows, given to another app. */
+    override fun sharePicture() {
+        val name = (program ?: "bemu").replace(Regex("[^\\p{L}\\p{N} ._()-]"), "_").take(80)
+        thread(name = "bemu-picture") {
+            val shared = try {
+                Native.picture(handle)?.let { png ->
+                    val folder = File(cacheDir, "pictures").apply {
+                        deleteRecursively()
+                        mkdirs()
+                    }
+                    val file = File(folder, "$name.png").apply { writeBytes(png) }
+                    FileProvider.getUriForFile(this, "$packageName.files", file)
+                }
+            } catch (e: Exception) {
+                Log.w("bemu", "picture not shared: ${e.message}")
+                null
+            }
+            runOnUiThread {
+                if (shared == null) {
+                    Toast.makeText(this, R.string.screenshot_none, Toast.LENGTH_SHORT).show()
+                } else {
+                    val send = Intent(Intent.ACTION_SEND)
+                        .setType("image/png")
+                        .putExtra(Intent.EXTRA_STREAM, shared)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    // (the chooser gives the right to read the picture through its clip)
+                    send.clipData = ClipData.newRawUri(null, shared)
+                    startActivity(Intent.createChooser(send, null))
+                }
+            }
+        }
+    }
 
     override fun open() {
         showOpenDialog = true
@@ -522,21 +628,21 @@ class MainActivity : ComponentActivity(), Controls {
         val close = { if (insert) showInsertDialog = false else showOpenDialog = false }
         AlertDialog(
             onDismissRequest = close,
-            title = { Text(if (insert) "Insert a disc" else "Open") },
+            title = { Text(stringResource(if (insert) R.string.insert_disc else R.string.open_file)) },
             confirmButton = {},
             text = {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         if (insert) {
-                            "The disc goes in drive A and the CPC keeps running."
+                            stringResource(R.string.insert_hint)
                         } else {
-                            "The CPC restarts with the file. For the next disc of a game, use Discs."
+                            stringResource(R.string.open_hint)
                         },
                         fontSize = 13.sp,
                         modifier = Modifier.padding(bottom = 4.dp),
                     )
                     if (recent.isNotEmpty()) {
-                        Text("Recent", fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
+                        Text(stringResource(R.string.recent), fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 4.dp))
                         FlowRow {
                             recent.forEach { file ->
                                 ToolButton2(file.name) {
@@ -545,16 +651,16 @@ class MainActivity : ComponentActivity(), Controls {
                                 }
                             }
                         }
-                        Text("Browse", fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                        Text(stringResource(R.string.browse), fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
                     }
-                    ToolButton2("Browse files…") {
+                    ToolButton2(stringResource(R.string.browse_files)) {
                         close()
                         (if (insert) insertPicker else picker).launch(arrayOf("*/*"))
                     }
                 }
             },
             dismissButton = {
-                TextButton(onClick = close) { Text("Cancel") }
+                TextButton(onClick = close) { Text(stringResource(R.string.cancel)) }
             },
         )
     }
@@ -569,67 +675,62 @@ class MainActivity : ComponentActivity(), Controls {
         val atHand = remember { DiscsAtHand.parse(Native.discs(handle)) }
         val done = { answer: String ->
             showDiscs = false
-            Toast.makeText(this, discMessage(answer), Toast.LENGTH_SHORT).show()
+            showPanel = false
+            Toast.makeText(this, discMessage(answer, getString(R.string.in_drive)), Toast.LENGTH_SHORT).show()
         }
         AlertDialog(
             onDismissRequest = { showDiscs = false },
-            title = { Text("Drive A") },
+            title = { Text(stringResource(R.string.drive_a)) },
             confirmButton = {},
             text = {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     if (atHand.discs.isEmpty()) {
-                        Text("No disc at hand.", fontSize = 14.sp)
+                        Text(stringResource(R.string.no_disc), fontSize = 14.sp)
                     } else {
                         Text(
-                            "Tap a disc to put it in the drive. The CPC keeps running.",
+                            stringResource(R.string.discs_hint),
                             fontSize = 13.sp,
                             modifier = Modifier.padding(bottom = 4.dp),
                         )
                         atHand.discs.forEachIndexed { index, disc ->
-                            ToolButton2(if (disc.inDrive) "▶ ${disc.name} (in the drive)" else disc.name) {
+                            ToolButton2(if (disc.inDrive) stringResource(R.string.disc_in, disc.name) else disc.name) {
                                 done(Native.changeDisc(handle, index))
                             }
                         }
                     }
                     atHand.side?.let { side ->
-                        ToolButton2("Turn the disc over (side $side is up)") {
+                        ToolButton2(stringResource(R.string.turn_disc, side)) {
                             val answer = Native.turnDisc(handle)
                             showDiscs = false
+                            showPanel = false
                             val message =
-                                if (answer.startsWith("ok:")) "Side ${answer.removePrefix("ok:")} is up" else answer.removePrefix("error:")
+                                if (answer.startsWith("ok:")) getString(R.string.side_up, answer.removePrefix("ok:")) else answer.removePrefix("error:")
                             Toast.makeText(this@MainActivity, message, Toast.LENGTH_SHORT).show()
                         }
                     }
-                    ToolButton2("Insert another disc…") {
+                    ToolButton2(stringResource(R.string.insert_another)) {
                         showDiscs = false
                         showInsertDialog = true
                     }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDiscs = false }) { Text("Close") }
+                TextButton(onClick = { showDiscs = false }) { Text(stringResource(R.string.close)) }
             },
         )
     }
 
     override fun reset() {
+        showPanel = false
         Native.reset(handle)
     }
 
-    override fun rotate() {
-        orientation = when (orientation) {
-            "landscape" -> "portrait"
-            "portrait" -> "auto"
-            else -> "landscape"
-        }
-        settings = settings.copy(orientation = orientation)
-        settings.save(this)
-        applyOrientation()
-    }
-
-    /** Holds the screen in its remembered orientation, re-asserted on each resume and by [rotate]. */
+    /**
+     * Holds the screen in its remembered orientation, re-asserted on each resume: a locked
+     * screen otherwise comes back in portrait, even though the phone has not turned.
+     */
     private fun applyOrientation() {
-        requestedOrientation = when (orientation) {
+        requestedOrientation = when (settings.orientation) {
             "landscape" -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             else -> ActivityInfo.SCREEN_ORIENTATION_USER
@@ -637,10 +738,12 @@ class MainActivity : ComponentActivity(), Controls {
     }
 
     override fun settings() {
+        showPanel = false
         showSettings = true
     }
 
     override fun catalogues() {
+        showPanel = false
         showCatalogue = true
     }
 
@@ -651,56 +754,74 @@ class MainActivity : ComponentActivity(), Controls {
     private fun loadDownloaded(name: String, bytes: ByteArray): String {
         val answer = loadGroup(name, bytes)
         Log.i("bemu", "load $name: $answer")
-        if (answer.startsWith("ok:") && isCartridge(name)) cartridgeLoaded = true
+        if (answer.startsWith("ok:")) {
+            rememberRecent(name, bytes)
+            runOnUiThread { started(name) }
+        }
         return answer
     }
 
     // a hardware keyboard and a gamepad
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
-        physicalKey(keyCode, event, true) || super.onKeyDown(keyCode, event)
+    // (before the views: the directions of a pad would move from button to button)
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = physicalKey(event) || super.dispatchKeyEvent(event)
 
-    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
-        physicalKey(keyCode, event, false) || super.onKeyUp(keyCode, event)
-
-    private var padBits = 0
-
-    private fun physicalKey(keyCode: Int, event: KeyEvent, down: Boolean): Boolean {
-        if (event.repeatCount > 0) return true
-        val gamepad = event.source and (InputDevice.SOURCE_GAMEPAD or InputDevice.SOURCE_JOYSTICK) != 0
-        if (gamepad) {
-            val bit = when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP -> Joystick.UP
-                KeyEvent.KEYCODE_DPAD_DOWN -> Joystick.DOWN
-                KeyEvent.KEYCODE_DPAD_LEFT -> Joystick.LEFT
-                KeyEvent.KEYCODE_DPAD_RIGHT -> Joystick.RIGHT
-                // A, the main button, is Fire 2: the one of a one-button joystick
-                KeyEvent.KEYCODE_BUTTON_A -> Joystick.FIRE2
-                KeyEvent.KEYCODE_BUTTON_B -> Joystick.FIRE1
-                else -> 0
-            }
-            if (bit != 0) {
-                padBits = if (down) padBits or bit else padBits and bit.inv()
-                Native.joystick(handle, padBits)
-                return true
-            }
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK) || event.action != MotionEvent.ACTION_MOVE || covered) {
+            return super.dispatchGenericMotionEvent(event)
         }
-        val number = KEYS[keyCode] ?: return false
-        Native.key(handle, number, down)
+        val bits = axisBits(
+            event.getAxisValue(MotionEvent.AXIS_X),
+            event.getAxisValue(MotionEvent.AXIS_Y),
+            event.getAxisValue(MotionEvent.AXIS_HAT_X),
+            event.getAxisValue(MotionEvent.AXIS_HAT_Y),
+        )
+        if (bits != stickBits) {
+            stickBits = bits
+            gamepad = true
+            Native.joystick(handle, padBits or stickBits)
+        }
+        return true
+    }
+
+    /** What is held of a gamepad: its buttons and its d-pad, its stick and its hat. */
+    private var padBits = 0
+    private var stickBits = 0
+
+    private fun physicalKey(event: KeyEvent): Boolean {
+        val down = event.action == KeyEvent.ACTION_DOWN
+        // (a keyboard shares a bit with a gamepad: the whole source is asked for)
+        val pad = event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_JOYSTICK)
+        val action = if (pad) padAction(event.keyCode) else null
+        if (action == PadAction.Panel) {
+            if (down && event.repeatCount == 0 && !editing) showPanel = !showPanel
+            return true
+        }
+        if (covered) return false
+        val number = if (action == null) KEYS[event.keyCode] ?: return false else -1
+        if (event.repeatCount > 0) return true
+        if (action != null) gamepad = true
+        when (action) {
+            is PadAction.Joy -> {
+                padBits = if (down) padBits or action.bit else padBits and action.bit.inv()
+                Native.joystick(handle, padBits or stickBits)
+            }
+            is PadAction.Key -> Native.key(handle, action.number, down)
+            PadAction.Fast -> runFast(down)
+            else -> Native.key(handle, number, down)
+        }
         return true
     }
 
     companion object {
         /** Media bigger than this are refused (a DSK is a few hundred K). */
         private const val MAX_FILE = 32 * 1024 * 1024
-        /** The shared preferences key for the recent-files history. */
-        private const val PREFERENCES = "bemu"
-        /** The shared preferences key for the recent-files history. */
-        private const val RECENT_KEY = "recent_files"
         /** The Open dialog shows at most this many recent files. */
         private const val MAX_RECENT = 8
         /** The instance state's key for [loading]. */
         private const val PENDING_LOAD = "pending_load"
+        /** The instance state's key for [program]. */
+        private const val PROGRAM = "program"
 
         /** The autorun's text in plain words: RUN"DISC rather than RUN"DISC\(RET). */
         fun plain(typed: String) = typed.replace(Regex("""\\\((RET|WAIT [^)]*)\)"""), " ").trim()

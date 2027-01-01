@@ -432,6 +432,26 @@ pub extern "system" fn Java_org_bemu_droid_Native_reset(_env: JNIEnv, _this: JOb
     }
 }
 
+/// `fast(handle, on)`: as fast as the phone can (at most 8 times a CPC), without sound.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_fast(_env: JNIEnv, _this: JObject, handle: jlong, on: jboolean) {
+    if let Some(handle) = unsafe { self::handle(handle) } {
+        handle.send(Command::Fast(on != JNI_FALSE));
+    }
+}
+
+/// `picture(handle): byte[]` — the picture shown, without the monitor, as a PNG; null when there
+/// is none.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_picture(mut env: JNIEnv, _this: JObject, handle: jlong) -> jobject {
+    let picture = unsafe { self::handle(handle) }.and_then(|handle| {
+        let (reply, answer) = channel();
+        handle.send(Command::Picture(reply));
+        answer.recv().ok().flatten()
+    });
+    picture.map_or(std::ptr::null_mut(), |png| jbytes(&mut env, &png))
+}
+
 /// `configure(handle, settingsJson): String?` — null, or why the settings were refused.
 #[no_mangle]
 pub extern "system" fn Java_org_bemu_droid_Native_configure(

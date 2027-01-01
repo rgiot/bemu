@@ -1,0 +1,157 @@
+package org.bemu.droid
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+
+/**
+ * The settings, a screen of their own. What can change while the CPC runs is applied when touched
+ * ([onApply]); what needs a restart waits for the button that says so, and is forgotten otherwise.
+ */
+@Composable
+fun SettingsScreen(
+    applied: Settings,
+    onApply: (Settings) -> Unit,
+    onLicences: () -> Unit,
+    onDiagnostics: () -> Unit,
+    onClose: () -> Unit,
+) {
+    var s by remember { mutableStateOf(applied) }
+    fun change(new: Settings) {
+        s = new
+        // (with a restart waiting, all goes together)
+        if (!new.requiresRestart(applied)) onApply(new)
+    }
+    BackHandler(onBack = onClose)
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onClose) { Text("‹ " + stringResource(R.string.back)) }
+            Text(
+                stringResource(R.string.settings),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+        }
+        Column(
+            Modifier.weight(1f).widthIn(max = 640.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        ) {
+            Section(R.string.section_display) {
+                Choice(stringResource(R.string.monitor), monitorChoices(), s.monitor) { change(s.copy(monitor = it)) }
+                Choice(
+                    stringResource(R.string.orientation),
+                    listOf(
+                        "auto" to stringResource(R.string.orientation_auto),
+                        "landscape" to stringResource(R.string.orientation_landscape),
+                        "portrait" to stringResource(R.string.orientation_portrait),
+                    ),
+                    s.orientation,
+                ) { change(s.copy(orientation = it)) }
+            }
+            Section(R.string.section_sound) {
+                Toggle(stringResource(R.string.sound), s.audio) { change(s.copy(audio = it)) }
+                Toggle(stringResource(R.string.autorun), s.autorun) { change(s.copy(autorun = it)) }
+            }
+            Section(R.string.section_controls) {
+                Toggle(stringResource(R.string.touch_joystick), s.joystick) { change(s.copy(joystick = it)) }
+                Toggle(stringResource(R.string.vibrate), s.vibrate) { change(s.copy(vibrate = it)) }
+            }
+            Section(R.string.section_machine) {
+                Choice(stringResource(R.string.model), Settings.MODELS.map { it to modelName(it) }, s.model) {
+                    change(s.copy(model = it))
+                }
+                Choice(stringResource(R.string.crtc), crtcChoices(), s.crtc) { change(s.copy(crtc = it)) }
+            }
+            Section(R.string.section_advanced) {
+                Choice(
+                    stringResource(R.string.rom_language),
+                    listOf(
+                        Settings.AUTO to stringResource(R.string.language_auto),
+                        "en" to "English (QWERTY)",
+                        "fr" to "Français (AZERTY)",
+                        "es" to "Español (ñ)",
+                        "dk" to "Dansk (æ, ø, å)",
+                    ),
+                    s.languageChoice,
+                ) { change(s.copy(languageChoice = it)) }
+                Choice(
+                    stringResource(R.string.finger),
+                    listOf(
+                        "none" to stringResource(R.string.finger_none),
+                        "kempston" to stringResource(R.string.finger_kempston),
+                        "amx" to stringResource(R.string.finger_amx),
+                        "gunstick" to stringResource(R.string.finger_gunstick),
+                    ),
+                    s.mouse,
+                ) { change(s.copy(mouse = it)) }
+                Text(
+                    stringResource(R.string.extensions),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                Toggle(stringResource(R.string.m4), s.m4) { change(s.copy(m4 = it)) }
+                Toggle(stringResource(R.string.m4_wifi), s.m4Wifi) { change(s.copy(m4Wifi = it)) }
+                Toggle(stringResource(R.string.rulezcharge), s.rulezcharge) { change(s.copy(rulezcharge = it)) }
+                Toggle(stringResource(R.string.unidos), s.unidos) { change(s.copy(unidos = it)) }
+                Toggle(stringResource(R.string.playcity), s.playcity) { change(s.copy(playcity = it)) }
+                Toggle(stringResource(R.string.show_speed), s.speed) { change(s.copy(speed = it)) }
+                TextButton(onClick = onDiagnostics) { Text(stringResource(R.string.diagnostics)) }
+                TextButton(onClick = onLicences) { Text(stringResource(R.string.licences)) }
+            }
+        }
+        if (s.requiresRestart(applied)) {
+            HorizontalDivider()
+            Row(
+                Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(R.string.restart_waiting),
+                    Modifier.weight(1f).padding(end = 12.dp),
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                TextButton(onClick = { s = applied }) { Text(stringResource(R.string.cancel)) }
+                Button(onClick = { onApply(s) }) { Text(stringResource(R.string.restart)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Section(title: Int, content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+        Text(
+            stringResource(title),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        content()
+    }
+}

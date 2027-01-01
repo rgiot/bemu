@@ -44,6 +44,48 @@ sleep 8
 alive || { echo "the app died on rotation"; adb logcat -d > "$out/logcat.txt"; exit 1; }
 adb exec-out screencap -p > "$out/landscape.png"
 
+# the element whose text is $1, touched (the CPC waits behind the menu and the settings: the screen
+# is still, which uiautomator asks)
+tap() {
+    local bounds
+    for _ in 1 2 3 4 5; do
+        adb shell uiautomator dump /sdcard/screen.xml >/dev/null 2>&1 || true
+        bounds=$(adb shell cat /sdcard/screen.xml 2>/dev/null | tr '>' '\n' | grep -F "text=\"$1\"" \
+            | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' | head -n 1) || true
+        if [ -n "$bounds" ]; then
+            # shellcheck disable=SC2086
+            set -- $bounds
+            adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+            return
+        fi
+        sleep 2
+    done
+    echo "\"$1\" is not on the screen"
+    adb exec-out screencap -p > "$out/failed.png"
+    adb logcat -d > "$out/logcat.txt"
+    exit 1
+}
+
+# Back opens the menu; the settings, back to the game; fast forward
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+adb exec-out screencap -p > "$out/menu.png"
+tap Settings
+sleep 2
+adb exec-out screencap -p > "$out/settings.png"
+tap Green
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+tap "Fast forward"
+sleep 4
+alive || { echo "the app died running fast"; adb logcat -d > "$out/logcat.txt"; exit 1; }
+adb exec-out screencap -p > "$out/fast.png"
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+tap "Fast forward"
+
 # the background (the machine saved), then back
 adb shell input keyevent KEYCODE_HOME
 sleep 3

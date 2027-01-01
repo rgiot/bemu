@@ -20,6 +20,11 @@ use crate::performance::Performance;
 /// A frame of the CPC: 50.08 Hz.
 const FRAME: Duration = Duration::from_micros(19_968);
 
+/// Fast forward: one frame drawn in this many, and no faster than this many times a CPC (a game
+/// is not followed any more, and the phone heats for nothing).
+const FAST_FRAMES: u32 = 4;
+const FAST_MOST: u32 = 8;
+
 pub enum Command {
     /// The surface to draw in (none: it is gone, drop everything drawn in it); answered once done.
     Surface(Option<NativeWindow>, Sender<()>),
@@ -39,6 +44,10 @@ pub enum Command {
     /// The discs at hand (JSON, see `Native.discs`).
     Discs(Sender<String>),
     Reset,
+    /// Fast forward, without sound, or back to the speed of a CPC.
+    Fast(bool),
+    /// The picture now shown, without the monitor, as a PNG (none: the CRTC makes none).
+    Picture(Sender<Option<Vec<u8>>>),
     Configure(Config, Sender<Result<(), String>>),
     /// The user keeps the CRT, too slow as it is.
     KeepCrt,
@@ -111,6 +120,9 @@ struct Runner {
     window: Option<NativeWindow>,
     size: (u32, u32),
     paused: bool,
+    fast: bool,
+    /// Since when the speed of the fast forward is measured, and the frames run since.
+    fast_measure: (Instant, u32),
     audio: Option<AudioOut>,
     next_frame: Instant,
     performance: Performance,
@@ -133,6 +145,8 @@ impl Runner {
             window: None,
             size: (1, 1),
             paused: false,
+            fast: false,
+            fast_measure: (Instant::now(), 0),
             audio: None,
             next_frame: Instant::now(),
             performance: Performance::default(),
@@ -201,8 +215,61 @@ impl Runner {
                 }
                 continue;
             }
-            self.frame();
+            if self.fast {
+                self.fast_frames();
+            } else {
+                self.frame();
+            }
         }
+    }
+
+    /// The last picture drawn again: a machine paused draws nothing by itself when its surface or
+    /// its monitor changes.
+    fn redraw(&mut self) {
+        if self.paused && self.window.is_some() {
+            let (mode, warp) = self.machine.display();
+            self.gfx.show(None, mode, warp);
+        }
+    }
+
+    /// Some frames as fast as the phone runs them, the last one drawn, their sound dropped.
+    fn fast_frames(&mut self) {
+        let start = Instant::now();
+        self.machine.motherboard.set_fallback(bemu::motherboard::Fallback::Accelerated);
+        for _ in 1..FAST_FRAMES {
+            self.machine.run_frame_hidden(&self.input);
+        }
+        let picture = self.machine.run_frame(&self.input);
+        self.machine.take_audio();
+        self.frames += u64::from(FAST_FRAMES);
+        let (mode, warp) = self.machine.display();
+        self.gfx.show(picture, mode, warp);
+        self.input.set_placed(self.gfx.placed());
+        if let Some(wait) = (FRAME * FAST_FRAMES / FAST_MOST).checked_sub(start.elapsed()) {
+            std::thread::sleep(wait);
+        }
+        self.fast_measure.1 += FAST_FRAMES;
+        let (since, frames) = self.fast_measure;
+        if since.elapsed() >= Duration::from_secs(1) {
+            let speed = (FRAME * frames).as_secs_f64() / since.elapsed().as_secs_f64();
+            if let Ok(mut diagnostics) = self.input.diagnostics.lock() {
+                *diagnostics = format!("Fast forward: {speed:.1}");
+            }
+            self.fast_measure = (Instant::now(), 0);
+        }
+    }
+
+    /// The picture shown, as a PNG. The machine keeps none: a frame more is run for it (two when
+    /// the first ends without a picture), its sound dropped.
+    fn picture(&mut self) -> Option<Vec<u8>> {
+        let picture = (0..3).find_map(|_| self.machine.run_frame(&self.input))?;
+        self.machine.take_audio();
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(picture)
+            .write_to(&mut png, image::ImageOutputFormat::Png)
+            .map_err(|e| log::warn!("no picture: {e}"))
+            .ok()?;
+        Some(png)
     }
 
     /// `false` to quit.
@@ -226,12 +293,14 @@ impl Runner {
                 self.governor.reset();
                 self.update_audio();
                 self.reset_performance();
+                self.redraw();
                 let _ = done.send(());
             }
             Command::Resize(width, height) => {
                 self.size = (width, height);
                 self.gfx.resize(self.size);
                 self.reset_performance();
+                self.redraw();
             }
             Command::Pause(paused) => {
                 self.paused = paused;
@@ -270,6 +339,17 @@ impl Runner {
                 }
                 self.reset_performance();
             }
+            Command::Fast(fast) => {
+                self.fast = fast;
+                self.fast_measure = (Instant::now(), 0);
+                self.machine.motherboard.set_fallback(bemu::motherboard::Fallback::None);
+                self.next_frame = Instant::now();
+                self.governor.reset();
+                self.reset_performance();
+            }
+            Command::Picture(reply) => {
+                let _ = reply.send(self.picture());
+            }
             Command::Configure(config, reply) => {
                 let result = self.machine.configure(config);
                 if result.is_ok() {
@@ -277,6 +357,7 @@ impl Runner {
                     self.next_frame = Instant::now();
                     self.governor.reset();
                     self.reset_performance();
+                    self.redraw();
                 }
                 let _ = reply.send(result);
             }

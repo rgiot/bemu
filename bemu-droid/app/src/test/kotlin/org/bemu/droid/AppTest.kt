@@ -49,12 +49,12 @@ class SettingsTest {
         // the extensions are off by default: a change is turning them off from on
         val settings = Settings(m4 = true, m4Wifi = true, rulezcharge = true, unidos = true)
         val live = listOf(
-            settings.copy(ctm = false), settings.copy(audio = false),
+            settings.copy(monitor = "raw"), settings.copy(joystick = false), settings.copy(audio = false),
             settings.copy(autorun = false), settings.copy(vibrate = false),
             settings.copy(languageChoice = "en"),
         )
         val hardware = listOf(
-            settings.copy(model = "464"), settings.copy(languageChoice = "fr"),
+            settings.copy(model = "464"), settings.copy(crtc = "0"), settings.copy(languageChoice = "fr"),
             settings.copy(m4 = false), settings.copy(m4Wifi = false),
             settings.copy(rulezcharge = false), settings.copy(unidos = false),
             settings.copy(playcity = true),
@@ -66,8 +66,9 @@ class SettingsTest {
     @Test
     fun theSettingsAreSavedAndReadBack() {
         val s = Settings(
-            model = "464", languageChoice = "fr", ctm = false, m4 = true, m4Wifi = true, rulezcharge = true,
-            unidos = true, playcity = true, vibrate = false,
+            model = "464", languageChoice = "fr", crtc = "1B", monitor = "gt65", m4 = true, m4Wifi = true, rulezcharge = true,
+            unidos = true, playcity = true, vibrate = false, joystick = false, speed = true,
+            landscape = ControlLayout.LANDSCAPE.with(ControlLayout.FIRE, Spot(0.5f, 0.25f, 1.5f)).plusKey("P", 27),
         )
         assertEquals(s, Settings.fromPrefsJson(s.toPrefsJson()))
         // the settings of the first version ("language" saved as English by default, "display"):
@@ -77,7 +78,12 @@ class SettingsTest {
         assertEquals(Settings.AUTO, old!!.languageChoice)
         assertEquals("fr", old.language(Locale.FRANCE))
         assertEquals("en", old.language(Locale.US))
-        assertEquals(false, old.ctm)
+        assertEquals("raw", old.monitor)
+        // the one before this one: the CTM or not
+        assertEquals("raw", Settings.fromPrefsJson("""{"ctm":false,"m4":true}""")!!.monitor)
+        assertEquals("ctm", Settings.fromPrefsJson("""{"ctm":true}""")!!.monitor)
+        // (an extension already chosen is kept)
+        assertEquals(true, Settings.fromPrefsJson("""{"ctm":false,"m4":true}""")!!.m4)
     }
 
     @Test
@@ -88,6 +94,9 @@ class SettingsTest {
             setOf("model", "language", "display", "m4", "m4Wifi", "rulezcharge", "unidos", "playcity", "autorun", "audio", "mouse"),
             keys,
         )
+        val chosen = org.json.JSONObject(Settings(crtc = "1B", monitor = "mm12").toEngineJson(Locale.US))
+        assertEquals("1B", chosen.getString("crtc"))
+        assertEquals("mm12", chosen.getString("display"))
     }
 }
 
@@ -141,7 +150,72 @@ class DiscsTest {
 
     @Test
     fun aDiscChangeIsSaidPlainly() {
-        assertEquals("Game (disc 2).dsk in drive A", discMessage("ok:Game (disc 2).dsk"))
-        assertEquals("notes.txt: not a disc", discMessage("error:notes.txt: not a disc"))
+        assertEquals("Game (disc 2).dsk in drive A", discMessage("ok:Game (disc 2).dsk", "%1\$s in drive A"))
+        assertEquals("notes.txt: not a disc", discMessage("error:notes.txt: not a disc", "%1\$s in drive A"))
+    }
+}
+
+class ControlLayoutTest {
+    @Test
+    fun aControlStaysOnTheScreenAndCanAlwaysBeTouched() {
+        val spot = Spot(0.9f, 0.1f).moved(0.5f, -0.5f)
+        assertEquals(Spot(1f, 0f), spot)
+        assertEquals(Spot.MAX_SCALE, spot.resized(100f).scale)
+        assertEquals(Spot.MIN_SCALE, spot.resized(0.001f).scale)
+    }
+
+    @Test
+    fun keysAreAddedOnceMovedAndRemoved() {
+        val layout = ControlLayout.LANDSCAPE.copy(keys = emptyList()).plusKey("P", 27).plusKey("Q", 67)
+        assertEquals(layout, layout.plusKey("P", 27))
+        val moved = layout.with(ControlLayout.KEY + 1, Spot(0.2f, 0.3f))
+        assertEquals(Spot(0.2f, 0.3f), moved.spot(ControlLayout.KEY + 1))
+        assertEquals(listOf("Q"), moved.without(ControlLayout.KEY).keys.map { it.label })
+        // the stick and the fire buttons cannot be removed
+        assertEquals(moved, moved.without(ControlLayout.STICK))
+    }
+
+    @Test
+    fun aDamagedLayoutIsRepaired() {
+        val saved = org.json.JSONObject("""{"stick":{"x":7,"y":-2,"scale":0},"keys":[{"label":"?","number":200}]}""")
+        val layout = ControlLayout.fromJson(saved, ControlLayout.PORTRAIT)
+        assertEquals(Spot(1f, 0f, Spot.MIN_SCALE), layout.stick)
+        assertEquals(ControlLayout.PORTRAIT.fire, layout.fire)
+        assertEquals(emptyList<KeyButton>(), layout.keys)
+    }
+
+    @Test
+    fun everyKeyOfTheCpcCanBeAButton() {
+        // the 80 numbers of the matrix but the joystick's own line (72 to 78)
+        assertEquals((0..71).toSet() + 79, ALL_KEYS.map { it.number }.toSet())
+    }
+}
+
+class GamepadTest {
+    @Test
+    fun theMainButtonIsTheOneOfAOneButtonJoystick() {
+        assertEquals(PadAction.Joy(Joystick.FIRE2), padAction(android.view.KeyEvent.KEYCODE_BUTTON_A))
+        assertEquals(PadAction.Panel, padAction(android.view.KeyEvent.KEYCODE_BUTTON_SELECT))
+        assertEquals(null, padAction(android.view.KeyEvent.KEYCODE_VOLUME_UP))
+    }
+
+    @Test
+    fun theStickAndTheHatBothGiveDirections() {
+        assertEquals(0, axisBits(0.2f, -0.2f, 0f, 0f))
+        assertEquals(Joystick.RIGHT, axisBits(1f, 0f, 0f, 0f))
+        assertEquals(Joystick.UP, axisBits(0f, 0f, 0f, -1f))
+        assertEquals(Joystick.LEFT or Joystick.DOWN, axisBits(-0.8f, 0.8f, 0f, 0f))
+    }
+
+    @Test
+    fun aThumbTakenOffByTheScreenReleasesTheStick() {
+        val sent = mutableListOf<Int>()
+        val state = JoystickState(sent::add)
+        state.release()
+        assertEquals(emptyList<Int>(), sent)
+        state.directions(Joystick.UP)
+        state.fire(Joystick.FIRE2, true)
+        state.release()
+        assertEquals(listOf(Joystick.UP, Joystick.UP or Joystick.FIRE2, 0), sent)
     }
 }

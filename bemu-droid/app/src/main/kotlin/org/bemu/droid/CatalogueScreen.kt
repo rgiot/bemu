@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -217,6 +218,8 @@ fun CatalogueScreen(autorun: Boolean, onFile: (String, ByteArray) -> String, onC
     // a search or a sheet is dropped when another was asked meanwhile
     var searchId by remember { mutableIntStateOf(0) }
     var sheetId by remember { mutableIntStateOf(0) }
+
+    BackHandler(onBack = onClose)
 
     val action = if (autorun) "Run" else "Insert"
 
