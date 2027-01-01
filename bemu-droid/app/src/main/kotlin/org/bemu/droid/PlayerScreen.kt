@@ -1,5 +1,7 @@
 package org.bemu.droid
 
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.gestures.detectTapGestures
 import android.content.res.Configuration
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -91,6 +93,7 @@ fun PlayerScreen(view: PlayerView, actions: PlayerActions, picture: @Composable 
     val stick = view.settings.joystick && !view.gamepad && !view.keyboard && !view.editing
     val layout = if (landscape) view.settings.landscape else view.settings.portrait
     val joystick = remember { JoystickState(actions::joystick) }
+    val model = view.settings.model
 
     // (gone while a thumb was on it, it would stay pushed)
     LaunchedEffect(stick) { if (!stick) joystick.release() }
@@ -130,13 +133,14 @@ fun PlayerScreen(view: PlayerView, actions: PlayerActions, picture: @Composable 
                 CpcKeyboard(view.settings.model, onKey = actions::key, modifier = Modifier.fillMaxWidth().weight(1f).padding(4.dp))
             }
         }
-        if (stick) TouchControls(layout, joystick, actions::key, alpha)
+        if (stick) TouchControls(layout, joystick, actions::key, alpha, gx = hasGxPad(model))
         if (view.editing) {
             ControlsEditor(
                 layout = layout,
                 default = if (landscape) ControlLayout.LANDSCAPE else ControlLayout.PORTRAIT,
                 onLayout = { actions.layout(landscape, it) },
                 onDone = actions::controlsPlaced,
+                gx = hasGxPad(model),
             )
         } else if (alpha > 0f) {
             Column(Modifier.fillMaxWidth()) {
@@ -147,6 +151,8 @@ fun PlayerScreen(view: PlayerView, actions: PlayerActions, picture: @Composable 
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    // (also with a gamepad in hand: the button is on the console)
+                    if (model == "gx4000") PauseButton(onHeld = { actions.key(Keys.P, it) })
                     RoundButton(
                         stringResource(R.string.keyboard),
                         onClick = { if (view.keyboard) actions.hideKeyboard() else actions.showKeyboard() },
@@ -169,6 +175,36 @@ fun PlayerScreen(view: PlayerView, actions: PlayerActions, picture: @Composable 
             )
         }
     }
+}
+
+/** Whether the joystick of [model] is the pad sold with the CPC+ and the GX4000. */
+fun hasGxPad(model: String) = model == "gx4000" || model.endsWith("plus")
+
+/** The pause button of a GX4000, held while touched. */
+@Composable
+fun PauseButton(onHeld: (Boolean) -> Unit) {
+    val feedback = touchFeedback()
+    val told by rememberUpdatedState(onHeld)
+    var held by remember { mutableStateOf(false) }
+    val what = stringResource(R.string.pause)
+    Canvas(
+        Modifier
+            .size(56.dp, 44.dp)
+            .semantics { contentDescription = what }
+            .pointerInput(Unit) {
+                detectTapGestures(onPress = {
+                    held = true
+                    feedback()
+                    told(true)
+                    try {
+                        tryAwaitRelease()
+                    } finally {
+                        held = false
+                        told(false)
+                    }
+                })
+            },
+    ) { drawPause(held) }
 }
 
 @Composable

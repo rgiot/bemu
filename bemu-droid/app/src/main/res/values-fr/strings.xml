@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="pause">Pause</string>
     <string name="menu">Menu</string>
     <string name="resume">Reprendre</string>
     <string name="open_file">Ouvrir un fichier</string>

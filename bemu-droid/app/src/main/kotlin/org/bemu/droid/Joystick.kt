@@ -13,7 +13,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -61,9 +63,9 @@ fun stickBits(dx: Float, dy: Float, radius: Float): Int {
     }
 }
 
-/** A stick: a thumb dragged from where it touches; [onDirections] gets the direction bits. */
+/** The cross of a GX4000's pad if [gx], else a stick: a thumb dragged from where it touches; [onDirections] gets the direction bits. */
 @Composable
-fun Stick(onDirections: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun Stick(onDirections: (Int) -> Unit, modifier: Modifier = Modifier, gx: Boolean = false) {
     val feedback = touchFeedback()
     var knob by remember { mutableStateOf(Offset.Zero) }
     var bits by remember { mutableStateOf(0) }
@@ -95,7 +97,7 @@ fun Stick(onDirections: (Int) -> Unit, modifier: Modifier = Modifier) {
                     }
                 }
             },
-    ) { drawStick(knob, bits) }
+    ) { if (gx) drawCross(bits) else drawStick(knob, bits) }
 }
 
 private val CASE = Color(0xFF2C2B34)
@@ -152,8 +154,72 @@ fun DrawScope.drawStick(knob: Offset, bits: Int) {
     )
 }
 
+private val GX_LIGHT = Color(0xFFD0D0CB)
+private val GX_GREY = Color(0xFF8C8D8F)
+private val GX_RED = Color(0xFFC4183E)
+
+/** The pad of a GX4000: a grey disc that leans where it is pushed, a cross raised on it, the directions of [bits] lit. */
+fun DrawScope.drawCross(bits: Int) {
+    val radius = min(size.width, size.height) / 2f
+    drawCircle(GX_LIGHT, radius * 0.99f)
+    drawCircle(GX_GREY.light(-0.5f), radius * 0.92f)
+    fun way(plus: Int, minus: Int) = (if (bits and plus != 0) 1f else 0f) - (if (bits and minus != 0) 1f else 0f)
+    val at = center + Offset(way(Joystick.RIGHT, Joystick.LEFT), way(Joystick.DOWN, Joystick.UP)) * (radius * 0.035f)
+    disc(GX_GREY.light(0.25f), GX_GREY, radius * 0.87f, at)
+    fun arms(middle: Offset, more: Float, colour: Color) {
+        val (long, wide) = Pair(radius * (1.5f + more), radius * (0.5f + more))
+        for (arm in listOf(Size(wide, long), Size(long, wide))) {
+            drawRoundRect(colour, middle - Offset(arm.width / 2, arm.height / 2), arm, CornerRadius(radius * 0.07f))
+        }
+    }
+    arms(at + Offset(0f, radius * 0.045f), 0.02f, GX_GREY.light(-0.4f))
+    arms(at, 0.02f, GX_GREY.light(0.65f))
+    arms(at, -0.02f, GX_GREY.light(0.35f))
+    drawCircle(GX_GREY.light(0.12f), radius * 0.14f, at)
+    listOf(Joystick.RIGHT, Joystick.DOWN, Joystick.LEFT, Joystick.UP).forEachIndexed { quarter, bit ->
+        rotate(quarter * 90f, at) {
+            val tip = at + Offset(radius * 0.66f, 0f)
+            val arrow = Path().apply {
+                moveTo(tip.x, tip.y)
+                lineTo(tip.x - radius * 0.18f, tip.y - radius * 0.14f)
+                lineTo(tip.x - radius * 0.18f, tip.y + radius * 0.14f)
+                close()
+            }
+            drawPath(arrow, if (bits and bit != 0) GX_RED else GX_GREY.light(-0.15f))
+        }
+    }
+}
+
+/** A button of that pad: red, in a hole of its light plastic. */
+private fun DrawScope.drawGxFire(held: Boolean) {
+    val radius = min(size.width, size.height) / 2f
+    drawCircle(GX_LIGHT, radius * 0.98f)
+    drawCircle(GX_LIGHT.light(-0.55f), radius * 0.86f)
+    val plastic = if (held) GX_RED.light(0.4f) else GX_RED
+    drawCircle(GX_RED.light(-0.6f), radius * 0.78f, center + Offset(0f, radius * 0.04f))
+    val at = center - Offset(0f, if (held) 0f else radius * 0.08f)
+    drawCircle(plastic.light(0.35f), radius * 0.77f, at)
+    disc(plastic.light(0.1f), plastic.light(-0.1f), radius * 0.73f, at)
+}
+
+/** The pause button of the console: a half moon, its flat side up. */
+fun DrawScope.drawPause(held: Boolean) {
+    val radius = size.width / 2f * 0.96f
+    val flat = Offset(size.width / 2f, size.height * 0.22f)
+    fun moon(radius: Float, colour: Color) =
+        drawArc(colour, 0f, 180f, true, flat - Offset(radius, radius), Size(radius * 2, radius * 2))
+    moon(radius, GX_LIGHT)
+    moon(radius * 0.93f, Color(0xFF1A1A1E))
+    val plastic = if (held) GX_GREY.light(0.5f) else GX_GREY
+    moon(radius * 0.86f, plastic)
+    for (x in listOf(-0.2f, 0.06f)) {
+        drawRect(plastic.light(-0.5f), flat + Offset(radius * x, radius * 0.22f), Size(radius * 0.14f, radius * 0.4f))
+    }
+}
+
 /** An arcade button of a [colour]: a ring, and a plunger hollow in the middle that goes into it when [held]. */
-fun DrawScope.drawFire(colour: Color, held: Boolean) {
+fun DrawScope.drawFire(colour: Color, held: Boolean, gx: Boolean = false) {
+    if (gx) return drawGxFire(held)
     val radius = min(size.width, size.height) / 2f * 0.96f
     drawCircle(Color(0x66000000), radius, center + Offset(0f, radius * 0.04f))
     disc(colour.light(0.25f), colour.light(-0.35f), radius, center)
@@ -176,13 +242,13 @@ fun FireLabel(label: String, held: Boolean) =
 
 /** A fire button: held while touched. */
 @Composable
-fun FireButton(label: String, onHeld: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+fun FireButton(label: String, onHeld: (Boolean) -> Unit, modifier: Modifier = Modifier, gx: Boolean = false) {
     val feedback = touchFeedback()
     var held by remember { mutableStateOf(false) }
     Box(
         modifier = modifier
             .aspectRatio(1f)
-            .drawBehind { drawFire(fireColour(label), held) }
+            .drawBehind { drawFire(fireColour(label), held, gx) }
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
                     held = true

@@ -14,6 +14,8 @@ object Keys {
     const val RETURN = 18
     const val ESCAPE = 66
     const val ONE = 64
+    /** Also the pause button of a GX4000, wired to it. */
+    const val P = 27
 }
 
 /**

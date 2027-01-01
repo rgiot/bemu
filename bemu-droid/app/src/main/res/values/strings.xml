@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">bemu</string>
+    <string name="pause">Pause</string>
     <string name="menu">Menu</string>
     <string name="resume">Resume</string>
     <string name="open_file">Open a file</string>

@@ -46,7 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 
-/** The stick, the fire buttons and the keys of [layout] over the game, as dim as [alpha]. */
+/** The stick, the fire buttons and the keys of [layout] over the game, as dim as [alpha]; those of a GX4000's pad if [gx]. */
 @Composable
 fun TouchControls(
     layout: ControlLayout,
@@ -54,17 +54,18 @@ fun TouchControls(
     onKey: (Int, Boolean) -> Unit,
     alpha: Float,
     modifier: Modifier = Modifier,
+    gx: Boolean = false,
 ) {
     BoxWithConstraints(modifier.fillMaxSize().alpha(alpha)) {
         val sizes = ControlSizes(min(maxWidth, maxHeight))
         At(layout.stick, sizes.stick, maxWidth, maxHeight) {
-            Stick(onDirections = joystick::directions, modifier = Modifier.fillMaxSize())
+            Stick(onDirections = joystick::directions, modifier = Modifier.fillMaxSize(), gx = gx)
         }
         At(layout.fire, sizes.fire, maxWidth, maxHeight) {
-            FireButton("1", onHeld = { joystick.fire(Joystick.FIRE2, it) }, modifier = Modifier.fillMaxSize())
+            FireButton("1", onHeld = { joystick.fire(Joystick.FIRE2, it) }, modifier = Modifier.fillMaxSize(), gx = gx)
         }
         At(layout.fire2, sizes.fire, maxWidth, maxHeight) {
-            FireButton("2", onHeld = { joystick.fire(Joystick.FIRE1, it) }, modifier = Modifier.fillMaxSize())
+            FireButton("2", onHeld = { joystick.fire(Joystick.FIRE1, it) }, modifier = Modifier.fillMaxSize(), gx = gx)
         }
         layout.keys.forEach { key ->
             At(key.spot, sizes.key, maxWidth, maxHeight) {
@@ -157,7 +158,7 @@ private fun KeyPadLabel(label: String, held: Boolean) = Text(
  * change is told at once by [onLayout]; [default] is what "Defaults" puts back.
  */
 @Composable
-fun ControlsEditor(layout: ControlLayout, default: ControlLayout, onLayout: (ControlLayout) -> Unit, onDone: () -> Unit) {
+fun ControlsEditor(layout: ControlLayout, default: ControlLayout, onLayout: (ControlLayout) -> Unit, onDone: () -> Unit, gx: Boolean = false) {
     val now by rememberUpdatedState(layout)
     var selected by remember { mutableIntStateOf(ControlLayout.STICK) }
     var adding by remember { mutableStateOf(false) }
@@ -175,9 +176,9 @@ fun ControlsEditor(layout: ControlLayout, default: ControlLayout, onLayout: (Con
                         .fillMaxSize()
                         .drawBehind {
                             when (id) {
-                                ControlLayout.STICK -> drawStick(Offset.Zero, 0)
-                                ControlLayout.FIRE -> drawFire(fireColour("1"), false)
-                                ControlLayout.FIRE_2 -> drawFire(fireColour("2"), false)
+                                ControlLayout.STICK -> if (gx) drawCross(0) else drawStick(Offset.Zero, 0)
+                                ControlLayout.FIRE -> drawFire(fireColour("1"), false, gx)
+                                ControlLayout.FIRE_2 -> drawFire(fireColour("2"), false, gx)
                                 else -> drawKeyPad(false)
                             }
                         }
