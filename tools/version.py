@@ -9,7 +9,8 @@
 and the version of cpclib, which bemu is built with and takes from crates.io, or at a commit:
 
     tools/version.py --cpclib        says the one of the lockfiles (what is built)
-    tools/version.py --cpclib 0.12.1 asks for it in every Cargo.toml, and writes the lockfiles
+    tools/version.py --cpclib 0.12.1 asks crates.io for it in every Cargo.toml (not a commit any
+                                     more), and writes the lockfiles
     tools/version.py --cpclib-commit the commit of cpclib bemu takes (nothing when crates.io has it)
     tools/version.py --cpclib-patch  the cargo configuration that puts the commit of cpclib bemu
                                      takes in the place of crates.io's (nothing when it takes that)
@@ -59,6 +60,7 @@ CPCLIB = re.compile(
 LOCKED = re.compile(r'^name = "(cpclib(?:-[a-z0-9-]+)?)"\nversion = "([^"]+)"\n(source = "([^"]*)"\n)?', re.MULTILINE)
 
 # a crate of cpclib asked for at a commit, in a Cargo.toml: `cpclib-cro = { ..., git = "URL", rev = "SHA" }`
+FROM_COMMIT = re.compile(r', git = "[^"]*/rust\.cpclib", rev = "[0-9a-f]{40}"')
 AT_COMMIT = re.compile(r'^cpclib-[a-z0-9-]+ = \{[^}\n]*\bgit = "([^"]+)", rev = "([0-9a-f]{40})"', re.MULTILINE)
 
 
@@ -170,7 +172,7 @@ def write_cpclib(version):
         sys.exit(f"{version}: not a version of cpclib (1.2.3)")
     for path in dict.fromkeys(manifests()):
         text = path.read_text(encoding="utf-8")
-        changed = CPCLIB.sub(lambda found: found[0][: found.start(1) - found.start()] + version + '"', text)
+        changed = CPCLIB.sub(lambda found: found[0][: found.start(1) - found.start()] + version + '"', FROM_COMMIT.sub("", text))
         if changed != text:
             path.write_text(changed, encoding="utf-8")
     for folder in LOCKS:

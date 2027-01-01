@@ -47,6 +47,9 @@ jobs:
           ref=$(python3 tools/version.py --cpclib-commit)
           cpclib="cpclib $version of crates.io (https://github.com/cpcsdk/rust.cpclib/tree/v$version)"
           if [ -n "$ref" ]; then
+            # (a release cannot be here: the step above refuses its tag)
+            git clone --quiet --bare --filter=tree:0 --single-branch --branch master https://github.com/cpcsdk/rust.cpclib "$RUNNER_TEMP/cpclib.git"
+            git -C "$RUNNER_TEMP/cpclib.git" merge-base --is-ancestor "$ref" master || { echo "::error::cpclib's commit $ref is not on its master"; exit 1; }
             cpclib="cpclib $version (https://github.com/cpcsdk/rust.cpclib/tree/$ref)"
           elif [ -n "$TAG" ]; then
             ref="v$version"
