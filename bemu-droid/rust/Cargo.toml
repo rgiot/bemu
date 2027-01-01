@@ -17,7 +17,7 @@ bemu = { path = "../..", default-features = false, features = [
     "ext-dandanator",
 ] }
 # the catalogues of Amstrad CPC / Amstrad Plus productions
-cpclib-amstrad-database = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7" }
+cpclib-amstrad-database = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453" }
 image = "0.23.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -57,5 +57,5 @@ opt-level = 2
 
 [dev-dependencies]
 # discs made for the tests
-cpclib-disc = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "8f513dfe19e7f63245682460ac5edc85fae37ab7", default-features = false }
+cpclib-disc = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453", default-features = false }
 zip = { version = "2", default-features = false, features = ["deflate"] }

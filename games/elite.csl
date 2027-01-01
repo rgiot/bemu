@@ -1,0 +1,19 @@
+; elite
+; elite.zip
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'elitee.dsk'
+key_output 'RUN"ELITE.BAS\(RET)'
+wait 36162048
+key_delay 2496000 19968 19968
+key_output 'n'
+wait 17152512
+key_delay 2496000 19968 19968
+key_output ' '
+wait 13598208
+key_delay 199680 19968 19968
+key_output '1'
+wait 14356992
+screenshot

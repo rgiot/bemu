@@ -1,0 +1,23 @@
+; bomb-jack-ii
+; bombjac2.zip
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'bombjac2.dsk'
+key_output 'RUN"BOMBJ2\(RET)'
+wait 10223616
+key_delay 199680 19968 19968
+key_output '1'
+wait 44289024
+key_delay 199680 19968 19968
+key_output 'j'
+wait 6569472
+key_delay 199680 19968 19968
+key_output '1'
+wait 12160512
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 8186880
+screenshot

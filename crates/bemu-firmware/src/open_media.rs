@@ -145,7 +145,8 @@ fn is_junk(path: &str) -> bool {
 }
 
 /// The files of the archive `bytes` (zip, 7z or tar.gz) that can be opened, the best first: the
-/// discs (in the archive's order, the shallowest folder first), then the cartridges, snapshots,
+/// discs (the shallowest folder first, then by name: side A before side B, wherever the archive has
+/// them), then the cartridges, snapshots,
 /// tapes and AMSDOS files, then the songs: the files whose extension is one of `songs` (none
 /// where songs are not played). Empty when it is not an archive or holds nothing to open.
 pub fn archive_entries(bytes: &[u8], songs: &[&str]) -> Vec<ArchiveEntry> {
@@ -182,10 +183,29 @@ pub fn archive_entries(bytes: &[u8], songs: &[&str]) -> Vec<ArchiveEntry> {
         })
         .collect();
     // stable: the archive's order among the equals
-    entries.sort_by_key(|entry| {
-        (entry.kind.priority(), entry.path.trim_matches('/').matches('/').count())
+    entries.sort_by_cached_key(|entry| {
+        let name = if entry.kind == Kind::Disc { in_order(&entry.path) } else { String::new() };
+        (entry.kind.priority(), entry.path.trim_matches('/').matches('/').count(), name)
     });
     entries
+}
+
+/// `name` as it sorts: whatever its case, its numbers by their value (disc 10 after disc 2).
+fn in_order(name: &str) -> String {
+    let mut sorts = String::new();
+    let mut number = String::new();
+    for c in name.to_lowercase().chars().chain(['\0']) {
+        if c.is_ascii_digit() {
+            number.push(c);
+            continue;
+        }
+        if !number.is_empty() {
+            sorts.push_str(&format!("{number:0>12}"));
+            number.clear();
+        }
+        sorts.push(c);
+    }
+    sorts
 }
 
 /// The content of the file `path` of the archive `bytes`.
@@ -266,9 +286,21 @@ mod tests {
         ]);
         let entries = archive_entries(&bytes, &[]);
         let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
-        assert_eq!(paths, ["side a.dsk", "also.dsk", "tapes/deep/side b.dsk", "game.cpr"]);
+        assert_eq!(paths, ["also.dsk", "side a.dsk", "tapes/deep/side b.dsk", "game.cpr"]);
         assert_eq!(entries[3].kind, Kind::Cartridge);
         assert_eq!(archive_file(&bytes, "game.cpr").unwrap(), cpr());
+    }
+
+    /// Archives are not always made in the order of the discs: the first disc is the one started.
+    #[test]
+    fn the_first_disc_of_a_game_is_the_first() {
+        for (names, first) in [
+            (["gameb.dsk", "gamea.dsk"], "gamea.dsk"),
+            (["Game (Disc 10).dsk", "game (disc 2).dsk"], "game (disc 2).dsk"),
+        ] {
+            let entries = archive_entries(&zip(&names.map(|name| (name, dsk())).each_ref().map(|(n, d)| (*n, d.as_slice()))), &[]);
+            assert_eq!(entries[0].path, first);
+        }
     }
 
     /// The songs, when they are played: after what starts a program, by their extensions.

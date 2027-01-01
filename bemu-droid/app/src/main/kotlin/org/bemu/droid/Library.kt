@@ -18,6 +18,9 @@ data class Program(
     val favourite: Boolean = false,
     /** The joystick on the screen, as chosen for this program; null: as the settings say. */
     val joystick: Boolean? = null,
+    /** The touch controls as placed for this program, the phone held either way; null: see [Game.on]. */
+    val landscape: ControlLayout? = null,
+    val portrait: ControlLayout? = null,
 ) {
     val id: String get() = folder.name
 
@@ -84,6 +87,11 @@ class Library(private val root: File) {
     fun joystick(program: Program, joystick: Boolean): Program? =
         read(program.folder)?.let { write(it.copy(joystick = joystick)) }
 
+    /** The touch controls placed for [program] alone. */
+    @Synchronized
+    fun placed(program: Program, landscape: ControlLayout?, portrait: ControlLayout?): Program? =
+        read(program.folder)?.let { write(it.copy(landscape = landscape, portrait = portrait)) }
+
     @Synchronized
     fun opened(program: Program, now: Long = System.currentTimeMillis()) {
         read(program.folder)?.let { write(it.copy(played = now)) }
@@ -110,7 +118,11 @@ class Library(private val root: File) {
         val o = JSONObject(File(folder, META).readText())
         val file = o.getString("file")
         val joystick = if (o.has("joystick")) o.getBoolean("joystick") else null
-        Program(folder, file, o.optString("title", titleOf(file)), o.optLong("played"), o.optBoolean("favourite"), joystick)
+        fun layout(name: String, default: ControlLayout) = o.optJSONObject(name)?.let { ControlLayout.fromJson(it, default) }
+        Program(
+            folder, file, o.optString("title", titleOf(file)), o.optLong("played"), o.optBoolean("favourite"), joystick,
+            layout("landscape", ControlLayout.LANDSCAPE), layout("portrait", ControlLayout.PORTRAIT),
+        )
             .takeIf { it.medium.isFile }
     } catch (e: Exception) {
         null
@@ -123,6 +135,8 @@ class Library(private val root: File) {
             .put("played", program.played)
             .put("favourite", program.favourite)
             .putOpt("joystick", program.joystick)
+            .putOpt("landscape", program.landscape?.toJson())
+            .putOpt("portrait", program.portrait?.toJson())
         whole(File(program.folder, META)) { it.writeText(meta.toString()) }
         return program
     }

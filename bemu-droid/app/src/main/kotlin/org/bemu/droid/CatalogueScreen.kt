@@ -77,7 +77,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 /** Opens a web page in the browser (http and https only). */
 private fun openInBrowser(context: Context, url: String) {
@@ -101,15 +100,15 @@ private object Pictures {
 
     fun known(source: String, id: String): Bitmap? = kept.get("$source/$id")?.bitmap
 
-    suspend fun of(source: String, id: String): Bitmap? {
+    suspend fun of(catalogues: Catalogues, source: String, id: String): Bitmap? {
         val key = "$source/$id"
         kept.get(key)?.let { return it.bitmap }
         // (a list that flies by asks for nothing)
         delay(350)
         return turns.withPermit {
             withContext(Dispatchers.IO) {
-                val url = parseSheet(Native.catalogueSheet(source, id)).value?.screenshot
-                val bitmap = url?.let { picture(source, it, 320) }
+                val url = catalogues.sheet(source, id).value?.screenshot
+                val bitmap = url?.let { picture(catalogues, source, it, 320) }
                 kept.put(key, Shown(bitmap))
                 bitmap
             }
@@ -117,8 +116,8 @@ private object Pictures {
     }
 
     /** The picture at [url], no bigger than it takes to be [wide] pixels. */
-    fun picture(source: String, url: String, wide: Int): Bitmap? {
-        val bytes = Native.catalogueImage(source, url) ?: return null
+    fun picture(catalogues: Catalogues, source: String, url: String, wide: Int): Bitmap? {
+        val bytes = catalogues.image(source, url) ?: return null
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         options.inSampleSize = (options.outWidth / wide).coerceAtLeast(1).takeHighestOneBit()
@@ -132,7 +131,7 @@ private object Pictures {
  * (rust/src/catalogues.rs), off the main thread; an answer to a question that is not the last one
  * asked is dropped.
  */
-private class Finder(private val scope: CoroutineScope) {
+private class Finder(private val scope: CoroutineScope, val catalogues: Catalogues) {
     var shelf by mutableStateOf(Shelf.DEMOS)
         private set
     var source by mutableStateOf("")
@@ -167,7 +166,7 @@ private class Finder(private val scope: CoroutineScope) {
         error = ""
         searching = true
         scope.launch {
-            val answer = withContext(Dispatchers.IO) { parseForm(Native.catalogueFields(source)) }
+            val answer = withContext(Dispatchers.IO) { catalogues.form(source) }
             if (id != asked) return@launch
             val next = shelf.sources.getOrNull(shelf.sources.indexOfFirst { it.first == source } + 1)
             if (orNext && next != null && answer.value?.secret?.set == false) return@launch open(next.first)
@@ -189,11 +188,11 @@ private class Finder(private val scope: CoroutineScope) {
     private fun ask(number: Int) {
         val id = ++asked
         val source = source
-        val query = JSONObject().put("text", text).put("fields", JSONObject(values)).toString()
+        val (text, values) = text to values
         searching = true
         error = ""
         scope.launch {
-            val answer = withContext(Dispatchers.IO) { parsePage(Native.catalogueSearch(source, query, number)) }
+            val answer = withContext(Dispatchers.IO) { catalogues.search(source, text, values, number) }
             if (id != asked) return@launch
             searching = false
             val found = answer.value
@@ -223,9 +222,9 @@ private class Finder(private val scope: CoroutineScope) {
  * answer of [Native.load].
  */
 @Composable
-fun CatalogueScreen(onFile: (String, ByteArray, About) -> String, onClose: () -> Unit) {
+fun CatalogueScreen(games: Games, onFile: (String, ByteArray, About) -> String, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
-    val finder = remember { Finder(scope) }
+    val finder = remember { Finder(scope, Catalogues(games)) }
     LaunchedEffect(finder) { finder.open(Shelf.DEMOS) }
     var selected by remember { mutableStateOf<Entry?>(null) }
     BackHandler { if (selected != null) selected = null else onClose() }
@@ -234,7 +233,7 @@ fun CatalogueScreen(onFile: (String, ByteArray, About) -> String, onClose: () ->
         Results(finder, onOpen = { selected = it }, onClose)
         selected?.let { entry ->
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).clickable(enabled = false) {}) {
-                SheetPage(finder.source, finder.shelf, entry, onFile, onBack = { selected = null }, onDone = onClose)
+                SheetPage(finder.catalogues, finder.source, finder.shelf, entry, onFile, onBack = { selected = null }, onDone = onClose)
             }
         }
     }
@@ -320,7 +319,7 @@ private fun Results(finder: Finder, onOpen: (Entry) -> Unit, onClose: () -> Unit
             itemsIndexed(finder.entries, key = { _, entry -> entry.id }) { index, entry ->
                 // the next page comes before the end is reached
                 if (index == finder.entries.size - 5 || index == finder.entries.size - 1) LaunchedEffect(finder.entries.size) { finder.more() }
-                Result(finder.source, entry) { onOpen(entry) }
+                Result(finder.catalogues, finder.source, entry) { onOpen(entry) }
             }
         }
     }
@@ -352,10 +351,10 @@ private fun Choose(choices: List<Pair<String, String>>, chosen: String, what: St
 }
 
 @Composable
-private fun Result(source: String, entry: Entry, onClick: () -> Unit) {
+private fun Result(catalogues: Catalogues, source: String, entry: Entry, onClick: () -> Unit) {
     val words = LocalContext.current.resources
     val colors = MaterialTheme.colorScheme
-    val picture by produceState(Pictures.known(source, entry.id), source, entry.id) { value = Pictures.of(source, entry.id) }
+    val picture by produceState(Pictures.known(source, entry.id), source, entry.id) { value = Pictures.of(catalogues, source, entry.id) }
     Row(
         Modifier
             .fillMaxWidth()
@@ -436,6 +435,7 @@ private fun KeyForm(why: String, secret: SecretForm, onKey: (SecretForm, String)
 /** All that is known of [entry], and the button that runs it. [onDone]: it runs. */
 @Composable
 private fun SheetPage(
+    catalogues: Catalogues,
     source: String,
     shelf: Shelf,
     entry: Entry,
@@ -453,12 +453,12 @@ private fun SheetPage(
     var webPage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(entry) {
-        val answer = withContext(Dispatchers.IO) { parseSheet(Native.catalogueSheet(source, entry.id)) }
+        val answer = withContext(Dispatchers.IO) { catalogues.sheet(source, entry.id) }
         busy = false
         sheet = answer.value
         error = answer.error
         val url = answer.value?.screenshot ?: return@LaunchedEffect
-        withContext(Dispatchers.IO) { Pictures.picture(source, url, 800) }?.let { picture = it }
+        withContext(Dispatchers.IO) { Pictures.picture(catalogues, source, url, 800) }?.let { picture = it }
     }
 
     /** What a link gave: the file goes in the emulator, a captcha is asked, a page is offered. */
@@ -478,16 +478,16 @@ private fun SheetPage(
         }
     }
 
-    fun ask(question: () -> String) {
+    fun ask(question: () -> Followed) {
         busy = true
         error = ""
         scope.launch {
-            handle(withContext(Dispatchers.IO) { parseFollowed(question()) })
+            handle(withContext(Dispatchers.IO) { question() })
             busy = false
         }
     }
 
-    fun follow(link: Link) = ask { Native.catalogueResolve(source, link.label, link.url) }
+    fun follow(link: Link) = ask { catalogues.resolve(source, link) }
 
     val colors = MaterialTheme.colorScheme
     val words = LocalContext.current.resources
@@ -543,7 +543,7 @@ private fun SheetPage(
             pending,
             onAnswer = {
                 captcha = null
-                ask { Native.catalogueAnswer(source, pending.state, it) }
+                ask { parseFollowed(Native.catalogueAnswer(source, pending.state, it)) }
             },
             onDismiss = { captcha = null },
         )

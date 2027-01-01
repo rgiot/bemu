@@ -1,0 +1,44 @@
+; iron-lord
+; ironlord.zip
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'ironlor1.dsk'
+key_output 'RUN"UBI\(RET)'
+wait 56669184
+joystick 0 fire2
+wait 2496000
+joystick 0
+wait 48921600
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 33845760
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 12180480
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 12180480
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 17172480
+disk_insert 'ironlor2.dsk'
+wait 1597440
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 61122048
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 49041408
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 42372096
+screenshot

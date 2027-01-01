@@ -1,0 +1,30 @@
+; titus-the-fox
+; titusfox.zip
+csl_version 1.6
+reset
+wait 3000000
+key_delay 70000 70000 400000
+disk_insert 'titusfox.dsk'
+key_output 'RUN"TITUSFOX\(RET)'
+wait 12240384
+key_delay 2496000 19968 19968
+key_output ' '
+wait 27715584
+key_delay 199680 19968 19968
+key_output 'n'
+wait 17152512
+key_delay 2496000 19968 19968
+key_output ' '
+wait 12160512
+joystick 0 up
+wait 199680
+joystick 0
+wait 6589440
+key_delay 199680 19968 19968
+key_output '\(RET)'
+wait 19329024
+joystick 0 fire2
+wait 199680
+joystick 0
+wait 12180480
+screenshot
