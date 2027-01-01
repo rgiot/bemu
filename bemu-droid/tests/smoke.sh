@@ -44,13 +44,25 @@ sleep 8
 alive || { echo "the app died on rotation"; adb logcat -d > "$out/logcat.txt"; exit 1; }
 adb exec-out screencap -p > "$out/landscape.png"
 
-# the element whose text is $1, touched (the CPC waits behind the menu and the settings: the screen
-# is still, which uiautomator asks)
+# a swipe on the middle of the screen, from $1 to $2 (percents of its height)
+swipe() {
+    local size
+    size=$(tr '>' '\n' < "$out/screen.xml" | sed -n 's/.*bounds="\[0,0\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2/p' | head -n 1)
+    [ -n "$size" ] || return 0
+    # shellcheck disable=SC2086
+    set -- "$1" "$2" $size
+    adb shell input swipe $(($3 / 2)) $(($4 * $1 / 100)) $(($3 / 2)) $(($4 * $2 / 100)) 400
+}
+
+# the element whose text is $1, touched, scrolled to if it is out of the screen (the CPC waits
+# behind the menu and the settings: the screen is still, which uiautomator asks)
 tap() {
     local bounds
-    for _ in 1 2 3 4 5; do
-        adb shell uiautomator dump /sdcard/screen.xml >/dev/null 2>&1 || true
-        bounds=$(adb shell cat /sdcard/screen.xml 2>/dev/null | tr '>' '\n' | grep -F "text=\"$1\"" \
+    for try in 1 2 3 4 5 6 7 8; do
+        adb shell rm -f /sdcard/screen.xml
+        adb shell uiautomator dump /sdcard/screen.xml > "$out/dump.txt" 2>&1 || true
+        adb shell cat /sdcard/screen.xml > "$out/screen.xml" 2>/dev/null || true
+        bounds=$(tr '>' '\n' < "$out/screen.xml" | grep -F "text=\"$1\"" \
             | sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p' | head -n 1) || true
         if [ -n "$bounds" ]; then
             # shellcheck disable=SC2086
@@ -58,9 +70,15 @@ tap() {
             adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
             return
         fi
+        case $try in
+            3 | 4 | 5) swipe 70 30 ;;
+            6 | 7) swipe 30 70 ;;
+        esac
         sleep 2
     done
-    echo "\"$1\" is not on the screen"
+    echo "\"$1\" is not on the screen, which says:"
+    tr '>' '\n' < "$out/screen.xml" | sed -n 's/.* text="\([^"][^"]*\)".*bounds="\([^"]*\)".*/  \1 \2/p'
+    cat "$out/dump.txt"
     adb exec-out screencap -p > "$out/failed.png"
     adb logcat -d > "$out/logcat.txt"
     exit 1
@@ -74,6 +92,7 @@ tap Settings
 sleep 2
 adb exec-out screencap -p > "$out/settings.png"
 tap Green
+tap "The monitor around the picture (phone held sideways)"
 adb shell input keyevent KEYCODE_BACK
 sleep 2
 adb shell input keyevent KEYCODE_BACK
