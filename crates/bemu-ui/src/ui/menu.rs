@@ -14,7 +14,6 @@ pub enum WindowAction {
     CloseAll,
 }
 
-const NO_WINDOW: &str = "No window open";
 const CLOSE_ALL: &str = "Close all windows";
 
 /// What an item of a menu of the system does: [`super::Gui::run_menu`].
@@ -71,14 +70,19 @@ pub(super) fn system(
                 action,
             };
             if top[0] == WINDOW {
-                if windows.is_empty() {
-                    items.push(plain(NO_WINDOW, None));
-                }
                 for (key, title) in windows {
                     items.push(plain(title, Some(MenuAction::Window(WindowAction::Focus(*key)))));
                 }
-                items.push(SystemItem::Line);
-                items.extend(system_level(ctx, top, target));
+                if !windows.is_empty() {
+                    items.push(SystemItem::Line);
+                }
+                // (there is nothing to arrange without a window)
+                items.extend(system_level(ctx, top, target).into_iter().map(|mut item| {
+                    if let SystemItem::Item { enabled, .. } = &mut item {
+                        *enabled &= !windows.is_empty();
+                    }
+                    item
+                }));
                 let close = (!windows.is_empty()).then_some(MenuAction::Window(WindowAction::CloseAll));
                 items.push(plain(CLOSE_ALL, close));
             } else {
@@ -234,9 +238,6 @@ fn window_menu(
     windows: &[(super::window::WindowKey, String)],
 ) -> Option<WindowAction> {
     let mut action = None;
-    if windows.is_empty() {
-        ui.weak(NO_WINDOW);
-    }
     for (key, title) in windows {
         let window = ui
             .add(egui::Button::new((indent(ui), menu_keys::label(ui, 1, title))))
@@ -247,8 +248,11 @@ fn window_menu(
             ui.close();
         }
     }
-    ui.separator();
-    level(ui, &[WINDOW], target, bus);
+    if !windows.is_empty() {
+        ui.separator();
+    }
+    // (there is nothing to arrange without a window)
+    ui.add_enabled_ui(!windows.is_empty(), |ui| level(ui, &[WINDOW], target, bus));
     let close = CLOSE_ALL;
     let button = egui::Button::new((indent(ui), menu_keys::label(ui, 1, close)));
     let button = ui.add_enabled(!windows.is_empty(), button);
@@ -524,6 +528,60 @@ fn item(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Without a window the Window menu says nothing of them, and has nothing to arrange or close.
+    #[test]
+    fn the_window_menu_follows_the_windows() {
+        struct Machine(bemu_core::motherboard::Motherboard);
+        impl CommandTarget for Machine {
+            fn motherboard(&self) -> &bemu_core::motherboard::Motherboard {
+                &self.0
+            }
+            fn motherboard_mut(&mut self) -> &mut bemu_core::motherboard::Motherboard {
+                &mut self.0
+            }
+            fn can(&self, _: &commands::HostRequest) -> bool {
+                true
+            }
+        }
+        let target = Machine(Default::default());
+        let items = |windows: &[(super::super::window::WindowKey, String)]| {
+            let menus = system(&egui::Context::default(), &target, windows);
+            let menu = menus.into_iter().find_map(|menu| match menu {
+                SystemItem::Menu { label, items, .. } if label == WINDOW => Some(items),
+                _ => None,
+            });
+            let what = |item| match item {
+                SystemItem::Item {
+                    label,
+                    enabled,
+                    action,
+                    ..
+                } => (label, enabled && action.is_some()),
+                _ => ("-".to_owned(), false),
+            };
+            menu.expect("the Window menu")
+                .into_iter()
+                .map(what)
+                .collect::<Vec<_>>()
+        };
+        let arrange = ["Dock all windows", "Undock all windows", CLOSE_ALL];
+        let none = items(&[]);
+        assert_eq!(
+            none.iter()
+                .map(|(label, _)| label.as_str())
+                .filter(|label| *label != "-")
+                .collect::<Vec<_>>(),
+            arrange
+        );
+        assert!(none.iter().all(|(_, on)| !on), "{none:?}");
+        assert_ne!(none[0].0, "-", "no line at the top");
+        let one = items(&[(super::super::window::WindowKey::Text(1), "A text".into())]);
+        assert_eq!(one[0], ("A text".to_owned(), true));
+        for label in arrange {
+            assert!(one.contains(&(label.to_owned(), true)), "{label}: {one:?}");
+        }
+    }
 
     /// One frame of a bar of two menus, the pointer's events given: the menus' buttons.
     fn bar_frame(ctx: &egui::Context, events: Vec<egui::Event>) -> Vec<egui::Response> {

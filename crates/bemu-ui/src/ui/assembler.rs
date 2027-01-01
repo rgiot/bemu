@@ -40,6 +40,8 @@ pub(super) struct AssemblerWindow {
     start: Option<(Option<u16>, Then)>,
     job: Option<(Job, Then)>,
     said: Vec<Said>,
+    /// It was said just now.
+    new: bool,
     /// How the last run ended.
     result: Option<Result<String, String>>,
     /// The source given to the assembler, until its lines are the debugger's.
@@ -61,6 +63,7 @@ impl Default for AssemblerWindow {
             start: None,
             job: None,
             said: Vec::new(),
+            new: false,
             result: None,
             assembled: None,
             lines: None,
@@ -108,6 +111,7 @@ impl AssemblerWindow {
     /// The run is over: its program goes in the machine.
     fn finished(&mut self, outcome: Outcome, then: Then, bus: &mut CommandBus) {
         self.said = outcome.said;
+        self.new = true;
         self.result = Some(outcome.program.map(|program| self.put(program, then, bus)));
         if let Some(Err(_)) = &self.result {
             self.source.go = self.said.iter().find_map(|said| said.line);
@@ -261,7 +265,7 @@ impl AssemblerWindow {
             .said
             .iter()
             .map(|said| (said.text.as_str(), said.line.map(|line| (line, format!("line {line}")))));
-        if let Some(line) = source_editor::said(ui, lines) {
+        if let Some(line) = source_editor::said(ui, lines, std::mem::take(&mut self.new)) {
             self.source.go = Some(line);
         }
     }
@@ -295,6 +299,9 @@ impl ViewWindow for AssemblerWindow {
         self.source.checked = self.flavour == "basm";
         ui.allocate_ui(egui::vec2(ui.available_width(), source), |ui| self.source.show(ui, &lit));
         self.source.count_menu(target, bus);
+        if let Some(file) = self.source.include_clicked() {
+            bus.push_with(id!("assembler-open"), Some(Arg::Path(file)));
+        }
         self.output(ui);
     }
 

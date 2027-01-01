@@ -1050,8 +1050,6 @@ fn interpreter(ui: &mut egui::Ui, info: &bemu_api::BasicProgramInfo) {
 #[derive(Default)]
 pub(super) struct BasicVariablesWindow {
     filter: String,
-    /// The changes not lit.
-    no_heat: bool,
     changes: Changes,
 }
 
@@ -1120,13 +1118,12 @@ fn defaults_text(defaults: &str) -> String {
 
 impl ViewWindow for BasicVariablesWindow {
     fn save(&self) -> serde_json::Value {
-        serde_json::json!({ "filter": self.filter, "no_heat": self.no_heat })
+        serde_json::json!({ "filter": self.filter })
     }
     fn load(&mut self, saved: &serde_json::Value) {
         if let Some(filter) = saved["filter"].as_str() {
             self.filter = filter.to_owned();
         }
-        self.no_heat = saved["no_heat"].as_bool().unwrap_or(self.no_heat);
     }
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let mb = cx.target.motherboard();
@@ -1145,23 +1142,10 @@ impl ViewWindow for BasicVariablesWindow {
         ui.horizontal(|ui| {
             ui.label("Filter");
             filter = super::widgets::filter_field(ui, &mut self.filter, "a part of a name");
-            ui.separator();
-            let mut heat = !self.no_heat;
-            if ui
-                .toggle_value(&mut heat, "Heat")
-                .on_hover_text(
-                    "Light the values that changed lately, fading over the next steps or a second; \
-                     an array by its element changed last",
-                )
-                .changed()
-            {
-                self.no_heat = !heat;
-            }
         });
         self.changes.watch(ui, mb, &vars);
         let changes = &self.changes;
-        let no_heat = self.no_heat;
-        let heat = |name: &str| if no_heat { 0.0 } else { changes.heat(name) };
+        let heat = |name: &str| changes.heat(name);
         // lit: in the strong colour, to be read on the fill
         let visuals = ui.visuals().clone();
         let lit = |text: String, heat: f32| {
@@ -1195,7 +1179,7 @@ impl ViewWindow for BasicVariablesWindow {
                     let dims: Vec<String> = array.dims.iter().map(|d| d.to_string()).collect();
                     // on garbage (no program, a machine not yet booted) the sizes can be anything
                     let count = array.dims.iter().fold(1usize, |n, &d| n.saturating_mul(d as usize + 1));
-                    let array_heat = if no_heat { 0.0 } else { changes.array_heat(&array.name) };
+                    let array_heat = changes.array_heat(&array.name);
                     egui::CollapsingHeader::new(lit(format!(
                             "{}({})  {} · {} elements · 0x{:04X}",
                             array.name,
@@ -1249,10 +1233,13 @@ mod tests {
         restored.load(&serde_json::Value::Null);
         assert!(restored.details && restored.no_bytes);
 
-        let variables = BasicVariablesWindow { filter: "a$".to_owned(), no_heat: true, ..Default::default() };
+        let variables = BasicVariablesWindow {
+            filter: "a$".to_owned(),
+            ..Default::default()
+        };
         let mut restored = BasicVariablesWindow::default();
         restored.load(&variables.save());
-        assert_eq!((restored.filter.as_str(), restored.no_heat), ("a$", true));
+        assert_eq!(restored.filter, "a$");
     }
 
     #[test]

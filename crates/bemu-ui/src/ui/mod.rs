@@ -1584,42 +1584,72 @@ impl Gui {
     }
 }
 
-/// The messages at the bottom of the picture, under a long task's progress: where they are.
-fn show_toasts(ctx: &egui::Context, toasts: &VecDeque<Toast>, progress: &Option<(String, f32)>) -> egui::Rect {
+/// The messages at the bottom of the picture, under a long task's progress, each in the middle: where they are.
+fn show_toasts(
+    ctx: &egui::Context,
+    toasts: &VecDeque<Toast>,
+    progress: &Option<(String, f32)>,
+) -> Vec<egui::Rect> {
     let id = egui::Id::unique("toasts");
     let before = egui::AreaState::load(ctx, id).and_then(|area| area.size);
     let shown = egui::Area::new(id)
         .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -12.0])
         .interactable(false)
         .show(ctx, |ui| {
+            // (the area is as wide as the window, each message in the middle of it)
             widgets::whole_width(ui);
+            let width = ui.available_width();
+            ui.allocate_space(egui::vec2(width, 0.0));
+            let (plain, error) = (ui.visuals().text_color(), ui.visuals().error_fg_color);
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let frame = egui::Frame::popup(ui.style());
+            let around = frame.total_margin().sum().x;
+            // `text` and what comes under it, in a frame as wide as they need
+            let mut middle =
+                |text: &str, color: egui::Color32, least: f32, under: &dyn Fn(&mut egui::Ui)| {
+                    let text =
+                        ui.painter()
+                            .layout(text.to_owned(), font.clone(), color, width - around);
+                    // (rounded up, for the text not to be wrapped again)
+                    let wide = (text.size().x.max(least) + around).ceil().min(width);
+                    let row = ui.available_rect_before_wrap();
+                    let row =
+                        egui::Rect::from_center_size(row.center(), egui::vec2(wide, row.height()));
+                    let shown = ui.scope_builder(egui::UiBuilder::new().max_rect(row), |ui| {
+                        frame.show(ui, |ui| {
+                            ui.label(text);
+                            under(ui);
+                        })
+                    });
+                    shown.inner.response.rect
+                };
+            let mut rects = Vec::new();
             if let Some((text, fraction)) = progress {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.label(text.as_str());
+                const BAR: f32 = 320.0;
+                let bar = |ui: &mut egui::Ui| {
                     ui.add(
                         egui::ProgressBar::new(*fraction)
-                            .desired_width(320.0)
+                            .desired_width(BAR)
                             .show_percentage(),
                     );
-                });
+                };
+                rects.push(middle(text, plain, BAR, &bar));
             }
             for toast in toasts {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    let text = egui::RichText::new(&toast.text);
-                    ui.label(if toast.error {
-                        text.color(ui.visuals().error_fg_color)
-                    } else {
-                        text
-                    });
-                });
+                rects.push(middle(
+                    &toast.text,
+                    if toast.error { error } else { plain },
+                    0.0,
+                    &|_| {},
+                ));
             }
+            rects
         });
-    // (centred by the size it had before: drawn again where it goes)
-    let rect = shown.response.rect;
-    if before != Some(rect.size()) {
+    // (at the bottom by the size it had before: drawn again where it goes)
+    if before != Some(shown.response.rect.size()) {
         ctx.request_discard("the messages changed");
     }
-    rect
+    shown.inner
 }
 
 /// In fullscreen, the bars hide this many seconds after the pointer was last used.
@@ -1689,21 +1719,69 @@ mod tests {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
             ..Default::default()
         };
-        let mut shown = |text: &str| {
+        let shown = |text: &str| {
             let toasts = VecDeque::from([Toast { text: text.to_owned(), error: false, until: 10.0 }]);
             let mut rect = egui::Rect::NOTHING;
-            ctx.run_ui(input.clone(), |root| rect = show_toasts(root.ctx(), &toasts, &None)).textures_delta.clear();
+            ctx.run_ui(input.clone(), |root| {
+                rect = show_toasts(root.ctx(), &toasts, &None)[0]
+            })
+            .textures_delta
+            .clear();
             rect
         };
         shown("ok");
         let short = shown("ok");
         let long = shown("the disc of the drive A is written back to its file: a_game_with_a_name.dsk");
         assert_eq!(long.height(), short.height());
-        assert!(long.width() > 4.0 * short.width());
+        assert!(long.width() > 4.0 * short.width(), "{long:?} {short:?}");
         assert!((long.center().x - 400.0).abs() < 1.0, "in the middle at once: {long:?}");
         let again = shown("ok");
         assert_eq!(again.size(), short.size());
         assert!(shown(&"a very long message ".repeat(20)).height() > short.height(), "wider than the picture");
+    }
+
+    /// Each message is centred, not only the widest one of them.
+    #[test]
+    fn the_messages_are_each_in_the_middle() {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let toast = |text: &str| Toast {
+            text: text.to_owned(),
+            error: false,
+            until: 10.0,
+        };
+        let toasts = VecDeque::from([
+            toast("ok"),
+            toast("the disc of the drive A is written back to its file"),
+            toast("saved"),
+        ]);
+        let progress = Some(("A download".to_owned(), 0.5));
+        let mut rects = Vec::new();
+        for _ in 0..2 {
+            ctx.run_ui(input.clone(), |root| {
+                rects = show_toasts(root.ctx(), &toasts, &progress)
+            })
+            .textures_delta
+            .clear();
+        }
+        assert_eq!(rects.len(), 4);
+        for rect in &rects {
+            assert!((rect.center().x - 400.0).abs() < 1.0, "{rects:?}");
+        }
+        assert!(
+            rects.windows(2).all(|two| two[0].bottom() < two[1].top()),
+            "one under the other: {rects:?}"
+        );
+        assert!(
+            rects[3].bottom() > 560.0 && rects[3].bottom() < 600.0,
+            "{rects:?}"
+        );
     }
 
     /// egui (since 0.37) has no fonts unless `default_fonts` is on: every character of the interface was a

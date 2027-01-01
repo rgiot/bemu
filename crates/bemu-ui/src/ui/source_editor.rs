@@ -55,6 +55,8 @@ pub struct SourceEditor {
     /// The text drawn, for its menu, and the word its menu was opened on.
     sheet: Option<egui::Response>,
     pointed: String,
+    /// The file the source includes that was clicked with Ctrl (or Cmd).
+    include: Option<String>,
     /// Its "Save as…" was clicked: the file being asked is for it.
     pub saving: bool,
     /// The other sources are to be written.
@@ -84,6 +86,42 @@ fn word_at(text: &str, at: usize) -> &str {
     let start = text[..at].rfind(is_not).map_or(0, |before| before + text[before..].chars().next().map_or(1, char::len_utf8));
     let end = text[at..].find(is_not).map_or(text.len(), |after| at + after);
     &text[start..end]
+}
+
+/// The file that the line of `text` at its byte `at` includes, when `at` is in its name.
+fn included_at(text: &str, at: usize) -> Option<&str> {
+    let start = text[..at].rfind('\n').map_or(0, |before| before + 1);
+    let line = text[start..].split(['\n', '\r']).next()?;
+    let at = at - start;
+    for word in ["include", "read"] {
+        let Some(after) = line
+            .to_ascii_lowercase()
+            .find(word)
+            .map(|found| (found, found + word.len()))
+        else {
+            continue;
+        };
+        let (before, name) = (&line[..after.0], &line[after.1..]);
+        // the instruction itself: not a part of a word, nor of a comment or a string
+        if before.contains([';', '"', '\''])
+            || before.ends_with(|c: char| c.is_alphanumeric() || c == '_')
+        {
+            continue;
+        }
+        let blank = name.len() - name.trim_start().len();
+        let (open, name) = (after.1 + blank, name.trim_start());
+        let close = match name.chars().next()? {
+            quote @ ('"' | '\'') => quote,
+            '<' => '>',
+            _ => continue,
+        };
+        let name = &name[1..];
+        let name = &name[..name.find(close)?];
+        if (open..=open + name.len() + 1).contains(&at) {
+            return Some(name);
+        }
+    }
+    None
 }
 
 /// Where line `line` of the text `was`, from 1, is in `now`, edited since. `None`: it was changed.
@@ -125,6 +163,7 @@ impl SourceEditor {
             another: false,
             sheet: None,
             pointed: String::new(),
+            include: None,
             saving: false,
             save_others: false,
             waiting: None,
@@ -147,6 +186,24 @@ impl SourceEditor {
     /// Whether another source may take its place.
     pub fn is_blank(&self) -> bool {
         self.file.is_none() && !self.changed
+    }
+
+    /// The file of the include clicked since the last call, beside the source.
+    pub fn include_clicked(&mut self) -> Option<PathBuf> {
+        let name = self.include.take()?.replace('\\', "/");
+        let beside = self
+            .file
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|folder| folder.join(&name));
+        let found = beside
+            .into_iter()
+            .chain([PathBuf::from(&name)])
+            .find(|file| file.is_file());
+        if found.is_none() {
+            self.trouble = Some(format!("{name}: no such file beside the source"));
+        }
+        found
     }
 
     pub fn warn(&mut self, why: String) {
@@ -477,6 +534,24 @@ impl SourceEditor {
                         );
                         self.pointed = at.map(|at| word_at(&self.text, at).to_owned()).unwrap_or_default();
                     }
+                    // an include is followed with Ctrl or Cmd (on a Mac, Ctrl makes it the other button)
+                    let response = &output.response.response;
+                    if self.language == Language::Basm
+                        && ui.input(|i| i.modifiers.ctrl || i.modifiers.command)
+                    {
+                        let at = super::expressions::byte_under_pointer(
+                            response,
+                            &output.galley,
+                            output.galley_pos,
+                            &self.text,
+                        );
+                        if let Some(name) = at.and_then(|at| included_at(&self.text, at)) {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            if response.clicked() || response.secondary_clicked() {
+                                self.include = Some(name.to_owned());
+                            }
+                        }
+                    }
                     self.sheet = Some(output.response.response.clone());
                     let changed = output.response.response.changed();
                     if changed {
@@ -753,17 +828,25 @@ pub(super) fn follow(
     state
 }
 
-/// What a tool said, line by line: the line clicked that leads somewhere.
+/// What a tool said, line by line: the line clicked that leads somewhere. `new`: it was said just
+/// now, its last line is shown wherever the one before was scrolled to.
 pub(super) fn said<'a, T>(
     ui: &mut egui::Ui,
     lines: impl Iterator<Item = (&'a str, Option<(T, String)>)>,
+    new: bool,
 ) -> Option<T> {
     let mut clicked = None;
-    egui::ScrollArea::vertical()
+    let mut area = egui::ScrollArea::vertical()
         .id_salt("said")
         .auto_shrink([false, false])
-        .stick_to_bottom(true)
-        .show(ui, |ui| {
+        .stick_to_bottom(true);
+    if new {
+        // (past the end: brought back to it once the lines are measured. Drawn again at once, else
+        // what is shown stays until something else moves)
+        area = area.vertical_scroll_offset(1e6);
+        ui.ctx().request_discard("the end of what was said");
+    }
+    area.show(ui, |ui| {
             for (text, place) in lines {
                 let text = egui::RichText::new(text).monospace();
                 let Some((place, name)) = place else {
@@ -859,6 +942,86 @@ mod test {
         }
         assert_eq!(word_at(text, text.len()), ".two");
         assert_eq!(word_at("", 0), "");
+    }
+
+    #[test]
+    fn the_name_of_an_include_is_found_under_the_pointer() {
+        let text = " org 0x4000\n  INCLUDE \"lib/a.asm\" ; \"b\"\n read 'c.asm'\n db \"include\"\n; include \"d.asm\"\n";
+        let at = |what: &str| included_at(text, text.find(what).unwrap() + 1);
+        assert_eq!(at("lib/a"), Some("lib/a.asm"));
+        assert_eq!(at("c.asm"), Some("c.asm"));
+        for elsewhere in ["org", "INCLUDE", "\"b\"", "db", "\"include", "d.asm"] {
+            assert_eq!(at(elsewhere), None, "{elsewhere}");
+        }
+        assert_eq!(included_at("include \"not closed", 12), None);
+        assert_eq!(included_at("", 0), None);
+    }
+
+    /// What was just said is shown to its end, even when what was said before was scrolled up.
+    #[test]
+    fn the_last_line_said_is_shown() {
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        let mut frame = |lines: &[String], mut new: bool, wheel: f32| {
+            time += 0.02;
+            let middle = egui::pos2(100.0, 50.0);
+            let mut events = vec![egui::Event::PointerMoved(middle)];
+            if wheel != 0.0 {
+                events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, wheel),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: Default::default(),
+                });
+            }
+            let input = egui::RawInput {
+                time: Some(time),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(300.0, 100.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run_ui(input, |ui| {
+                // (taken, as the window does: the frame may be drawn twice)
+                said::<()>(
+                    ui,
+                    lines.iter().map(|line| (line.as_str(), None)),
+                    std::mem::take(&mut new),
+                );
+            });
+            let seen = |shape: &egui::epaint::ClippedShape| match &shape.shape {
+                egui::Shape::Text(text) => shape
+                    .clip_rect
+                    .intersects(text.visual_bounding_rect())
+                    .then(|| text.galley.text().to_owned()),
+                _ => None,
+            };
+            let seen = out.shapes.iter().filter_map(seen).collect::<Vec<_>>();
+            let mut out = out;
+            out.textures_delta.clear();
+            seen
+        };
+        let lines = |what: &str| (0..50).map(|n| format!("{what} {n}")).collect::<Vec<_>>();
+        let (first, second) = (lines("first"), lines("second"));
+        assert!(frame(&first, true, 0.0).contains(&"first 49".to_owned()));
+        for _ in 0..40 {
+            frame(&first, false, 200.0);
+        }
+        assert!(
+            !frame(&first, false, 0.0).contains(&"first 49".to_owned()),
+            "scrolled up"
+        );
+        assert!(
+            frame(&second, true, 0.0).contains(&"second 49".to_owned()),
+            "its end, at once"
+        );
+        assert!(
+            frame(&second, false, 0.0).contains(&"second 49".to_owned()),
+            "and it stays there"
+        );
     }
 
     #[test]
@@ -986,6 +1149,12 @@ mod test {
         }
 
         fn frame(&mut self, events: Vec<egui::Event>) {
+            self.held(events, egui::Modifiers::NONE);
+        }
+
+        /// A frame with `modifiers` held.
+        fn held(&mut self, mut events: Vec<egui::Event>, modifiers: egui::Modifiers) {
+            events.insert(0, egui::Event::ModifiersChanged(modifiers));
             self.time += 0.02;
             let input = egui::RawInput {
                 time: Some(self.time),
@@ -1044,6 +1213,79 @@ mod test {
             }
             self.key(egui::Key::Tab, egui::Modifiers::NONE);
         }
+    }
+
+    /// Ctrl (Cmd) and a click on the name of an include give its file; a plain click does not.
+    #[test]
+    fn an_included_file_is_opened_with_ctrl_and_a_click() {
+        let folder = std::env::temp_dir().join(format!("bemu_include_{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("lib")).unwrap();
+        std::fs::write(folder.join("lib/a.asm"), " nop\n").unwrap();
+        for (name, modifiers, button, found) in [
+            (
+                "lib/a.asm",
+                egui::Modifiers::NONE,
+                egui::PointerButton::Primary,
+                false,
+            ),
+            (
+                "lib/a.asm",
+                egui::Modifiers::COMMAND,
+                egui::PointerButton::Primary,
+                true,
+            ),
+            (
+                "lib\\\\a.asm",
+                egui::Modifiers::CTRL,
+                egui::PointerButton::Primary,
+                true,
+            ),
+            // (what a Mac makes of it)
+            (
+                "lib/a.asm",
+                egui::Modifiers::CTRL,
+                egui::PointerButton::Secondary,
+                true,
+            ),
+            (
+                "lib/b.asm",
+                egui::Modifiers::COMMAND,
+                egui::PointerButton::Primary,
+                false,
+            ),
+        ] {
+            let mut typist = Typist::new(Language::Basm, &format!(" include \"{name}\""));
+            typist.editor.server = Colours::Missing;
+            typist.editor.file = Some(folder.join("main.asm"));
+            // in the middle of the name
+            let sheet = typist.editor.sheet.as_ref().unwrap().rect;
+            let font = egui::TextStyle::Monospace.resolve(&typist.ctx.style_of(egui::Theme::Dark));
+            let glyph = typist.ctx.fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
+            let pos = egui::pos2(sheet.left() + 15.0 * glyph, sheet.top() + 8.0);
+            typist.frame(vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                let click = egui::Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers,
+                };
+                typist.held(vec![click], modifiers);
+            }
+            let opened = typist.editor.include_clicked();
+            assert_eq!(
+                opened,
+                found.then(|| folder.join("lib/a.asm")),
+                "{name} {modifiers:?} {button:?}"
+            );
+            assert_eq!(
+                typist.editor.trouble.is_some(),
+                name.ends_with("b.asm"),
+                "{name}: {:?}",
+                typist.editor.trouble
+            );
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

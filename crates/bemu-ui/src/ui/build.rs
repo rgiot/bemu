@@ -308,8 +308,12 @@ impl BuildWindow {
             });
             (text.as_str(), place)
         });
-        let Some((file, line)) = source_editor::said(ui, lines) else { return };
-        let file = self.folder().map_or(file.clone(), |folder| folder.join(&file));
+        let Some((file, line)) = source_editor::said(ui, lines, false) else {
+            return;
+        };
+        let file = self
+            .folder()
+            .map_or(file.clone(), |folder| folder.join(&file));
         if self.source.file.as_deref() == Some(&*file) {
             self.source.go = Some(line);
         } else {
