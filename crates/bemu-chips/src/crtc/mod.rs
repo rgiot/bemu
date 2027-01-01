@@ -4,6 +4,9 @@
 //! the [`CrtcChip`] trait, and each chip its own state and behaviour: `type0.rs` (HD6845S),
 //! `type1.rs` (UM6845R), `type2.rs` (MC6845) and `asic.rs` (CRTC 3 and 4). [`Crtc`] runs the
 //! character clock and calls the chip where they differ.
+//!
+//! CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC Compendium,
+//! by Longshot (CC BY-NC-ND 4.0).
 
 mod asic;
 mod core;
@@ -1899,6 +1902,44 @@ mod test {
         let ends = crtc.line_ends;
         while crtc.line_ends == ends {
             crtc.update_memory_address();
+        }
+    }
+
+    /// CRTC 1, R4=0 and R5=8: an R4 or R9 raised before the last C0=R0 puts off the 8 lines of R5;
+    /// on it, they start all the same. They show R12/R13, or VMA' after an R4 (ACCC 11.2.4; Shaker
+    /// module E, test 2, which says so on its screens).
+    #[test]
+    fn test_crtc1_r4_r9_written_on_the_last_c0() {
+        for (r, value, c0, lines, shows) in [
+            (4, 1, 63, 16, 40),
+            (9, 15, 63, 16, 0x100),
+            (4, 1, 62, 24, 40),
+            (9, 15, 62, 24, 0x100),
+        ] {
+            let mut crtc = crtc_with(
+                CrtcType::Crtc1A,
+                &[(0, 63), (1, 40), (4, 0), (9, 7), (6, 30), (7, 30), (12, 0)],
+            );
+            // (not on C0=R0, where a chip begins: a rupture for dummies)
+            step_until_hcc(&mut crtc, 1);
+            crtc.do_write_register(5, 8);
+            let frame = |crtc: &mut Crtc| {
+                while crtc.in_vertical_adjust || crtc.vcc != 0 || crtc.vlc != 0 {
+                    run_line(crtc);
+                }
+            };
+            frame(&mut crtc);
+            let start = crtc.line_ends;
+            while crtc.vlc != 7 {
+                run_line(&mut crtc);
+            }
+            crtc.do_write_register(12, 1);
+            step_until_hcc(&mut crtc, c0);
+            crtc.do_write_register(r, value);
+            run_line(&mut crtc);
+            assert_eq!(crtc.crtc_vma, shows, "R{r}={value} on C0={c0}");
+            frame(&mut crtc);
+            assert_eq!(crtc.line_ends - start, lines, "R{r}={value} on C0={c0}");
         }
     }
 

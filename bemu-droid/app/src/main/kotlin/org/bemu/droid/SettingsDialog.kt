@@ -34,7 +34,7 @@ fun SettingsDialog(initial: Settings, onApply: (Settings) -> Unit, onLicences: (
         },
         dismissButton = {
             Row {
-                TextButton(onClick = onLicences) { Text("Licences") }
+                TextButton(onClick = onLicences) { Text("Licences & credits") }
                 TextButton(onClick = onDismiss) { Text("Cancel") }
             }
         },

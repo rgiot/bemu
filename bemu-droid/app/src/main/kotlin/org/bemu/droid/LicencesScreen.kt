@@ -101,7 +101,7 @@ private fun kindTitle(kind: String) = when (kind) {
 }
 
 /**
- * Settings > Licences: the app's licence, then everything in it that is not bemu's own (the ROMs,
+ * Settings > Licences & credits: the app's licence, its credits, then everything in it that is not bemu's own (the ROMs,
  * the libraries), each with its licence's text.
  */
 @Composable
@@ -122,7 +122,7 @@ fun LicencesScreen(onClose: () -> Unit) {
                 .padding(12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Licences", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f))
+                Text("Licences & credits", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f))
                 TextButton(onClick = onClose) { Text("Close") }
             }
             Text(
@@ -133,6 +133,14 @@ fun LicencesScreen(onClose: () -> Unit) {
                     "What follows is in the app and is not bemu's own: each keeps its owners' licence.",
                 color = Color(0xFFDDDDDD),
                 fontSize = 13.sp,
+            )
+            Text(
+                "Credits: CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC " +
+                    "Compendium, by Longshot (CC BY-NC-ND 4.0). Checked with the Shaker test suite, by Longshot " +
+                    "(Logon System): https://shaker.logonsystem.eu",
+                color = Color(0xFFDDDDDD),
+                fontSize = 13.sp,
+                modifier = Modifier.padding(top = 6.dp),
             )
             OutlinedTextField(
                 value = filter,

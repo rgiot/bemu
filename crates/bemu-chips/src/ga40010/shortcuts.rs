@@ -15,6 +15,9 @@
 //! CRTC leaves it with before the chip takes the byte: [`Ga::shortcut_bytes_again`]). A mode
 //! taken while a byte is displayed is another matter ([`Ga::shortcut_mode_taken`]); what is
 //! not followed is a write to the CRTC that moves its address inside a character.
+//!
+//! CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC Compendium,
+//! by Longshot (CC BY-NC-ND 4.0).
 
 use super::*;
 

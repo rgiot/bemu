@@ -12,7 +12,7 @@
 
 *The HBL intro by Benediction*
 
-**[Try it in your browser](https://rgiot.github.io/bemu/)** · [Features](#features) · [Interface](#the-interface) · [Screenshots](#screenshots) · [Accuracy](#accuracy) · [Download](#download) · [Quick start](#quick-start) · [Manual](doc/MANUAL.md)
+**[Try it in your browser](https://rgiot.github.io/bemu/)** · [Features](#features) · [Interface](#the-interface) · [Screenshots](#screenshots) · [Accuracy](#accuracy) · [Download](#download) · [Quick start](#quick-start) · [Credits](#credits) · [Manual](doc/MANUAL.md)
 
 </div>
 
@@ -269,7 +269,7 @@ Such pictures are rare. Of the demos bemu is checked against, only this one, Ove
 
 Bemu targets demo emulation, not gaming pleasure. It is checked against test suites, real machines and other emulators:
 
-- [**Shaker**](https://shaker.logonsystem.eu), the CRTC test suite, on CRTC 0 to 4, compared with its reference pictures.
+- [**Shaker**](https://shaker.logonsystem.eu), the CRTC and Gate Array test suite by Longshot (Logon System), on CRTC 0 to 4, compared with its reference pictures.
 - **ACID tests**, by Kevin Thacker (arnoldemu), who ran them on real machines: Gate Array, PPI, PSG, Z80, CRTC status registers and ROM selection ([the binaries and what they test](tests/fixtures/acid/README.md)). Eight of the nine programs are run. Their tests pass except one interrupt timing test (HSYNC width) and two ASIC CRTC tests that also fail on Kevin's real 6128+. The Gate Array I/O decode test gives no result, and the long CRTC program is not run.
 - **CLAUDESTRAD test discs**: 41 small discs, each isolating one behaviour (interrupt position, `HALT`, ink timing, FDC, PSG, CPC+ DMA...). bemu's screens are compared with CLAUDESTRAD's, another emulator, and with photos of real CPCs. Where the two disagree, the real machine wins.
 - **Demos**, pixel for pixel, against four AMSpiriT Lite shots of each: Onescreen Colonies #3 is identical. #0 (2 pixels) and #2 (757 to 1063, of 208,128) differ at the edges of some inks; #1 differs more, its logo wavy and its picture 6 pixels aside. AMSpiriT is not a real CPC either: [photos of a real screen are wanted](https://github.com/rgiot/bemu/issues/438) to tell which is right ([details](validation/demos/README.md)).
@@ -318,6 +318,14 @@ cd bemu && cargo run --release
 On Linux, install the development packages of ALSA, udev, X11, xkbcommon and Wayland first.
 
 The [**manual**](doc/MANUAL.md) covers the machines, discs, menus, debugger, debug API, [MCP server](doc/MANUAL.md#mcp-an-assistant-drives-the-debugger), sound, video capture and keyboard.
+
+## Credits
+
+- **CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC Compendium, by Longshot (CC BY-NC-ND 4.0).** The [Compendium](https://shaker.logonsystem.eu) (ACCC in the sources, which quote its section numbers) is licensed under [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/); bemu's code keeps its own licence.
+- **Shaker**, the test suite of the CRTC and the Gate Array, by Longshot (Logon System): <https://shaker.logonsystem.eu>.
+- **CSL and SSM**, the script language and the screenshot codes that play such a suite without a hand on the keyboard: specified by Longshot (Logon System).
+- **CRO**, the container of ROMs: a format of [Logon System](https://github.com/Logon-System/CRO-Format), with the group commands its integration guide describes.
+- **The Gate Array 40010** follows the schematic Gerald drew from the chip's die ([doc/40010-simplified_V03.pdf](doc/40010-simplified_V03.pdf)).
 
 ## Licence
 

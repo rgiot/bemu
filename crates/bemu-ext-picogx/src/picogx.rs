@@ -9,11 +9,13 @@
 //! - A program speaks to it by reading, the cartridge port having no write line: the addresses
 //!   &133C, &25C4 then the command's number, one after the other, in the cartridge's page 0. That,
 //!   the 16K a cartridge can save and the cartridges of more than 512K are in its `Programming.md`.
+//!   The commands &10 and &11, for the groups of a CRO, are those the integration guide of the
+//!   format proposes (see `bemu_chips::cartridge::groups`).
 //! - The commands of the menu (0 to 4), then the number of an entry as one more address read, are
 //!   not: they were read from the menu and the firmware 1.2.3, and so was what they write in the
 //!   menu's page.
 //!
-//! Not here: the DSK and CRO files, which the firmware runs with ROMs of its own; the reset button
+//! Not here: the DSK files, which the firmware runs with ROMs of its own; the reset button
 //! of the machine, which only the PicoGX's second hardware notices, leaves the cartridge in place.
 
 use bemu_chips::asic::Cartridge;
@@ -48,7 +50,14 @@ mod command {
     pub const READ_SAVE: u16 = 5;
     pub const WRITE_SAVE: u16 = 6;
     pub const STOP: u16 = 7;
+    /// For a CRO: another of its groups, and which one is there (see [`NO_CRO`]).
+    pub const GROUP_SELECT: u8 = 0x10;
+    pub const GROUP_QUERY: u8 = 0x11;
 }
+
+/// What [`command::GROUP_QUERY`] answers, the last byte first, when the cartridge is not a CRO: no
+/// group, then "no CRO". (The groups of a CRO answer themselves.)
+const NO_CRO: [u8; 2] = [2, 0];
 
 /// The menu's page: what the Pico writes in it.
 mod menu_page {
@@ -143,14 +152,6 @@ impl Rom {
         let bytes = if from < to { &self.bytes[from..to] } else { &[0xff][..] };
         Ok(Cartridge::from_rom(bytes)?.in_ram())
     }
-
-    /// The page 0 of what is seen.
-    fn first_page(&self) -> Vec<u8> {
-        let from = (self.block * self.fold * PAGE).min(self.bytes.len());
-        let mut page = self.bytes[from..(from + PAGE).min(self.bytes.len())].to_vec();
-        page.resize(PAGE, 0xff);
-        page
-    }
 }
 
 /// What the reads of the page 0 do.
@@ -173,6 +174,8 @@ enum Heard {
     Contact,
     /// A command of the menu, which waits for its parameter.
     Command(u16),
+    /// [`command::GROUP_SELECT`], which waits for the number of the group.
+    Group,
 }
 
 pub struct PicoGx {
@@ -187,6 +190,10 @@ pub struct PicoGx {
     heard: Heard,
     save: Save,
     save_bytes: Vec<u8>,
+    /// The page 0, while the save is there in its place.
+    hidden: Vec<u8>,
+    /// How many bytes of [`NO_CRO`] are still to give.
+    no_cro: usize,
 }
 
 impl PicoGx {
@@ -204,6 +211,8 @@ impl PicoGx {
             heard: Heard::Nothing,
             save: Save::Closed,
             save_bytes: vec![0; SAVE_SIZE],
+            hidden: Vec::new(),
+            no_cro: 0,
         })
     }
 
@@ -280,6 +289,7 @@ impl PicoGx {
         self.menu = None;
         self.heard = Heard::Nothing;
         self.save = Save::Closed;
+        self.no_cro = 0;
         self.save_bytes = std::fs::read(self.save_file(&file)).unwrap_or_default();
         self.save_bytes.resize(SAVE_SIZE, 0);
         self.last = Some(file);
@@ -387,8 +397,8 @@ impl PicoGx {
         CartridgeAnswer::Write(runs.into_iter().map(|(at, bytes)| (at as u32, bytes)).collect())
     }
 
-    /// A command of any cartridge.
-    fn save_command(&mut self, command: u16) -> CartridgeAnswer {
+    /// A command of any cartridge, of which `cartridge` is there.
+    fn save_command(&mut self, command: u16, cartridge: &Cartridge) -> CartridgeAnswer {
         let before = self.save;
         self.save = match command {
             command::READ_SAVE => Save::Read,
@@ -403,8 +413,12 @@ impl PicoGx {
         }
         match (before, self.save) {
             (Save::Read, Save::Read) => CartridgeAnswer::Nothing,
-            (_, Save::Read) => CartridgeAnswer::Write(vec![(0, self.save_bytes.clone())]),
-            (Save::Read, _) => CartridgeAnswer::Write(vec![(0, self.rom.first_page())]),
+            (_, Save::Read) => {
+                // (of the block or of the group that is there)
+                self.hidden = (0..PAGE as u16).map(|at| cartridge.read(0, at)).collect();
+                CartridgeAnswer::Write(vec![(0, self.save_bytes.clone())])
+            }
+            (Save::Read, _) => CartridgeAnswer::Write(vec![(0, std::mem::take(&mut self.hidden))]),
             _ => CartridgeAnswer::Nothing,
         }
     }
@@ -693,7 +707,32 @@ fn read_rom(bytes: &[u8], name: &str) -> Result<Rom, String> {
 }
 
 impl CartridgeDevice for PicoGx {
-    fn read(&mut self, page: u8, offset: u16) -> CartridgeAnswer {
+    fn read(&mut self, page: u8, offset: u16, cartridge: &Cartridge) -> CartridgeAnswer {
+        if self.menu.is_none() && self.rom.cro.is_none() && self.save == Save::Closed {
+            // (the number of these commands, and of a group, is the low byte of any address)
+            match (self.heard, offset as u8) {
+                (Heard::Contact, command::GROUP_SELECT) => {
+                    self.heard = Heard::Group;
+                    return CartridgeAnswer::Nothing;
+                }
+                (Heard::Contact, command::GROUP_QUERY) => {
+                    (self.heard, self.no_cro) = (Heard::Nothing, NO_CRO.len());
+                    return CartridgeAnswer::Nothing;
+                }
+                // (no group to put there)
+                (Heard::Group, _) => {
+                    self.heard = Heard::Nothing;
+                    return CartridgeAnswer::Nothing;
+                }
+                _ if self.no_cro > 0 => {
+                    let first = page == 0 && offset == CONTACT[0];
+                    self.heard = if first { Heard::First } else { Heard::Nothing };
+                    self.no_cro -= 1;
+                    return CartridgeAnswer::Byte(NO_CRO[self.no_cro]);
+                }
+                _ => {}
+            }
+        }
         if page != 0 {
             self.heard = Heard::Nothing;
             return CartridgeAnswer::Nothing;
@@ -711,7 +750,9 @@ impl CartridgeDevice for PicoGx {
                 command::TEXT..=command::PARENT if self.menu.is_some() => {
                     self.heard = Heard::Command(offset);
                 }
-                command::READ_SAVE..=command::STOP if self.menu.is_none() => return self.save_command(offset),
+                command::READ_SAVE..=command::STOP if self.menu.is_none() => {
+                    return self.save_command(offset, cartridge);
+                }
                 _ => {}
             },
             Heard::Command(command) => return self.menu_command(command, offset),
@@ -733,9 +774,15 @@ impl CartridgeDevice for PicoGx {
         CartridgeAnswer::Nothing
     }
 
+    /// A save read or written takes every read.
+    fn keeps_the_reads(&self) -> bool {
+        self.save != Save::Closed
+    }
+
     fn power_on(&mut self) -> Result<Cartridge, String> {
         self.heard = Heard::Nothing;
         self.save = Save::Closed;
+        self.no_cro = 0;
         if let Some(file) = Settings::read(&self.card).autoflash {
             if let Ok(cartridge) = self.start(&file) {
                 return Ok(cartridge);
@@ -829,8 +876,9 @@ mod tests {
 
         fn read(&mut self, offset: u16) -> u8 {
             let byte = self.memory.page(0).read(offset);
-            match self.picogx.read(0, offset) {
+            match self.picogx.read(0, offset, &self.memory) {
                 CartridgeAnswer::Nothing => {}
+                CartridgeAnswer::Byte(byte) => return byte,
                 CartridgeAnswer::Write(runs) => {
                     runs.iter().for_each(|(at, bytes)| self.memory.write(*at, bytes));
                 }

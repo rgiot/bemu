@@ -87,6 +87,96 @@ fn a_cartridge_saves_and_changes_its_block() {
     std::fs::remove_dir_all(&card).unwrap();
 }
 
+/// A program of a CRO, on the card: it puts its group 7 there, asks which one is, then saves. A
+/// group asked for while the save is written or read is not a command, and the page 0 that comes
+/// back is the group's.
+#[test]
+fn a_cro_changes_its_group_and_saves() {
+    use bemu::roms::cro::{Cro, Group, Rom, RomKind};
+    const MENU: &[u8] = cpclib_macros::assemble!(
+        r#"
+	org &8000
+	di
+	ld sp,&bf00
+	ld hl,0 : ld de,&8000 : ld bc,&200 : ldir
+	jp start
+ask	ld a,(&133c) : ld a,(&25c4) : ld a,(&11)
+	ld a,(0) : ld (de),a : inc de
+	ld a,(0) : ld (de),a : inc de
+	ret
+start
+	ld a,(&133c) : ld a,(&25c4) : ld a,(&10) : ld a,(7)
+	ld de,&9000 : call ask
+	ld a,(&133c) : ld a,(&25c4) : ld a,(&10) : ld a,(9)
+	call ask
+	ld a,(&133c) : ld a,(&25c4) : ld a,(6)
+	ld a,(&133c) : ld a,(&25c4) : ld a,(&10) : ld a,(0)
+	ld a,(&133c) : ld a,(&25c4) : ld a,(7)
+	ld a,(&133c) : ld a,(&25c4) : ld a,(5)
+	ld a,(&133c) : ld a,(&25c4) : ld a,(&10) : ld a,(0)
+	ld a,(0) : ld (&9008),a
+	ld a,(&133c) : ld a,(&25c4) : ld a,(7)
+	ld a,(0) : ld (&9009),a
+	jr $
+"#
+    );
+    let group = |number, page: Vec<u8>| {
+        let mut group = Group::new(number, "");
+        group.roms = vec![Rom::new(RomKind::Bankable, 0, 0, "", page)];
+        group
+    };
+    let mut menu = MENU.to_vec();
+    menu.resize(0x4000, 0);
+    let cro = Cro::from(vec![group(0, menu.clone()), group(7, vec![0x77; 0x4000])]).to_bytes();
+    let folder = card(
+        "cro",
+        &[
+            ("set.cro", &cro),
+            ("plain.bin", &menu),
+            ("PicoGX.cfg", b"[Special]\nAutoFlash=set.cro"),
+        ],
+    );
+    let answers = |mb: &Motherboard| {
+        (0x9000..0x900a)
+            .map(|a| mb.read_byte(a))
+            .collect::<Vec<u8>>()
+    };
+    for precision in [Precision::Ga, Precision::Nop] {
+        let _ = std::fs::remove_dir_all(folder.join("saves"));
+        let mut mb = machine(PicoGx::open(&folder).unwrap(), precision);
+        run(&mut mb, 500);
+        let got = answers(&mb);
+        assert_eq!(
+            got[..4],
+            [7, 0, 7, 1],
+            "{precision:?}: the group, and no group 9"
+        );
+        assert_eq!(
+            got[8], 0x3c,
+            "{precision:?}: the save, whose first byte is a low byte read"
+        );
+        assert_eq!(got[9], 0x77, "{precision:?}: the group's page again");
+        assert_eq!(
+            mb.cartridge().unwrap().group().unwrap().number,
+            7,
+            "{precision:?}"
+        );
+    }
+    // a cartridge that is not a CRO: the PicoGX says so
+    std::fs::write(folder.join("PicoGX.cfg"), b"[Special]\nAutoFlash=plain.bin").unwrap();
+    for precision in [Precision::Ga, Precision::Nop] {
+        let mut mb = machine(PicoGx::open(&folder).unwrap(), precision);
+        run(&mut mb, 500);
+        let got = answers(&mb);
+        assert_eq!(
+            (&got[..4], got[9]),
+            (&[0, 2, 0, 2][..], menu[0]),
+            "{precision:?}"
+        );
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
 /// The PicoGX's own menu browses a card, shows a text and starts a cartridge. Its firmware is not
 /// here (it has no licence): `PICOGX_UF2` is its path, `PicoGX_1.2.3.uf2` of the project's
 /// releases.

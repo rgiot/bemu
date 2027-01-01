@@ -7,6 +7,9 @@
 //! Their own: register writes landing 1 usec after the I/O (ACCC 13.5), ">=" comparisons where
 //! the 6845s test equality (C0 against R0, C9 against R9), the interlace video counting of ACCC
 //! 19.8.4, a VSYNC that only starts at a row's start and R6 only tested when a line starts.
+//!
+//! CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC Compendium,
+//! by Longshot (CC BY-NC-ND 4.0).
 
 use super::core::Core;
 use super::model::{pointer_mask, CrtcChip, CrtcType, DisplaySkew, PreviousRegisters, ReadContext};

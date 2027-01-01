@@ -348,3 +348,10 @@ queue target grows (up to 200 ms): a slow or busy machine trades latency for con
 
 URLs are loaded with `fetch`, so a file on another site needs that site to allow it (CORS).
 Otherwise, let the user pick the file, or download it through your own server.
+
+## Credits
+
+CRTC and Gate Array emulation based on the specifications of the Amstrad CPC CRTC Compendium, by Longshot (CC BY-NC-ND 4.0).
+Help > About shows it; a page with `menu: false` has no such window: put it in the page. The other credits are in
+bemu's [README](https://github.com/rgiot/bemu#credits), and the licences in its
+[NOTICE](https://github.com/rgiot/bemu/blob/master/NOTICE.md).

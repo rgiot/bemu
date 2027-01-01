@@ -822,8 +822,8 @@ impl Z80 {
     /// Whether `byte`, used as an ED-prefix suffix, is one of the codes the
     /// SSM standard reserves as "neutral" and therefore eligible to take
     /// part in an SSM request. The ranges are the standard's, not simply
-    /// "every undefined ED opcode": #FE/#FF are deliberately excluded from
-    /// this pool since they're reserved to build the FFxx meta-codes.
+    /// "every undefined ED opcode": #FE and #FF only make the reserved FFxx
+    /// codes (see [`Self::detect_ssm`]).
     fn is_ssm_neutral_ed_suffix(byte: u8) -> bool {
         matches!(byte,
             0x00..=0x3F
@@ -839,19 +839,14 @@ impl Z80 {
     /// Feed one just-decoded ED-prefix suffix byte through the SSM pair
     /// detector.
     fn detect_ssm(&mut self, suffix: u8) {
-        if Self::is_ssm_neutral_ed_suffix(suffix) {
-            match self.pending_ssm_low.take() {
-                Some(low) => {
-                    let code = (suffix as u16) << 8 | low as u16;
-                    self.ssm_codes.push(code);
-                }
-                None => {
-                    self.pending_ssm_low = Some(suffix);
-                }
+        let neutral = Self::is_ssm_neutral_ed_suffix(suffix);
+        match self.pending_ssm_low.take() {
+            // FFxx: FFFF (`ED FF ED FF`) and FFFE (`ED FE ED FF`) among them
+            Some(low) if suffix == 0xff || (neutral && low < 0xfe) => {
+                self.ssm_codes.push(u16::from_be_bytes([suffix, low]));
             }
-        } else {
             // A real ED instruction breaks a pending pair too.
-            self.pending_ssm_low = None;
+            _ => self.pending_ssm_low = (neutral || suffix >= 0xfe).then_some(suffix),
         }
     }
 

@@ -79,3 +79,14 @@ fn ssm_no_codes_when_no_pairs() {
 
     assert!(motherboard.cpu_mut().take_ssm_codes().is_empty());
 }
+
+/// The reserved codes FFxx: `ED FE ED FF` is FFFE, `ED FF ED FF` FFFF. FE and FF make no other code.
+#[test]
+fn ssm_reserved_codes_are_detected() {
+    let codes = |bytes: &[u8]| run(0x4000, 0x4000, bytes).cpu_mut().take_ssm_codes();
+    assert_eq!(codes(&[0xed, 0xfe, 0xed, 0xff]), vec![0xfffe]);
+    assert_eq!(codes(&[0xed, 0xff, 0xed, 0xff]), vec![0xffff]);
+    assert_eq!(codes(&[0xed, 0x12, 0xed, 0xff]), vec![0xff12]);
+    assert_eq!(codes(&[0xed, 0xff, 0xed, 0x02, 0xed, 0x03]), vec![0x0302]);
+    assert_eq!(codes(&[0xed, 0x12, 0xed, 0xfe, 0xed, 0xff]), vec![0xfffe]);
+}
