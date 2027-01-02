@@ -79,6 +79,11 @@ tap() {
         esac
         sleep 2
     done
+    # (an app that does not respond: what its main thread waits for)
+    if adb root > /dev/null 2>&1; then
+        sleep 2; adb wait-for-device
+        adb shell 'cat $(ls -t /data/anr/* | head -n 1)' 2>/dev/null | grep -A 40 '^"main"' | head -n 50 || true
+    fi
     echo "\"$1\" is not on the screen, which says:"
     tr '>' '\n' < "$out/screen.xml" | sed -n 's/.* text="\([^"][^"]*\)".*bounds="\([^"]*\)".*/  \1 \2/p'
     cat "$out/dump.txt"
@@ -114,6 +119,16 @@ adb exec-out screencap -p > "$out/fast.png"
 adb shell input keyevent KEYCODE_BACK
 sleep 2
 tap "Fast forward"
+
+# back in time: the bar over the picture, and played on from there
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+tap Rewind
+sleep 2
+adb exec-out screencap -p > "$out/rewind.png"
+tap "Play from here"
+sleep 2
+alive || { echo "the app died going back in time"; adb logcat -d > "$out/logcat.txt"; exit 1; }
 
 # the menu's save, the home screen, and back to the program as it was left
 adb shell input keyevent KEYCODE_BACK

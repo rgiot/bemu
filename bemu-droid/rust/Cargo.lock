@@ -615,6 +615,7 @@ dependencies = [
  "bemu-commands",
  "bemu-core",
  "bemu-debug",
+ "bemu-debug-server",
  "bemu-display",
  "bemu-ext-albireo",
  "bemu-ext-dandanator",
@@ -723,6 +724,7 @@ dependencies = [
  "bemu-firmware",
  "bemu-input",
  "bemu-media",
+ "bemu-rewind",
  "bemu-snapshot",
  "cpclib",
  "cpclib-amsdos",
@@ -731,6 +733,7 @@ dependencies = [
  "image 0.23.14",
  "serde",
  "serde_json",
+ "ureq 2.12.1",
  "webp-animation",
 ]
 
@@ -794,6 +797,7 @@ dependencies = [
  "bemu-debug",
  "bemu-input",
  "bemu-media",
+ "bemu-rewind",
  "bemu-snapshot",
  "bemu-version",
  "cpclib",
@@ -972,6 +976,16 @@ dependencies = [
  "sevenz-rust2",
  "tar",
  "zip",
+]
+
+[[package]]
+name = "bemu-rewind"
+version = "1.0.0-rc1"
+dependencies = [
+ "bemu-chips",
+ "bemu-core",
+ "bemu-media",
+ "lz4_flex",
 ]
 
 [[package]]

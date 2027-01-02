@@ -22,7 +22,8 @@ The discs are fetched once, slowly, in `target/games/`. Never commit them.
 ## Adding a game
 
 1. Add it to `list/games.json`: `title`, `id` (its files' name), `names` (other titles), `by`, `year`, `files` (a disc each, or an archive
-   with its discs). `keys` are buttons added to the touch controls. `stick` is for a game that reads no joystick: the key each direction and `fire` hold.
+   with its discs). `keys` are buttons added to the touch controls, and `trainer` those
+   that the trainer of the disc asks for ("infinite lives? Y/N") or uses during the game. They are named after the English keyboard. `stick` is for a game that reads no joystick: the key each direction and `fire` hold.
 2. Write its script. The example `playable` does it from the keys to press (see the top of
    [`playable.rs`](../crates/bemu-commands/examples/playable.rs)), and says whether the game then reacts to the joystick or to the keys.
 3. Run `tools/games.py ID`, and look at the picture.

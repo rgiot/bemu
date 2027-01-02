@@ -84,6 +84,15 @@ object Native {
     /** As fast as the phone can (at most 8 times a CPC) and silent, or back to a CPC's speed. */
     external fun fast(handle: Long, on: Boolean)
 
+    /** What of the waits is skipped, run fast: 0 none, 1 the boot and the tapes, 2 the discs too. */
+    external fun hurry(handle: Long, waits: Int)
+
+    /** How many seconds the CPC can go back, two minutes at most; 0: not yet. */
+    external fun past(handle: Long): Float
+
+    /** The CPC as it was [seconds] before it was paused (0: then), its picture shown, to run on from there; false: it cannot be. */
+    external fun goBack(handle: Long, seconds: Float): Boolean
+
     /** The picture shown, without the monitor, as a PNG (also while paused); null when there is none. */
     external fun picture(handle: Long): ByteArray?
 

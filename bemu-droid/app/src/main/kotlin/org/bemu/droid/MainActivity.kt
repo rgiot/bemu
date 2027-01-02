@@ -57,9 +57,14 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlin.concurrent.thread
 import java.io.File
+import java.time.LocalDate
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -118,9 +123,20 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     private var showSettings by mutableStateOf(false)
     private var showLicences by mutableStateOf(false)
     private var showDiagnostics by mutableStateOf(false)
-    private var showCatalogue by mutableStateOf(false)
+    /** The catalogues are shown, this shelf first. */
+    private var catalogue by mutableStateOf<Shelf?>(null)
+    /** What was touched on the home screen: its sheet is shown. */
+    private var found by mutableStateOf<Found?>(null)
+    private val latest by lazy { LatestDemos(File(filesDir, "latest-demos")) }
+    /** A call, or another app's sound: the CPC waits, its menu shown. */
+    private val sound by lazy {
+        SoundFocus(this) {
+            runFast(false)
+            showPanel = true
+        }
+    }
     /** The phone was found too slow for the CTM: the app says so (once). */
-    private var crtDropped by mutableStateOf(false)
+    private var monitorDropped by mutableStateOf<String?>(null)
     /** The panel over the game: the CPC waits behind it. */
     private var showPanel by mutableStateOf(false)
     /** The CPC's keyboard is on the screen. */
@@ -139,7 +155,11 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     private var resumed = false
     /** Something covers the game: the CPC waits, and the keys are not for it. */
     private val covered: Boolean
-        get() = home || showPanel || showSettings || showLicences || showCatalogue || editing
+        get() = home || showPanel || showSettings || showLicences || catalogue != null || found != null || editing || rewinding != null
+    /** The player goes back in time, the CPC paused. */
+    private var rewinding by mutableStateOf<Rewinding?>(null)
+    /** The button of a gamepad that goes back while it is held. */
+    private var rewindHeld: Job? = null
     /** Whether the Discs dialog (drive A: the discs at hand) is shown. */
     private var showDiscs by mutableStateOf(false)
     /** Whether a disc to insert in drive A is being chosen (the CPC runs on). */
@@ -203,12 +223,13 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         setContent {
             val language = settings.language()
             val legends = remember(language) { parseKeyLegends(Native.keyLegends(language)) }
-            LaunchedEffect(covered) { if (resumed) Native.pause(handle, covered) }
+            LaunchedEffect(covered, settings.audio) { play() }
             MaterialTheme(colorScheme = BEMU_COLORS) {
                 // Back never leaves a program by surprise: it opens the panel, which has Quit
                 BackHandler(enabled = !home) {
                     when {
                         editing -> controlsPlaced()
+                        rewinding != null -> stopRewind(keep = false)
                         keyboard -> hideKeyboard()
                         else -> showPanel = !showPanel
                     }
@@ -227,10 +248,29 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                         this,
                     ) { modifier -> EmulatorSurface(handle, settings.mouse != "none", modifier) }
                     if (settings.speed) SpeedOverlay(handle)
-                    if (home) HomeScreen(programs, busy, this)
+                    if (home) {
+                        var demos by remember { mutableStateOf(emptyList<Found>()) }
+                        LaunchedEffect(settings.offer) {
+                            if (!settings.offer) return@LaunchedEffect
+                            demos = withContext(Dispatchers.IO) { latest.kept() }
+                            demos = withContext(Dispatchers.IO) { latest.now() }
+                        }
+                        val offered = remember(programs) { games.offered(programs, LocalDate.now().toEpochDay()) }
+                        val catalogues = remember { Catalogues(games) }
+                        HomeScreen(programs, busy, this, if (settings.offer) Offer(demos, offered, catalogues) { games.find(it.title, it.file) } else null)
+                    }
                     if (showPanel) {
                         val discs = remember { DiscsAtHand.parse(Native.discs(handle)).discs }
                         PlayerPanel(program?.title, discs.isNotEmpty() || program == null, joystickShown, settings, this)
+                    }
+                    rewinding?.let { past ->
+                        RewindBar(
+                            past,
+                            onBack = { rewinding = rewinding?.to(it) },
+                            show = { Native.goBack(handle, it.ago) },
+                            onPlay = { stopRewind(keep = true) },
+                            onCancel = { stopRewind(keep = false) },
+                        )
                     }
                 }
                 if (showDiscs) {
@@ -286,27 +326,20 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                 LaunchedEffect(Unit) {
                     while (true) {
                         delay(1000)
-                        if (Native.takeCrtDropped(handle)) crtDropped = true
+                        if (Native.takeCrtDropped(handle)) {
+                            monitorDropped = settings.monitor
+                            keep(settings.copy(monitor = "raw"))
+                        }
                     }
                 }
-                if (crtDropped) {
-                    AlertDialog(
-                        onDismissRequest = { slowPhone(keepCrt = false) },
-                        title = { Text(stringResource(R.string.crt_dropped)) },
-                        text = {
-                            Text(stringResource(R.string.crt_dropped_text))
-                        },
-                        confirmButton = { TextButton(onClick = { slowPhone(keepCrt = false) }) { Text("OK") } },
-                        dismissButton = { TextButton(onClick = { slowPhone(keepCrt = true) }) { Text(stringResource(R.string.crt_keep)) } },
-                    )
+                monitorDropped?.let { monitor ->
+                    Notice(stringResource(R.string.crt_dropped), stringResource(R.string.crt_keep), onEnd = { monitorDropped = null }) {
+                        Native.keepCrt(handle)
+                        keep(settings.copy(monitor = monitor))
+                    }
                 }
-                if (showCatalogue) {
-                    CatalogueScreen(
-                        games,
-                        onFile = ::loadDownloaded,
-                        onClose = { showCatalogue = false },
-                    )
-                }
+                catalogue?.let { shelf -> CatalogueScreen(shelf, games, onFile = ::loadDownloaded, onClose = { catalogue = null }) }
+                found?.let { FoundScreen(it, games, onFile = ::loadDownloaded, onClose = { found = null }) }
             }
         }
         if (savedInstanceState == null) {
@@ -338,7 +371,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         resumed = true
         padBits = 0
         stickBits = 0
-        Native.pause(handle, covered)
+        play()
     }
 
     override fun onStop() {
@@ -356,7 +389,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     override fun onPause() {
         window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         resumed = false
-        Native.pause(handle, true)
+        play()
         super.onPause()
     }
 
@@ -370,6 +403,13 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
             handle = 0L
         }
         super.onDestroy()
+    }
+
+    /** The CPC runs, and has the phone's sound, unless something covers it or the app is away. */
+    private fun play() {
+        val runs = resumed && !covered
+        sound.hold(runs && settings.audio)
+        Native.pause(handle, !runs)
     }
 
     private fun fullScreen() {
@@ -493,12 +533,6 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         return uri.lastPathSegment?.substringAfterLast('/') ?: getString(R.string.file)
     }
 
-    /** The answer to the slow phone's notice: the raw picture saved in the settings, or the CTM kept. */
-    private fun slowPhone(keepCrt: Boolean) {
-        crtDropped = false
-        if (keepCrt) Native.keepCrt(handle) else keep(settings.copy(monitor = "raw"))
-    }
-
     /** Applied, and saved unless the emulator refuses them (it says why). */
     private fun applySettings(new: Settings) {
         val engine = new.toEngineJson()
@@ -512,9 +546,15 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         }
     }
 
-    /** The settings are now [new]. The machine of a program saved is not the user's choice, unless they change it. */
+    /**
+     * The settings are now [new]. The machine of a program saved is not the user's choice, unless they
+     * change it; the model, the CRTC and the RAM changed while a program runs are for it alone.
+     */
     private fun keep(new: Settings) {
-        chosen = if (new.requiresRestart(settings)) new else new.withMachineOf(chosen)
+        val running = program
+        if (running != null && new.machine != settings.machine) program = library.machine(running, new.machine) ?: running
+        val changed = new.on(settings.machine).requiresRestart(settings)
+        chosen = (if (changed) new else new.withMachineOf(chosen)).on(if (running == null) new.machine else chosen.machine)
         settings = new
         chosen.save(this)
     }
@@ -529,15 +569,20 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         fast = false
         Native.fast(handle, false)
         home = false
+        rewindHeld?.cancel()
+        rewindHeld = null
+        rewinding = null
         showPanel = false
         showSettings = false
         showLicences = false
-        showCatalogue = false
+        catalogue = null
+        found = null
     }
 
     /** What runs now: a cartridge chooses its machine. */
     private fun seeMachine() {
         running = Running.parse(Native.machine(handle), settings.model)
+        Native.hurry(handle, settings.waits(program?.game ?: (game != null)))
     }
 
     // what the playing screen asks
@@ -614,6 +659,45 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         runFast(!fast)
     }
 
+    override fun rewind() {
+        showPanel = false
+        if (!startRewind()) Toast.makeText(this, R.string.rewind_nothing, Toast.LENGTH_SHORT).show()
+    }
+
+    /** The CPC stops, its last minutes there to go back to; false: there are none yet. */
+    private fun startRewind(): Boolean {
+        runFast(false)
+        keyboard = false
+        rewinding = Rewinding.of(Native.past(handle))
+        // (what was held is not in the past)
+        if (rewinding != null) Native.releaseKeys(handle)
+        return rewinding != null
+    }
+
+    /** The CPC runs on, from the moment shown ([keep]) or from the one it was stopped at. */
+    private fun stopRewind(keep: Boolean) {
+        rewindHeld?.cancel()
+        rewindHeld = null
+        val past = rewinding ?: return
+        // (the slider may be ahead of the picture)
+        Native.goBack(handle, if (keep) past.ago else 0f)
+        rewinding = null
+    }
+
+    /** A gamepad's button goes back, faster than time went, and the CPC runs from where it is let go. */
+    private fun holdRewind(down: Boolean) {
+        if (!down) return stopRewind(keep = true)
+        if (rewinding != null || !startRewind()) return
+        rewindHeld = lifecycleScope.launch {
+            while (true) {
+                val past = rewinding?.takeIf { it.back < it.steps }?.let { it.to(it.back + 1) } ?: break
+                withContext(Dispatchers.IO) { Native.goBack(handle, past.ago) }
+                rewinding = past
+                delay(REWIND_STEP)
+            }
+        }
+    }
+
     override fun editControls() {
         showPanel = false
         keyboard = false
@@ -669,11 +753,12 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         // its discs as the CPC wrote them are in the machine left last; a program that does not
         // start from a disc is started from its file
         if (!original && Program.saved(program.auto)) {
-            val answer = afresh() ?: Native.loadFrom(handle, program.auto.path, true)
+            val machine = chosen.on(program).tried(games.find(program.title, program.file) != null)
+            val answer = afresh(machine) ?: Native.loadFrom(handle, program.auto.path, true)
             Log.i("bemu", "restart ${program.file}: ${answer.take(40)}")
             if (answer.startsWith("ok:")) {
                 library.opened(program)
-                return@work runOnUiThread { started(program, chosen) }
+                return@work runOnUiThread { started(program, machine) }
             }
         }
         told(program.file, start(program.file, program.medium.readBytes()))
@@ -692,7 +777,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     override fun openFile() = picker.launch(arrayOf("*/*"))
 
     override fun basic() = work {
-        val error = afresh()
+        val error = afresh(chosen)
         runOnUiThread {
             if (error != null) Toast.makeText(this, resources.reason(error), Toast.LENGTH_LONG).show() else started(null, chosen)
         }
@@ -731,22 +816,26 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         Native.saveTo(handle, program.auto.path)?.let { Log.w("bemu", "${program.file} not saved: $it") }
     }
 
-    /** A CPC of the user's settings, with nothing in it: null, or "error:" and why not. */
-    private fun afresh(): String? = Native.afresh(handle, chosen.toEngineJson())?.let { "error:$it" }
+    /** A CPC of these [settings], with nothing in it: null, or "error:" and why not. */
+    private fun afresh(settings: Settings): String? = Native.afresh(handle, settings.toEngineJson())?.let { "error:$it" }
 
     /**
      * The file [name] put in the library and started on a CPC of its own, off the UI thread; the
-     * program that ran is saved first, and back if the file cannot be started. As [Native.load].
+     * program that ran is saved first, and back if the file cannot be started. Its CPC is the one the
+     * user chose for it, or of the model it is made for, by [about] now or before. As [Native.load].
      */
     @Synchronized
     private fun start(name: String, bytes: ByteArray, about: About? = null): String {
+        val known = library.holding(bytes)
+        val listed = games.find(about?.title ?: known?.title ?: name, name) != null
+        val machine = (known?.machine?.let(chosen::on) ?: chosen.on(about?.model ?: known?.model)).tried(listed)
         val left = program
         left?.let(::leave)
         leaving = true
-        val answer = afresh() ?: loadGroup(name, bytes)
+        val answer = afresh(machine) ?: loadGroup(name, bytes)
         if (answer.startsWith("ok:")) {
             val new = library.add(name, bytes, about = about)
-            runOnUiThread { started(new, chosen) }
+            runOnUiThread { started(new, machine) }
         } else {
             left?.let { Native.loadFrom(handle, it.auto.path, false) }
             leaving = false
@@ -915,9 +1004,12 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         showSettings = true
     }
 
-    override fun catalogues() {
-        showPanel = false
-        showCatalogue = true
+    override fun catalogues(shelf: Shelf) {
+        catalogue = shelf
+    }
+
+    override fun open(found: Found) {
+        this.found = found
     }
 
     /**
@@ -936,6 +1028,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     override fun dispatchKeyEvent(event: KeyEvent): Boolean = physicalKey(event) || super.dispatchKeyEvent(event)
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.action == MotionEvent.ACTION_MOVE) leftTrigger(event)
         if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK) || event.action != MotionEvent.ACTION_MOVE || covered) {
             return super.dispatchGenericMotionEvent(event)
         }
@@ -953,6 +1046,19 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         return true
     }
 
+    /** L2 is a button on some gamepads, an axis on others (on both, the second says nothing new). */
+    private fun leftTrigger(event: MotionEvent) {
+        val down = maxOf(event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_BRAKE)) > 0.5f
+        if (down == triggerHeld) return
+        triggerHeld = down
+        if (!covered || rewindHeld != null) {
+            gamepad = true
+            holdRewind(down)
+        }
+    }
+
+    private var triggerHeld = false
+
     /** What is held of a gamepad: its buttons and its d-pad, its stick and its hat. */
     private var padBits = 0
     private var stickBits = 0
@@ -963,7 +1069,13 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         val pad = event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_JOYSTICK)
         val action = if (pad) padAction(event.keyCode) else null
         if (action == PadAction.Panel) {
-            if (down && event.repeatCount == 0 && !editing && !home) showPanel = !showPanel
+            if (down && event.repeatCount == 0 && !editing && !home && rewinding == null) showPanel = !showPanel
+            return true
+        }
+        // (let go while the CPC goes back: that is what ends it)
+        if (action == PadAction.Rewind && (!covered || rewindHeld != null)) {
+            gamepad = true
+            if (event.repeatCount == 0) holdRewind(down)
             return true
         }
         if (covered) return false
@@ -987,6 +1099,8 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         private const val MAX_FILE = 32 * 1024 * 1024
         /** A disc to insert is chosen among this many of the last programs, or from a file. */
         private const val MAX_RECENT = 8
+        /** Between two steps of [Rewinding], while a gamepad's button goes back: four times as fast as time went. */
+        private const val REWIND_STEP = 125L
         /** The instance state's key for [loading]. */
         private const val PENDING_LOAD = "pending_load"
         /** The instance state's keys for [program] and [home]. */

@@ -13,6 +13,9 @@ sealed class PadAction {
     /** The CPC runs fast while held. */
     data object Fast : PadAction()
 
+    /** The CPC goes back in time while held. */
+    data object Rewind : PadAction()
+
     /** The panel opened or closed. */
     data object Panel : PadAction()
 }
@@ -33,6 +36,7 @@ fun padAction(keyCode: Int): PadAction? = when (keyCode) {
     KeyEvent.KEYCODE_BUTTON_START -> PadAction.Key(Keys.RETURN)
     KeyEvent.KEYCODE_BUTTON_L1 -> PadAction.Key(Keys.ONE)
     KeyEvent.KEYCODE_BUTTON_R1 -> PadAction.Fast
+    KeyEvent.KEYCODE_BUTTON_L2 -> PadAction.Rewind
     KeyEvent.KEYCODE_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_MODE -> PadAction.Panel
     else -> null
 }

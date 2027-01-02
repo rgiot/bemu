@@ -7,12 +7,16 @@
     <string name="catalogues">Chercher en ligne</string>
     <string name="keyboard">Clavier</string>
     <string name="fast_forward">Avance rapide</string>
+    <string name="rewind">Retour arrière</string>
+    <string name="seconds_ago">Il y a %1$s s</string>
+    <string name="play_from_here">Jouer d’ici</string>
+    <string name="rewind_nothing">Rien à revoir pour le moment</string>
     <string name="fast_speed">Rapide ×%1$s</string>
     <string name="discs">Disquettes</string>
-    <string name="controls_edit">Placer les commandes</string>
+    <string name="controls_edit">Placer la manette</string>
     <string name="screenshot">Partager l’image</string>
     <string name="screenshot_none">Pas d’image à partager</string>
-    <string name="reset">Redémarrer</string>
+    <string name="reset">Relancer</string>
     <string name="settings">Réglages</string>
     <string name="no_program">Amstrad CPC</string>
     <string name="monitor">Moniteur</string>
@@ -23,6 +27,11 @@
     <string name="model">Modèle</string>
     <string name="crtc">CRTC</string>
     <string name="crtc_auto">Celui du modèle</string>
+    <string name="ram">Mémoire</string>
+    <string name="ram_auto">Celle du modèle</string>
+    <string name="kilobytes">%d Ko</string>
+    <string name="megabytes">%d Mo</string>
+    <string name="machine_kept">Le modèle, le CRTC et la mémoire choisis ici sont gardés pour ce programme.</string>
     <string name="restart_title">Redémarrer le CPC ?</string>
     <string name="restart_text">Ce changement redémarre le CPC. Ce que le programme en cours n’a pas sauvegardé est perdu.</string>
     <string name="restart">Redémarrer</string>
@@ -50,6 +59,8 @@
     <string name="orientation_landscape">Paysage</string>
     <string name="orientation_portrait">Portrait</string>
     <string name="sound">Son</string>
+    <string name="drive_sounds">Bruit du lecteur de disquettes</string>
+    <string name="keyboard_sounds">Bruit du clavier</string>
     <string name="autorun">Lancer seuls les disquettes et les cassettes</string>
     <string name="touch_joystick">Joystick à l’écran</string>
     <string name="vibrate">Vibrer au toucher</string>
@@ -73,8 +84,7 @@
     <string name="copy">Copier</string>
     <string name="copied">Copié</string>
     <string name="close">Fermer</string>
-    <string name="crt_dropped">Moniteur désactivé</string>
-    <string name="crt_dropped_text">Ce téléphone est trop lent pour dessiner l’image du moniteur à la vitesse du CPC : les pixels bruts sont affichés à la place. Vous pouvez choisir à nouveau un moniteur dans le menu.</string>
+    <string name="crt_dropped">Ce téléphone est trop lent pour l’image du moniteur : elle est coupée</string>
     <string name="crt_keep">Garder le moniteur</string>
     <string name="more_discs">%1$d disquettes : changez-en avec Menu, Disquettes</string>
     <string name="in_drive">%1$s dans le lecteur A</string>
@@ -109,6 +119,12 @@
     <string name="replace">Remplacer</string>
     <string name="saved">Sauvé dans %1$d</string>
     <string name="not_restored">Cette sauvegarde ne peut plus être lue</string>
+    <string name="latest_demos">Dernières démos</string>
+    <string name="games_to_play">À jouer tout de suite</string>
+    <string name="your_programs">Vos programmes</string>
+    <string name="see_all">Tout voir</string>
+    <string name="hurry">Ne pas attendre le chargement des jeux</string>
+    <string name="offer">Dernières démos et jeux sur l’accueil</string>
     <string name="demos">Démos</string>
     <string name="games">Jeux</string>
     <string name="joystick_show">Montrer le joystick</string>
@@ -322,5 +338,6 @@
         <item>"ms/image"</item>
         <item>"ms/essai"</item>
         <item>" % de 50.08 Hz"</item>
+        <item>"Retour arrière :"</item>
     </string-array>
 </resources>

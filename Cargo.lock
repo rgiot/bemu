@@ -834,6 +834,7 @@ dependencies = [
  "bemu-firmware",
  "bemu-input",
  "bemu-media",
+ "bemu-rewind",
  "bemu-snapshot",
  "camino",
  "cpclib",

@@ -40,6 +40,8 @@ interface PanelActions {
     fun load()
     fun showKeyboard()
     fun fastForward()
+    /** The last two minutes, to play on from a moment of them. */
+    fun rewind()
     fun discs()
     fun editControls()
     /** The joystick on the screen or not, for the program running. */
@@ -102,6 +104,7 @@ fun PlayerPanel(program: String?, discs: Boolean, joystick: Boolean, settings: S
                     }
                     Tile(R.string.keyboard, tile, onClick = actions::showKeyboard)
                     Tile(R.string.fast_forward, tile, onClick = actions::fastForward)
+                    Tile(R.string.rewind, tile, onClick = actions::rewind)
                     if (discs) Tile(R.string.discs, tile, onClick = actions::discs)
                     Tile(if (joystick) R.string.joystick_hide else R.string.joystick_show, tile) { actions.showJoystick(!joystick) }
                     if (joystick) Tile(R.string.controls_edit, tile, onClick = actions::editControls)
@@ -110,16 +113,20 @@ fun PlayerPanel(program: String?, discs: Boolean, joystick: Boolean, settings: S
                     Tile(R.string.settings, tile, onClick = actions::settings)
                     Tile(R.string.home, tile, onClick = actions::home)
                 }
+                MachineChoices(settings, ::apply)
+                if (program != null) {
+                    Text(
+                        stringResource(R.string.machine_kept),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Choice(stringResource(R.string.monitor), monitorChoices(), settings.monitor) {
                     apply(settings.copy(monitor = it))
                 }
                 if (settings.monitor != "raw") {
                     Toggle(stringResource(R.string.bezel), settings.bezel) { apply(settings.copy(bezel = it)) }
                 }
-                Choice(stringResource(R.string.model), Settings.MODELS.map { it to modelName(it) }, settings.model) {
-                    apply(settings.copy(model = it))
-                }
-                Choice(stringResource(R.string.crtc), crtcChoices(), settings.crtc) { apply(settings.copy(crtc = it)) }
             }
         }
     }

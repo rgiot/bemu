@@ -11,11 +11,13 @@ use std::time::Duration;
 /// A CPC frame: 50.08 Hz.
 const FRAME: Duration = Duration::from_micros(19_968);
 
-/// The frames averaged: 2 s.
+/// The frames averaged: 2 s of them, or 100 when they take less (they then wait for the CPC's time).
+/// In time, not only in frames: a device at 6 frames/s has none to lose before it says so.
 const WINDOW: usize = 100;
+const WINDOW_TIME: Duration = Duration::from_secs(2);
 
 /// How long the phone must stay too slow (or fast enough again) before a change: 3 s.
-const SUSTAINED: usize = 150;
+const SUSTAINED: Duration = Duration::from_secs(3);
 
 /// Below this share of a frame, a phone skipping frames draws them all again.
 const FAST_ENOUGH: f64 = 0.7;
@@ -35,9 +37,11 @@ pub enum Decision {
 pub struct Governor {
     /// The time the last frames took (emulation and drawing, not the waits).
     busy: VecDeque<Duration>,
-    /// Frames in a row too slow, and fast enough.
-    slow: usize,
-    fast: usize,
+    /// How long it has been too slow, and fast enough.
+    slow: Duration,
+    fast: Duration,
+    /// The average that made the last decision.
+    decided_at: Duration,
     /// The detail of the picture is given up.
     detail_dropped: bool,
     /// The CRT may be dropped (not once the user kept it, nor after it was).
@@ -49,8 +53,9 @@ impl Default for Governor {
     fn default() -> Self {
         Self {
             busy: VecDeque::with_capacity(WINDOW),
-            slow: 0,
-            fast: 0,
+            slow: Duration::ZERO,
+            fast: Duration::ZERO,
+            decided_at: Duration::ZERO,
             detail_dropped: false,
             crt_droppable: true,
             skipping: false,
@@ -77,29 +82,39 @@ impl Governor {
         self.busy.iter().sum::<Duration>() / self.busy.len() as u32
     }
 
+    /// The time a frame took when the last decision was made.
+    pub fn decided_at(&self) -> Duration {
+        self.decided_at
+    }
+
     /// Start measuring again (the machine or the display changed, the app came back).
     pub fn reset(&mut self) {
         self.busy.clear();
-        self.slow = 0;
-        self.fast = 0;
+        self.slow = Duration::ZERO;
+        self.fast = Duration::ZERO;
     }
 
     /// A frame took `busy`, `crt` drawn, of a machine that has the `detail` of its picture to
     /// give up or not (the auto precision, see `Motherboard::set_fallback`): what to give up (or
     /// take back).
     pub fn frame(&mut self, busy: Duration, crt: bool, detail: bool) -> Decision {
-        if self.busy.len() == WINDOW {
+        self.busy.push_back(busy);
+        let full = |busy: &VecDeque<Duration>, without: Duration| {
+            busy.len() > WINDOW || busy.iter().sum::<Duration>() - without >= WINDOW_TIME
+        };
+        while self.busy.len() > 1 && full(&self.busy, self.busy[0]) {
             self.busy.pop_front();
         }
-        self.busy.push_back(busy);
-        if self.busy.len() < WINDOW {
+        if self.busy.len() < WINDOW && !full(&self.busy, Duration::ZERO) {
             return Decision::Keep;
         }
         let average = self.average();
         let slow = average > FRAME;
         let fast = average.as_secs_f64() < FRAME.as_secs_f64() * FAST_ENOUGH;
-        self.slow = if slow { self.slow + 1 } else { 0 };
-        self.fast = if fast { self.fast + 1 } else { 0 };
+        // (a frame that took less than the CPC's waited for it)
+        let lasted = busy.max(FRAME);
+        self.slow = if slow { self.slow + lasted } else { Duration::ZERO };
+        self.fast = if fast { self.fast + lasted } else { Duration::ZERO };
         let decision = if self.slow >= SUSTAINED && !self.skipping {
             if detail && !self.detail_dropped {
                 self.detail_dropped = true;
@@ -122,6 +137,7 @@ impl Governor {
         } else {
             return Decision::Keep;
         };
+        self.decided_at = average;
         self.reset();
         decision
     }
@@ -151,7 +167,7 @@ mod tests {
         assert!(run(&mut governor, 30, 100, true).is_empty());
         assert!(run(&mut governor, 10, 200, true).is_empty());
         // too slow for long: the CRT goes, once
-        assert_eq!(run(&mut governor, 30, 400, true), [Decision::DropCrt]);
+        assert_eq!(run(&mut governor, 30, 200, true), [Decision::DropCrt]);
         // still too slow with the raw picture: one frame drawn in two
         assert_eq!(run(&mut governor, 25, 400, false), [Decision::SkipFrames(true)]);
         assert!(governor.skipping());
@@ -169,15 +185,27 @@ mod tests {
                 .collect()
         };
         assert!(run(12, 2000, true).is_empty());
-        // (a decision is made after 5 s too slow, or fast enough: 250 frames)
-        assert_eq!(run(30, 250, true), [Decision::Detail(false)]);
-        assert_eq!(run(28, 250, true), [Decision::DropCrt]);
+        // (a decision is made after 5 s too slow, or fast enough: 250 frames at most)
+        assert_eq!(run(30, 170, true), [Decision::Detail(false)]);
+        assert_eq!(run(28, 185, true), [Decision::DropCrt]);
         assert_eq!(run(25, 250, false), [Decision::SkipFrames(true)]);
         // still slow: nothing more to give up
         assert!(run(25, 1000, false).is_empty());
         assert_eq!(run(8, 250, false), [Decision::SkipFrames(false)]);
         assert_eq!(run(8, 250, false), [Decision::Detail(true)]);
         assert!(run(8, 1000, false).is_empty());
+    }
+
+    /// The slower the device, the fewer frames it has to say so: it is the time that counts. (The
+    /// CI's Android at 6 frames/s kept the CRT for 40 s, and answered nothing.)
+    #[test]
+    fn a_device_far_too_slow_does_not_wait_longer() {
+        let mut governor = Governor::default();
+        let mut seconds = 0.0;
+        while governor.frame(Duration::from_millis(160), true, true) != Decision::DropCrt {
+            seconds += 0.16;
+            assert!(seconds < 11.0, "the CRT still there");
+        }
     }
 
     #[test]

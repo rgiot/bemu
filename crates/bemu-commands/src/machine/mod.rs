@@ -9,7 +9,7 @@ use bemu_firmware::amsdos_file;
 use bemu_basic::autorun::{self, MediaKind};
 use bemu_display::display::{CrtProfile, DisplayMode, Warp};
 use bemu_base::roms::cro::Cro;
-use bemu_chips::fdc::FdcDrive;
+use bemu_chips::fdc::{DriveKind, FdcDrive};
 use crate::frame::FRAME_T_STATES;
 use bemu_input::joystick::JoystickState;
 use bemu_core::mice::Pointer;
@@ -22,7 +22,12 @@ use bemu_basic::typist::Typist;
 use image::RgbImage;
 
 mod config;
+mod heard;
+mod waiting;
+pub use waiting::Hurry;
 pub use config::Config;
+#[cfg(feature = "rewind")]
+mod past;
 
 /// The joystick's bits (see [`Input::joystick`]).
 pub const JOY_UP: u8 = 1;
@@ -298,6 +303,8 @@ pub struct Machine {
     pub motherboard: Motherboard,
     monitor: Monitor,
     typist: Option<Typist>,
+    seen: waiting::Seen,
+    heard: heard::Heard,
     medium: Option<Medium>,
     /// The other discs at hand: those of the archive the medium came from, and those inserted
     /// since ([`Self::insert`]). With the medium, when it is a disc, before them: [`Self::discs`].
@@ -307,6 +314,9 @@ pub struct Machine {
     /// The program running came from the medium: a power on starts it again.
     of_medium: bool,
     audio: Option<AudioConfig>,
+    /// Where the machine was ([`Self::keep_past`]).
+    #[cfg(feature = "rewind")]
+    past: Option<past::Past>,
 }
 
 impl Machine {
@@ -319,11 +329,15 @@ impl Machine {
             motherboard,
             monitor: Monitor::default(),
             typist: None,
+            seen: waiting::Seen::default(),
+            heard: heard::Heard::default(),
             medium: None,
             others: Vec::new(),
             in_drive: None,
             of_medium: false,
             audio: None,
+            #[cfg(feature = "rewind")]
+            past: None,
         })
     }
 
@@ -332,6 +346,9 @@ impl Machine {
     pub fn start_afresh(&mut self, config: Config) -> Result<(), String> {
         let mut machine = Self::new(config.on_the_host_of(&self.config), self.sd.clone())?;
         machine.set_audio(self.audio);
+        #[cfg(feature = "rewind")]
+        machine.keep_past(self.past.is_some());
+        machine.heard = std::mem::take(&mut self.heard);
         *self = machine;
         Ok(())
     }
@@ -547,7 +564,7 @@ impl Machine {
             .collect();
         let fdc = self.motherboard.fdc();
         let two_sides = fdc.image(FdcDrive::A).is_some_and(|disc| disc.is_double_sided());
-        let side = (two_sides && !fdc.drive_kind(FdcDrive::A).is_double_sided())
+        let side = two_sides
             .then(|| if fdc.disc_side(FdcDrive::A) == 0 { 'A' } else { 'B' });
         Discs { discs, side }
     }
@@ -563,7 +580,9 @@ impl Machine {
         }
         let disc = bemu_media::disc_image::load_disc_bytes(bytes, &name, None)?;
         self.keep_drive();
-        self.motherboard.fdc_mut().insert_image(FdcDrive::A, Some(disc));
+        let fdc = self.motherboard.fdc_mut();
+        fdc.set_drive_kind(FdcDrive::A, config::DRIVE);
+        fdc.insert_image(FdcDrive::A, Some(disc));
         self.in_drive = Some(index);
         Ok(name)
     }
@@ -605,13 +624,21 @@ impl Machine {
         self.change_disc(first.expect("discs_of gives a disc"))
     }
 
-    /// The disc of drive A taken out and put back the other side up (a 3" drive has one head:
-    /// the second side of an image is read so). The side now up: `A` or `B`.
+    /// The disc of drive A taken out and put back the other side up: its second side is read by a
+    /// 3" drive, which has one head, until the disc is turned again or changed. The side now up:
+    /// `A` or `B`.
     pub fn turn_disc_over(&mut self) -> Result<char, String> {
-        match self.motherboard.fdc_mut().flip_disc(FdcDrive::A) {
-            Some(0) => Ok('A'),
-            Some(_) => Ok('B'),
-            None => Err("no disc to turn over in drive A".to_owned()),
+        let fdc = self.motherboard.fdc_mut();
+        if fdc.image(FdcDrive::A).is_none() {
+            return Err("no disc to turn over in drive A".to_owned());
+        }
+        fdc.set_drive_kind(FdcDrive::A, DriveKind::ThreeInch);
+        match fdc.flip_disc(FdcDrive::A) {
+            Some(0) => {
+                fdc.set_drive_kind(FdcDrive::A, config::DRIVE);
+                Ok('A')
+            }
+            _ => Ok('B'),
         }
     }
 
@@ -804,6 +831,9 @@ impl Machine {
             machine.reset()?;
         }
         machine.set_audio(self.audio);
+        #[cfg(feature = "rewind")]
+        machine.keep_past(self.past.is_some());
+        machine.heard = std::mem::take(&mut self.heard);
         *self = machine;
         Ok(())
     }
@@ -832,7 +862,7 @@ impl Machine {
             machine.change_disc(index).ok()?;
         }
         if state.turned_over {
-            machine.motherboard.fdc_mut().flip_disc(FdcDrive::A);
+            machine.turn_disc_over().ok()?;
         }
         bemu_snapshot::snapshot::load_sna_bytes(&mut machine.motherboard, &sna).ok()?;
         Some(machine)
@@ -903,7 +933,12 @@ impl Machine {
     /// One frame of the machine, `input` held: its picture (none when the CRTC made none).
     pub fn run_frame(&mut self, input: &Input) -> Option<RgbImage> {
         self.apply(input);
-        crate::frame::run_frame(&mut self.motherboard, &mut self.monitor, None, None, 2 * FRAME_T_STATES)
+        #[cfg(feature = "rewind")]
+        self.before_running();
+        let picture = crate::frame::run_frame(&mut self.motherboard, &mut self.monitor, None, None, 2 * FRAME_T_STATES);
+        #[cfg(feature = "rewind")]
+        self.after_running();
+        picture
     }
 
     /// One frame nobody sees: no pixels are generated (the sync, the sound and the interrupts go on).
@@ -914,18 +949,92 @@ impl Machine {
             return;
         }
         self.apply(input);
+        #[cfg(feature = "rewind")]
+        self.before_running();
         crate::frame::run_hidden(&mut self.motherboard, &mut self.monitor);
-    }
-
-    /// The sound of the frames run since the last call (stereo, interleaved).
-    pub fn take_audio(&mut self) -> Vec<f32> {
-        self.motherboard.take_audio_samples()
+        #[cfg(feature = "rewind")]
+        self.after_running();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "rewind")]
+    #[test]
+    fn a_player_goes_back() {
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        machine.keep_past(true);
+        let input = Input::default();
+        for _ in 0..100 {
+            machine.run_frame(&input);
+        }
+        // (RAM nothing uses)
+        let value = |machine: &Machine| machine.motherboard.read_byte(0x9000);
+        for n in 0..200u8 {
+            machine.motherboard.write_byte(0x9000, n);
+            machine.run_frame(&input);
+        }
+        let now = (machine.motherboard.t_state_counter().value(), machine.motherboard.ram_dump());
+        assert!(machine.past() > 5.0, "{}", machine.past());
+        assert!(machine.go_back(2.0).unwrap().is_some());
+        let then = value(&machine);
+        assert!((95..=102).contains(&then), "{then}");
+        // what came after is still there, to the instruction
+        machine.go_back(0.0).unwrap();
+        assert!(now == (machine.motherboard.t_state_counter().value(), machine.motherboard.ram_dump()));
+        // played on from a time of the past, it is not any more: another future is
+        machine.go_back(2.0).unwrap();
+        for _ in 0..30 {
+            machine.run_frame(&input);
+        }
+        machine.go_back(0.0).unwrap();
+        assert_eq!(value(&machine), then);
+        machine.go_back(1.6).unwrap();
+        assert!((then - 55..then).contains(&value(&machine)), "{}", value(&machine));
+    }
+
+    /// What the player held is in the past: a replay goes where the machine went.
+    #[cfg(feature = "rewind")]
+    #[test]
+    fn the_keys_held_are_in_the_past() {
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        machine.keep_past(true);
+        let input = Input::default();
+        for frame in 0..200 {
+            input.key(69, frame / 7 % 2 == 1);
+            machine.run_frame(&input);
+        }
+        let now = machine.motherboard.ram_dump();
+        machine.go_back(1.5).unwrap();
+        assert!(now != machine.motherboard.ram_dump());
+        machine.go_back(0.0).unwrap();
+        assert!(now == machine.motherboard.ram_dump());
+    }
+
+    #[cfg(feature = "rewind")]
+    #[test]
+    fn another_program_has_no_past() {
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        machine.keep_past(true);
+        let input = Input::default();
+        for _ in 0..100 {
+            machine.run_frame_hidden(&input);
+        }
+        assert!(machine.past() > 1.5);
+        machine.reset().unwrap();
+        machine.run_frame(&input);
+        assert!(machine.past() < 0.1);
+        machine.start_afresh(Config::default()).unwrap();
+        assert!(machine.past() == 0.0 && machine.go_back(1.0).is_err());
+        machine.load("game.dsk", game_disc()).unwrap();
+        machine.run_frame(&input);
+        // (the autorun is being typed)
+        assert_eq!(machine.past(), 0.0);
+        machine.keep_past(false);
+        assert!(machine.go_back(1.0).is_err());
+    }
 
     fn sd() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("bemu-machine-{}", std::process::id()));
@@ -934,7 +1043,7 @@ mod tests {
     }
 
     /// A data disc with GAME.BIN: LD A,&42 : LD (&9000),A : DI : JR $.
-    fn game_disc() -> Vec<u8> {
+    pub(super) fn game_disc() -> Vec<u8> {
         use cpclib_amsdos::{AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut};
         let mut disc = cpclib_disc::builder::single_head_data_dsk();
         let name = AmsdosFileName::try_from("GAME.BIN").unwrap();
@@ -1407,7 +1516,13 @@ mod tests {
         assert_eq!(machine.discs().side, Some('A'));
         assert_eq!(machine.turn_disc_over(), Ok('B'));
         assert_eq!(machine.discs().side, Some('B'));
+        // (its second side is the one a 3" drive reads, saved and restored so)
+        let dir = sd().join("state-side");
+        machine.save_state(&dir).unwrap();
+        assert_eq!(Machine::restore(Config::default(), sd(), &dir).unwrap().discs().side, Some('B'));
+        Machine::forget_state(&dir);
         assert_eq!(machine.turn_disc_over(), Ok('A'));
+        assert_eq!(machine.motherboard.fdc().drive_kind(FdcDrive::A), config::DRIVE, "both its sides read");
     }
 
     #[test]

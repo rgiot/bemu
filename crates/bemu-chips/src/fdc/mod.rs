@@ -726,6 +726,11 @@ impl Fdc {
         self.drives[drive_of(unit)].track
     }
 
+    /// Whether a command is under way (CB of the main status register).
+    pub fn busy(&self) -> bool {
+        self.read_status() & msr::CB != 0
+    }
+
     pub fn motor(&self) -> bool {
         self.motor
     }

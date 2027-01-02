@@ -4,7 +4,7 @@
     python3 tools/build_site.py --pkg bemu-web/pkg --out _site
 
 The folder holds site/ (the page, its scripts and site/catalog.json), the web library (the
-`pkg` that bemu-web/build.sh makes), the screenshots the first tab shows, and the validation
+`pkg` that bemu-web/build.sh makes), the screenshots the first two tabs show, and the validation
 files the catalog names, at their paths in the repository (the page fetches them there). The
 commit it is made from is shown at the top of the page, so that a report says which bemu ran.
 """
@@ -20,6 +20,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SCREENSHOTS = ["hbl.webp", "batman-dots.jpg", "oc4-last.jpg", "madness.jpg", "eerie.jpg", "symbos.jpg", "overlay.jpg"]
+# the Android app's, for its tab
+ANDROID = "android"
 KINDS = {"csl", "disc", "tape", "snapshot", "cartridge"}
 
 
@@ -88,6 +90,7 @@ def main():
     (args.out / "screenshots").mkdir()
     for name in SCREENSHOTS:
         shutil.copy2(ROOT / "doc" / "screenshots" / name, args.out / "screenshots" / name)
+    shutil.copytree(ROOT / "doc" / "screenshots" / ANDROID, args.out / "screenshots" / ANDROID)
 
     catalog = json.loads((ROOT / "site" / "catalog.json").read_text())
     missing = []

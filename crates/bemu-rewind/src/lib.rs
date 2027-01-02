@@ -603,6 +603,16 @@ impl Timeline {
         }
     }
 
+    /// [`Self::new`], for a host that shows the picture of the time gone to: a seek replays from
+    /// two frames before it. The monitor takes the first VSYNC it meets as a frame's start
+    /// (`AnyMonitor::resync`), so one whole frame is drawn before the one the machine stops in,
+    /// which is what shows under the beam.
+    pub fn drawn(budget: usize) -> Self {
+        let mut timeline = Self::new(budget);
+        timeline.set_lead_in(2 * FRAME_T_STATES);
+        timeline
+    }
+
     /// Keep the RAM of every checkpoint of the last `recent` T-states, and beyond once in
     /// `sparse` T-states at most (`sparse` 0: every checkpoint keeps it).
     pub fn set_thinning(&mut self, recent: usize, sparse: usize) {

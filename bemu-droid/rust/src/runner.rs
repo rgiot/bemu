@@ -14,7 +14,7 @@ use crate::audio::AudioOut;
 use crate::Config;
 use crate::gfx::Renderer;
 use crate::governor::{Decision, Governor};
-use crate::{Input, Machine};
+use crate::{Hurry, Input, Machine};
 use crate::performance::Performance;
 
 /// A frame of the CPC: 50.08 Hz.
@@ -51,6 +51,12 @@ pub enum Command {
     Reset,
     /// Fast forward, without sound, or back to the speed of a CPC.
     Fast(bool),
+    /// What of the waits is skipped.
+    Hurry(Hurry),
+    /// How many seconds the machine can go back (see `Machine::past`).
+    Past(Sender<f32>),
+    /// The machine as it was so many seconds ago, shown, and run from there once not paused any more.
+    GoBack(f32, Sender<Result<(), String>>),
     /// The picture now shown, without the monitor, as a PNG (none: the CRTC makes none).
     Picture(Sender<Option<Vec<u8>>>),
     Configure(Config, Sender<Result<(), String>>),
@@ -87,8 +93,9 @@ pub fn spawn(config: Config, sd: PathBuf, state: PathBuf, input: Arc<Input>) -> 
             }
             Machine::forget_state(&state);
             match restored.map(Ok).unwrap_or_else(|| Machine::new(config, sd)) {
-            Ok(machine) => {
+            Ok(mut machine) => {
                 let _ = built.send(Ok(()));
+                machine.keep_past(true);
                 Runner::new(machine, input, state).run(receiver)
             }
             Err(e) => {
@@ -122,6 +129,8 @@ struct Runner {
     reports: u32,
     /// What a phone too slow gives up.
     governor: Governor,
+    /// The monitor given up, to take back if the user keeps it.
+    dropped: Option<String>,
     /// Frames run, for the skipping (one in two drawn).
     frames: u64,
     /// Where the machine is saved.
@@ -133,6 +142,9 @@ struct Runner {
     size: (u32, u32),
     paused: bool,
     fast: bool,
+    hurry: Hurry,
+    /// A wait is being skipped.
+    hurries: bool,
     /// Since when the speed of the fast forward is measured, and the frames run since.
     fast_measure: (Instant, u32),
     audio: Option<AudioOut>,
@@ -150,6 +162,7 @@ impl Runner {
             machine,
             reports: 0,
             governor: Governor::default(),
+            dropped: None,
             frames: 0,
             state,
             input,
@@ -158,6 +171,8 @@ impl Runner {
             size: (1, 1),
             paused: false,
             fast: false,
+            hurry: Hurry::default(),
+            hurries: false,
             fast_measure: (Instant::now(), 0),
             audio: None,
             next_frame: Instant::now(),
@@ -227,7 +242,15 @@ impl Runner {
                 }
                 continue;
             }
-            if self.fast {
+            let hurries = !self.fast && self.machine.waiting(self.hurry, &self.input);
+            if self.hurries && !hurries {
+                self.back_to_normal();
+            }
+            if hurries && !self.hurries {
+                self.fast_measure = (Instant::now(), 0);
+            }
+            self.hurries = hurries;
+            if self.fast || hurries {
                 self.fast_frames();
             } else {
                 self.frame();
@@ -252,7 +275,15 @@ impl Runner {
         }
     }
 
-    /// Some frames as fast as the phone runs them, the last one drawn, their sound dropped.
+    /// The pace of a CPC from now on.
+    fn back_to_normal(&mut self) {
+        self.machine.motherboard.set_fallback(bemu::motherboard::Fallback::None);
+        self.next_frame = Instant::now();
+        self.governor.reset();
+        self.reset_performance();
+    }
+
+    /// Some frames as fast as the phone runs them, the last one drawn, the CPC's sound dropped.
     fn fast_frames(&mut self) {
         let start = Instant::now();
         self.machine.motherboard.set_fallback(bemu::motherboard::Fallback::Accelerated);
@@ -260,7 +291,15 @@ impl Runner {
             self.machine.run_frame_hidden(&self.input);
         }
         let picture = self.machine.run_frame(&self.input);
-        self.machine.take_audio();
+        match &self.audio {
+            // (a wait skipped: the drive is heard at work, at the host's pace)
+            Some(audio) if !self.fast => {
+                let missing = Pacing::DESKTOP.target.saturating_sub(audio.buffered()).as_secs_f64();
+                let samples = self.machine.take_drive_audio((missing * f64::from(audio.config().sample_rate)) as usize);
+                audio.push(&samples, Pacing::DESKTOP.max);
+            }
+            _ => drop(self.machine.take_drive_audio(0)),
+        }
         self.frames += u64::from(FAST_FRAMES);
         let (mode, warp) = self.machine.display();
         self.gfx.show(picture, mode, warp);
@@ -366,10 +405,22 @@ impl Runner {
             Command::Fast(fast) => {
                 self.fast = fast;
                 self.fast_measure = (Instant::now(), 0);
-                self.machine.motherboard.set_fallback(bemu::motherboard::Fallback::None);
+                self.back_to_normal();
+            }
+            Command::Hurry(hurry) => self.hurry = hurry,
+            Command::Past(reply) => {
+                let _ = reply.send(self.machine.past());
+            }
+            Command::GoBack(seconds, reply) => {
+                let result = self.machine.go_back(seconds).map(|picture| {
+                    let (mode, warp) = self.machine.display();
+                    self.gfx.show(picture, mode, warp);
+                });
+                if let Err(e) = &result {
+                    log::warn!("not back: {e}");
+                }
                 self.next_frame = Instant::now();
-                self.governor.reset();
-                self.reset_performance();
+                let _ = reply.send(result);
             }
             Command::Picture(reply) => {
                 let _ = reply.send(self.picture());
@@ -387,7 +438,10 @@ impl Runner {
             }
             Command::KeepCrt => {
                 self.governor.crt_droppable = false;
-                self.machine.config.display = "ctm".to_owned();
+                // (the monitor there was: a green one is not the colour one)
+                if let Some(display) = self.dropped.take() {
+                    self.machine.config.display = display;
+                }
                 self.governor.reset();
                 self.reset_performance();
             }
@@ -486,12 +540,12 @@ impl Runner {
         let changed = match decision {
             Decision::Keep => false,
             Decision::Detail(kept) => {
-                log::warn!("{:?} a frame: the detail of the picture kept: {kept}", self.governor.average());
+                log::warn!("{:?} a frame: the detail of the picture kept: {kept}", self.governor.decided_at());
                 true
             }
             Decision::DropCrt => {
-                log::warn!("{:?} a frame with the CRT: the picture raw", self.governor.average());
-                self.machine.config.display = "raw".to_owned();
+                log::warn!("{:?} a frame with the CRT: the picture raw", self.governor.decided_at());
+                self.dropped = Some(std::mem::replace(&mut self.machine.config.display, "raw".to_owned()));
                 self.input.crt_dropped.store(true, std::sync::atomic::Ordering::Relaxed);
                 true
             }
@@ -535,6 +589,10 @@ impl Runner {
                 None if self.machine.config.audio => "requested, unavailable".to_owned(),
                 None => "off".to_owned(),
             };
+            let past = self.machine.past_cost().map_or_else(String::new, |(time, memory)| {
+                format!("\nRewind: {time:.2} ms/frame, {memory:.1} MB")
+            });
+            let performance = performance + &past;
             let report = format!(
                 "{}\nDisplay requested: {} | frame skipping: {}\nSound: {}\n{}\nDraw submission is CPU time, not GPU execution time.",
                 self.gfx.diagnostics(), self.machine.config.display, self.governor.skipping(), sound, performance

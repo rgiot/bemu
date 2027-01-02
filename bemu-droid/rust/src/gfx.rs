@@ -311,6 +311,10 @@ pub struct Renderer {
     draw_micros: Arc<AtomicU64>,
     /// Where the last picture was drawn, kept by the drawing thread (see [`Gfx::placed`]).
     placed: Arc<Mutex<Option<[f32; 4]>>>,
+    /// What [`Gfx::diagnostics`] said after the last draw, kept as `placed` is.
+    drawn_with: Arc<Mutex<String>>,
+    /// A surface is drawn in.
+    attached: std::cell::Cell<bool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -320,8 +324,10 @@ impl Default for Renderer {
         let slot = Arc::new((Mutex::new(Slot::default()), Condvar::new()));
         let draw_micros = Arc::new(AtomicU64::new(0));
         let placed = Arc::new(Mutex::new(None));
+        let drawn_with = Arc::new(Mutex::new(String::new()));
         let thread = {
             let (gfx, slot, draw_micros, placed) = (gfx.clone(), slot.clone(), draw_micros.clone(), placed.clone());
+            let drawn_with = drawn_with.clone();
             std::thread::Builder::new()
                 .name("bemu-render".to_owned())
                 .spawn(move || loop {
@@ -343,6 +349,7 @@ impl Default for Renderer {
                         let mut gfx = gfx.lock().unwrap_or_else(|e| e.into_inner());
                         let result = gfx.show(job.frame.as_ref(), job.mode, job.warp);
                         *placed.lock().unwrap_or_else(|e| e.into_inner()) = gfx.placed();
+                        *drawn_with.lock().unwrap_or_else(|e| e.into_inner()) = gfx.diagnostics();
                         result
                     };
                     if let Err(e) = result {
@@ -354,7 +361,7 @@ impl Default for Renderer {
                 })
                 .ok()
         };
-        Self { gfx, slot, draw_micros, placed, thread }
+        Self { gfx, slot, draw_micros, placed, drawn_with, attached: std::cell::Cell::new(false), thread }
     }
 }
 
@@ -374,17 +381,19 @@ impl Renderer {
     }
 
     pub fn attached(&self) -> bool {
-        self.gfx().attached()
+        self.attached.get()
     }
 
     pub fn has_crt(&self) -> bool {
         self.gfx().has_crt()
     }
 
+    /// What the last picture was drawn with, without waiting for a draw: the emulation stopped
+    /// for as long as a slow GPU takes, and with it whatever the app asked of it.
     pub fn diagnostics(&self) -> String {
         format!(
             "{}\nDraw on its thread: {:.1} ms/picture",
-            self.gfx().diagnostics(),
+            self.drawn_with.lock().unwrap_or_else(|e| e.into_inner()),
             self.draw_micros.load(Ordering::Relaxed) as f64 / 1000.0
         )
     }
@@ -392,12 +401,17 @@ impl Renderer {
     /// # Safety
     /// See [`Gfx::attach`].
     pub unsafe fn attach(&self, window: Window, size: (u32, u32)) -> Result<(), String> {
-        unsafe { self.gfx().attach(window, size) }
+        let mut gfx = self.gfx();
+        let result = unsafe { gfx.attach(window, size) };
+        self.attached.set(gfx.attached());
+        *self.drawn_with.lock().unwrap_or_else(|e| e.into_inner()) = gfx.diagnostics();
+        result
     }
 
     pub fn detach(&self) {
         self.slot.0.lock().unwrap_or_else(|e| e.into_inner()).job = None;
         self.gfx().detach();
+        self.attached.set(false);
     }
 
     pub fn resize(&self, size: (u32, u32)) {

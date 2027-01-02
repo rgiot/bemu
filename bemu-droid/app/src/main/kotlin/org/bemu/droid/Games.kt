@@ -14,7 +14,10 @@ data class Game(
     val title: String,
     /** Its names, as [Games.plain] makes them. */
     val names: Set<String>,
-    /** The keys shown as buttons: what is written on each, and its number. */
+    /**
+     * The keys shown as buttons: what is written on each, and its number. Those the game asks for, then
+     * those of the trainer of its disc ("infinite lives? Y/N").
+     */
     val keys: List<Pair<String, Int>> = emptyList(),
     /** The key held for each bit of the joystick ([Joystick]); empty: the game reads the joystick. */
     val stick: Map<Int, Int> = emptyMap(),
@@ -39,7 +42,13 @@ data class Game(
         return layout.copy(
             keys = layout.keys + more.mapIndexed { index, (label, number) ->
                 // (landscape: down the left edge, above the stick; portrait: under the picture)
-                val spot = if (landscape) Spot(0.05f + 0.09f * (index / 3), 0.09f + 0.15f * (index % 3)) else Spot(0.08f + 0.14f * (index % 5), 0.47f + 0.08f * (index / 5))
+                // many of them: smaller, and closer
+                val spot = when {
+                    landscape && more.size > 6 -> Spot(0.04f + 0.07f * (index / 4), 0.07f + 0.115f * (index % 4), 0.78f)
+                    landscape -> Spot(0.05f + 0.09f * (index / 3), 0.09f + 0.15f * (index % 3))
+                    more.size > 10 -> Spot(0.07f + 0.123f * (index % 8), 0.45f + 0.06f * (index / 8), 0.8f)
+                    else -> Spot(0.08f + 0.14f * (index % 5), 0.47f + 0.08f * (index / 5))
+                }
                 KeyButton(label, number, spot)
             },
         )
@@ -92,7 +101,7 @@ class Games(private val games: List<Game>) {
         private fun read(o: JSONObject): Game {
             val title = o.getString("title")
             val names = listOf(title) + o.optJSONArray("names").strings()
-            val keys = o.optJSONArray("keys").strings().map { it to requireNotNull(numberOf(it)) { "$title: no key $it" } }
+            val keys = (o.optJSONArray("keys").strings() + o.optJSONArray("trainer").strings()).distinct().sortedBy(::place).map { it to requireNotNull(numberOf(it)) { "$title: no key $it" } }
             val stick = o.optJSONObject("stick")
             return Game(
                 title,
@@ -110,6 +119,14 @@ class Games(private val games: List<Game>) {
         }
 
         private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { getString(it) }
+
+        /** The answers first (yes in English or French, no), the digits in their order, then the others as they are listed. */
+        private fun place(label: String): Int = when {
+            label == "Y" || label == "O" -> 0
+            label == "N" -> 1
+            label.length == 1 && label[0].isDigit() -> 2 + label.toInt()
+            else -> 12
+        }
 
         /** The number of the key [label] says, as on the English keyboard. */
         private fun numberOf(label: String): Int? =

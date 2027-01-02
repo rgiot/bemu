@@ -8,6 +8,10 @@
     <string name="catalogues">Find online</string>
     <string name="keyboard">Keyboard</string>
     <string name="fast_forward">Fast forward</string>
+    <string name="rewind">Rewind</string>
+    <string name="seconds_ago">%1$s s ago</string>
+    <string name="play_from_here">Play from here</string>
+    <string name="rewind_nothing">Nothing to go back to yet</string>
     <string name="fast_speed">Fast ×%1$s</string>
     <string name="discs">Discs</string>
     <string name="controls_edit">Move the controls</string>
@@ -24,6 +28,11 @@
     <string name="model">Model</string>
     <string name="crtc">CRTC</string>
     <string name="crtc_auto">The model’s</string>
+    <string name="ram">RAM</string>
+    <string name="ram_auto">The model’s</string>
+    <string name="kilobytes">%d KB</string>
+    <string name="megabytes">%d MB</string>
+    <string name="machine_kept">The model, the CRTC and the RAM chosen here are kept for this program.</string>
     <string name="restart_title">Restart the CPC?</string>
     <string name="restart_text">This change restarts the CPC. What the program running has not saved is lost.</string>
     <string name="restart">Restart</string>
@@ -51,6 +60,8 @@
     <string name="orientation_landscape">Landscape</string>
     <string name="orientation_portrait">Portrait</string>
     <string name="sound">Sound</string>
+    <string name="drive_sounds">The disc drive heard</string>
+    <string name="keyboard_sounds">The keyboard heard</string>
     <string name="autorun">Start discs and tapes by themselves</string>
     <string name="touch_joystick">Joystick on the screen</string>
     <string name="vibrate">Vibrate when touched</string>
@@ -74,8 +85,7 @@
     <string name="copy">Copy</string>
     <string name="copied">Copied</string>
     <string name="close">Close</string>
-    <string name="crt_dropped">Monitor turned off</string>
-    <string name="crt_dropped_text">This phone is too slow to draw the monitor’s picture at the CPC’s speed: the raw pixels are shown instead. You can choose a monitor again in the menu.</string>
+    <string name="crt_dropped">This phone is too slow for the monitor’s picture: it is turned off</string>
     <string name="crt_keep">Keep the monitor</string>
     <string name="more_discs">%1$d discs: change them with Menu, Discs</string>
     <string name="in_drive">%1$s in drive A</string>
@@ -110,6 +120,12 @@
     <string name="replace">Replace</string>
     <string name="saved">Saved in %1$d</string>
     <string name="not_restored">This save cannot be read any more</string>
+    <string name="latest_demos">Latest demos</string>
+    <string name="games_to_play">Games to play now</string>
+    <string name="your_programs">Your programs</string>
+    <string name="see_all">See all</string>
+    <string name="hurry">No waiting for a game to load</string>
+    <string name="offer">Latest demos and games on the home screen</string>
     <string name="demos">Demos</string>
     <string name="games">Games</string>
     <string name="joystick_show">Show the joystick</string>
@@ -323,5 +339,6 @@
         <item>"ms/frame"</item>
         <item>"ms/attempt"</item>
         <item>"% of 50.08 Hz"</item>
+        <item>"Rewind:"</item>
     </string-array>
 </resources>

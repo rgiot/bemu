@@ -22,6 +22,8 @@ bemu-snapshot = { workspace = true }
 bemu-debug = { workspace = true }
 # the debugger (the `debug` feature), its past kept (`rewind`)
 bemu-debug-server = { workspace = true, optional = true }
+# the past of the machine, gone back in by the debugger and by a player
+bemu-rewind = { workspace = true, optional = true }
 bemu-display = { workspace = true }
 bemu-ext-dmp2000 = { workspace = true }
 bemu-ext-m4 = { workspace = true, optional = true }
@@ -74,8 +76,8 @@ zip = { workspace = true, features = ["deflate"] }
 default = ["debug", "rewind"]
 # the debugger: breakpoints, steps, the debug API's commands (not on Android)
 debug = ["dep:bemu-debug-server"]
-# Debug > Step back: the machine's past kept (not on Android)
-rewind = ["debug", "bemu-debug-server/rewind"]
+# the machine's past kept: the debugger's Debug > Step back, the player's rewind (Android)
+rewind = ["dep:bemu-rewind", "bemu-debug-server?/rewind"]
 # the extensions the commands plug, configure and show
 ext-playcity = ["bemu-core/ext-playcity"]
 ext-play2cpc = ["bemu-core/ext-play2cpc", "ext-playcity"]

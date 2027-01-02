@@ -74,7 +74,10 @@ interface HomeActions {
     fun favourite(program: Program, favourite: Boolean)
     fun remove(program: Program)
     fun openFile()
-    fun catalogues()
+    /** The catalogues, [shelf] first. */
+    fun catalogues(shelf: Shelf)
+    /** The sheet of [found], to start it from. */
+    fun open(found: Found)
     /** A CPC with nothing in it. */
     fun basic()
     fun settings()
@@ -83,12 +86,15 @@ interface HomeActions {
 /** Searched from this many programs on: fewer are all in sight. */
 private const val SEARCH_FROM = 7
 
+/** What the home screen offers of the catalogues; [known]: the game of the list that a program is, if it is one. */
+class Offer(val demos: List<Found>, val games: List<Found>, val catalogues: Catalogues, val known: (Program) -> Game? = { null })
+
 /**
- * What the app opens on: the program left last, one touch away, then all those opened before.
- * [busy]: something is being started.
+ * What the app opens on: the program left last, one touch away, what is [offer]ed, then all the
+ * programs opened before. [busy]: something is being started.
  */
 @Composable
-fun HomeScreen(programs: List<Program>, busy: Boolean, actions: HomeActions) {
+fun HomeScreen(programs: List<Program>, busy: Boolean, actions: HomeActions, offer: Offer? = null) {
     var text by rememberSaveable { mutableStateOf("") }
     // (on a phone held sideways, the height is for the programs)
     val wide = LocalConfiguration.current.screenWidthDp >= 600
@@ -118,6 +124,20 @@ fun HomeScreen(programs: List<Program>, busy: Boolean, actions: HomeActions) {
                     }
                     last?.let { LastProgram(it, actions) }
                     if (!wide) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Ways(actions) }
+                    offer?.demos?.takeIf { it.isNotEmpty() }?.let {
+                        HomeShelf(stringResource(R.string.latest_demos), it, offer.catalogues, actions::open) { actions.catalogues(Shelf.DEMOS) }
+                    }
+                    offer?.games?.takeIf { it.isNotEmpty() }?.let {
+                        HomeShelf(stringResource(R.string.games_to_play), it, offer.catalogues, actions::open) { actions.catalogues(Shelf.GAMES) }
+                    }
+                    if (offer != null && programs.isNotEmpty()) {
+                        Text(
+                            stringResource(R.string.your_programs),
+                            Modifier.padding(top = 8.dp),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                     if (programs.size >= SEARCH_FROM) {
                         OutlinedTextField(
                             text,
@@ -137,7 +157,7 @@ fun HomeScreen(programs: List<Program>, busy: Boolean, actions: HomeActions) {
                 }
             }
             val shown = Library.search(programs, if (programs.size >= SEARCH_FROM) text else "")
-            items(shown, key = { it.id }) { ProgramCard(it, actions) }
+            items(shown, key = { it.id }) { ProgramCard(it, actions, offer) }
         }
         if (busy) {
             // (touches wait too)
@@ -152,7 +172,7 @@ fun HomeScreen(programs: List<Program>, busy: Boolean, actions: HomeActions) {
 @Composable
 private fun Ways(actions: HomeActions) {
     FilledTonalButton(onClick = actions::openFile) { Text(stringResource(R.string.open_file)) }
-    FilledTonalButton(onClick = actions::catalogues) { Text(stringResource(R.string.catalogues)) }
+    FilledTonalButton(onClick = { actions.catalogues(Shelf.DEMOS) }) { Text(stringResource(R.string.catalogues)) }
     FilledTonalButton(onClick = actions::basic) { Text("BASIC") }
 }
 
@@ -184,7 +204,7 @@ private fun LastProgram(program: Program, actions: HomeActions) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ProgramCard(program: Program, actions: HomeActions) {
+private fun ProgramCard(program: Program, actions: HomeActions, offer: Offer?) {
     var menu by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     Column(
@@ -193,7 +213,12 @@ private fun ProgramCard(program: Program, actions: HomeActions) {
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .combinedClickable(onLongClick = { menu = true }) { actions.resume(program) },
     ) {
-        Picture(Program.picture(program.auto), program.title, Modifier.fillMaxWidth())
+        // (a game left in the menu of who cracked it would look like all the others)
+        val game = remember(program, offer) { offer?.known?.invoke(program)?.id }
+        val own by produceState(game?.let { Pictures.known(Games.SOURCE, it) }, game) {
+            if (game != null && offer != null) value = Pictures.of(offer.catalogues, Games.SOURCE, game)
+        }
+        own?.let { Shot(it, Modifier.fillMaxWidth()) } ?: Picture(Program.picture(program.auto), program.title, Modifier.fillMaxWidth())
         Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 if (program.favourite) "★ ${program.title}" else program.title,

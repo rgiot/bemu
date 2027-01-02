@@ -15,6 +15,7 @@
     <a class="brand" href="#about"><img src="favicon.png" width="32" height="32" alt="">bemu<small>Amstrad CPC &amp; CPC+</small></a>
     <nav class="tabs" role="tablist" aria-label="Sections">
       <a role="tab" href="#about" id="tab-about" aria-controls="about">bemu on your page</a>
+      <a role="tab" href="#android" id="tab-android" aria-controls="android">Android</a>
       <a role="tab" href="#full" id="tab-full" aria-controls="full">Full emulator</a>
       <a role="tab" href="#light" id="tab-light" aria-controls="light">Light embedding</a>
       <a role="tab" href="#validation" id="tab-validation" aria-controls="validation">Validation content</a>
@@ -73,7 +74,7 @@
       (the application), <a href="https://github.com/rgiot/bemu/releases/download/latest/bemu-macos-arm64.tar.gz">bemu-macos-arm64.tar.gz</a> (the program alone)</li>
     <li>Windows x86-64: <a href="https://github.com/rgiot/bemu/releases/download/latest/bemu-windows-x86_64.zip">bemu-windows-x86_64.zip</a>,
       ARM64: <a href="https://github.com/rgiot/bemu/releases/download/latest/bemu-windows-aarch64.zip">bemu-windows-aarch64.zip</a></li>
-    <li>Android: <a href="https://github.com/rgiot/bemu/releases/download/latest/bemu-droid.apk">bemu-droid.apk</a></li>
+    <li>Android: <a href="https://github.com/rgiot/bemu/releases/download/latest/bemu-droid.apk">bemu-droid.apk</a> (<a href="#android">what it does</a>)</li>
     <li>RetroArch core: <a href="https://github.com/rgiot/bemu/releases/download/latest/bemu-libretro-linux-x86_64.tar.gz">Linux</a>,
       <a href="https://github.com/rgiot/bemu/releases/download/latest/bemu-libretro-macos-arm64.tar.gz">macOS</a>,
       <a href="https://github.com/rgiot/bemu/releases/download/latest/bemu-libretro-windows-x86_64.zip">Windows</a></li>
@@ -150,7 +151,87 @@
   </div>
 </section>
 
-<!-- 2: the emulator with its own menus, a lot plugged -->
+<!-- 2: the Android app -->
+<section role="tabpanel" id="android" aria-labelledby="tab-android" hidden>
+  <div class="hero">
+    <div>
+      <h1>bemu on Android</h1>
+      <p class="lead">Watch the latest demos and play the classics on your phone: tap one, and it starts. The app
+        runs the same emulator as the desktop version.</p>
+      <div class="cta">
+        <a class="primary" href="https://github.com/rgiot/bemu/releases/download/latest/bemu-droid-arm64.apk">Download for most phones</a>
+        <a href="https://github.com/rgiot/bemu/releases/download/latest/bemu-droid.apk">For any device</a>
+        <a href="#android-install">How to install it</a>
+      </div>
+      <p class="note">Free, without ads. It needs Android 8 or newer.</p>
+    </div>
+    <figure class="device">
+      <img src="screenshots/android/demo.webp" alt="A phone held sideways, showing the Batman Forever demo inside the frame of an Amstrad monitor" width="1336" height="616">
+      <figcaption>Batman Forever, with the optional frame of a CTM644 monitor</figcaption>
+    </figure>
+  </div>
+
+  <h2>Tap and play</h2>
+  <div class="phones">
+    <figure><img src="screenshots/android/home.webp" alt="The home screen: the last game with a Resume button, games to play and the programs opened before" width="616" height="1336" loading="lazy">
+      <figcaption><strong>Home.</strong> Every program goes on where you left it. Games to try change each day.</figcaption></figure>
+    <figure><img src="screenshots/android/games.webp" alt="The list of games, each with its picture" width="616" height="1336" loading="lazy">
+      <figcaption><strong>100 games checked.</strong> Each one was started in bemu, and comes with its picture.</figcaption></figure>
+    <figure><img src="screenshots/android/game.webp" alt="Gryzor above a joystick, two fire buttons and the keys Y, N and SPACE" width="616" height="1336" loading="lazy">
+      <figcaption><strong>The keys each game needs.</strong> Here Y and N answer the trainer: infinite lives?</figcaption></figure>
+    <figure><img src="screenshots/android/keyboard.webp" alt="The Orgams assembler above the keyboard of a CPC 6128" width="616" height="1336" loading="lazy">
+      <figcaption><strong>The CPC's own keyboard,</strong> drawn as the one of the model you choose.</figcaption></figure>
+  </div>
+  <div class="phones wide">
+    <figure><img src="screenshots/android/game-landscape.webp" alt="Rick Dangerous with the touch controls on both sides of the picture" width="1336" height="616" loading="lazy">
+      <figcaption><strong>Held sideways,</strong> the controls go on the sides. Move them, resize them, or add any key.</figcaption></figure>
+    <figure><img src="screenshots/android/rewind.webp" alt="Turrican with a slider to go back in time" width="1336" height="616" loading="lazy">
+      <figcaption><strong>Rewind</strong> up to two minutes, and play on from there.</figcaption></figure>
+    <figure><img src="screenshots/android/menu.webp" alt="The menu: resume, save, load, keyboard, fast forward, rewind, discs and more" width="1336" height="616" loading="lazy">
+      <figcaption><strong>One menu</strong> for everything. The CPC waits behind it.</figcaption></figure>
+  </div>
+
+  <h2>For demos</h2>
+  <div class="features">
+    <div><h3>The latest releases</h3><p>New demos from Pouet, or from Demozoo with a free API key, are on the home screen. One tap downloads and starts them.</p></div>
+    <div><h3>The right machine</h3><p>A CPC+ demo starts on a 6128+. The CRTC (0, 1A, 1B, 2, 3, 4) and the RAM, up to 4 MB, are two taps away, and kept for that demo.</p></div>
+    <div><h3>Only the picture</h3><p>A demo starts without the touch controls, full screen, through a colour monitor drawn by the GPU.</p></div>
+    <div><h3>At its own pace</h3><p>The disc of a demo is never hurried: its music and its pictures may go with the loading.</p></div>
+  </div>
+
+  <h2>For games</h2>
+  <div class="features">
+    <div><h3>No waiting</h3><p>The boot, the tapes and the discs of games run as fast as your phone can. Turn it off to wait as in 1984.</p></div>
+    <div><h3>Trainers</h3><p>78 of the 100 games ask about infinite lives or a start level. The keys they want are on the screen.</p></div>
+    <div><h3>Saves</h3><p>Four more saves for each game, besides the one made when you leave it. They work even in the middle of a load.</p></div>
+    <div><h3>Gamepads and keyboards</h3><p>The touch controls go away while a gamepad is used. Hold R1 for fast forward, L2 to rewind.</p></div>
+    <div><h3>Several discs</h3><p>Swap discs or turn one over while the CPC runs. What the game writes on them is kept.</p></div>
+    <div><h3>The sounds of the time</h3><p>The disc drive and the keyboard are heard too, as on the desktop. Each has its switch.</p></div>
+  </div>
+
+  <h2>Where programs come from</h2>
+  <ul>
+    <li><strong>Online:</strong> search Demozoo, Pouet, the NVG archive, CPCRulez and CPC Power from the app.</li>
+    <li><strong>Your files:</strong> DSK and HFE discs, CDT, TZX, WAV and VOC tapes, CPR, XPR and CRO cartridges, SNA snapshots, also
+      in zip, 7z and tar.gz archives. Open them from the app, from a file manager, or share them from another app.</li>
+    <li><strong>M4 board, RulezCharge, UniDOS and PlayCity</strong> are in the advanced settings.</li>
+  </ul>
+
+  <h2 id="android-install">Install it</h2>
+  <ol>
+    <li>On your phone, download <a href="https://github.com/rgiot/bemu/releases/download/latest/bemu-droid-arm64.apk">bemu-droid-arm64.apk</a>. If your device refuses it, take
+      <a href="https://github.com/rgiot/bemu/releases/download/latest/bemu-droid.apk">bemu-droid.apk</a>, twice as big, which also runs on x86-64.</li>
+    <li>Open the file. Android asks once whether your browser may install apps: allow it.</li>
+    <li>Tap a game on the home screen, or “Find online”.</li>
+  </ol>
+  <p>These are development builds, made after each change. The colour monitor needs a GPU with Vulkan; without it, the plain
+    picture is shown. The app is in English and in French.
+    <a href="https://github.com/rgiot/bemu/blob/master/bemu-droid/README.md">Everything it does</a>, and
+    <a href="https://github.com/rgiot/bemu/issues">where to report a problem</a>.</p>
+  <p class="note">The pictures of this page are the app's own screens, with pictures of programs taken in bemu.</p>
+</section>
+
+<!-- 3: the emulator with its own menus, a lot plugged -->
 <section role="tabpanel" id="full" aria-labelledby="tab-full" hidden>
   <h1>Full emulator</h1>
   <p class="lead">The emulator with its own menu bar, as on the desktop. This one is a 6128 with 576K of RAM,
@@ -174,7 +255,7 @@ await emu.plugM4();
 emu.start();</code></pre>
 </section>
 
-<!-- 3: no menus, no cards: the page's own controls -->
+<!-- 4: no menus, no cards: the page's own controls -->
 <section role="tabpanel" id="light" aria-labelledby="tab-light" hidden>
   <h1>Light embedding</h1>
   <p class="lead">No menu bar and no expansion: everything around the picture is plain HTML calling the
@@ -246,7 +327,7 @@ precision.onchange = () =&gt; emu.setPrecision(precision.value);  // 'ga' (16 MH
 applyButton.onclick = () =&gt; emu.configure({ model: model.value, crtc: crtc.value });</code></pre>
 </section>
 
-<!-- 4: the validation content, each run on the machine it needs -->
+<!-- 5: the validation content, each run on the machine it needs -->
 <section role="tabpanel" id="validation" aria-labelledby="tab-validation" hidden>
   <h1>Validation content</h1>
   <p class="lead">The demos, games and test programs bemu is checked against. Pick one: the emulator is set

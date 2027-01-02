@@ -19,15 +19,26 @@ bemu-droid/
 
 ## What it does
 
-- **The home screen** has every program you opened, with the picture it was left on. The last one is at the top.
+- **The home screen** has every program you opened, with the picture it was left on, or, of a game of the list, the picture of the game. The last one is at the top.
   - A program left (Menu > Home, another one opened, the app closed) is saved as it is, and a tap brings it back there, on
     the machine it ran on. "Start again" starts it from the beginning, its discs as the game wrote them; "Start with the
     original disc" forgets what was written.
   - Menu > Save and Menu > Load keep four more saves for each program, even in the middle of a load.
   - Favourites come first. Deleting a program deletes its saves, not the file it was opened from.
+- **The disc drive and the keyboard heard**, as on the desktop, each with its switch in Settings. The drive's sounds (Thomas Bressel,
+  TuxAPE, CC BY-NC 4.0) are downloaded the first time, 400 KB.
+- **The keys of the trainers**: the discs of 78 of the 100 games ask about infinite lives, a level to start on... The keys they ask for
+  are buttons too. They are those of the English keyboard, so a game of the list runs on an English CPC whatever the phone's language.
+- **No waiting**: the boot, the tapes, and the discs of the games run as fast as the phone can, the drive alone heard, unless a key or the
+  stick is held. The disc of a demo, or of a file the app knows nothing of, is left at its pace: music or a picture may go with it.
+  Settings > "No waiting for a game to load" turns it off.
+- **Something to start at once**: under the program left last, the home screen has the latest demos (of Demozoo with its key, else of
+  Pouet; asked four times a day at most, the last ones known being shown without a network) and some of the 100 games checked that
+  are not in the library, others each day. Settings > "Latest demos and games on the home screen" turns both off: nothing is then asked
+  of the network before you search.
 - **Finds demos and games online**: Home > Find online lists those of Demozoo (with a free API key) and Pouet, the NVG archive,
   CPCRulez and CPC Power, with their pictures. One button downloads and starts a program, and keeps it in the library. A demo starts
-  without the touch controls.
+  without the touch controls, and one of the CPC+ on a 6128+, even when it also runs on a CPC.
 - **100 games checked**: Find online > Games starts with a list of bemu's own ([`games/`](../games/README.md)), each game with a picture
   of it in bemu, and where its disc is. A game of that list, wherever its file comes from, brings the keys it asks for as buttons, and
   holds keys for the stick when it reads no joystick. The buttons moved while it runs are kept for it alone.
@@ -39,7 +50,8 @@ bemu-droid/
 - **The pad of the GX4000** for a CPC+: its cross and its two buttons. A cartridge also gets the console's pause button (the P key).
 - **Opens discs, tapes, cartridges and snapshots**: `.dsk`, `.hfe`, `.cdt`/`.tzx`/`.wav`/`.voc`, `.cpr`/`.xpr`/`.cro` and `.sna`, plus zip, 7z
   and tar.gz archives that hold them. You can open them with Open a file on the home screen, with "Open with" from a file
-  manager, or by sharing from another app. A cartridge switches the machine to a 6128+.
+  manager, or by sharing from another app. A cartridge switches the machine to a 6128+. Drive A is a 3.5" one, as the demos of
+  today expect; the second side of an old game's disc is one button away.
 - **Autorun** (on by default). Once the machine has booted, the medium starts by itself, as you would start it:
   - A disc gets `RUN"` of its menu or loader, or `|CPM` for a CP/M system disc.
   - A tape gets `|TAPE` then `RUN"`.
@@ -57,13 +69,18 @@ bemu-droid/
   slow, turn it off in the settings to get the raw picture, which is the cheapest. A CPC+ (or a cartridge) has its CM14.
 - **The menu** pauses the CPC and holds everything there is to do with the program running: save and load, the
   keyboard, fast forward, the discs, the place of the controls, the picture shared with another app, reset, the settings,
-  the monitor, the model and the CRTC (0, 1A, 1B, 2, 3 or 4, for a demo that wants its own). Back opens it, as does the
+  the monitor, the model, the CRTC (0, 1A, 1B, 2, 3 or 4) and the RAM (up to 4 MB), kept for the
+  program that wants its own. Back opens it, as does the
   Select button of a gamepad. What restarts the CPC asks first.
 - **Touch controls**: a stick, two fire buttons and a SPACE button, shown from the start, dimmed when left alone and hidden
   while a gamepad is used. Menu > Move the controls places each one, changes its size, and adds a button for any key
   of the CPC; portrait and landscape have their own places.
   Without them (Menu > Hide the joystick, for this program; Settings > Joystick on the screen, for all), nothing but the picture stays on the screen, to watch a demo.
+- **The phone's sound** is taken while the CPC plays. A call, another app's music or the headphones unplugged open the menu, the
+  CPC waiting there. With Settings > Sound off, the music of another app goes on.
 - **Fast forward**: up to 8 times a CPC, as the phone can, without sound.
+- **Rewind** (Menu > Rewind, or L2 held): the last two minutes under a slider, to play on from a moment of them. It is the debugger's
+  way back (`bemu-rewind`), without the debugger. Changing the disc or restarting the CPC starts the past again.
 - **M4 board, RulezCharge, UniDOS, PlayCity** (Settings > Advanced, all off by default). `|RZ` starts RulezCharge. It
   searches cpcrulez.fr and downloads games and demos onto the M4's SD card. On a `.dsk`, "Reset + Open .DSK" runs it.
   The SD card is the app's `m4sd` folder (`Android/data/org.bemu.droid/files/m4sd`), which you can see over USB.
@@ -83,13 +100,14 @@ bemu-droid/
   | A / B | fire (the one of a one-button joystick) / the second fire |
   | X / Y / Start / L1 | SPACE / ESC / RETURN / 1 |
   | R1, held | fast forward |
+  | L2, held | rewind |
   | Select | the menu |
 - **Performance diagnostics**: Settings > Advanced > Performance diagnostics shows the selected graphics adapter and backend,
   emulation and draw rates, and average CPU-side emulation, draw submission and pacing times. Let it run for a few
   seconds, then use Copy to share the measurements. Draw attempts may not result in a presented frame, and draw
   submission time is CPU-side and does not measure GPU execution time.
 - **Live settings**: changing the monitor, sound, autorun, or touch vibration preserves the running CPC. Changing
-  the model, CRTC, language, or extensions restarts it, once confirmed. Autorun changes apply the next time a medium is started.
+  the model, CRTC, RAM, language, or extensions restarts it, once confirmed. Autorun changes apply the next time a medium is started.
 
 ## Building
 
