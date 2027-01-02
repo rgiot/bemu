@@ -19,7 +19,7 @@ pub mod sound_export;
 pub mod shakerland;
 pub mod session_store;
 mod background;
-#[cfg(any(feature = "os-symbos", feature = "os-futureos", feature = "os-impdos", feature = "drive-sounds"))]
+#[cfg(any(feature = "os-symbos", feature = "os-futureos", feature = "os-impdos", feature = "drive-sounds", feature = "poke-games"))]
 mod downloads;
 #[cfg(feature = "drive-sounds")]
 pub mod drive_sound;
@@ -55,5 +55,6 @@ mod tool_output;
 pub mod input_log;
 pub mod source_map;
 pub mod memory_search;
+pub mod poke_games;
 pub mod pokes;
 pub mod states;

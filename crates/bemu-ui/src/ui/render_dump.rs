@@ -830,6 +830,11 @@ fn gallery_on() {
             poke.held = held;
             settings.pokes.push(poke);
         }
+        mb.write_base_ram(0x4000, 9);
+        // (a database of a game known by the byte held at 0x4000, its poke and a value to choose)
+        let games = b"WPOK\x01\x04Game\x01\0\0\x40\x09\x02\x0fUnlimited Lives\0\0\0\xc0\x01\x01\0\0\x50\xa7\0\
+            \x05Score\x080 - 9999\x02\0\xc0\x01\x02\0\0\x60\xff\xff\xff\xff";
+        settings.poke_games = bemu_commands::poke_games::PokeGames::new(bemu_commands::poke_games::parse(games).unwrap());
         settings.chosen_keys.push((bemu_core::input::HostKey::Q, bemu_input::keyboard::CpcKey::Joy0Up));
         for frame in 0..bemu_commands::commands::FrameTimes::KEPT {
             let emulation_ms = 6.0 + (frame as f32 * 0.7).sin() + if frame % 47 == 0 { 9.0 } else { 0.0 };

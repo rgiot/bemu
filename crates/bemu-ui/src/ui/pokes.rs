@@ -1,7 +1,9 @@
-//! The Pokes window: the cheats, held or not, and the finder of the byte to change: each pass keeps
-//! the bytes that did what the lives, the energy or the score did.
+//! The Pokes window: the cheats, held or not; those of the game in memory, out of WinAPE's database; and
+//! the finder of the byte to change: each pass keeps the bytes that did what the lives, the energy or
+//! the score did.
 
 use bemu_commands::commands::{Arg, View};
+use bemu_commands::poke_games::{Game, PokeGames};
 use bemu_commands::pokes::{self, Finder, Pass};
 
 use super::code_views::Link;
@@ -11,9 +13,23 @@ use super::window::{Cx, ViewWindow};
 /// The candidates listed.
 const MOST: usize = 500;
 
+/// Below the cheats.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Below {
+    #[default]
+    Games,
+    Finder,
+}
+
 #[derive(Default)]
 pub(super) struct PokesWindow {
     add: String,
+    below: Below,
+    /// The games looked for, the one chosen (the one in memory otherwise), and the values typed for its
+    /// pokes.
+    filter: String,
+    chosen: Option<String>,
+    values: std::collections::HashMap<String, String>,
     finder: Option<Finder>,
     /// The value looked for, the change looked for, and the value a candidate is held at.
     value: String,
@@ -39,7 +55,7 @@ impl PokesWindow {
         });
         let list = target.settings().map(|settings| &settings.pokes[..]).unwrap_or_default();
         if list.is_empty() {
-            ui.weak("No poke: add one, load a .pok file, or find the byte below");
+            ui.weak("No poke: add one, load a .pok file, hold one of the game's, or find the byte");
             return;
         }
         let height = (ui.available_height() * 0.45).max(100.0);
@@ -73,10 +89,162 @@ impl PokesWindow {
         });
     }
 
+    /// WinAPE's pokes: those of the game in memory, or of the one chosen.
+    fn games(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
+        let (target, bus, _) = cx.parts();
+        let games = target
+            .settings()
+            .map(|settings| settings.poke_games.clone())
+            .unwrap_or_default();
+        let mut wanted = String::new();
+        ui.horizontal(|ui| {
+            if bemu_commands::commands::spec(name!("poke-games-download")).is_some() {
+                widgets::command_button(
+                    ui,
+                    target,
+                    bus,
+                    name!("poke-games-download"),
+                    "WinAPE download",
+                );
+            }
+            if !games.all().is_empty() {
+                wanted = widgets::filter_field(ui, &mut self.filter, "Another game");
+                ui.weak(fmt::plural(games.all().len(), "game"));
+            }
+        });
+        if games.all().is_empty() {
+            ui.weak(
+                "The pokes of some 400 games: download them, or load a WINAPE.POK with Load… above",
+            );
+            return;
+        }
+        if !wanted.is_empty() {
+            self.choose(ui, &games, &wanted);
+            return;
+        }
+        let running = games.running(target.motherboard());
+        if self.chosen.is_some()
+            && running.is_some_and(|game| self.chosen.as_ref() == Some(&game.name))
+        {
+            self.chosen = None;
+        }
+        let chosen = self
+            .chosen
+            .as_ref()
+            .and_then(|name| games.all().iter().find(|game| game.name == *name));
+        let Some(game) = chosen.or(running) else {
+            ui.weak("No game of the database is in memory: start one, or look for it by its name");
+            return;
+        };
+        ui.horizontal(|ui| {
+            ui.strong(&game.name);
+            if chosen.is_none() {
+                ui.weak("in memory");
+            } else {
+                ui.colored_label(ui.visuals().warn_fg_color, "not in memory")
+                    .on_hover_text(
+                        "Or another version of it: its pokes may then change something else",
+                    );
+                if ui.small_button("The game in memory").clicked() {
+                    self.chosen = None;
+                }
+            }
+        });
+        let held = target
+            .settings()
+            .map(|settings| &settings.pokes[..])
+            .unwrap_or_default();
+        egui::ScrollArea::vertical()
+            .id_salt("game-pokes")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                widgets::table("game-pokes").show(ui, |ui| {
+                    for poke in &game.pokes {
+                        let value = self
+                            .values
+                            .entry(format!("{} > {}", game.name, poke.name))
+                            .or_default();
+                        let same = format!("{}: {}", game.name, poke.name);
+                        let is_held = held.iter().any(|held| held.held && held.name == same);
+                        ui.label(&poke.name).on_hover_text(&poke.comment);
+                        if poke.asked() > 0 {
+                            let hint = if poke.comment.is_empty() {
+                                "value"
+                            } else {
+                                &poke.comment
+                            };
+                            ui.add_sized([110.0, ui.spacing().interact_size.y], egui::TextEdit::singleline(value).hint_text(hint));
+                        } else {
+                            ui.label("");
+                        }
+                        let ready = poke.with(value);
+                        let mut push = |id| {
+                            let value = if poke.asked() > 0 {
+                                format!(" = {value}")
+                            } else {
+                                String::new()
+                            };
+                            bus.push_with(
+                                id,
+                                Some(Arg::Text(format!("{} > {}{value}", game.name, poke.name))),
+                            );
+                        };
+                        for (label, help, id) in [
+                            (
+                                "Hold",
+                                "Written again whenever the program changes it",
+                                id!("poke-game-hold"),
+                            ),
+                            (
+                                "Once",
+                                "Written now, and left to the program",
+                                id!("poke-game-once"),
+                            ),
+                        ] {
+                            let button = ui
+                                .add_enabled(ready.is_ok(), egui::Button::new(label).small())
+                                .on_hover_text(help);
+                            let button = match &ready {
+                                Err(why) => button.on_disabled_hover_text(why),
+                                Ok(_) => button,
+                            };
+                            if button.clicked() {
+                                push(id);
+                            }
+                        }
+                        ui.weak(if is_held { "held" } else { "" });
+                        ui.end_row();
+                    }
+                });
+            });
+    }
+
+    /// The games whose name has `wanted`, to choose one.
+    fn choose(&mut self, ui: &mut egui::Ui, games: &PokeGames, wanted: &str) {
+        let found: Vec<&Game> = games
+            .all()
+            .iter()
+            .filter(|game| widgets::matches(wanted, &game.name))
+            .collect();
+        if found.is_empty() {
+            widgets::nothing_matches(ui);
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("poke-games")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for game in found {
+                    if ui.selectable_label(false, &game.name).clicked() {
+                        self.chosen = Some(game.name.clone());
+                        self.filter.clear();
+                    }
+                }
+            });
+    }
+
     fn find(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         let mb = cx.target.motherboard();
         ui.horizontal(|ui| {
-            ui.strong("Find the byte");
             let label = if self.finder.is_some() { "Start again" } else { "Start" };
             if ui.button(label).on_hover_text("Every byte of the RAM is a candidate").clicked() {
                 self.finder = Some(Finder::new(mb));
@@ -163,6 +331,13 @@ impl ViewWindow for PokesWindow {
     fn ui(&mut self, ui: &mut egui::Ui, cx: &mut Cx) {
         self.list(ui, cx);
         widgets::rule(ui);
-        self.find(ui, cx);
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.below, Below::Games, "Pokes of the game");
+            ui.selectable_value(&mut self.below, Below::Finder, "Find the byte");
+        });
+        match self.below {
+            Below::Games => self.games(ui, cx),
+            Below::Finder => self.find(ui, cx),
+        }
     }
 }

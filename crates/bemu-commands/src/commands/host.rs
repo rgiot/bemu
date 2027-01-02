@@ -350,6 +350,8 @@ pub struct HostSettings {
     pub block: Block,
     /// The cheats (Tools > Pokes).
     pub pokes: Vec<crate::pokes::Poke>,
+    /// The games whose pokes are known (WinAPE's database).
+    pub poke_games: crate::poke_games::PokeGames,
     /// The keys and the joysticks recorded, or played again (shared by the settings' copies).
     pub inputs: Arc<std::sync::Mutex<crate::input_log::InputLog>>,
     /// The CPC keys chosen for some keys of the host.
@@ -596,6 +598,7 @@ impl Default for HostSettings {
             menu_visible: true,
             system_menu: true,
             pokes: Vec::new(),
+            poke_games: Default::default(),
             inputs: Arc::default(),
             chosen_keys: Vec::new(),
             rom_slot: None,

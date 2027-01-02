@@ -21,6 +21,7 @@ pub use bemu_chips::crtc;
 pub use bemu_commands::{builder, handover};
 pub use bemu_commands::{id, name};
 pub use bemu_commands::csl_runner;
+pub use bemu_commands::poke_games;
 #[cfg(feature = "drive-sounds")]
 pub use bemu_commands::drive_sound;
 #[cfg(feature = "keyboard-sounds")]

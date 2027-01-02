@@ -59,7 +59,7 @@ webp-animation = { workspace = true }
 # songs (Arkos Tracker, CHIPNSFX, YM) made into a player program, as cpclib-vscode plays them
 # (music), and the assemblers it drives (assembler)
 cpclib-bndbuild = { workspace = true, features = ["fap", "vasm"], optional = true }
-# the trait its runners are driven by
+# the trait its runners are driven by, and the address of WinAPE (poke-games)
 cpclib-runner = { workspace = true, optional = true }
 camino = { workspace = true, optional = true }
 # the digests of the tools downloaded
@@ -109,6 +109,8 @@ os-futureos = ["dep:zip", "dep:ureq"]
 os-impdos = ["dep:ureq"]
 # the disc drive heard (its recording downloaded, not embedded)
 drive-sounds = ["dep:ureq"]
+# the database of pokes of WinAPE, downloaded (not in a web page)
+poke-games = ["dep:cpclib-runner", "dep:ureq", "dep:zip"]
 # the keyboard heard (its recording embedded)
 keyboard-sounds = []
 app-orgams = ["bemu-base/app-orgams"]

@@ -69,6 +69,13 @@ const PAL_PIN_DATA_BUS: [PalPin; 8] = [
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct MMR(u8);
 
+/// The base 64K, as after a reset.
+impl Default for MMR {
+    fn default() -> Self {
+        Self(0b11000000)
+    }
+}
+
 impl MMR {
     pub fn set(&mut self, b: u8) {
         assert_eq!(0b11000000 & b, 0b11000000);

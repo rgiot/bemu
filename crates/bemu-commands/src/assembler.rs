@@ -32,6 +32,8 @@ pub struct Source {
     pub text: String,
     /// The file it came from: what it includes is searched in its folder.
     pub file: Option<PathBuf>,
+    /// What it is called in its program's lines when it is in no file ([`UNSAVED`] if it is empty).
+    pub name: String,
     /// One of [`flavours`].
     pub flavour: String,
     /// Where the bytes go (`None`: the source's first ORG).
@@ -167,6 +169,10 @@ pub fn assemble_at(address: u16, instructions: &str) -> Result<Vec<u8>, String> 
     })
 }
 
+fn unsaved_name(source: &Source) -> &str {
+    if source.name.is_empty() { UNSAVED } else { &source.name }
+}
+
 /// The name the source is given to the assembler under.
 fn file_name(source: &Source) -> String {
     source
@@ -174,7 +180,7 @@ fn file_name(source: &Source) -> String {
         .as_deref()
         .and_then(Path::file_name)
         .and_then(|name| name.to_str())
-        .unwrap_or(UNSAVED)
+        .unwrap_or(unsaved_name(source))
         .to_owned()
 }
 
@@ -252,7 +258,7 @@ fn build(source: &Source, folder: &Folder, output: &Arc<Output>) -> Result<Progr
     let (breakpoints, other_breakpoints) = crate::source_map::breakpoints(&map);
     let mut lines = crate::source_map::read(&map).unwrap_or_default();
     for file in lines.files.iter_mut().filter(|file| **file == *input) {
-        *file = source.file.as_ref().map_or(UNSAVED.into(), |file| file.display().to_string());
+        *file = source.file.as_ref().map_or_else(|| unsaved_name(source).to_owned(), |file| file.display().to_string());
     }
     Ok(Program {
         lines,

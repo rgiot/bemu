@@ -81,6 +81,47 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             change(target, index, !held && !remove, remove)?;
             done()
         }
+        id!("poke-game-hold") | id!("poke-game-once") => {
+            let arg = arg!(
+                command,
+                "Poke of a game: [GAME >] POKE [= VALUE]",
+                ArgKind::Text
+            );
+            let games = settings(target)?.poke_games.clone();
+            let mut poke = games
+                .poke(&arg.text(), target.motherboard())
+                .map_err(CommandError::Invalid)?;
+            let name = poke.name.clone();
+            if id == id!("poke-game-once") {
+                poke.write(target.motherboard_mut());
+                return said(format!("{name}: written"));
+            }
+            // (held again, with another value perhaps: in the place of the first)
+            if let Some(index) = settings(target)?
+                .pokes
+                .iter()
+                .position(|held| held.name == name)
+            {
+                change(target, index, false, true)?;
+            }
+            poke.hold(true, target.motherboard_mut());
+            settings(target)?.pokes.push(poke);
+            said(format!("{name}: held"))
+        }
+        #[cfg(feature = "poke-games")]
+        id!("poke-games-download") => {
+            #[cfg(target_arch = "wasm32")]
+            return Err(CommandError::Unsupported);
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let games = crate::poke_games::update().map_err(failed)?;
+                let count = games.len();
+                settings(target)?.poke_games = crate::poke_games::PokeGames::new(games);
+                said(format!(
+                    "WinAPE's pokes: {count} games, in the Pokes window"
+                ))
+            }
+        }
         id!("pokes-clear") => {
             while let Some(last) = settings(target)?.pokes.len().checked_sub(1) {
                 change(target, last, false, true)?;
@@ -90,6 +131,13 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         id!("pokes-load") => {
             let arg = arg!(command, "Load a .pok file", ArgKind::OpenFile(POKES));
             let (name, bytes) = arg.bytes()?;
+            if crate::poke_games::is_database(&bytes) {
+                let games = crate::poke_games::parse(&bytes)
+                    .map_err(|e| CommandError::Invalid(format!("{name}: {e}")))?;
+                let count = games.len();
+                settings(target)?.poke_games = crate::poke_games::PokeGames::new(games);
+                return said(format!("{name}: {count} games, in the Pokes window"));
+            }
             let text = String::from_utf8_lossy(&bytes);
             let pokes = from_pok(&text).map_err(|e| CommandError::Invalid(format!("{name}: {e}")))?;
             let count = pokes.len();
@@ -182,8 +230,16 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
     let files = target.has_file_system();
     let log = |is: fn(&InputLog) -> bool| settings.is_some_and(|settings| is(&lock(settings)));
     Some(match id {
-        id!("poke-add") | id!("pokes-load") => needs_settings,
-        id!("poke-toggle") | id!("poke-remove") | id!("pokes-clear") | id!("pokes-save") => CommandState::enabled(has_pokes),
+        id!("poke-add") | id!("pokes-load") | id!("poke-game-hold") | id!("poke-game-once") => {
+            needs_settings
+        }
+        #[cfg(feature = "poke-games")]
+        id!("poke-games-download") => {
+            CommandState::enabled(has_settings && !cfg!(target_arch = "wasm32"))
+        }
+        id!("poke-toggle") | id!("poke-remove") | id!("pokes-clear") | id!("pokes-save") => {
+            CommandState::enabled(has_pokes)
+        }
         id!("state-keep") | id!("state-delete") => CommandState::enabled(files),
         id!("input-record-start") => CommandState {
             enabled: settings.is_some() && !log(InputLog::is_replaying),
