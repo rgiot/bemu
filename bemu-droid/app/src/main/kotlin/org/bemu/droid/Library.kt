@@ -21,6 +21,8 @@ data class Program(
     /** The touch controls as placed for this program, the phone held either way; null: see [Game.on]. */
     val landscape: ControlLayout? = null,
     val portrait: ControlLayout? = null,
+    /** The model it is made for (see [modelFor]); null: as the settings say. */
+    val model: String? = null,
 ) {
     val id: String get() = folder.name
 
@@ -45,8 +47,12 @@ data class Program(
     }
 }
 
-/** What a catalogue says of a program: its [title], and whether it is [watched] (a demo) rather than played. */
-data class About(val title: String, val watched: Boolean)
+/** What a catalogue says of a program: its [title], whether it is [watched] (a demo) rather than played, and the [model] it needs. */
+data class About(val title: String, val watched: Boolean, val model: String? = null)
+
+/** The model that a production of these [platforms] needs: a CPC+ if it is made for nothing else; null: any. */
+fun modelFor(platforms: List<String>): String? =
+    "6128plus".takeIf { platforms.isNotEmpty() && platforms.all { it.contains("plus", ignoreCase = true) } }
 
 /**
  * The programs the user opened, each once (by what its file holds, whatever its name), in
@@ -71,9 +77,12 @@ class Library(private val root: File) {
         val file = name.substringAfterLast('/').substringAfterLast('\\').ifBlank { "file" }
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
         val folder = File(root, digest.take(16).joinToString("") { "%02x".format(it) })
-        read(folder)?.let { return write(it.copy(played = now)) }
+        read(folder)?.let { return write(it.copy(played = now, model = about?.model ?: it.model)) }
         folder.mkdirs()
-        val program = Program(folder, file, about?.title?.ifBlank { null } ?: titleOf(file), now, joystick = false.takeIf { about?.watched == true })
+        val program = Program(
+            folder, file, about?.title?.ifBlank { null } ?: titleOf(file), now,
+            joystick = false.takeIf { about?.watched == true }, model = about?.model,
+        )
         whole(program.medium) { it.writeBytes(bytes) }
         return write(program)
     }
@@ -122,6 +131,7 @@ class Library(private val root: File) {
         Program(
             folder, file, o.optString("title", titleOf(file)), o.optLong("played"), o.optBoolean("favourite"), joystick,
             layout("landscape", ControlLayout.LANDSCAPE), layout("portrait", ControlLayout.PORTRAIT),
+            o.optString("model").takeIf { it in Settings.MODELS },
         )
             .takeIf { it.medium.isFile }
     } catch (e: Exception) {
@@ -137,6 +147,7 @@ class Library(private val root: File) {
             .putOpt("joystick", program.joystick)
             .putOpt("landscape", program.landscape?.toJson())
             .putOpt("portrait", program.portrait?.toJson())
+            .putOpt("model", program.model)
         whole(File(program.folder, META)) { it.writeText(meta.toString()) }
         return program
     }

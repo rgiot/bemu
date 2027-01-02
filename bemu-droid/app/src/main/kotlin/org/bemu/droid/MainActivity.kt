@@ -746,14 +746,15 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         // its discs as the CPC wrote them are in the machine left last; a program that does not
         // start from a disc is started from its file
         if (!original && Program.saved(program.auto)) {
-            val answer = afresh() ?: Native.loadFrom(handle, program.auto.path, true)
+            val machine = chosen.on(program.model)
+            val answer = afresh(machine) ?: Native.loadFrom(handle, program.auto.path, true)
             Log.i("bemu", "restart ${program.file}: ${answer.take(40)}")
             if (answer.startsWith("ok:")) {
                 library.opened(program)
-                return@work runOnUiThread { started(program, chosen) }
+                return@work runOnUiThread { started(program, machine) }
             }
         }
-        told(program.file, start(program.file, program.medium.readBytes()))
+        told(program.file, start(program.file, program.medium.readBytes(), model = program.model))
     }
 
     override fun favourite(program: Program, favourite: Boolean) {
@@ -769,7 +770,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     override fun openFile() = picker.launch(arrayOf("*/*"))
 
     override fun basic() = work {
-        val error = afresh()
+        val error = afresh(chosen)
         runOnUiThread {
             if (error != null) Toast.makeText(this, resources.reason(error), Toast.LENGTH_LONG).show() else started(null, chosen)
         }
@@ -799,7 +800,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
             runOnUiThread { started(program, chosen.withMachineOf(answer.removePrefix("ok:"))) }
         } else {
             runOnUiThread { Toast.makeText(this, R.string.not_restored, Toast.LENGTH_LONG).show() }
-            if (folder == program.auto) told(program.file, start(program.file, program.medium.readBytes()))
+            if (folder == program.auto) told(program.file, start(program.file, program.medium.readBytes(), model = program.model))
         }
     }
 
@@ -808,22 +809,23 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         Native.saveTo(handle, program.auto.path)?.let { Log.w("bemu", "${program.file} not saved: $it") }
     }
 
-    /** A CPC of the user's settings, with nothing in it: null, or "error:" and why not. */
-    private fun afresh(): String? = Native.afresh(handle, chosen.toEngineJson())?.let { "error:$it" }
+    /** A CPC of these [settings], with nothing in it: null, or "error:" and why not. */
+    private fun afresh(settings: Settings): String? = Native.afresh(handle, settings.toEngineJson())?.let { "error:$it" }
 
     /**
      * The file [name] put in the library and started on a CPC of its own, off the UI thread; the
-     * program that ran is saved first, and back if the file cannot be started. As [Native.load].
+     * program that ran is saved first, and back if the file cannot be started. [model]: the one it is made for. As [Native.load].
      */
     @Synchronized
-    private fun start(name: String, bytes: ByteArray, about: About? = null): String {
+    private fun start(name: String, bytes: ByteArray, about: About? = null, model: String? = about?.model): String {
         val left = program
         left?.let(::leave)
         leaving = true
-        val answer = afresh() ?: loadGroup(name, bytes)
+        val machine = chosen.on(model)
+        val answer = afresh(machine) ?: loadGroup(name, bytes)
         if (answer.startsWith("ok:")) {
             val new = library.add(name, bytes, about = about)
-            runOnUiThread { started(new, chosen) }
+            runOnUiThread { started(new, machine) }
         } else {
             left?.let { Native.loadFrom(handle, it.auto.path, false) }
             leaving = false

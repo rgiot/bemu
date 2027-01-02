@@ -64,6 +64,9 @@ data class Settings(
         rulezcharge = other.rulezcharge, unidos = other.unidos, playcity = other.playcity,
     )
 
+    /** These settings for a program made for [model] (null: any); a CPC+ chosen is as good as another. */
+    fun on(model: String?) = if (model == null || (model.endsWith("plus") && this.model.endsWith("plus"))) this else copy(model = model)
+
     /** These settings on the machine of a program saved ([json]: the emulator's settings, as [toEngineJson]). */
     fun withMachineOf(json: String, locale: Locale = phoneLocale()): Settings = try {
         val o = JSONObject(json)

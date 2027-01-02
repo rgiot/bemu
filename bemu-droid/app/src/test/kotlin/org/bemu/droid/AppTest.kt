@@ -416,6 +416,24 @@ class CatalogueTest {
     }
 
     @Test
+    fun aProductionOfTheCpcPlusStartsOnOne() {
+        assertEquals("6128plus", modelFor(listOf("Amstrad Plus")))
+        assertEquals(null, modelFor(listOf("Amstrad Plus", "Amstrad CPC")))
+        assertEquals(null, modelFor(emptyList()))
+        assertEquals("6128plus", Settings(model = "464").on("6128plus").model)
+        assertEquals("464plus", Settings(model = "464plus").on("6128plus").model)
+        assertEquals("464", Settings(model = "464").on(null).model)
+        val root = java.nio.file.Files.createTempDirectory("library").toFile()
+        val library = Library(root)
+        // (opened from the phone first: what the catalogue says after is kept)
+        assertEquals(null, library.add("bugs.zip", byteArrayOf(1)).model)
+        val bugs = library.add("bugs.zip", byteArrayOf(1), about = About("Bugs", true, "6128plus"))
+        assertEquals("6128plus", library.find(bugs.id)!!.model)
+        assertEquals("6128plus", library.add("bugs.zip", byteArrayOf(1)).model)
+        root.deleteRecursively()
+    }
+
+    @Test
     fun theLatestDemosAreAskedNowAndThen() {
         val file = java.io.File.createTempFile("latest", "")
         file.delete()
