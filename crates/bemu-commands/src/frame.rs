@@ -7,7 +7,9 @@ use image::RgbImage;
 
 use crate::csl_runner::{CslReport, CslRunner, Progress};
 #[cfg(feature = "debug")]
-use crate::debugger::{Back, BackRun};
+use crate::debugger::{rewind::Timeline, Back, BackRun};
+#[cfg(all(feature = "rewind", not(feature = "debug")))]
+use bemu_rewind::Timeline;
 #[cfg(feature = "debug")]
 use bemu_core::motherboard::AccessMaps;
 use crate::debugger::{Beam, DebugServer};
@@ -393,16 +395,9 @@ pub fn step_back(
             }
         }
         (Some(timeline), Back::To(t_state)) => {
-            let mut step = |machine: &mut Motherboard| {
-                keep(&last, step_instruction(machine, monitor));
-            };
-            let (oldest, newest) = (timeline.oldest_t_state(), timeline.newest_t_state());
-            match oldest.zip(newest) {
-                Some((oldest, newest)) => {
-                    timeline.seek_or_back(motherboard, t_state.clamp(oldest, newest), &mut step)
-                }
-                None => Err("the machine's past is empty".to_owned()),
-            }
+            let (result, picture) = go_to(timeline, motherboard, monitor, t_state);
+            last.set(picture);
+            result
         }
         (Some(_), Back::Breakpoint | Back::BasicBreakpoint | Back::Branch(..) | Back::Wrote(_)) => {
             unreachable!("made above")
@@ -454,8 +449,30 @@ pub fn step_back(
     true
 }
 
+/// `motherboard` at `t_state` of the past kept (or as near as it is kept), run again from the
+/// checkpoint before, and the last whole frame that drew on `monitor`. The debugger's way back
+/// and the player's (`Machine::go_back`). On an error, the machine is back where it was.
+#[cfg(any(feature = "debug", feature = "rewind"))]
+pub fn go_to(
+    timeline: &Timeline,
+    motherboard: &mut Motherboard,
+    monitor: &mut dyn AnyMonitor,
+    t_state: usize,
+) -> (Result<(), String>, Option<RgbImage>) {
+    let last = std::cell::Cell::new(None);
+    // the picture is drawn from the time gone to: the monitor forgets the one it was at
+    monitor.resync();
+    let result = match timeline.oldest_t_state().zip(timeline.newest_t_state()) {
+        Some((oldest, newest)) => timeline.seek_or_back(motherboard, t_state.clamp(oldest, newest), &mut |machine| {
+            keep(&last, step_instruction(machine, monitor));
+        }),
+        None => Err("the machine's past is empty".to_owned()),
+    };
+    (result, last.take())
+}
+
 /// The frame a replay's step ended, if it ended one, kept as the last.
-#[cfg(feature = "debug")]
+#[cfg(any(feature = "debug", feature = "rewind"))]
 fn keep(last: &std::cell::Cell<Option<RgbImage>>, frame: Option<RgbImage>) {
     if frame.is_some() {
         last.set(frame);
@@ -475,7 +492,7 @@ const NOT_KEPT: &str = "the machine's past is not kept that far back";
 #[cfg_attr(not(feature = "rewind"), allow(unused_variables))]
 #[allow(clippy::too_many_arguments)]
 fn back_where(
-    timeline: &crate::debugger::rewind::Timeline,
+    timeline: &Timeline,
     motherboard: &mut Motherboard,
     monitor: &mut dyn AnyMonitor,
     now: usize,
@@ -598,7 +615,7 @@ fn run_back_on(debugger: &mut DebugServer, motherboard: &mut Motherboard, monito
 #[cfg(feature = "debug")]
 fn search_breakpoints(
     debugger: &DebugServer,
-    timeline: &crate::debugger::rewind::Timeline,
+    timeline: &Timeline,
     motherboard: &mut Motherboard,
     monitor: &mut dyn AnyMonitor,
     search: &mut crate::debugger::rewind::BackSearch,
@@ -637,7 +654,7 @@ fn search_breakpoints(
 /// nothing sees it; the bus watched meanwhile (the caller puts it back as it was).
 #[cfg(feature = "debug")]
 fn search_writes(
-    timeline: &crate::debugger::rewind::Timeline,
+    timeline: &Timeline,
     motherboard: &mut Motherboard,
     monitor: &mut dyn AnyMonitor,
     search: &mut crate::debugger::rewind::BackSearch,
@@ -675,7 +692,7 @@ fn search_writes(
 #[cfg(feature = "debug")]
 fn search_basic_breakpoints(
     debugger: &DebugServer,
-    timeline: &crate::debugger::rewind::Timeline,
+    timeline: &Timeline,
     motherboard: &mut Motherboard,
     monitor: &mut dyn AnyMonitor,
     search: &mut crate::debugger::rewind::BackSearch,
@@ -774,7 +791,7 @@ pub fn end_script(runner: &mut CslRunner) -> Motherboard {
     std::mem::take(runner.motherboard_mut())
 }
 
-#[cfg(all(test, feature = "rewind"))]
+#[cfg(all(test, feature = "debug", feature = "rewind"))]
 mod test {
     use super::*;
 

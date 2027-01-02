@@ -7,6 +7,10 @@
     <string name="catalogues">Chercher en ligne</string>
     <string name="keyboard">Clavier</string>
     <string name="fast_forward">Avance rapide</string>
+    <string name="rewind">Retour arrière</string>
+    <string name="seconds_ago">Il y a %1$s s</string>
+    <string name="play_from_here">Jouer d’ici</string>
+    <string name="rewind_nothing">Rien à revoir pour le moment</string>
     <string name="fast_speed">Rapide ×%1$s</string>
     <string name="discs">Disquettes</string>
     <string name="controls_edit">Placer les commandes</string>
@@ -322,5 +326,6 @@
         <item>"ms/image"</item>
         <item>"ms/essai"</item>
         <item>" % de 50.08 Hz"</item>
+        <item>"Retour arrière :"</item>
     </string-array>
 </resources>

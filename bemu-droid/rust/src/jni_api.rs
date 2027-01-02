@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, Once};
 use std::sync::TryLockError;
 
 use jni::objects::{JByteArray, JObject, JString};
-use jni::sys::{jboolean, jint, jlong, jobject, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jfloat, jint, jlong, jobject, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use ndk::native_window::NativeWindow;
 
@@ -449,6 +449,29 @@ pub extern "system" fn Java_org_bemu_droid_Native_fast(_env: JNIEnv, _this: JObj
     if let Some(handle) = unsafe { self::handle(handle) } {
         handle.send(Command::Fast(on != JNI_FALSE));
     }
+}
+
+/// `past(handle): float` — how many seconds the machine can go back, two minutes at most; 0: not yet.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_past(_env: JNIEnv, _this: JObject, handle: jlong) -> jfloat {
+    let past = unsafe { self::handle(handle) }.and_then(|handle| {
+        let (reply, answer) = channel();
+        handle.send(Command::Past(reply));
+        answer.recv().ok()
+    });
+    past.unwrap_or(0.0)
+}
+
+/// `goBack(handle, seconds): Boolean` — the machine as it was `seconds` before it was paused, its
+/// picture shown; `false` when it cannot be.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_goBack(_env: JNIEnv, _this: JObject, handle: jlong, seconds: jfloat) -> jboolean {
+    let done = unsafe { self::handle(handle) }.and_then(|handle| {
+        let (reply, answer) = channel();
+        handle.send(Command::GoBack(seconds, reply));
+        answer.recv().ok()
+    });
+    jboolean::from(done.is_some_and(|result| result.is_ok()))
 }
 
 /// `picture(handle): byte[]` — the picture shown, without the monitor, as a PNG; null when there

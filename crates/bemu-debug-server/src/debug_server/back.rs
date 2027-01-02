@@ -10,14 +10,7 @@ impl DebugServer {
         #[cfg(feature = "rewind")]
         if on != self.rewind.is_some() {
             self.future.clear();
-            self.rewind = on.then(|| {
-                let mut timeline = crate::rewind::Timeline::default();
-                // two frames before the time gone to: the monitor takes the first VSYNC it meets
-                // as a frame's start (`AnyMonitor::resync`), so one whole frame is drawn before
-                // the one the machine stops in, which is what shows under the beam
-                timeline.set_lead_in(2 * crate::rewind::FRAME_T_STATES);
-                timeline
-            });
+            self.rewind = on.then(|| crate::rewind::Timeline::drawn(crate::rewind::DEFAULT_BUDGET));
         }
     }
 

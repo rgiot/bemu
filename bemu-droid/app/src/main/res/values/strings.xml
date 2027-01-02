@@ -8,6 +8,10 @@
     <string name="catalogues">Find online</string>
     <string name="keyboard">Keyboard</string>
     <string name="fast_forward">Fast forward</string>
+    <string name="rewind">Rewind</string>
+    <string name="seconds_ago">%1$s s ago</string>
+    <string name="play_from_here">Play from here</string>
+    <string name="rewind_nothing">Nothing to go back to yet</string>
     <string name="fast_speed">Fast ×%1$s</string>
     <string name="discs">Discs</string>
     <string name="controls_edit">Move the controls</string>
@@ -323,5 +327,6 @@
         <item>"ms/frame"</item>
         <item>"ms/attempt"</item>
         <item>"% of 50.08 Hz"</item>
+        <item>"Rewind:"</item>
     </string-array>
 </resources>

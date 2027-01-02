@@ -64,6 +64,8 @@ bemu-droid/
   of the CPC; portrait and landscape have their own places.
   Without them (Menu > Hide the joystick, for this program; Settings > Joystick on the screen, for all), nothing but the picture stays on the screen, to watch a demo.
 - **Fast forward**: up to 8 times a CPC, as the phone can, without sound.
+- **Rewind** (Menu > Rewind, or L2 held): the last two minutes under a slider, to play on from a moment of them. It is the debugger's
+  way back (`bemu-rewind`), without the debugger. Changing the disc or restarting the CPC starts the past again.
 - **M4 board, RulezCharge, UniDOS, PlayCity** (Settings > Advanced, all off by default). `|RZ` starts RulezCharge. It
   searches cpcrulez.fr and downloads games and demos onto the M4's SD card. On a `.dsk`, "Reset + Open .DSK" runs it.
   The SD card is the app's `m4sd` folder (`Android/data/org.bemu.droid/files/m4sd`), which you can see over USB.
@@ -83,6 +85,7 @@ bemu-droid/
   | A / B | fire (the one of a one-button joystick) / the second fire |
   | X / Y / Start / L1 | SPACE / ESC / RETURN / 1 |
   | R1, held | fast forward |
+  | L2, held | rewind |
   | Select | the menu |
 - **Performance diagnostics**: Settings > Advanced > Performance diagnostics shows the selected graphics adapter and backend,
   emulation and draw rates, and average CPU-side emulation, draw submission and pacing times. Let it run for a few

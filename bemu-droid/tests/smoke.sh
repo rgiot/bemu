@@ -115,6 +115,16 @@ adb shell input keyevent KEYCODE_BACK
 sleep 2
 tap "Fast forward"
 
+# back in time: the bar over the picture, and played on from there
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+tap Rewind
+sleep 2
+adb exec-out screencap -p > "$out/rewind.png"
+tap "Play from here"
+sleep 2
+alive || { echo "the app died going back in time"; adb logcat -d > "$out/logcat.txt"; exit 1; }
+
 # the menu's save, the home screen, and back to the program as it was left
 adb shell input keyevent KEYCODE_BACK
 sleep 2

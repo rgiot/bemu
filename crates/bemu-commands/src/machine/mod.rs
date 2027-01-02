@@ -23,6 +23,8 @@ use image::RgbImage;
 
 mod config;
 pub use config::Config;
+#[cfg(feature = "rewind")]
+mod past;
 
 /// The joystick's bits (see [`Input::joystick`]).
 pub const JOY_UP: u8 = 1;
@@ -307,6 +309,9 @@ pub struct Machine {
     /// The program running came from the medium: a power on starts it again.
     of_medium: bool,
     audio: Option<AudioConfig>,
+    /// Where the machine was ([`Self::keep_past`]).
+    #[cfg(feature = "rewind")]
+    past: Option<past::Past>,
 }
 
 impl Machine {
@@ -324,6 +329,8 @@ impl Machine {
             in_drive: None,
             of_medium: false,
             audio: None,
+            #[cfg(feature = "rewind")]
+            past: None,
         })
     }
 
@@ -332,6 +339,8 @@ impl Machine {
     pub fn start_afresh(&mut self, config: Config) -> Result<(), String> {
         let mut machine = Self::new(config.on_the_host_of(&self.config), self.sd.clone())?;
         machine.set_audio(self.audio);
+        #[cfg(feature = "rewind")]
+        machine.keep_past(self.past.is_some());
         *self = machine;
         Ok(())
     }
@@ -804,6 +813,8 @@ impl Machine {
             machine.reset()?;
         }
         machine.set_audio(self.audio);
+        #[cfg(feature = "rewind")]
+        machine.keep_past(self.past.is_some());
         *self = machine;
         Ok(())
     }
@@ -903,7 +914,12 @@ impl Machine {
     /// One frame of the machine, `input` held: its picture (none when the CRTC made none).
     pub fn run_frame(&mut self, input: &Input) -> Option<RgbImage> {
         self.apply(input);
-        crate::frame::run_frame(&mut self.motherboard, &mut self.monitor, None, None, 2 * FRAME_T_STATES)
+        #[cfg(feature = "rewind")]
+        self.before_running();
+        let picture = crate::frame::run_frame(&mut self.motherboard, &mut self.monitor, None, None, 2 * FRAME_T_STATES);
+        #[cfg(feature = "rewind")]
+        self.after_running();
+        picture
     }
 
     /// One frame nobody sees: no pixels are generated (the sync, the sound and the interrupts go on).
@@ -914,7 +930,11 @@ impl Machine {
             return;
         }
         self.apply(input);
+        #[cfg(feature = "rewind")]
+        self.before_running();
         crate::frame::run_hidden(&mut self.motherboard, &mut self.monitor);
+        #[cfg(feature = "rewind")]
+        self.after_running();
     }
 
     /// The sound of the frames run since the last call (stereo, interleaved).
@@ -926,6 +946,81 @@ impl Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "rewind")]
+    #[test]
+    fn a_player_goes_back() {
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        machine.keep_past(true);
+        let input = Input::default();
+        for _ in 0..100 {
+            machine.run_frame(&input);
+        }
+        // (RAM nothing uses)
+        let value = |machine: &Machine| machine.motherboard.read_byte(0x9000);
+        for n in 0..200u8 {
+            machine.motherboard.write_byte(0x9000, n);
+            machine.run_frame(&input);
+        }
+        let now = (machine.motherboard.t_state_counter().value(), machine.motherboard.ram_dump());
+        assert!(machine.past() > 5.0, "{}", machine.past());
+        assert!(machine.go_back(2.0).unwrap().is_some());
+        let then = value(&machine);
+        assert!((95..=102).contains(&then), "{then}");
+        // what came after is still there, to the instruction
+        machine.go_back(0.0).unwrap();
+        assert!(now == (machine.motherboard.t_state_counter().value(), machine.motherboard.ram_dump()));
+        // played on from a time of the past, it is not any more: another future is
+        machine.go_back(2.0).unwrap();
+        for _ in 0..30 {
+            machine.run_frame(&input);
+        }
+        machine.go_back(0.0).unwrap();
+        assert_eq!(value(&machine), then);
+        machine.go_back(1.6).unwrap();
+        assert!((then - 55..then).contains(&value(&machine)), "{}", value(&machine));
+    }
+
+    /// What the player held is in the past: a replay goes where the machine went.
+    #[cfg(feature = "rewind")]
+    #[test]
+    fn the_keys_held_are_in_the_past() {
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        machine.keep_past(true);
+        let input = Input::default();
+        for frame in 0..200 {
+            input.key(69, frame / 7 % 2 == 1);
+            machine.run_frame(&input);
+        }
+        let now = machine.motherboard.ram_dump();
+        machine.go_back(1.5).unwrap();
+        assert!(now != machine.motherboard.ram_dump());
+        machine.go_back(0.0).unwrap();
+        assert!(now == machine.motherboard.ram_dump());
+    }
+
+    #[cfg(feature = "rewind")]
+    #[test]
+    fn another_program_has_no_past() {
+        let mut machine = Machine::new(Config::default(), sd()).unwrap();
+        machine.keep_past(true);
+        let input = Input::default();
+        for _ in 0..100 {
+            machine.run_frame_hidden(&input);
+        }
+        assert!(machine.past() > 1.5);
+        machine.reset().unwrap();
+        machine.run_frame(&input);
+        assert!(machine.past() < 0.1);
+        machine.start_afresh(Config::default()).unwrap();
+        assert!(machine.past() == 0.0 && machine.go_back(1.0).is_err());
+        machine.load("game.dsk", game_disc()).unwrap();
+        machine.run_frame(&input);
+        // (the autorun is being typed)
+        assert_eq!(machine.past(), 0.0);
+        machine.keep_past(false);
+        assert!(machine.go_back(1.0).is_err());
+    }
 
     fn sd() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("bemu-machine-{}", std::process::id()));

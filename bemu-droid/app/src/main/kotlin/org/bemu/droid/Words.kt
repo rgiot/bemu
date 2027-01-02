@@ -293,7 +293,7 @@ val REPORT = listOf(
     "CRT compute available: false", "Last picture:", "not drawn yet", "Draw on its thread:", "Display requested:",
     "frame skipping:", "Draw attempts:", "CPU emulation:", "Draw submission:", "Pacing wait:", "Emulation:", "Graphics:",
     "Surface:", "Sound:", "requested, unavailable", "on (buffer", ": off", "frames/s", "ms/picture", "ms/frame", "ms/attempt",
-    "% of 50.08 Hz",
+    "% of 50.08 Hz", "Rewind:",
 )
 
 /** [report] of the native side with [words] in place of [REPORT]'s, and the decimal [point] of the language. */
