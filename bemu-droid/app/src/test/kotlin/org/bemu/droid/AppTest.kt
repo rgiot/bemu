@@ -287,6 +287,32 @@ class GamepadTest {
     }
 
     @Test
+    fun eachGamepadIsAPlayer() {
+        val connected = mutableSetOf(7, 9, 11)
+        val pads = Gamepads { it in connected }
+        pads.button(9, Joystick.FIRE2, true)
+        assertEquals(true, pads.isNew(7))
+        pads.stick(7, Joystick.LEFT)
+        pads.button(7, Joystick.FIRE1, true)
+        assertEquals(listOf(0, 1), listOf(9, 7).map(pads::player))
+        assertEquals(Joystick.FIRE2, pads.held(0))
+        assertEquals(Joystick.LEFT or Joystick.FIRE1, pads.held(1))
+        assertEquals("nothing new", false, pads.stick(7, Joystick.LEFT))
+        // a third one plays with the first, and lets go of what it holds only
+        pads.stick(11, Joystick.UP)
+        assertEquals(Joystick.FIRE2 or Joystick.UP, pads.held(0))
+        pads.stick(11, 0)
+        assertEquals(Joystick.FIRE2, pads.held(0))
+        // the second one left: its place is free, with nothing held
+        connected += 13
+        connected -= 7
+        assertEquals(1, pads.player(13))
+        assertEquals(0, pads.held(1))
+        pads.letGo()
+        assertEquals(0, pads.held(0))
+    }
+
+    @Test
     fun aThumbTakenOffByTheScreenReleasesTheStick() {
         val sent = mutableListOf<Int>()
         val state = JoystickState(sent::add)
@@ -362,6 +388,27 @@ class LibraryTest {
         assertEquals(listOf(a.id, b.id), Library.search(library.programs(), "danger RICK").map { it.id })
         java.io.File(b.folder, "meta.json").writeText("{")
         assertEquals(2, library.programs().size)
+    }
+
+    @Test
+    fun aProgramIsRenamedAndGetsItsFilesNameBack() {
+        val program = library.add("batmamov.dsk", byteArrayOf(1))
+        library.rename(program, " Batman The Movie ")
+        assertEquals("Batman The Movie", library.find(program.id)!!.title)
+        library.rename(program, " ")
+        assertEquals("batmamov", library.find(program.id)!!.title)
+        assertTrue(Shortcuts.isId(program.id))
+        assertEquals(false, Shortcuts.isId("../" + program.id))
+    }
+
+    @Test
+    fun theKindsShownAreThoseThatMakeAChoice() {
+        val demo = library.add("a.dsk", byteArrayOf(1), about = About("A", watched = true))
+        val game = library.add("b.dsk", byteArrayOf(2), about = About("B", watched = false))
+        fun kinds(vararg programs: Program) = Kind.of(programs.toList()) { it.game }
+        assertEquals(emptyList<Kind>(), kinds(demo))
+        assertEquals(listOf(Kind.ALL, Kind.GAMES, Kind.DEMOS), kinds(demo, game))
+        assertEquals(listOf(Kind.ALL, Kind.FAVOURITES), kinds(game, game.copy(favourite = true)))
     }
 
     @Test
@@ -705,7 +752,7 @@ class GamesTest {
     fun theKeysOfTheTrainersAreThoseOfTheEnglishKeyboard() {
         // (the firmware's numbers, which the trainers were tried with)
         val numbers = mapOf(
-            "Y" to 43, "N" to 46, "O" to 34, "E" to 58, "D" to 61, "1" to 64, "2" to 65, "3" to 57, "4" to 56, "5" to 49, "6" to 48,
+            "Y" to 43, "N" to 46, "O" to 34, "E" to 58, "1" to 64, "2" to 65, "3" to 57, "4" to 56, "5" to 49, "6" to 48,
             "7" to 41, "8" to 40, "9" to 33, "0" to 32, "f1" to 13, "f2" to 14, "RETURN" to 18, "ESC" to 66, "CLR" to 16, "TAB" to 68, "COPY" to 9,
         )
         val seen = mutableSetOf<String>()

@@ -209,6 +209,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
             Log.w("bemu", "recent files left: ${e.message}")
         }
         programs = library.programs()
+        showShortcuts()
         home = savedInstanceState?.getBoolean(HOME) ?: (mediaOf(intent) == null)
         // Android ended the app: the program that ran is back
         savedInstanceState?.getString(PROGRAM)?.let(library::find)?.let { left ->
@@ -415,9 +416,9 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
 
     /** Nothing is held any more: what is let go while the CPC waits is not told. */
     private fun letGo() {
-        padBits = 0
-        stickBits = 0
+        pads.letGo()
         joystick(0)
+        Native.joystick(handle, 1, 0)
         Native.releaseKeys(handle)
         if (fastHeld) runFast(false)
         fastHeld = false
@@ -431,8 +432,33 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     }
 
     private fun handleIntent(intent: Intent?) {
+        Shortcuts.program(intent)?.let { return asked(it) }
         mediaOf(intent)?.let(::load)
     }
+
+    /** The program [id] touched on the phone's home screen: it comes back, unless it is there already. */
+    private fun asked(id: String) {
+        val asked = library.find(id) ?: return Toast.makeText(this, R.string.program_gone, Toast.LENGTH_SHORT).show()
+        if (program?.id == id) {
+            showPanel = false
+            showSettings = false
+            catalogue = null
+            found = null
+            return
+        }
+        // (the one that runs is kept first)
+        if (program != null) home()
+        resume(asked)
+    }
+
+    /** The last programs under the app's icon. */
+    private fun showShortcuts() {
+        val last = programs
+        thread(name = "bemu-shortcuts") { Shortcuts.last(this, last, ::pictureOf) }
+    }
+
+    /** The picture of [program] at hand: the game's own, or what it showed. */
+    private fun pictureOf(program: Program) = games.of(program)?.let { Pictures.known(Games.SOURCE, it.id) } ?: Shortcuts.left(program)
 
     /** The file another app gives. */
     private fun mediaOf(intent: Intent?): Uri? = when (intent?.action) {
@@ -622,7 +648,19 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         (stickKeys - keys).forEach { Native.key(handle, it, false) }
         (keys - stickKeys).forEach { Native.key(handle, it, true) }
         stickKeys = keys
-        Native.joystick(handle, if (stick == null) bits else 0)
+        Native.joystick(handle, 0, if (stick == null) bits else 0)
+    }
+
+    /** What the gamepad [device] holds, told to the CPC. */
+    private fun played(device: Int) {
+        gamepad = true
+        val player = pads.player(device)
+        if (player == 0) joystick(pads.held(0)) else Native.joystick(handle, player, pads.held(player))
+    }
+
+    /** The gamepad [device] is about to be used: a second one is told whose it is. */
+    private fun meet(device: Int) {
+        if (pads.isNew(device) && pads.player(device) > 0) Toast.makeText(this, R.string.second_gamepad, Toast.LENGTH_SHORT).show()
     }
 
     override fun key(number: Int, down: Boolean) = Native.key(handle, number, down)
@@ -745,7 +783,10 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         settings = chosen
         work {
             leave(left)
-            runOnUiThread { programs = library.programs() }
+            runOnUiThread {
+                programs = library.programs()
+                showShortcuts()
+            }
         }
     }
 
@@ -795,6 +836,18 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     override fun remove(program: Program) {
         library.remove(program)
         programs = library.programs()
+        Shortcuts.removed(this, program)
+        showShortcuts()
+    }
+
+    override fun rename(program: Program, title: String) {
+        library.rename(program, title)
+        programs = library.programs()
+        showShortcuts()
+    }
+
+    override val pin: ((Program) -> Unit)? by lazy {
+        if (Shortcuts.canPin(this)) { program -> Shortcuts.pin(this, program, pictureOf(program)) } else null
     }
 
     override fun openFile() = picker.launch(arrayOf("*/*"))
@@ -1062,11 +1115,10 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
             event.getAxisValue(MotionEvent.AXIS_HAT_X),
             event.getAxisValue(MotionEvent.AXIS_HAT_Y),
         )
-        if (bits != stickBits) {
-            stickBits = bits
-            gamepad = true
-            joystick(padBits or stickBits)
-        }
+        // (a stick at rest tells its place too: that is nobody playing)
+        if (bits == 0 && pads.isNew(event.deviceId)) return true
+        meet(event.deviceId)
+        if (pads.stick(event.deviceId, bits)) played(event.deviceId)
         return true
     }
 
@@ -1083,9 +1135,8 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
 
     private var triggerHeld = false
 
-    /** What is held of a gamepad: its buttons and its d-pad, its stick and its hat. */
-    private var padBits = 0
-    private var stickBits = 0
+    /** What is held of the gamepads: their buttons and d-pads, their sticks and hats. */
+    private val pads = Gamepads { InputDevice.getDevice(it) != null }
     private var fastHeld = false
 
     private fun physicalKey(event: KeyEvent): Boolean {
@@ -1109,8 +1160,9 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         if (action != null) gamepad = true
         when (action) {
             is PadAction.Joy -> {
-                padBits = if (down) padBits or action.bit else padBits and action.bit.inv()
-                joystick(padBits or stickBits)
+                meet(event.deviceId)
+                pads.button(event.deviceId, action.bit, down)
+                played(event.deviceId)
             }
             is PadAction.Key -> Native.key(handle, action.number, down)
             PadAction.Fast -> {

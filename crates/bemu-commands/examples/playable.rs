@@ -76,9 +76,9 @@ fn press(name: &str) -> Press {
 
 fn hold(input: &Input, control: Option<Press>) {
     input.release_keys();
-    input.joystick(0);
+    input.joystick(0, 0);
     match control {
-        Some(Press::Joystick(bits)) => input.joystick(bits),
+        Some(Press::Joystick(bits)) => input.joystick(0, bits),
         Some(Press::Key(index)) => input.key(index, true),
         None => {}
     }

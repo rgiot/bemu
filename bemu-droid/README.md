@@ -24,10 +24,11 @@ bemu-droid/
     the machine it ran on. "Start again" starts it from the beginning, its discs as the game wrote them; "Start with the
     original disc" forgets what was written.
   - Menu > Save and Menu > Load keep four more saves for each program, even in the middle of a load.
-  - Favourites come first. Deleting a program deletes its saves, not the file it was opened from.
+  - From seven programs on, they can be searched, and shown by kind: favourites, games, demos.
+  - Favourites come first. A program can be renamed. Deleting a program deletes its saves, not the file it was opened from.
 - **The disc drive and the keyboard heard**, as on the desktop, each with its switch in Settings. The drive's sounds (Thomas Bressel,
   TuxAPE, CC BY-NC 4.0) are downloaded the first time, 400 KB.
-- **The keys of the trainers**: the discs of 78 of the 100 games ask about infinite lives, a level to start on... The keys they ask for
+- **The keys of the trainers**: the discs of 77 of the 100 games ask about infinite lives, a level to start on... The keys they ask for
   are buttons too. They are those of the English keyboard, so a game of the list runs on an English CPC whatever the phone's language.
 - **No waiting**: the boot, the tapes, and the discs of the games run as fast as the phone can, the drive alone heard, unless a key or the
   stick is held. The disc of a demo, or of a file the app knows nothing of, is left at its pace: music or a picture may go with it.
@@ -36,6 +37,8 @@ bemu-droid/
   Pouet; asked four times a day at most, the last ones known being shown without a network) and some of the 100 games checked that
   are not in the library, others each day. Settings > "Latest demos and games on the home screen" turns both off: nothing is then asked
   of the network before you search.
+- **On the phone's home screen**: hold bemu's icon for the last four programs, or put one beside it (⋮ on the program >
+  Put on the phone's home screen). A touch brings it back as it was left.
 - **Finds demos and games online**: Home > Find online lists those of Demozoo (with a free API key) and Pouet, the NVG archive,
   CPCRulez and CPC Power, with their pictures. One button downloads and starts a program, and keeps it in the library. A demo starts
   without the touch controls, and one of the CPC+ on a 6128+, even when it also runs on a CPC.
@@ -102,6 +105,8 @@ bemu-droid/
   | R1, held | fast forward |
   | L2, held | rewind |
   | Select | the menu |
+
+  With two gamepads, the first one used is joystick 1, the second joystick 2.
 - **Performance diagnostics**: Settings > Advanced > Performance diagnostics shows the selected graphics adapter and backend,
   emulation and draw rates, and average CPU-side emulation, draw submission and pacing times. Let it run for a few
   seconds, then use Copy to share the measurements. Draw attempts may not result in a presented frame, and draw

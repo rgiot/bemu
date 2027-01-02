@@ -43,8 +43,8 @@ pub struct Input {
     /// The keys held, a bit per key of each matrix line (1: held), by the firmware's key number
     /// (line * 8 + bit).
     keys: [AtomicU8; NB_LINES],
-    /// The joystick: [`JOY_UP`] | [`JOY_FIRE1`]...
-    joystick: AtomicU8,
+    /// The two joysticks: [`JOY_UP`] | [`JOY_FIRE1`]...
+    joysticks: [AtomicU8; 2],
     /// The host's mouse since the last frame, for the pointing devices (see [`Config::mouse`]).
     mouse: Mutex<Pointer>,
     /// The buttons clicked since the last frame (a tap shorter than a frame is not lost).
@@ -83,8 +83,11 @@ impl Input {
         }
     }
 
-    pub fn joystick(&self, bits: u8) {
-        self.joystick.store(bits, Ordering::Relaxed);
+    /// The joystick of `player`, 0 or 1 (no other is known), held so.
+    pub fn joystick(&self, player: usize, bits: u8) {
+        if let Some(joystick) = self.joysticks.get(player) {
+            joystick.store(bits, Ordering::Relaxed);
+        }
     }
 
     /// The host's mouse moved by (`dx`, `dy`), in picture widths and heights (see [`Pointer`]).
@@ -911,15 +914,19 @@ impl Machine {
                 }
             }
         }
-        let joy = input.joystick.load(Ordering::Relaxed);
-        if joy != 0 {
+        // (the second one is wired to the keys 6, 5, R, T, G and F)
+        for (joystick, line) in input.joysticks.iter().zip([9, 6]) {
+            let joy = joystick.load(Ordering::Relaxed);
+            if joy == 0 {
+                continue;
+            }
             let axis = |minus: u8, plus: u8| i8::from(joy & plus != 0) - i8::from(joy & minus != 0);
             JoystickState {
                 x: axis(JOY_LEFT, JOY_RIGHT),
                 y: axis(JOY_UP, JOY_DOWN),
                 fire: [joy & JOY_FIRE1 != 0, joy & JOY_FIRE2 != 0, false],
             }
-            .apply_to_matrix(self.motherboard.keyboard_mut(), 9);
+            .apply_to_matrix(self.motherboard.keyboard_mut(), line);
         }
         self.motherboard.pointer(&input.take_mouse());
         if let Some(typist) = &mut self.typist {
@@ -1119,18 +1126,27 @@ mod tests {
         let input = Input::default();
         // A: line 8, bit 5
         input.key(8 * 8 + 5, true);
-        input.joystick(JOY_UP | JOY_FIRE1);
+        input.joystick(0, JOY_UP | JOY_FIRE1);
+        input.joystick(1, JOY_LEFT | JOY_FIRE2);
+        input.joystick(2, JOY_DOWN);
         machine.apply(&input);
         let matrix = machine.motherboard.keyboard_mut();
         assert!(matrix.is_pressed(bemu_input::keyboard::CpcKey::A));
         assert!(matrix.is_pressed(bemu_input::keyboard::CpcKey::Joy0Up));
         assert!(matrix.is_pressed(bemu_input::keyboard::CpcKey::Joy0Fire1));
+        assert!(matrix.is_pressed(bemu_input::keyboard::CpcKey::Joy1Left));
+        assert!(matrix.is_pressed(bemu_input::keyboard::CpcKey::Joy1Fire2));
+        assert!(!matrix.is_pressed(bemu_input::keyboard::CpcKey::Joy0Down));
+        assert!(!matrix.is_pressed(bemu_input::keyboard::CpcKey::Joy1Down));
+        assert_eq!(input.keys_held(), 1, "a joystick is no key heard");
         input.key(8 * 8 + 5, false);
-        input.joystick(0);
+        input.joystick(0, 0);
+        input.joystick(1, 0);
         machine.apply(&input);
         let matrix = machine.motherboard.keyboard_mut();
         assert!(!matrix.is_pressed(bemu_input::keyboard::CpcKey::A));
         assert!(!matrix.is_pressed(bemu_input::keyboard::CpcKey::Joy0Up));
+        assert!(!matrix.is_pressed(bemu_input::keyboard::CpcKey::Joy1Left));
     }
 
     #[test]
