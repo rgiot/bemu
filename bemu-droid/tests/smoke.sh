@@ -120,6 +120,28 @@ adb shell input keyevent KEYCODE_BACK
 sleep 2
 tap "Fast forward"
 
+# a video of a few seconds, which another app is offered (its sound is silence: the emulator has none)
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+tap "Make a video"
+sleep 8
+adb exec-out screencap -p > "$out/filming.png"
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+tap "End the video"
+for _ in $(seq 1 30); do
+    adb logcat -d -s bemu:I | grep -q "film: " && break
+    sleep 1
+done
+adb logcat -d -s bemu | grep -E "film" || { echo "no video was made"; adb logcat -d > "$out/logcat.txt"; exit 1; }
+adb logcat -d -s bemu:I | grep -qE "film: [1-9][0-9]* s, [1-9][0-9]* pictures" || { echo "the video is empty"; adb logcat -d > "$out/logcat.txt"; exit 1; }
+adb exec-out run-as "$package" sh -c 'cat cache/videos/*.mp4' > "$out/film.mp4"
+sleep 2
+adb exec-out screencap -p > "$out/sharing.png"
+# (the apps offered go)
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+
 # back in time: the bar over the picture, and played on from there
 adb shell input keyevent KEYCODE_BACK
 sleep 2

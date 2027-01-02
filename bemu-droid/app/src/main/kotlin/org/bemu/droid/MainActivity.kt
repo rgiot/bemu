@@ -147,6 +147,10 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     private var gamepad by mutableStateOf(false)
     /** The CPC runs as fast as the phone can. */
     private var fast by mutableStateOf(false)
+    /** The video being made of the CPC. */
+    private var film by mutableStateOf<Film?>(null)
+    /** One that ended while the app was away: shared when it is back. */
+    @Volatile private var filmed: File? = null
     /** The program running; null: the CPC was only switched on. */
     private var program by mutableStateOf<Program?>(null)
     /** The joystick is wanted on the screen: as chosen for the program, or for all of them. */
@@ -245,8 +249,15 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                             Native.diagnostics(handle).removePrefix("Fast forward: ").toFloatOrNull()?.let { speed = "%.1f".format(resources.spoken(), it) }
                         }
                     }
+                    var filmSeconds by remember { mutableStateOf(0) }
+                    LaunchedEffect(film) {
+                        while (true) {
+                            filmSeconds = film?.seconds ?: break
+                            delay(250)
+                        }
+                    }
                     PlayerScreen(
-                        PlayerView(played, running, joystickShown, keyboard, editing, gamepad, if (fast) speed else null, game),
+                        PlayerView(played, running, joystickShown, keyboard, editing, gamepad, if (fast) speed else null, game, film?.let { filmSeconds }),
                         this,
                     ) { modifier -> EmulatorSurface(handle, settings.mouse != "none", modifier) }
                     if (settings.speed) SpeedOverlay(handle)
@@ -263,7 +274,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                     }
                     if (showPanel) {
                         val discs = remember { DiscsAtHand.parse(Native.discs(handle)).discs }
-                        PlayerPanel(program?.title, discs.isNotEmpty() || program == null, joystickShown, settings, this)
+                        PlayerPanel(program?.title, discs.isNotEmpty() || program == null, joystickShown, settings, this, filmed = film != null)
                     }
                     rewinding?.let { past ->
                         RewindBar(
@@ -372,11 +383,16 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         applyOrientation()
         resumed = true
         play()
+        filmed?.let {
+            filmed = null
+            share(it, "video/mp4")
+        }
     }
 
     override fun onStop() {
         // in the background Android may end the app: the machine comes back as it was (not as the past shown)
         stopRewind(keep = false)
+        film?.stop()
         val running = program
         when {
             leaving -> null
@@ -597,6 +613,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
 
     /** [now] runs (null: nothing, the CPC alone) on the machine of [machine]: nothing over it. */
     private fun started(now: Program?, machine: Settings) {
+        film?.stop()
         program = now
         leaving = false
         settings = machine
@@ -777,6 +794,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         showPanel = false
         keyboard = false
         runFast(false)
+        film?.stop()
         home = true
         val left = program ?: return
         program = null
@@ -942,17 +960,10 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
 
     /** The picture the CPC shows, given to another app. */
     override fun sharePicture() {
-        val name = (program?.title ?: "bemu").replace(Regex("[^\\p{L}\\p{N} ._()-]"), "_").take(80)
+        val file = shared("pictures", "png")
         thread(name = "bemu-picture") {
             val shared = try {
-                Native.picture(handle)?.let { png ->
-                    val folder = File(cacheDir, "pictures").apply {
-                        deleteRecursively()
-                        mkdirs()
-                    }
-                    val file = File(folder, "$name.png").apply { writeBytes(png) }
-                    FileProvider.getUriForFile(this, "$packageName.files", file)
-                }
+                Native.picture(handle)?.let { file.apply { writeBytes(it) } }
             } catch (e: Exception) {
                 Log.w("bemu", "picture not shared: ${e.message}")
                 null
@@ -961,16 +972,48 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                 if (shared == null) {
                     Toast.makeText(this, R.string.screenshot_none, Toast.LENGTH_SHORT).show()
                 } else {
-                    val send = Intent(Intent.ACTION_SEND)
-                        .setType("image/png")
-                        .putExtra(Intent.EXTRA_STREAM, shared)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    // (the chooser gives the right to read the picture through its clip)
-                    send.clipData = ClipData.newRawUri(null, shared)
-                    startActivity(Intent.createChooser(send, null))
+                    share(shared, "image/png")
                 }
             }
         }
+    }
+
+    override fun film() {
+        showPanel = false
+        film?.let { return it.stop() }
+        runFast(false)
+        film = Film(handle, shared("videos", "mp4")) { one, whole ->
+            runOnUiThread {
+                film = null
+                when {
+                    !whole -> Toast.makeText(this, R.string.film_none, Toast.LENGTH_LONG).show()
+                    resumed -> share(one.file, "video/mp4")
+                    else -> filmed = one.file
+                }
+            }
+        }
+    }
+
+    /** The file of a [kind] to share, named as the program; the one shared before goes. */
+    private fun shared(kind: String, extension: String): File {
+        val name = (program?.title ?: "bemu").replace(Regex("[^\\p{L}\\p{N} ._()-]"), "_").take(80)
+        val folder = File(cacheDir, kind).apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        return File(folder, "$name.$extension")
+    }
+
+    /** [file], of the MIME [type], given to another app. */
+    private fun share(file: File, type: String) {
+        val uri = FileProvider.getUriForFile(this, "$packageName.files", file)
+        val send = Intent(Intent.ACTION_SEND)
+            .setType(type)
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        // (the chooser gives the right to read the file through its clip)
+        send.clipData = ClipData.newRawUri(null, uri)
+        startActivity(Intent.createChooser(send, null))
     }
 
     override fun discs() {

@@ -70,6 +70,8 @@ data class PlayerView(
     val fast: String? = null,
     /** What is known of the program, which has keys of its own. */
     val game: Game? = null,
+    /** How long the video being made is, in seconds; null: none is. */
+    val film: Int? = null,
 )
 
 /** What the playing screen asks of the activity. */
@@ -80,6 +82,8 @@ interface PlayerActions {
     fun joystick(bits: Int)
     fun key(number: Int, down: Boolean)
     fun normalSpeed()
+    /** The video ended, and shared. */
+    fun film()
     fun layout(landscape: Boolean, layout: ControlLayout)
     fun controlsPlaced()
     /** A finger on the screen: the gamepad was put down. */
@@ -183,21 +187,26 @@ fun PlayerScreen(view: PlayerView, actions: PlayerActions, picture: @Composable 
                 }
             }
         }
-        view.fast?.let { speed ->
-            Text(
-                stringResource(R.string.fast_speed, speed.ifEmpty { "…" }),
-                color = Color.Black,
-                fontSize = 14.sp,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(8.dp)
-                    .background(Color(0xDDFFD24D), CircleShape)
-                    .clickable(onClick = actions::normalSpeed)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-            )
+        Row(Modifier.align(Alignment.TopCenter).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            view.film?.let { Pill(stringResource(R.string.film_length, Film.length(it)), Color(0xDDB3261E), Color.White, actions::film) }
+            view.fast?.let { speed ->
+                Pill(stringResource(R.string.fast_speed, speed.ifEmpty { "…" }), Color(0xDDFFD24D), Color.Black, actions::normalSpeed)
+            }
         }
     }
 }
+
+/** What goes on over the picture, which a touch ends. */
+@Composable
+private fun Pill(text: String, back: Color, color: Color, onClick: () -> Unit) = Text(
+    text,
+    color = color,
+    fontSize = 14.sp,
+    modifier = Modifier
+        .background(back, CircleShape)
+        .clickable(onClick = onClick)
+        .padding(horizontal = 14.dp, vertical = 8.dp),
+)
 
 /** The pause button of a GX4000, held while touched. */
 @Composable

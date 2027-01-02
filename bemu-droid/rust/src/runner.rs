@@ -12,6 +12,7 @@ use ndk::native_window::NativeWindow;
 
 use crate::audio::AudioOut;
 use crate::Config;
+use crate::film::Film;
 use crate::gfx::Renderer;
 use crate::governor::{Decision, Governor};
 use crate::{Hurry, Input, Machine};
@@ -57,6 +58,8 @@ pub enum Command {
     Past(Sender<f32>),
     /// The machine as it was so many seconds ago, shown, and run from there once not paused any more.
     GoBack(f32, Sender<Result<(), String>>),
+    /// The machine is filmed from now on, or not any more.
+    Film(Option<Film>),
     /// The picture now shown, without the monitor, as a PNG (none: the CRTC makes none).
     Picture(Sender<Option<Vec<u8>>>),
     Configure(Config, Sender<Result<(), String>>),
@@ -148,6 +151,7 @@ struct Runner {
     /// Since when the speed of the fast forward is measured, and the frames run since.
     fast_measure: (Instant, u32),
     audio: Option<AudioOut>,
+    film: Option<Film>,
     next_frame: Instant,
     performance: Performance,
     last_frame_end: Option<Instant>,
@@ -175,6 +179,7 @@ impl Runner {
             hurries: false,
             fast_measure: (Instant::now(), 0),
             audio: None,
+            film: None,
             next_frame: Instant::now(),
             performance: Performance::default(),
             last_frame_end: None,
@@ -422,6 +427,7 @@ impl Runner {
                 self.next_frame = Instant::now();
                 let _ = reply.send(result);
             }
+            Command::Film(film) => self.film = film,
             Command::Picture(reply) => {
                 let _ = reply.send(self.picture());
             }
@@ -494,6 +500,7 @@ impl Runner {
         // (odd frames) and the governor's (even frames) together hid every frame, the picture frozen.
         let skip = self.governor.skipping() && self.frames % 2 == 1;
         let attempted_draw = !skip;
+        let clock = self.machine.motherboard.t_state_counter().value();
         let picture = if attempted_draw {
             self.machine.run_frame(&self.input)
         } else {
@@ -510,6 +517,13 @@ impl Runner {
         let samples = self.machine.take_audio();
         if let Some(audio) = &self.audio {
             audio.push(&samples, Pacing::DESKTOP.max);
+        }
+        if let Some(film) = &mut self.film {
+            let run = self.machine.motherboard.t_state_counter().value().saturating_sub(clock);
+            let rate = self.audio.as_ref().map_or(0, |audio| audio.config().sample_rate);
+            if !film.push(run as u64, picture.as_ref(), &samples, rate) {
+                self.film = None;
+            }
         }
         let (mode, warp) = self.machine.display();
         self.frames += 1;

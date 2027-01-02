@@ -8,13 +8,14 @@ use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, Once};
 use std::sync::TryLockError;
 
-use jni::objects::{JByteArray, JObject, JString};
+use jni::objects::{JByteArray, JByteBuffer, JObject, JString};
 use jni::sys::{jboolean, jfloat, jint, jlong, jobject, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use ndk::native_window::NativeWindow;
 
 use crate::Config;
 use crate::catalogues::Catalogues;
+use crate::film;
 use crate::{Hurry, Input};
 use crate::runner::{self, Command};
 
@@ -485,6 +486,110 @@ pub extern "system" fn Java_org_bemu_droid_Native_goBack(_env: JNIEnv, _this: JO
         answer.recv().ok()
     });
     jboolean::from(done.is_some_and(|result| result.is_ok()))
+}
+
+/// A film being made, the side of the app: its shots, and the one being encoded.
+struct Filmed {
+    shots: std::sync::mpsc::Receiver<film::Shot>,
+    shot: Option<film::Shot>,
+}
+
+/// # Safety
+/// `film` comes from `filmStart`, was not freed, and is used by one thread.
+unsafe fn filmed<'a>(film: jlong) -> Option<&'a mut Filmed> {
+    (film as *mut Filmed).as_mut()
+}
+
+/// `filmStart(handle): Long` — the machine is filmed from now on, until `filmStop` or the next film:
+/// the film, to be freed by `filmFree`; 0 without an emulator.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_filmStart(_env: JNIEnv, _this: JObject, handle: jlong) -> jlong {
+    let Some(handle) = (unsafe { self::handle(handle) }) else { return 0 };
+    let (film, shots) = film::film();
+    handle.send(Command::Film(Some(film)));
+    Box::into_raw(Box::new(Filmed { shots, shot: None })) as jlong
+}
+
+/// `filmStop(handle)`: what was filmed is still to be taken.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_filmStop(_env: JNIEnv, _this: JObject, handle: jlong) {
+    if let Some(handle) = unsafe { self::handle(handle) } {
+        handle.send(Command::Film(None));
+    }
+}
+
+/// `filmNext(film, millis): Long` — waits so long for the next shot: when it is in the film, in
+/// microseconds; -1: the film is over; -2: nothing yet.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_filmNext(_env: JNIEnv, _this: JObject, film: jlong, millis: jint) -> jlong {
+    let Some(film) = (unsafe { filmed(film) }) else { return -1 };
+    match film::next(&film.shots, std::time::Duration::from_millis(millis.max(0) as u64)) {
+        Ok(Some(shot)) => {
+            let time = shot.time as jlong;
+            film.shot = Some(shot);
+            time
+        }
+        Ok(None) => -2,
+        Err(()) => -1,
+    }
+}
+
+/// `filmSound(film): byte[]` — the sound of the shot: 16 bits, stereo, 48 kHz.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_filmSound(mut env: JNIEnv, _this: JObject, film: jlong) -> jobject {
+    let sound = unsafe { filmed(film) }.and_then(|film| film.shot.as_mut()).map(|shot| std::mem::take(&mut shot.sound));
+    let bytes: Vec<u8> = sound.unwrap_or_default().iter().flat_map(|sample| sample.to_le_bytes()).collect();
+    jbytes(&mut env, &bytes)
+}
+
+/// `filmHasPicture(film): Boolean` — whether the shot has a picture.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_filmHasPicture(_env: JNIEnv, _this: JObject, film: jlong) -> jboolean {
+    jboolean::from(unsafe { filmed(film) }.and_then(|film| film.shot.as_ref()).is_some_and(|shot| shot.picture.is_some()))
+}
+
+/// `filmPaint(film, width, height, y, yLine, u, uLine, uPixel, v, vLine, vPixel)` — the picture of the
+/// shot in the planes of an encoder (direct buffers, and their strides).
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_org_bemu_droid_Native_filmPaint(
+    env: JNIEnv,
+    _this: JObject,
+    film: jlong,
+    width: jint,
+    height: jint,
+    y: JByteBuffer,
+    y_line: jint,
+    u: JByteBuffer,
+    u_line: jint,
+    u_pixel: jint,
+    v: JByteBuffer,
+    v_line: jint,
+    v_pixel: jint,
+) {
+    let Some(picture) = unsafe { filmed(film) }.and_then(|film| film.shot.as_ref()).and_then(|shot| shot.picture.as_ref()) else {
+        return;
+    };
+    let plane = |buffer: &JByteBuffer, line: jint, pixel: jint| -> Option<film::Plane> {
+        Some(film::Plane {
+            bytes: env.get_direct_buffer_address(buffer).ok()?,
+            len: env.get_direct_buffer_capacity(buffer).ok()?,
+            line: line.max(0) as usize,
+            pixel: pixel.max(1) as usize,
+        })
+    };
+    if let (Some(y), Some(u), Some(v)) = (plane(&y, y_line, 1), plane(&u, u_line, u_pixel), plane(&v, v_line, v_pixel)) {
+        // SAFETY: the buffers are the app's, held by it during this call
+        unsafe { film::paint(picture, width.max(0) as usize, height.max(0) as usize, &mut [y, u, v]) };
+    }
+}
+
+/// `filmFree(film)`: nothing of it is to be used any more.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_filmFree(_env: JNIEnv, _this: JObject, film: jlong) {
+    if film != 0 {
+        drop(unsafe { Box::from_raw(film as *mut Filmed) });
+    }
 }
 
 /// `picture(handle): byte[]` — the picture shown, without the monitor, as a PNG; null when there

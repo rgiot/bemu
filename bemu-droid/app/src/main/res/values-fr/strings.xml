@@ -16,6 +16,10 @@
     <string name="controls_edit">Placer la manette</string>
     <string name="screenshot">Partager l’image</string>
     <string name="screenshot_none">Pas d’image à partager</string>
+    <string name="film">Faire une vidéo</string>
+    <string name="film_stop">Terminer la vidéo</string>
+    <string name="film_length">● %1$s · Terminer</string>
+    <string name="film_none">La vidéo n’a pas pu être faite</string>
     <string name="reset">Relancer</string>
     <string name="settings">Réglages</string>
     <string name="no_program">Amstrad CPC</string>
