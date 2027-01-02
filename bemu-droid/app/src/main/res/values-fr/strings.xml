@@ -77,8 +77,7 @@
     <string name="copy">Copier</string>
     <string name="copied">Copié</string>
     <string name="close">Fermer</string>
-    <string name="crt_dropped">Moniteur désactivé</string>
-    <string name="crt_dropped_text">Ce téléphone est trop lent pour dessiner l’image du moniteur à la vitesse du CPC : les pixels bruts sont affichés à la place. Vous pouvez choisir à nouveau un moniteur dans le menu.</string>
+    <string name="crt_dropped">Ce téléphone est trop lent pour l’image du moniteur : elle est coupée</string>
     <string name="crt_keep">Garder le moniteur</string>
     <string name="more_discs">%1$d disquettes : changez-en avec Menu, Disquettes</string>
     <string name="in_drive">%1$s dans le lecteur A</string>

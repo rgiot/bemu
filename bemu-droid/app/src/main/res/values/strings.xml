@@ -78,8 +78,7 @@
     <string name="copy">Copy</string>
     <string name="copied">Copied</string>
     <string name="close">Close</string>
-    <string name="crt_dropped">Monitor turned off</string>
-    <string name="crt_dropped_text">This phone is too slow to draw the monitor’s picture at the CPC’s speed: the raw pixels are shown instead. You can choose a monitor again in the menu.</string>
+    <string name="crt_dropped">This phone is too slow for the monitor’s picture: it is turned off</string>
     <string name="crt_keep">Keep the monitor</string>
     <string name="more_discs">%1$d discs: change them with Menu, Discs</string>
     <string name="in_drive">%1$s in drive A</string>
