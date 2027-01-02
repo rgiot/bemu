@@ -79,6 +79,9 @@ bemu-droid/
   name when it starts, and is followed after 5 minutes (2 or 10 in the settings; the time the CPC waits does not count), from the first
   again after the last. "Next demo" over the picture or in the menu, or the key of a remote control, does not wait; "Stay on this demo"
   ends it. A demo that needs a captcha or a web page is left out. Those shown are in the library.
+- **For another phone** (Settings > Your programs): all the programs, with their saves, and the settings, in one zip file. Brought back,
+  they join those there are: of a program that both have, the more recent of each save stays. The keys of the sites and the M4's SD card
+  are not in it.
 - **Videos to share** (Menu > Make a video, then "End" over the picture): an MP4 for another app, five minutes at most. It has the
   picture without the monitor (1536 by 1152, or 768 by 576 on a phone whose encoder takes no more) and the sound if it is on. It runs
   at a CPC's speed whatever the phone's: pauses, waits skipped and the fast forward are not in it.

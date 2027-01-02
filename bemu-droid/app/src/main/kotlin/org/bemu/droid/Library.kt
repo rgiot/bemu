@@ -150,6 +150,34 @@ class Library(private val root: File) {
         program.folder.deleteRecursively()
     }
 
+    /** Whether [folder] holds a program, and the file it is named after. */
+    fun isWhole(folder: File): Boolean = read(folder)?.let { folderOf(it.medium.readBytes()).name == folder.name } == true
+
+    /**
+     * The program of [folder], from another phone, moved in the library. If it is there already: the more
+     * recent of each of its saves, and what was said of it by the one opened last.
+     */
+    @Synchronized
+    fun merge(folder: File) {
+        val theirs = read(folder) ?: return
+        val to = File(root, folder.name)
+        val mine = read(to)
+        if (mine == null) {
+            root.mkdirs()
+            to.deleteRecursively()
+            check(folder.renameTo(to)) { "${theirs.file} cannot be moved" }
+            return
+        }
+        for (new in listOf(theirs.auto) + (1..Program.SLOTS).map(theirs::slot)) {
+            val old = File(to, new.name)
+            if (!Program.saved(new) || Program.saved(old) && Program.savedAt(old) >= Program.savedAt(new)) continue
+            old.deleteRecursively()
+            check(new.renameTo(old)) { "${theirs.file} cannot be moved" }
+        }
+        val last = if (theirs.played > mine.played) theirs.copy(folder = to) else mine
+        write(last.copy(favourite = mine.favourite || theirs.favourite))
+    }
+
     /** The files of [recent], what the versions before kept, become programs; the folder goes. */
     @Synchronized
     fun migrate(recent: File) {

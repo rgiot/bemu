@@ -7,6 +7,7 @@ import android.content.pm.ActivityInfo
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.Log
 import android.view.InputDevice
@@ -182,6 +183,14 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         uri?.let(::insert)
     }
 
+    private val backupWriter = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        uri?.let(::writeBackup)
+    }
+
+    private val backupReader = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(::readBackup)
+    }
+
     /** The M4's SD card: a folder of the app's on the shared storage, what RulezCharge downloads. */
     private val sdFolder: File
         get() = File(getExternalFilesDir(null) ?: filesDir, "m4sd").apply { mkdirs() }
@@ -310,6 +319,11 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                             showDiagnostics = true
                         },
                         onClose = { showSettings = false },
+                        backup = BackupActions(
+                            busy,
+                            write = { backupWriter.launch("bemu-${LocalDate.now()}.zip") },
+                            read = { backupReader.launch(arrayOf("*/*")) },
+                        ),
                     )
                 }
                 if (showLicences) {
@@ -588,6 +602,60 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
             }
         }
         return uri.lastPathSegment?.substringAfterLast('/') ?: getString(R.string.file)
+    }
+
+    /** The library and the settings written at [uri]. */
+    private fun writeBackup(uri: Uri) = work {
+        // (the program that runs, as it is now)
+        program?.let(::leave)
+        val said = try {
+            val count = checkNotNull(contentResolver.openOutputStream(uri, "wt")) { "cannot be written" }.use { Backup.write(library, chosen, it) }
+            Said(R.string.backup_written, listOf("$count"))
+        } catch (e: Exception) {
+            Log.w("bemu", "no backup: $e")
+            try {
+                // (a part of one is of no use)
+                DocumentsContract.deleteDocument(contentResolver, uri)
+            } catch (e: Exception) {
+                Log.w("bemu", "a part of a backup is left: $e")
+            }
+            Said(R.string.backup_failed)
+        }
+        runOnUiThread { Toast.makeText(this, resources.say(said), Toast.LENGTH_LONG).show() }
+    }
+
+    /** What the backup at [uri] holds added to the library, and its settings taken. */
+    private fun readBackup(uri: Uri) = work {
+        val brought = try {
+            checkNotNull(contentResolver.openInputStream(uri)) { "unreadable" }.use { Backup.read(it, library, File(filesDir, "backup")) }
+        } catch (e: Exception) {
+            Log.w("bemu", "backup not read: $e")
+            null
+        }
+        runOnUiThread {
+            if (brought == null) return@runOnUiThread Toast.makeText(this, R.string.backup_refused, Toast.LENGTH_LONG).show()
+            brought.settings?.let(::takeSettings)
+            programs = library.programs()
+            showShortcuts()
+            showSettings = false
+            Toast.makeText(this, getString(R.string.backup_brought, "${brought.programs}"), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** The user's settings are now [new], of another phone; the machine of the program that runs stays. */
+    private fun takeSettings(new: Settings) {
+        // (whether this phone is fast enough is its own matter)
+        val theirs = new.copy(keepMonitor = chosen.keepMonitor)
+        val now = if (program == null) theirs else theirs.withMachineOf(settings.toEngineJson())
+        Native.configure(handle, now.toEngineJson())?.let {
+            Log.w("bemu", "settings not taken: $it")
+            return
+        }
+        chosen = theirs
+        chosen.save(this)
+        settings = now
+        seeMachine()
+        applyOrientation()
     }
 
     /** Applied, and saved unless the emulator refuses them (it says why). */

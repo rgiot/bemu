@@ -140,6 +140,13 @@
     <string name="show_nothing">None of these demos can be shown now</string>
     <string name="show_minutes">Each demo of “Watch them all” is shown</string>
     <string name="minutes">%1$d min</string>
+    <string name="backup_hint">All of them, with their saves, and the settings, in one file: to keep, or for another phone. The keys of the sites are not in it.</string>
+    <string name="backup_write">Save to a file</string>
+    <string name="backup_read">Bring back from a file</string>
+    <string name="backup_written">Programs saved: %1$s</string>
+    <string name="backup_failed">The file could not be written</string>
+    <string name="backup_brought">Programs brought back: %1$s</string>
+    <string name="backup_refused">This is not a file saved by bemu, or it is not whole: nothing was changed</string>
     <string name="hurry">No waiting for a game to load</string>
     <string name="offer">Latest demos and games on the home screen</string>
     <string name="demos">Demos</string>

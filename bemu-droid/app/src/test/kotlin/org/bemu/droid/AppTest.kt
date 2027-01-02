@@ -394,6 +394,93 @@ class LibraryTest {
         assertEquals(2, library.programs().size)
     }
 
+    /** A machine saved in [folder], that holds [what]. */
+    private fun save(folder: java.io.File, what: String, at: Long) {
+        folder.mkdirs()
+        java.io.File(folder, "state.sna").writeText(what)
+        java.io.File(folder, "state.json").apply { writeText("{}") }.setLastModified(at)
+    }
+
+    private fun saved(folder: java.io.File) = java.io.File(folder, "state.sna").readText()
+
+    private fun backup(settings: Settings = Settings()) =
+        java.io.ByteArrayOutputStream().also { assertEquals(library.programs().size, Backup.write(library, settings, it)) }.toByteArray()
+
+    private fun bring(bytes: ByteArray, to: Library) = Backup.read(bytes.inputStream(), to, java.io.File(root, "room"))
+
+    @Test
+    fun aBackupComesBackOnAnotherPhone() {
+        val gryzor = library.add("Gryzor.dsk", byteArrayOf(1, 2), now = 10)
+        library.favourite(gryzor, true)
+        save(gryzor.auto, "left", 5_000_000)
+        save(gryzor.slot(4), "fourth", 6_000_000)
+        library.add("klax.dsk", byteArrayOf(3), now = 20)
+        val other = Library(java.io.File(root, "other"))
+        val brought = bring(backup(Settings(monitor = "gt65", vibrate = false)), other)
+        assertEquals(2, brought.programs)
+        assertEquals(Settings(monitor = "gt65", vibrate = false), brought.settings)
+        assertEquals(listOf("klax" to 20L, "Gryzor" to 10L), other.programs().map { it.title to it.played })
+        val there = other.find(gryzor.id)!!
+        assertEquals(true, there.favourite)
+        assertEquals(byteArrayOf(1, 2).toList(), there.medium.readBytes().toList())
+        assertEquals("left" to "fourth", saved(there.auto) to saved(there.slot(4)))
+        assertEquals(5_000_000, Program.savedAt(there.auto))
+        assertEquals(false, java.io.File(root, "room").exists())
+    }
+
+    @Test
+    fun aBackupNeverTakesTheMoreRecentAway() {
+        val gryzor = library.add("Gryzor.dsk", byteArrayOf(1, 2), now = 10)
+        library.favourite(gryzor, true)
+        save(gryzor.auto, "old left", 5_000_000)
+        save(gryzor.slot(1), "new first", 9_000_000)
+        val backup = backup()
+        val other = Library(java.io.File(root, "other"))
+        val there = other.add("mine.dsk", byteArrayOf(1, 2), now = 30)
+        save(there.auto, "new left", 7_000_000)
+        save(there.slot(1), "old first", 8_000_000)
+        save(there.slot(2), "only here", 1_000_000)
+        other.add("klax.dsk", byteArrayOf(3), now = 20)
+        bring(backup, other)
+        assertEquals(listOf("mine", "klax"), other.programs().map { it.title })
+        assertEquals(true, other.find(gryzor.id)!!.favourite)
+        assertEquals(listOf("new left", "new first", "only here"), listOf(there.auto, there.slot(1), there.slot(2)).map(::saved))
+    }
+
+    @Test
+    fun aFileThatIsNoWholeBackupChangesNothing() {
+        library.add("Gryzor.dsk", ByteArray(5000) { (it * it).toByte() }, now = 10)
+        library.add("klax.dsk", byteArrayOf(3), now = 20)
+        val backup = backup()
+        val other = Library(java.io.File(root, "other"))
+        fun zip(vararg files: Pair<String, String>) = java.io.ByteArrayOutputStream().also { out ->
+            java.util.zip.ZipOutputStream(out).use { zip ->
+                for ((name, text) in files) {
+                    zip.putNextEntry(java.util.zip.ZipEntry(name))
+                    zip.write(text.toByteArray())
+                }
+            }
+        }.toByteArray()
+        val head = """{"version":1,"programs":1,"settings":"{}"}"""
+        val id = "0123456789abcdef0123456789abcdef"
+        val meta = """{"file":"a.dsk"}"""
+        listOf(
+            ByteArray(0),
+            "a disc".toByteArray(),
+            backup.copyOf(backup.size / 2),
+            zip("game.dsk" to "disc"),
+            zip("bemu.json" to head),
+            zip("bemu.json" to head.replace("1,\"p", "2,\"p")),
+            // (not the program it says, and names that go elsewhere)
+            zip("bemu.json" to head, "$id/medium" to "a", "$id/meta.json" to meta),
+            zip("bemu.json" to head, "../$id/medium" to "a", "$id/../../evil" to "a"),
+        ).forEachIndexed { index, bytes ->
+            assertEquals("$index", null, runCatching { bring(bytes, other) }.getOrNull())
+        }
+        assertEquals(0, other.programs().size)
+        assertEquals(listOf("library"), root.list()!!.sorted())
+    }
+
     @Test
     fun aProgramIsRenamedAndGetsItsFilesNameBack() {
         val program = library.add("batmamov.dsk", byteArrayOf(1))
