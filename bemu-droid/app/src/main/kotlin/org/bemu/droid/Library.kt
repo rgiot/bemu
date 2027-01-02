@@ -25,6 +25,8 @@ data class Program(
     val model: String? = null,
     /** The machine the user chose for this program; null: see [Settings.on]. */
     val machine: Machine? = null,
+    /** A game (true) or a demo, as its catalogue says; null: not known. */
+    val game: Boolean? = null,
 ) {
     val id: String get() = folder.name
 
@@ -87,11 +89,11 @@ class Library(private val root: File) {
         // a name from another app: never a path
         val file = name.substringAfterLast('/').substringAfterLast('\\').ifBlank { "file" }
         val folder = folderOf(bytes)
-        read(folder)?.let { return write(it.copy(played = now, model = about?.model ?: it.model)) }
+        read(folder)?.let { return write(it.copy(played = now, model = about?.model ?: it.model, game = about?.let { a -> !a.watched } ?: it.game)) }
         folder.mkdirs()
         val program = Program(
             folder, file, about?.title?.ifBlank { null } ?: titleOf(file), now,
-            joystick = false.takeIf { about?.watched == true }, model = about?.model,
+            joystick = false.takeIf { about?.watched == true }, model = about?.model, game = about?.let { !it.watched },
         )
         whole(program.medium) { it.writeBytes(bytes) }
         return write(program)
@@ -151,6 +153,7 @@ class Library(private val root: File) {
                 Machine(m.getString("model"), m.getString("crtc"), m.getString("ram"))
                     .takeIf { it.model in Settings.MODELS && it.crtc in Settings.CRTCS && it.ram in Settings.RAMS }
             },
+            if (o.has("game")) o.getBoolean("game") else null,
         )
             .takeIf { it.medium.isFile }
     } catch (e: Exception) {
@@ -167,6 +170,7 @@ class Library(private val root: File) {
             .putOpt("landscape", program.landscape?.toJson())
             .putOpt("portrait", program.portrait?.toJson())
             .putOpt("model", program.model)
+            .putOpt("game", program.game)
             .putOpt("machine", program.machine?.let { JSONObject().put("model", it.model).put("crtc", it.crtc).put("ram", it.ram) })
         whole(File(program.folder, META)) { it.writeText(meta.toString()) }
         return program

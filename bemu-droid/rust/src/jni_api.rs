@@ -15,7 +15,7 @@ use ndk::native_window::NativeWindow;
 
 use crate::Config;
 use crate::catalogues::Catalogues;
-use crate::Input;
+use crate::{Hurry, Input};
 use crate::runner::{self, Command};
 
 /// The online catalogues, one client and one instance of each, created when first used.
@@ -448,6 +448,19 @@ pub extern "system" fn Java_org_bemu_droid_Native_reset(_env: JNIEnv, _this: JOb
 pub extern "system" fn Java_org_bemu_droid_Native_fast(_env: JNIEnv, _this: JObject, handle: jlong, on: jboolean) {
     if let Some(handle) = unsafe { self::handle(handle) } {
         handle.send(Command::Fast(on != JNI_FALSE));
+    }
+}
+
+/// `hurry(handle, waits)`: what of the waits is skipped, run as [`Java_org_bemu_droid_Native_fast`]
+/// does: 0 none, 1 the boot and the tapes, 2 the discs too.
+#[no_mangle]
+pub extern "system" fn Java_org_bemu_droid_Native_hurry(_env: JNIEnv, _this: JObject, handle: jlong, waits: jint) {
+    if let Some(handle) = unsafe { self::handle(handle) } {
+        handle.send(Command::Hurry(match waits {
+            0 => Hurry::No,
+            1 => Hurry::Start,
+            _ => Hurry::Loads,
+        }));
     }
 }
 

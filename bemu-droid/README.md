@@ -25,6 +25,13 @@ bemu-droid/
     original disc" forgets what was written.
   - Menu > Save and Menu > Load keep four more saves for each program, even in the middle of a load.
   - Favourites come first. Deleting a program deletes its saves, not the file it was opened from.
+- **The disc drive and the keyboard heard**, as on the desktop, each with its switch in Settings. The drive's sounds (Thomas Bressel,
+  TuxAPE, CC BY-NC 4.0) are downloaded the first time, 400 KB.
+- **The keys of the trainers**: the discs of 78 of the 100 games ask about infinite lives, a level to start on... The keys they ask for
+  are buttons too. They are those of the English keyboard, so a game of the list runs on an English CPC whatever the phone's language.
+- **No waiting**: the boot, the tapes, and the discs of the games run as fast as the phone can, the drive alone heard, unless a key or the
+  stick is held. The disc of a demo, or of a file the app knows nothing of, is left at its pace: music or a picture may go with it.
+  Settings > "No waiting for a game to load" turns it off.
 - **Something to start at once**: under the program left last, the home screen has the latest demos (of Demozoo with its key, else of
   Pouet; asked four times a day at most, the last ones known being shown without a network) and some of the 100 games checked that
   are not in the library, others each day. Settings > "Latest demos and games on the home screen" turns both off: nothing is then asked

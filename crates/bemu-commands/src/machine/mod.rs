@@ -22,6 +22,9 @@ use bemu_basic::typist::Typist;
 use image::RgbImage;
 
 mod config;
+mod heard;
+mod waiting;
+pub use waiting::Hurry;
 pub use config::Config;
 #[cfg(feature = "rewind")]
 mod past;
@@ -300,6 +303,8 @@ pub struct Machine {
     pub motherboard: Motherboard,
     monitor: Monitor,
     typist: Option<Typist>,
+    seen: waiting::Seen,
+    heard: heard::Heard,
     medium: Option<Medium>,
     /// The other discs at hand: those of the archive the medium came from, and those inserted
     /// since ([`Self::insert`]). With the medium, when it is a disc, before them: [`Self::discs`].
@@ -324,6 +329,8 @@ impl Machine {
             motherboard,
             monitor: Monitor::default(),
             typist: None,
+            seen: waiting::Seen::default(),
+            heard: heard::Heard::default(),
             medium: None,
             others: Vec::new(),
             in_drive: None,
@@ -341,6 +348,7 @@ impl Machine {
         machine.set_audio(self.audio);
         #[cfg(feature = "rewind")]
         machine.keep_past(self.past.is_some());
+        machine.heard = std::mem::take(&mut self.heard);
         *self = machine;
         Ok(())
     }
@@ -825,6 +833,7 @@ impl Machine {
         machine.set_audio(self.audio);
         #[cfg(feature = "rewind")]
         machine.keep_past(self.past.is_some());
+        machine.heard = std::mem::take(&mut self.heard);
         *self = machine;
         Ok(())
     }
@@ -946,11 +955,6 @@ impl Machine {
         #[cfg(feature = "rewind")]
         self.after_running();
     }
-
-    /// The sound of the frames run since the last call (stereo, interleaved).
-    pub fn take_audio(&mut self) -> Vec<f32> {
-        self.motherboard.take_audio_samples()
-    }
 }
 
 #[cfg(test)]
@@ -1039,7 +1043,7 @@ mod tests {
     }
 
     /// A data disc with GAME.BIN: LD A,&42 : LD (&9000),A : DI : JR $.
-    fn game_disc() -> Vec<u8> {
+    pub(super) fn game_disc() -> Vec<u8> {
         use cpclib_amsdos::{AmsdosAddBehavior, AmsdosFile, AmsdosFileName, AmsdosManagerMut};
         let mut disc = cpclib_disc::builder::single_head_data_dsk();
         let name = AmsdosFileName::try_from("GAME.BIN").unwrap();

@@ -84,6 +84,9 @@ object Native {
     /** As fast as the phone can (at most 8 times a CPC) and silent, or back to a CPC's speed. */
     external fun fast(handle: Long, on: Boolean)
 
+    /** What of the waits is skipped, run fast: 0 none, 1 the boot and the tapes, 2 the discs too. */
+    external fun hurry(handle: Long, waits: Int)
+
     /** How many seconds the CPC can go back, two minutes at most; 0: not yet. */
     external fun past(handle: Long): Float
 
