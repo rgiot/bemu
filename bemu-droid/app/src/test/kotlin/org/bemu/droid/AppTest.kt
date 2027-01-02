@@ -297,6 +297,20 @@ class GamepadTest {
     }
 }
 
+class RewindTest {
+    @Test
+    fun thePastIsGoneThroughStepByStep() {
+        assertEquals(null, Rewinding.of(0f))
+        assertEquals(null, Rewinding.of(0.4f))
+        val past = Rewinding.of(1.6f)!!
+        assertEquals(3, past.steps)
+        assertEquals(0f, past.ago)
+        assertEquals(0.5f, past.to(1).ago)
+        assertEquals(past, past.to(-1))
+        assertEquals(1.5f, past.to(9).ago)
+    }
+}
+
 class LibraryTest {
     private val root = java.nio.file.Files.createTempDirectory("library").toFile()
     private val library = Library(java.io.File(root, "library"))

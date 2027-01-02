@@ -40,6 +40,8 @@ interface PanelActions {
     fun load()
     fun showKeyboard()
     fun fastForward()
+    /** The last two minutes, to play on from a moment of them. */
+    fun rewind()
     fun discs()
     fun editControls()
     /** The joystick on the screen or not, for the program running. */
@@ -102,6 +104,7 @@ fun PlayerPanel(program: String?, discs: Boolean, joystick: Boolean, settings: S
                     }
                     Tile(R.string.keyboard, tile, onClick = actions::showKeyboard)
                     Tile(R.string.fast_forward, tile, onClick = actions::fastForward)
+                    Tile(R.string.rewind, tile, onClick = actions::rewind)
                     if (discs) Tile(R.string.discs, tile, onClick = actions::discs)
                     Tile(if (joystick) R.string.joystick_hide else R.string.joystick_show, tile) { actions.showJoystick(!joystick) }
                     if (joystick) Tile(R.string.controls_edit, tile, onClick = actions::editControls)

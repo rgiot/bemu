@@ -315,8 +315,9 @@ default = ["native-dialogs", "audio", "databases", "ext-all", "os-all", "app-all
 # The debugger: breakpoints, steps, history, counters, the debug API and its server (the `bemu`
 # program needs it). Left out of the Android app.
 debug = ["dep:bemu-debug-server", "bemu-commands/debug"]
-# Debug > Step back: the machine's past kept, gone back in. Left out of the Android app.
-rewind = ["debug", "bemu-debug-server/rewind", "bemu-commands/rewind", "bemu-ui?/rewind"]
+# The machine's past kept, gone back in: Debug > Step back with the debugger, the player's rewind
+# on the Android app.
+rewind = ["bemu-debug-server?/rewind", "bemu-commands/rewind", "bemu-ui?/rewind"]
 ext-all = ["ext-playcity", "ext-play2cpc", "ext-digiblaster", "ext-speech", "ext-m4", "ext-m4-wifi", "ext-albireo", "ext-nova", "ext-booster", "ext-willy", "ext-dandanator", "ext-multiface", "ext-c4cpc", "ext-picogx", "ext-gotek", "ext-xmem", "ext-vortex", "ext-ulifac", "ext-link", "ext-link-net"]
 os-all = ["os-unidos", "os-parados", "os-symbos", "os-futureos", "os-impdos"]
 app-all = ["app-orgams", "app-hxc", "app-catrun"]

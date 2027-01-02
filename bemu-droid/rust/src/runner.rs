@@ -51,6 +51,10 @@ pub enum Command {
     Reset,
     /// Fast forward, without sound, or back to the speed of a CPC.
     Fast(bool),
+    /// How many seconds the machine can go back (see `Machine::past`).
+    Past(Sender<f32>),
+    /// The machine as it was so many seconds ago, shown, and run from there once not paused any more.
+    GoBack(f32, Sender<Result<(), String>>),
     /// The picture now shown, without the monitor, as a PNG (none: the CRTC makes none).
     Picture(Sender<Option<Vec<u8>>>),
     Configure(Config, Sender<Result<(), String>>),
@@ -87,8 +91,9 @@ pub fn spawn(config: Config, sd: PathBuf, state: PathBuf, input: Arc<Input>) -> 
             }
             Machine::forget_state(&state);
             match restored.map(Ok).unwrap_or_else(|| Machine::new(config, sd)) {
-            Ok(machine) => {
+            Ok(mut machine) => {
                 let _ = built.send(Ok(()));
+                machine.keep_past(true);
                 Runner::new(machine, input, state).run(receiver)
             }
             Err(e) => {
@@ -371,6 +376,20 @@ impl Runner {
                 self.governor.reset();
                 self.reset_performance();
             }
+            Command::Past(reply) => {
+                let _ = reply.send(self.machine.past());
+            }
+            Command::GoBack(seconds, reply) => {
+                let result = self.machine.go_back(seconds).map(|picture| {
+                    let (mode, warp) = self.machine.display();
+                    self.gfx.show(picture, mode, warp);
+                });
+                if let Err(e) = &result {
+                    log::warn!("not back: {e}");
+                }
+                self.next_frame = Instant::now();
+                let _ = reply.send(result);
+            }
             Command::Picture(reply) => {
                 let _ = reply.send(self.picture());
             }
@@ -535,6 +554,10 @@ impl Runner {
                 None if self.machine.config.audio => "requested, unavailable".to_owned(),
                 None => "off".to_owned(),
             };
+            let past = self.machine.past_cost().map_or_else(String::new, |(time, memory)| {
+                format!("\nRewind: {time:.2} ms/frame, {memory:.1} MB")
+            });
+            let performance = performance + &past;
             let report = format!(
                 "{}\nDisplay requested: {} | frame skipping: {}\nSound: {}\n{}\nDraw submission is CPU time, not GPU execution time.",
                 self.gfx.diagnostics(), self.machine.config.display, self.governor.skipping(), sound, performance

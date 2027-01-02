@@ -57,6 +57,10 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlin.concurrent.thread
 import java.io.File
@@ -139,7 +143,11 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     private var resumed = false
     /** Something covers the game: the CPC waits, and the keys are not for it. */
     private val covered: Boolean
-        get() = home || showPanel || showSettings || showLicences || showCatalogue || editing
+        get() = home || showPanel || showSettings || showLicences || showCatalogue || editing || rewinding != null
+    /** The player goes back in time, the CPC paused. */
+    private var rewinding by mutableStateOf<Rewinding?>(null)
+    /** The button of a gamepad that goes back while it is held. */
+    private var rewindHeld: Job? = null
     /** Whether the Discs dialog (drive A: the discs at hand) is shown. */
     private var showDiscs by mutableStateOf(false)
     /** Whether a disc to insert in drive A is being chosen (the CPC runs on). */
@@ -209,6 +217,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                 BackHandler(enabled = !home) {
                     when {
                         editing -> controlsPlaced()
+                        rewinding != null -> stopRewind(keep = false)
                         keyboard -> hideKeyboard()
                         else -> showPanel = !showPanel
                     }
@@ -231,6 +240,15 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                     if (showPanel) {
                         val discs = remember { DiscsAtHand.parse(Native.discs(handle)).discs }
                         PlayerPanel(program?.title, discs.isNotEmpty() || program == null, joystickShown, settings, this)
+                    }
+                    rewinding?.let { past ->
+                        RewindBar(
+                            past,
+                            onBack = { rewinding = rewinding?.to(it) },
+                            show = { Native.goBack(handle, it.ago) },
+                            onPlay = { stopRewind(keep = true) },
+                            onCancel = { stopRewind(keep = false) },
+                        )
                     }
                 }
                 if (showDiscs) {
@@ -529,6 +547,9 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         fast = false
         Native.fast(handle, false)
         home = false
+        rewindHeld?.cancel()
+        rewindHeld = null
+        rewinding = null
         showPanel = false
         showSettings = false
         showLicences = false
@@ -612,6 +633,45 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     override fun fastForward() {
         showPanel = false
         runFast(!fast)
+    }
+
+    override fun rewind() {
+        showPanel = false
+        if (!startRewind()) Toast.makeText(this, R.string.rewind_nothing, Toast.LENGTH_SHORT).show()
+    }
+
+    /** The CPC stops, its last minutes there to go back to; false: there are none yet. */
+    private fun startRewind(): Boolean {
+        runFast(false)
+        keyboard = false
+        rewinding = Rewinding.of(Native.past(handle))
+        // (what was held is not in the past)
+        if (rewinding != null) Native.releaseKeys(handle)
+        return rewinding != null
+    }
+
+    /** The CPC runs on, from the moment shown ([keep]) or from the one it was stopped at. */
+    private fun stopRewind(keep: Boolean) {
+        rewindHeld?.cancel()
+        rewindHeld = null
+        val past = rewinding ?: return
+        // (the slider may be ahead of the picture)
+        Native.goBack(handle, if (keep) past.ago else 0f)
+        rewinding = null
+    }
+
+    /** A gamepad's button goes back, faster than time went, and the CPC runs from where it is let go. */
+    private fun holdRewind(down: Boolean) {
+        if (!down) return stopRewind(keep = true)
+        if (rewinding != null || !startRewind()) return
+        rewindHeld = lifecycleScope.launch {
+            while (true) {
+                val past = rewinding?.takeIf { it.back < it.steps }?.let { it.to(it.back + 1) } ?: break
+                withContext(Dispatchers.IO) { Native.goBack(handle, past.ago) }
+                rewinding = past
+                delay(REWIND_STEP)
+            }
+        }
     }
 
     override fun editControls() {
@@ -936,6 +996,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     override fun dispatchKeyEvent(event: KeyEvent): Boolean = physicalKey(event) || super.dispatchKeyEvent(event)
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.action == MotionEvent.ACTION_MOVE) leftTrigger(event)
         if (!event.isFromSource(InputDevice.SOURCE_JOYSTICK) || event.action != MotionEvent.ACTION_MOVE || covered) {
             return super.dispatchGenericMotionEvent(event)
         }
@@ -953,6 +1014,19 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         return true
     }
 
+    /** L2 is a button on some gamepads, an axis on others (on both, the second says nothing new). */
+    private fun leftTrigger(event: MotionEvent) {
+        val down = maxOf(event.getAxisValue(MotionEvent.AXIS_LTRIGGER), event.getAxisValue(MotionEvent.AXIS_BRAKE)) > 0.5f
+        if (down == triggerHeld) return
+        triggerHeld = down
+        if (!covered || rewindHeld != null) {
+            gamepad = true
+            holdRewind(down)
+        }
+    }
+
+    private var triggerHeld = false
+
     /** What is held of a gamepad: its buttons and its d-pad, its stick and its hat. */
     private var padBits = 0
     private var stickBits = 0
@@ -963,7 +1037,13 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         val pad = event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_JOYSTICK)
         val action = if (pad) padAction(event.keyCode) else null
         if (action == PadAction.Panel) {
-            if (down && event.repeatCount == 0 && !editing && !home) showPanel = !showPanel
+            if (down && event.repeatCount == 0 && !editing && !home && rewinding == null) showPanel = !showPanel
+            return true
+        }
+        // (let go while the CPC goes back: that is what ends it)
+        if (action == PadAction.Rewind && (!covered || rewindHeld != null)) {
+            gamepad = true
+            if (event.repeatCount == 0) holdRewind(down)
             return true
         }
         if (covered) return false
@@ -987,6 +1067,8 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         private const val MAX_FILE = 32 * 1024 * 1024
         /** A disc to insert is chosen among this many of the last programs, or from a file. */
         private const val MAX_RECENT = 8
+        /** Between two steps of [Rewinding], while a gamepad's button goes back: four times as fast as time went. */
+        private const val REWIND_STEP = 125L
         /** The instance state's key for [loading]. */
         private const val PENDING_LOAD = "pending_load"
         /** The instance state's keys for [program] and [home]. */
