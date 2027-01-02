@@ -11,6 +11,19 @@ pub(super) struct Heard {
     keyboard: Option<crate::keyboard_sound::KeyboardSound>,
 }
 
+impl Heard {
+    /// For the machine that replaces this one.
+    pub(super) fn passed_on(&mut self) -> Self {
+        let heard = std::mem::take(self);
+        #[cfg(feature = "drive-sounds")]
+        if matches!(heard.drive, Drive::Missing) {
+            // (there may be a network now)
+            return Self { drive: Drive::Off, ..heard };
+        }
+        heard
+    }
+}
+
 /// The sounds of the drive, downloaded the first time (see [`crate::drive_sound`]): the machine runs on meanwhile.
 #[cfg(feature = "drive-sounds")]
 #[derive(Default)]
@@ -20,7 +33,7 @@ enum Drive {
     Off,
     Coming(std::sync::mpsc::Receiver<Result<crate::drive_sound::Recording, String>>),
     Here(crate::drive_sound::DriveSound),
-    /// Not to be had (no network): asked for again once turned off and on, or the next time the host starts.
+    /// Not to be had (no network): asked for again once turned off and on, or with the next machine.
     Missing,
 }
 
@@ -168,6 +181,15 @@ mod tests {
             let mut heard = machine(if fast { "fast" } else { "drive" }, on.clone());
             heard.start_afresh(on.clone()).unwrap();
             assert!(matches!(heard.heard.drive, super::Drive::Here(_)));
+            // not had the first time: asked for again
+            heard.heard.drive = super::Drive::Missing;
+            heard.start_afresh(on.clone()).unwrap();
+            assert!(matches!(heard.heard.drive, super::Drive::Off));
+            heard.take_audio();
+            while matches!(heard.heard.drive, super::Drive::Coming(_)) {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                heard.take_audio();
+            }
             heard.load("game.dsk", disc.clone()).unwrap();
             assert!(loudest(&mut heard, 250, None, fast) > 0.04, "fast: {fast}");
             heard.configure(Config { drive_sounds: false, ..on.clone() }).unwrap();

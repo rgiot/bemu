@@ -109,8 +109,8 @@ object Native {
 
     external fun releaseKeys(handle: Long)
 
-    /** [Joystick] bits: up 1, down 2, left 4, right 8, fire 1 16, fire 2 32. */
-    external fun joystick(handle: Long, bits: Int)
+    /** The joystick of [player], 0 or 1, by its [Joystick] bits: up 1, down 2, left 4, right 8, fire 1 16, fire 2 32. */
+    external fun joystick(handle: Long, player: Int, bits: Int)
 
     /**
      * A finger on the surface at ([x], [y]) surface pixels, moved by ([dx], [dy]); [click]: a tap

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.SystemClock
 import android.net.Uri
 import android.util.LruCache
 import android.widget.Toast
@@ -93,7 +94,11 @@ private fun openInBrowser(context: Context, url: String) {
  * time, those on the screen only (a hobbyist's web site answers). Kept while the app lives.
  */
 object Pictures {
-    private class Shown(val bitmap: Bitmap?)
+    /** [until]: when it is asked for again. */
+    private class Shown(val bitmap: Bitmap?, val until: Long = Long.MAX_VALUE)
+
+    /** How long before what failed is asked for again (there was no network, or the site does not answer). */
+    private const val AGAIN = 60_000L
 
     private val kept = LruCache<String, Shown>(80)
     private val turns = Semaphore(2)
@@ -102,14 +107,15 @@ object Pictures {
 
     suspend fun of(catalogues: Catalogues, source: String, id: String): Bitmap? {
         val key = "$source/$id"
-        kept.get(key)?.let { return it.bitmap }
+        kept.get(key)?.takeIf { SystemClock.elapsedRealtime() < it.until }?.let { return it.bitmap }
         // (a list that flies by asks for nothing)
         delay(350)
         return turns.withPermit {
             withContext(Dispatchers.IO) {
-                val url = catalogues.sheet(source, id).value?.screenshot
-                val bitmap = url?.let { picture(catalogues, source, it, 320) }
-                kept.put(key, Shown(bitmap))
+                val sheet = catalogues.sheet(source, id).value
+                val bitmap = sheet?.screenshot?.let { picture(catalogues, source, it, 320) }
+                val none = sheet != null && sheet.screenshot == null
+                kept.put(key, if (bitmap != null || none) Shown(bitmap) else Shown(null, SystemClock.elapsedRealtime() + AGAIN))
                 bitmap
             }
         }

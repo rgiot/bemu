@@ -24,6 +24,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -31,6 +33,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -56,6 +59,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,6 +77,9 @@ interface HomeActions {
     fun restart(program: Program, original: Boolean)
     fun favourite(program: Program, favourite: Boolean)
     fun remove(program: Program)
+    fun rename(program: Program, title: String)
+    /** One touch away from the phone's home screen; null: its launcher takes none. */
+    val pin: ((Program) -> Unit)?
     fun openFile()
     /** The catalogues, [shelf] first. */
     fun catalogues(shelf: Shelf)
@@ -98,6 +105,11 @@ fun HomeScreen(programs: List<Program>, busy: Boolean, actions: HomeActions, off
     var text by rememberSaveable { mutableStateOf("") }
     // (on a phone held sideways, the height is for the programs)
     val wide = LocalConfiguration.current.screenWidthDp >= 600
+    var kind by rememberSaveable { mutableStateOf(Kind.ALL) }
+    // (one of bemu's list is a game, wherever it comes from)
+    val games = remember(programs, offer) { programs.associate { it.id to (it.game ?: (offer?.known?.invoke(it) != null).takeIf { game -> game }) } }
+    val kinds = remember(programs, games) { if (programs.size >= SEARCH_FROM) Kind.of(programs) { games[it.id] } else emptyList() }
+    val shownKind = kind.takeIf { it in kinds } ?: Kind.ALL
     val last = programs.firstOrNull()?.takeIf { Program.saved(it.auto) }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
         LazyVerticalGrid(
@@ -147,6 +159,11 @@ fun HomeScreen(programs: List<Program>, busy: Boolean, actions: HomeActions, off
                             singleLine = true,
                         )
                     }
+                    if (kinds.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            kinds.forEach { FilterChip(it == shownKind, onClick = { kind = it }, label = { Text(stringResource(it.label)) }) }
+                        }
+                    }
                     if (programs.isEmpty()) {
                         Text(
                             stringResource(R.string.library_empty),
@@ -156,7 +173,7 @@ fun HomeScreen(programs: List<Program>, busy: Boolean, actions: HomeActions, off
                     }
                 }
             }
-            val shown = Library.search(programs, if (programs.size >= SEARCH_FROM) text else "")
+            val shown = Library.search(programs, if (programs.size >= SEARCH_FROM) text else "").filter { shownKind.has(it, games[it.id]) }
             items(shown, key = { it.id }) { ProgramCard(it, actions, offer) }
         }
         if (busy) {
@@ -207,6 +224,7 @@ private fun LastProgram(program: Program, actions: HomeActions) {
 private fun ProgramCard(program: Program, actions: HomeActions, offer: Offer?) {
     var menu by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
     Column(
         Modifier
             .clip(RoundedCornerShape(14.dp))
@@ -247,10 +265,35 @@ private fun ProgramCard(program: Program, actions: HomeActions, offer: Offer?) {
                     entry(if (program.favourite) R.string.favourite_not else R.string.favourite) {
                         actions.favourite(program, !program.favourite)
                     }
+                    actions.pin?.let { pin -> entry(R.string.pin) { pin(program) } }
+                    entry(R.string.rename) { renaming = true }
                     entry(R.string.remove) { removing = true }
                 }
             }
         }
+    }
+    if (renaming) {
+        var title by rememberSaveable { mutableStateOf(program.title) }
+        val done = {
+            renaming = false
+            actions.rename(program, title)
+        }
+        AlertDialog(
+            onDismissRequest = { renaming = false },
+            title = { Text(stringResource(R.string.rename)) },
+            text = {
+                OutlinedTextField(
+                    title,
+                    onValueChange = { title = it },
+                    Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { done() }),
+                )
+            },
+            confirmButton = { TextButton(onClick = done) { Text(stringResource(R.string.done)) } },
+            dismissButton = { TextButton(onClick = { renaming = false }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
     if (removing) {
         AlertDialog(

@@ -2082,7 +2082,7 @@ Controls > Port 1 Controls > Device Type) is the joystick, a Kempston mouse, an 
 the Gunstick, which reads RetroArch's light gun (its place on the screen, its trigger). With
 the joystick, the "Mouse" core option still plugs one: the frontend's mouse moves a Kempston
 or AMX mouse, and its pointer aims the Gunstick. The controls menu names the joystick's
-buttons: B is Fire 2 (the main button), A Fire 1.
+buttons: B is Fire 2 (the main button), A Fire 1. Port 2 is the second joystick.
 
 ## Example scripts
 

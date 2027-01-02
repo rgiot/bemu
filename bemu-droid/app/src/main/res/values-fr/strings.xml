@@ -105,6 +105,11 @@
     <string name="start_original">Relancer avec la disquette d’origine</string>
     <string name="favourite">Ajouter aux favoris</string>
     <string name="favourite_not">Retirer des favoris</string>
+    <string name="favourites">Favoris</string>
+    <string name="pin">Mettre sur l’écran d’accueil</string>
+    <string name="rename">Renommer</string>
+    <string name="program_gone">Ce programme n’est plus dans bemu</string>
+    <string name="second_gamepad">Deuxième manette : joystick 2</string>
     <string name="remove">Supprimer</string>
     <string name="remove_title">Supprimer %1$s ?</string>
     <string name="remove_text">Le programme et ses sauvegardes sont supprimés de l’application. Le fichier d’origine n’est pas touché.</string>

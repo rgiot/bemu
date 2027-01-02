@@ -72,23 +72,31 @@ static CONTROLLERS: Declared<[ControllerDescription; 4]> = Declared([
     ControllerDescription { desc: c"AMX mouse".as_ptr(), id: AMX },
     ControllerDescription { desc: c"Gunstick (light gun)".as_ptr(), id: GUNSTICK },
 ]);
-static PORTS: Declared<[ControllerInfo; 2]> = Declared([
+/// Port 2 is the second joystick.
+static PORTS: Declared<[ControllerInfo; 3]> = Declared([
     ControllerInfo { types: CONTROLLERS.0.as_ptr(), num_types: CONTROLLERS.0.len() as c_uint },
+    ControllerInfo { types: CONTROLLERS.0.as_ptr(), num_types: 1 },
     ControllerInfo { types: std::ptr::null(), num_types: 0 },
 ]);
 
 /// What the buttons do, for the frontend's controls menu.
-static DESCRIPTORS: Declared<[InputDescriptor; 8]> = {
-    const fn joypad(id: c_uint, description: &'static CStr) -> InputDescriptor {
-        InputDescriptor { port: 0, device: DEVICE_JOYPAD, index: 0, id, description: description.as_ptr() }
+static DESCRIPTORS: Declared<[InputDescriptor; 14]> = {
+    const fn joypad(port: c_uint, id: c_uint, description: &'static CStr) -> InputDescriptor {
+        InputDescriptor { port, device: DEVICE_JOYPAD, index: 0, id, description: description.as_ptr() }
     }
     Declared([
-        joypad(DEVICE_ID_JOYPAD_UP, c"Up"),
-        joypad(DEVICE_ID_JOYPAD_DOWN, c"Down"),
-        joypad(DEVICE_ID_JOYPAD_LEFT, c"Left"),
-        joypad(DEVICE_ID_JOYPAD_RIGHT, c"Right"),
-        joypad(DEVICE_ID_JOYPAD_B, c"Fire 2 (the main button)"),
-        joypad(DEVICE_ID_JOYPAD_A, c"Fire 1"),
+        joypad(0, DEVICE_ID_JOYPAD_UP, c"Up"),
+        joypad(0, DEVICE_ID_JOYPAD_DOWN, c"Down"),
+        joypad(0, DEVICE_ID_JOYPAD_LEFT, c"Left"),
+        joypad(0, DEVICE_ID_JOYPAD_RIGHT, c"Right"),
+        joypad(0, DEVICE_ID_JOYPAD_B, c"Fire 2 (the main button)"),
+        joypad(0, DEVICE_ID_JOYPAD_A, c"Fire 1"),
+        joypad(1, DEVICE_ID_JOYPAD_UP, c"Up"),
+        joypad(1, DEVICE_ID_JOYPAD_DOWN, c"Down"),
+        joypad(1, DEVICE_ID_JOYPAD_LEFT, c"Left"),
+        joypad(1, DEVICE_ID_JOYPAD_RIGHT, c"Right"),
+        joypad(1, DEVICE_ID_JOYPAD_B, c"Fire 2 (the main button)"),
+        joypad(1, DEVICE_ID_JOYPAD_A, c"Fire 1"),
         InputDescriptor { port: 0, device: DEVICE_LIGHTGUN, index: 0, id: DEVICE_ID_LIGHTGUN_TRIGGER, description: c"Gunstick trigger".as_ptr() },
         InputDescriptor { port: 0, device: 0, index: 0, id: 0, description: std::ptr::null() },
     ])
@@ -316,12 +324,15 @@ pub extern "C" fn retro_run() {
             }
         }
         // B, the main button, is Fire 2 (bit 4): the one of a one-button joystick (pin 6)
-        let held = |id| unsafe { input(0, DEVICE_JOYPAD, 0, id) != 0 };
-        c.keys.joystick(
-            [(DEVICE_ID_JOYPAD_UP, JOY_UP), (DEVICE_ID_JOYPAD_DOWN, JOY_DOWN), (DEVICE_ID_JOYPAD_LEFT, JOY_LEFT),
-             (DEVICE_ID_JOYPAD_RIGHT, JOY_RIGHT), (DEVICE_ID_JOYPAD_B, JOY_FIRE2), (DEVICE_ID_JOYPAD_A, JOY_FIRE1)]
-                .iter().filter(|(id, _)| held(*id)).fold(0, |bits, (_, bit)| bits | bit),
-        );
+        for player in 0..2 {
+            let held = |id| unsafe { input(player, DEVICE_JOYPAD, 0, id) != 0 };
+            c.keys.joystick(
+                player as usize,
+                [(DEVICE_ID_JOYPAD_UP, JOY_UP), (DEVICE_ID_JOYPAD_DOWN, JOY_DOWN), (DEVICE_ID_JOYPAD_LEFT, JOY_LEFT),
+                 (DEVICE_ID_JOYPAD_RIGHT, JOY_RIGHT), (DEVICE_ID_JOYPAD_B, JOY_FIRE2), (DEVICE_ID_JOYPAD_A, JOY_FIRE1)]
+                    .iter().filter(|(id, _)| held(*id)).fold(0, |bits, (_, bit)| bits | bit),
+            );
+        }
         if c.device == GUNSTICK || c.device == DEVICE_LIGHTGUN {
             light_gun(&c.keys, |id| unsafe { input(0, DEVICE_LIGHTGUN, 0, id) });
         } else {
@@ -474,7 +485,8 @@ mod device_tests {
         assert_eq!(settings(None, GUNSTICK).mouse, "gunstick");
         let ids: Vec<c_uint> = CONTROLLERS.0.iter().map(|c| c.id).collect();
         assert_eq!(ids, [DEVICE_JOYPAD, 0x102, 0x202, 0x104], "RETRO_DEVICE_SUBCLASS's numbers");
-        assert!(PORTS.0[1].types.is_null(), "the list of ports ends");
+        assert_eq!(PORTS.0[1].num_types, 1, "port 2: the joystick alone");
+        assert!(PORTS.0[2].types.is_null(), "the list of ports ends");
         assert!(DESCRIPTORS.0.last().unwrap().description.is_null(), "the list of buttons ends");
     }
 

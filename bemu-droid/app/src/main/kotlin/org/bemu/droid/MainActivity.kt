@@ -105,7 +105,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     private val library by lazy { Library(File(filesDir, "library")) }
     private val games by lazy { Games.load(this) }
     /** What is known of the program running. */
-    private val game: Game? by derivedStateOf { program?.let { games.find(it.title, it.file) } }
+    private val game: Game? by derivedStateOf { program?.let(games::of) }
     /** The settings with the touch controls of the program running: placed for it, or its game's keys added. */
     private val played: Settings by derivedStateOf {
         settings.copy(
@@ -201,6 +201,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         if (handle == 0L) {
             Toast.makeText(this, R.string.no_emulator, Toast.LENGTH_LONG).show()
         }
+        if (settings.keepMonitor) Native.keepCrt(handle)
         // (a few files of the versions before, once)
         try {
             library.migrate(File(filesDir, "recent"))
@@ -208,6 +209,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
             Log.w("bemu", "recent files left: ${e.message}")
         }
         programs = library.programs()
+        showShortcuts()
         home = savedInstanceState?.getBoolean(HOME) ?: (mediaOf(intent) == null)
         // Android ended the app: the program that ran is back
         savedInstanceState?.getString(PROGRAM)?.let(library::find)?.let { left ->
@@ -257,7 +259,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                         }
                         val offered = remember(programs) { games.offered(programs, LocalDate.now().toEpochDay()) }
                         val catalogues = remember { Catalogues(games) }
-                        HomeScreen(programs, busy, this, if (settings.offer) Offer(demos, offered, catalogues) { games.find(it.title, it.file) } else null)
+                        HomeScreen(programs, busy, this, if (settings.offer) Offer(demos, offered, catalogues, games::of) else null)
                     }
                     if (showPanel) {
                         val discs = remember { DiscsAtHand.parse(Native.discs(handle)).discs }
@@ -267,7 +269,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                         RewindBar(
                             past,
                             onBack = { rewinding = rewinding?.to(it) },
-                            show = { Native.goBack(handle, it.ago) },
+                            show = { if (rewindHeld == null) seek(it) },
                             onPlay = { stopRewind(keep = true) },
                             onCancel = { stopRewind(keep = false) },
                         )
@@ -335,7 +337,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                 monitorDropped?.let { monitor ->
                     Notice(stringResource(R.string.crt_dropped), stringResource(R.string.crt_keep), onEnd = { monitorDropped = null }) {
                         Native.keepCrt(handle)
-                        keep(settings.copy(monitor = monitor))
+                        keep(settings.copy(monitor = monitor, keepMonitor = true))
                     }
                 }
                 catalogue?.let { shelf -> CatalogueScreen(shelf, games, onFile = ::loadDownloaded, onClose = { catalogue = null }) }
@@ -369,13 +371,12 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         applyOrientation()
         resumed = true
-        padBits = 0
-        stickBits = 0
         play()
     }
 
     override fun onStop() {
-        // in the background Android may end the app: the machine comes back as it was
+        // in the background Android may end the app: the machine comes back as it was (not as the past shown)
+        stopRewind(keep = false)
         val running = program
         when {
             leaving -> null
@@ -408,8 +409,19 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     /** The CPC runs, and has the phone's sound, unless something covers it or the app is away. */
     private fun play() {
         val runs = resumed && !covered
+        if (!runs) letGo()
         sound.hold(runs && settings.audio)
         Native.pause(handle, !runs)
+    }
+
+    /** Nothing is held any more: what is let go while the CPC waits is not told. */
+    private fun letGo() {
+        pads.letGo()
+        joystick(0)
+        Native.joystick(handle, 1, 0)
+        Native.releaseKeys(handle)
+        if (fastHeld) runFast(false)
+        fastHeld = false
     }
 
     private fun fullScreen() {
@@ -420,8 +432,33 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     }
 
     private fun handleIntent(intent: Intent?) {
+        Shortcuts.program(intent)?.let { return asked(it) }
         mediaOf(intent)?.let(::load)
     }
+
+    /** The program [id] touched on the phone's home screen: it comes back, unless it is there already. */
+    private fun asked(id: String) {
+        val asked = library.find(id) ?: return Toast.makeText(this, R.string.program_gone, Toast.LENGTH_SHORT).show()
+        if (program?.id == id) {
+            showPanel = false
+            showSettings = false
+            catalogue = null
+            found = null
+            return
+        }
+        // (the one that runs is kept first)
+        if (program != null) home()
+        resume(asked)
+    }
+
+    /** The last programs under the app's icon. */
+    private fun showShortcuts() {
+        val last = programs
+        thread(name = "bemu-shortcuts") { Shortcuts.last(this, last, ::pictureOf) }
+    }
+
+    /** The picture of [program] at hand: the game's own, or what it showed. */
+    private fun pictureOf(program: Program) = games.of(program)?.let { Pictures.known(Games.SOURCE, it.id) } ?: Shortcuts.left(program)
 
     /** The file another app gives. */
     private fun mediaOf(intent: Intent?): Uri? = when (intent?.action) {
@@ -553,8 +590,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     private fun keep(new: Settings) {
         val running = program
         if (running != null && new.machine != settings.machine) program = library.machine(running, new.machine) ?: running
-        val changed = new.on(settings.machine).requiresRestart(settings)
-        chosen = (if (changed) new else new.withMachineOf(chosen)).on(if (running == null) new.machine else chosen.machine)
+        chosen = chosen.choosing(settings, new).on(if (running == null) new.machine else chosen.machine)
         settings = new
         chosen.save(this)
     }
@@ -612,7 +648,19 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         (stickKeys - keys).forEach { Native.key(handle, it, false) }
         (keys - stickKeys).forEach { Native.key(handle, it, true) }
         stickKeys = keys
-        Native.joystick(handle, if (stick == null) bits else 0)
+        Native.joystick(handle, 0, if (stick == null) bits else 0)
+    }
+
+    /** What the gamepad [device] holds, told to the CPC. */
+    private fun played(device: Int) {
+        gamepad = true
+        val player = pads.player(device)
+        if (player == 0) joystick(pads.held(0)) else Native.joystick(handle, player, pads.held(player))
+    }
+
+    /** The gamepad [device] is about to be used: a second one is told whose it is. */
+    private fun meet(device: Int) {
+        if (pads.isNew(device) && pads.player(device) > 0) Toast.makeText(this, R.string.second_gamepad, Toast.LENGTH_SHORT).show()
     }
 
     override fun key(number: Int, down: Boolean) = Native.key(handle, number, down)
@@ -668,9 +716,11 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     private fun startRewind(): Boolean {
         runFast(false)
         keyboard = false
+        // (at once: a frame run after the first step back would make another future)
+        Native.pause(handle, true)
         rewinding = Rewinding.of(Native.past(handle))
         // (what was held is not in the past)
-        if (rewinding != null) Native.releaseKeys(handle)
+        if (rewinding != null) letGo() else play()
         return rewinding != null
     }
 
@@ -678,10 +728,21 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     private fun stopRewind(keep: Boolean) {
         rewindHeld?.cancel()
         rewindHeld = null
-        val past = rewinding ?: return
-        // (the slider may be ahead of the picture)
-        Native.goBack(handle, if (keep) past.ago else 0f)
-        rewinding = null
+        synchronized(seeking) {
+            val past = rewinding ?: return
+            rewinding = null
+            // (the slider may be ahead of the picture)
+            Native.goBack(handle, if (keep) past.ago else 0f)
+        }
+        // (a button let go at once: nothing was seen to cover the CPC)
+        play()
+    }
+
+    private val seeking = Any()
+
+    /** The moment [past] shown, off the main thread; not once the CPC runs on ([stopRewind]). */
+    private fun seek(past: Rewinding) = synchronized(seeking) {
+        if (rewinding != null) Native.goBack(handle, past.ago)
     }
 
     /** A gamepad's button goes back, faster than time went, and the CPC runs from where it is let go. */
@@ -691,7 +752,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         rewindHeld = lifecycleScope.launch {
             while (true) {
                 val past = rewinding?.takeIf { it.back < it.steps }?.let { it.to(it.back + 1) } ?: break
-                withContext(Dispatchers.IO) { Native.goBack(handle, past.ago) }
+                withContext(Dispatchers.IO) { seek(past) }
                 rewinding = past
                 delay(REWIND_STEP)
             }
@@ -722,7 +783,10 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         settings = chosen
         work {
             leave(left)
-            runOnUiThread { programs = library.programs() }
+            runOnUiThread {
+                programs = library.programs()
+                showShortcuts()
+            }
         }
     }
 
@@ -753,7 +817,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         // its discs as the CPC wrote them are in the machine left last; a program that does not
         // start from a disc is started from its file
         if (!original && Program.saved(program.auto)) {
-            val machine = chosen.on(program).tried(games.find(program.title, program.file) != null)
+            val machine = chosen.on(program).tried(games.of(program) != null)
             val answer = afresh(machine) ?: Native.loadFrom(handle, program.auto.path, true)
             Log.i("bemu", "restart ${program.file}: ${answer.take(40)}")
             if (answer.startsWith("ok:")) {
@@ -772,6 +836,18 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     override fun remove(program: Program) {
         library.remove(program)
         programs = library.programs()
+        Shortcuts.removed(this, program)
+        showShortcuts()
+    }
+
+    override fun rename(program: Program, title: String) {
+        library.rename(program, title)
+        programs = library.programs()
+        showShortcuts()
+    }
+
+    override val pin: ((Program) -> Unit)? by lazy {
+        if (Shortcuts.canPin(this)) { program -> Shortcuts.pin(this, program, pictureOf(program)) } else null
     }
 
     override fun openFile() = picker.launch(arrayOf("*/*"))
@@ -827,7 +903,8 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     @Synchronized
     private fun start(name: String, bytes: ByteArray, about: About? = null): String {
         val known = library.holding(bytes)
-        val listed = games.find(about?.title ?: known?.title ?: name, name) != null
+        val demo = about?.watched ?: (known?.game == false)
+        val listed = !demo && games.find(about?.title ?: known?.title ?: name, name) != null
         val machine = (known?.machine?.let(chosen::on) ?: chosen.on(about?.model ?: known?.model)).tried(listed)
         val left = program
         left?.let(::leave)
@@ -1038,11 +1115,10 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
             event.getAxisValue(MotionEvent.AXIS_HAT_X),
             event.getAxisValue(MotionEvent.AXIS_HAT_Y),
         )
-        if (bits != stickBits) {
-            stickBits = bits
-            gamepad = true
-            joystick(padBits or stickBits)
-        }
+        // (a stick at rest tells its place too: that is nobody playing)
+        if (bits == 0 && pads.isNew(event.deviceId)) return true
+        meet(event.deviceId)
+        if (pads.stick(event.deviceId, bits)) played(event.deviceId)
         return true
     }
 
@@ -1059,9 +1135,9 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
 
     private var triggerHeld = false
 
-    /** What is held of a gamepad: its buttons and its d-pad, its stick and its hat. */
-    private var padBits = 0
-    private var stickBits = 0
+    /** What is held of the gamepads: their buttons and d-pads, their sticks and hats. */
+    private val pads = Gamepads { InputDevice.getDevice(it) != null }
+    private var fastHeld = false
 
     private fun physicalKey(event: KeyEvent): Boolean {
         val down = event.action == KeyEvent.ACTION_DOWN
@@ -1084,11 +1160,15 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         if (action != null) gamepad = true
         when (action) {
             is PadAction.Joy -> {
-                padBits = if (down) padBits or action.bit else padBits and action.bit.inv()
-                joystick(padBits or stickBits)
+                meet(event.deviceId)
+                pads.button(event.deviceId, action.bit, down)
+                played(event.deviceId)
             }
             is PadAction.Key -> Native.key(handle, action.number, down)
-            PadAction.Fast -> runFast(down)
+            PadAction.Fast -> {
+                fastHeld = down
+                runFast(down)
+            }
             else -> Native.key(handle, number, down)
         }
         return true
