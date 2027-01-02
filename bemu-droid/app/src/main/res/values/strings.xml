@@ -113,6 +113,11 @@
     <string name="replace">Replace</string>
     <string name="saved">Saved in %1$d</string>
     <string name="not_restored">This save cannot be read any more</string>
+    <string name="latest_demos">Latest demos</string>
+    <string name="games_to_play">Games to play now</string>
+    <string name="your_programs">Your programs</string>
+    <string name="see_all">See all</string>
+    <string name="offer">Latest demos and games on the home screen</string>
     <string name="demos">Demos</string>
     <string name="games">Games</string>
     <string name="joystick_show">Show the joystick</string>

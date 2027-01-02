@@ -416,6 +416,31 @@ class CatalogueTest {
     }
 
     @Test
+    fun theLatestDemosAreAskedNowAndThen() {
+        val file = java.io.File.createTempFile("latest", "")
+        file.delete()
+        val asked = mutableListOf<String>()
+        var answer = """{"entries": [{"id": "1", "title": "New", "kind": "demo"}, {"id": "2", "title": "A tool", "kind": "tool"}],
+            "number": 0, "more": false, "total": null}"""
+        // (Demozoo's key is missing: the next one is asked)
+        val latest = LatestDemos(file, open = { it != "demozoo" }, ask = { asked += it; answer })
+        assertEquals(emptyList<Found>(), latest.kept())
+        val start = 1_000_000_000_000L
+        val hour = 3_600_000L
+        assertEquals(listOf(Found(Shelf.DEMOS, "pouet", Entry("1", "New", "", "demo", ""))), latest.now(start))
+        assertEquals(listOf("New"), latest.now(start + hour).map { it.entry.title })
+        assertEquals(listOf("pouet"), asked)
+        // a day after, without a network: those of the last time
+        answer = """{"error": "no network"}"""
+        assertEquals(listOf("New"), latest.now(start + 24 * hour).map { it.entry.title })
+        answer = """{"entries": [{"id": "3", "title": "Newer", "kind": "intro"}], "number": 0, "more": false}"""
+        assertEquals(listOf("Newer"), latest.now(start + 25 * hour).map { it.entry.title })
+        assertEquals(listOf("Newer"), latest.kept().map { it.entry.title })
+        assertEquals(3, asked.size)
+        file.delete()
+    }
+
+    @Test
     fun aCartridgeChoosesItsMachine() {
         val running = Running.parse("""{"model": "6128plus", "console": true}""", "6128")
         assertEquals(Running("6128plus", true), running)
@@ -571,6 +596,20 @@ class GamesTest {
         assertEquals("north-south", games.find("North and South", "x.zip")?.id)
         assertEquals("la-abadia-del-crimen", games.find("Abadia del Crimen, La", "x.zip")?.id)
         assertEquals(null, games.find("Batman Forever", "batman_forever.dsk"))
+    }
+
+    @Test
+    fun gamesNotInTheLibraryAreOffered() {
+        val root = java.nio.file.Files.createTempDirectory("library").toFile()
+        val library = Library(root)
+        val today = games.offered(emptyList(), 1)
+        assertEquals(12, today.size)
+        assertEquals(today, games.offered(emptyList(), 1))
+        assert(today != games.offered(emptyList(), 2))
+        val title = today.first().entry.title
+        library.add("x.dsk", byteArrayOf(1), about = About(title, watched = false))
+        assert(games.offered(library.programs(), 1).none { it.entry.title == title })
+        root.deleteRecursively()
     }
 
     @Test

@@ -64,6 +64,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlin.concurrent.thread
 import java.io.File
+import java.time.LocalDate
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -122,7 +123,18 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     private var showSettings by mutableStateOf(false)
     private var showLicences by mutableStateOf(false)
     private var showDiagnostics by mutableStateOf(false)
-    private var showCatalogue by mutableStateOf(false)
+    /** The catalogues are shown, this shelf first. */
+    private var catalogue by mutableStateOf<Shelf?>(null)
+    /** What was touched on the home screen: its sheet is shown. */
+    private var found by mutableStateOf<Found?>(null)
+    private val latest by lazy { LatestDemos(File(filesDir, "latest-demos")) }
+    /** A call, or another app's sound: the CPC waits, its menu shown. */
+    private val sound by lazy {
+        SoundFocus(this) {
+            runFast(false)
+            showPanel = true
+        }
+    }
     /** The phone was found too slow for the CTM: the app says so (once). */
     private var monitorDropped by mutableStateOf<String?>(null)
     /** The panel over the game: the CPC waits behind it. */
@@ -143,7 +155,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     private var resumed = false
     /** Something covers the game: the CPC waits, and the keys are not for it. */
     private val covered: Boolean
-        get() = home || showPanel || showSettings || showLicences || showCatalogue || editing || rewinding != null
+        get() = home || showPanel || showSettings || showLicences || catalogue != null || found != null || editing || rewinding != null
     /** The player goes back in time, the CPC paused. */
     private var rewinding by mutableStateOf<Rewinding?>(null)
     /** The button of a gamepad that goes back while it is held. */
@@ -211,7 +223,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         setContent {
             val language = settings.language()
             val legends = remember(language) { parseKeyLegends(Native.keyLegends(language)) }
-            LaunchedEffect(covered) { if (resumed) Native.pause(handle, covered) }
+            LaunchedEffect(covered, settings.audio) { play() }
             MaterialTheme(colorScheme = BEMU_COLORS) {
                 // Back never leaves a program by surprise: it opens the panel, which has Quit
                 BackHandler(enabled = !home) {
@@ -236,7 +248,17 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                         this,
                     ) { modifier -> EmulatorSurface(handle, settings.mouse != "none", modifier) }
                     if (settings.speed) SpeedOverlay(handle)
-                    if (home) HomeScreen(programs, busy, this)
+                    if (home) {
+                        var demos by remember { mutableStateOf(emptyList<Found>()) }
+                        LaunchedEffect(settings.offer) {
+                            if (!settings.offer) return@LaunchedEffect
+                            demos = withContext(Dispatchers.IO) { latest.kept() }
+                            demos = withContext(Dispatchers.IO) { latest.now() }
+                        }
+                        val offered = remember(programs) { games.offered(programs, LocalDate.now().toEpochDay()) }
+                        val catalogues = remember { Catalogues(games) }
+                        HomeScreen(programs, busy, this, if (settings.offer) Offer(demos, offered, catalogues) else null)
+                    }
                     if (showPanel) {
                         val discs = remember { DiscsAtHand.parse(Native.discs(handle)).discs }
                         PlayerPanel(program?.title, discs.isNotEmpty() || program == null, joystickShown, settings, this)
@@ -316,13 +338,8 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                         keep(settings.copy(monitor = monitor))
                     }
                 }
-                if (showCatalogue) {
-                    CatalogueScreen(
-                        games,
-                        onFile = ::loadDownloaded,
-                        onClose = { showCatalogue = false },
-                    )
-                }
+                catalogue?.let { shelf -> CatalogueScreen(shelf, games, onFile = ::loadDownloaded, onClose = { catalogue = null }) }
+                found?.let { FoundScreen(it, games, onFile = ::loadDownloaded, onClose = { found = null }) }
             }
         }
         if (savedInstanceState == null) {
@@ -354,7 +371,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         resumed = true
         padBits = 0
         stickBits = 0
-        Native.pause(handle, covered)
+        play()
     }
 
     override fun onStop() {
@@ -372,7 +389,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     override fun onPause() {
         window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         resumed = false
-        Native.pause(handle, true)
+        play()
         super.onPause()
     }
 
@@ -386,6 +403,13 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
             handle = 0L
         }
         super.onDestroy()
+    }
+
+    /** The CPC runs, and has the phone's sound, unless something covers it or the app is away. */
+    private fun play() {
+        val runs = resumed && !covered
+        sound.hold(runs && settings.audio)
+        Native.pause(handle, !runs)
     }
 
     private fun fullScreen() {
@@ -545,7 +569,8 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         showPanel = false
         showSettings = false
         showLicences = false
-        showCatalogue = false
+        catalogue = null
+        found = null
     }
 
     /** What runs now: a cartridge chooses its machine. */
@@ -967,9 +992,12 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         showSettings = true
     }
 
-    override fun catalogues() {
-        showPanel = false
-        showCatalogue = true
+    override fun catalogues(shelf: Shelf) {
+        catalogue = shelf
+    }
+
+    override fun open(found: Found) {
+        this.found = found
     }
 
     /**

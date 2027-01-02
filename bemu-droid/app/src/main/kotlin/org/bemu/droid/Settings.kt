@@ -38,6 +38,8 @@ data class Settings(
     val vibrate: Boolean = true,
     /** The screen's orientation: "landscape", "portrait" or "auto" (follows the device). */
     val orientation: String = "auto",
+    /** The home screen offers the latest demos and games: it asks the network. */
+    val offer: Boolean = true,
     /** The stick and the fire buttons over the game (hidden while a gamepad is used). */
     val joystick: Boolean = true,
     /** The speed of the emulation written over the picture. */
@@ -114,6 +116,7 @@ data class Settings(
         .put("vibrate", vibrate)
         .put("orientation", orientation)
         .put("joystick", joystick)
+        .put("offer", offer)
         .put("speed", speed)
         .put("landscape", landscape.toJson())
         .put("portrait", portrait.toJson())
@@ -177,6 +180,7 @@ data class Settings(
                 vibrate = o.optBoolean("vibrate", d.vibrate),
                 orientation = o.optString("orientation", d.orientation),
                 joystick = o.optBoolean("joystick", d.joystick),
+                offer = o.optBoolean("offer", d.offer),
                 speed = o.optBoolean("speed", d.speed),
                 landscape = ControlLayout.fromJson(o.optJSONObject("landscape"), d.landscape),
                 portrait = ControlLayout.fromJson(o.optJSONObject("portrait"), d.portrait),
