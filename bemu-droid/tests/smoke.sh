@@ -133,8 +133,8 @@ for _ in $(seq 1 30); do
     adb logcat -d -s bemu:I | grep -q "film: " && break
     sleep 1
 done
-adb logcat -d -s bemu | grep -E "film" || { echo "no video was made"; adb logcat -d > "$out/logcat.txt"; exit 1; }
-adb logcat -d -s bemu:I | grep -qE "film: [1-9][0-9]* s, [1-9][0-9]* pictures" || { echo "the video is empty"; adb logcat -d > "$out/logcat.txt"; exit 1; }
+adb logcat -d > "$out/logcat.txt"
+grep -E "bemu *: film: [1-9][0-9]* s, [1-9][0-9]* pictures" "$out/logcat.txt" || { echo "no video was made"; grep -iE "film|MediaCodec" "$out/logcat.txt" | tail -n 20; exit 1; }
 adb exec-out run-as "$package" sh -c 'cat cache/videos/*.mp4' > "$out/film.mp4"
 sleep 2
 adb exec-out screencap -p > "$out/sharing.png"
