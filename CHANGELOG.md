@@ -23,6 +23,8 @@ The first release. Until now there were only development builds.
   plays what it made in the window already open.
 - **Pokes**: bytes held, `.pok` files, the finder of a byte, and the pokes of some 400 games downloaded
   from WinAPE, listed for the game in memory.
+- **Online catalogues**: demos and games searched on Demozoo, Pouet, NVG, CPCRulez and CPC Power
+  together, in one list with their pictures, and started with one button.
 - **Counters and variables**: count NOPs, lines, frames, syncs, interrupts, or each time an
   expression becomes true, reset by any of these; a right click on a label counts its runs.
   Breakpoints, counters and watches share one expression language, with the registers, the

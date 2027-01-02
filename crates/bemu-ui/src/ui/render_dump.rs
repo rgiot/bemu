@@ -686,25 +686,28 @@ fn online_gallery() {
         HostSettings::default(),
     );
     let mut gui = Gui::new();
-    for (view, name, text, title) in [
-        (View::Demozoo, "demozoo", "batman", "Batman Forever"),
-        (View::Pouet, "pouet", "batman", "Batman Forever"),
-        (View::CpcPower, "cpc-power", "sorcery", "Sorcery"),
-        (View::CpcRulez, "cpc-rulez", "horny", "Horny_Bytes_Lovers"),
-        (View::Nvg, "nvg", "gryzor", "Gryzor"),
+    for (name, text, title) in [
+        ("online", "gryzor", "Gryzor"),
+        ("online-demos", "batman", "Batman Forever"),
     ] {
-        let window: &mut dyn std::any::Any = gui.windows.get(ViewKey::of(view));
-        let window: &mut crate::catalogue_view::CatalogueView = window.downcast_mut().expect("a catalogue");
+        let window: &mut dyn std::any::Any = gui.windows.get(ViewKey::of(View::Online));
+        let window: &mut crate::catalogue_view::CatalogueView =
+            window.downcast_mut().expect("the catalogues");
         let mut done = window.prepare(text, title);
-        if view == View::CpcRulez {
-            if let Err(error) = &done {
-                println!("{name}: {error}: its recorded answer is shown");
-                window.set_catalogue(std::sync::Arc::new(Recorded));
-                done = window.prepare(text, title);
-            }
+        if let Some(error) = done
+            .as_ref()
+            .ok()
+            .and_then(|errors| errors.iter().find(|error| error.contains("cpcrulez")))
+        {
+            println!("{name}: {error}: its recorded answer is shown");
+            window.set_catalogue(std::sync::Arc::new(Recorded));
+            done = window.prepare(text, title);
         }
         match done {
-            Ok(()) => dump(&dir, name, &mut gui, view, &target, [900.0, 620.0]),
+            Ok(errors) => {
+                errors.iter().for_each(|error| println!("{name}: {error}"));
+                dump(&dir, name, &mut gui, View::Online, &target, [1000.0, 700.0]);
+            }
             Err(error) => println!("{name}: {error}"),
         }
     }
@@ -905,8 +908,18 @@ fn gallery_on() {
         dump_after(&dir, name, gui, view, target, size, wait);
     };
     // the windows of another machine, and the sites' catalogues (they ask the network)
-    let apart = [View::Script, View::Palette, View::Asic, View::Tape, View::Multiface, View::MirageImager, View::C4Cpc, View::PicoGx, View::CslLog,
-        View::Demozoo, View::Pouet, View::CpcPower, View::CpcRulez, View::Nvg];
+    let apart = [
+        View::Script,
+        View::Palette,
+        View::Asic,
+        View::Tape,
+        View::Multiface,
+        View::MirageImager,
+        View::C4Cpc,
+        View::PicoGx,
+        View::CslLog,
+        View::Online,
+    ];
     for view in View::ALL {
         if !apart.contains(&view) {
             shoot(&mut gui, view, &view.info().command.replace("-open", "").replace("view-", ""), &target);

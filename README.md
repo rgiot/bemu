@@ -183,8 +183,7 @@ Every window can be docked beside the picture, and every shortcut chosen. Saved 
 
 | | |
 |:---:|:---:|
-| <img src="doc/screenshots/ui/demozoo.webp" width="400"><br>*Demozoo* | <img src="doc/screenshots/ui/pouet.webp" width="400"><br>*Pouët* |
-| <img src="doc/screenshots/ui/cpc-power.webp" width="400"><br>*CPC-Power* | <img src="doc/screenshots/ui/cpc-rulez.webp" width="400"><br>*CPCRulez* |
+| <img src="doc/screenshots/ui/online.webp" width="400"><br>*A game searched on every site* | <img src="doc/screenshots/ui/online-demos.webp" width="400"><br>*The sheet of a demo* |
 
 </details>
 

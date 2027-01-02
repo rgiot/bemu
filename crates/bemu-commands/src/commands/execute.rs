@@ -798,7 +798,7 @@ pub(crate) const PROJECT_FILES: &[&str] = &["sym", "txt"];
 mod memory;
 mod sound_video;
 mod tools;
-mod demozoo;
+mod online;
 pub(crate) mod open;
 mod play;
 
@@ -815,7 +815,7 @@ const AREA_RUNS: &[AreaRun] = &[
     devices::run,
     sound_video::run,
     tools::run,
-    demozoo::run,
+    online::run,
     open::run,
     cro::run,
     play::run,
@@ -831,7 +831,7 @@ const AREA_STATES: &[AreaState] = &[
     devices::state,
     sound_video::state,
     tools::state,
-    demozoo::state,
+    online::state,
     open::state,
     cro::state,
     play::state,

@@ -617,11 +617,7 @@ Tools,Compare snapshots…,,,compare-file-a,,"Compare a snapshot with the machin
 ,,,,disc-editor-import,,"Write a file of the host on the disc opened in the disc editor","No menu item: the window's Import; as drive-a-import-file",inp,,
 ,,,,disc-editor-save,,Save the disc opened in the disc editor to a file (DSK or HFE),No menu item: a button of the window; asks the file,inp,,
 ,,,,disc-edit,,"Change the disc of a drive: JSON {op, drive, ...} (write, sector, add-copy, remove-copy, delete, rename, attributes, header, put, copy, export)","No menu item: the disc editor's changes, for the palette and the debug API too",inp,,
-Tools,Demozoo,,,demozoo-open,,Open the Demozoo catalogue (Amstrad CPC & Plus),Browse demos by name or kind; play one to insert it in drive A,act,,
-Tools,Pouet,,,pouet-open,,Open the Pouët.net catalogue (Amstrad CPC & Plus),Browse productions by name or type,act,,
-Tools,CPC-Power,,,cpc-power-open,,Open the CPC-Power database,Browse all productions with download links,act,,
-Tools,CPC-Rulez,,,cpc-rulez-open,,Open the CPC-Rulez DSK database,Search DSK images by name,act,,
-Tools,NVG,,,nvg-open,,Open the CPC archive of NVG (ftp.nvg.ntnu.no),"Browse games and utilities by type, language or year: no captcha",act,,
+Tools,Online catalogues,,,online-open,,"Search demos and games online: Demozoo, Pouet, NVG, CPCRulez and CPC Power together","The sites to ask are ticked in the window, their answers are one list; Run downloads the production and starts it",act,,
 Tools,,,,,,,,sep,,
 Tools,Command palette,,,palette-open,,Search and run any command by name,The point of the command column,act,Emu+P,
 Tools,Show menu bar,,,ui-menu-toggle,,Show or hide the menu bar (the command palette stays on its shortcut),Checkable; the window and the page can start without it (--no-menu / config menu:false),tog,Emu+M,host.menuBar*
