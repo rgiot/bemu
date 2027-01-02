@@ -9,7 +9,7 @@ use bemu_firmware::amsdos_file;
 use bemu_basic::autorun::{self, MediaKind};
 use bemu_display::display::{CrtProfile, DisplayMode, Warp};
 use bemu_base::roms::cro::Cro;
-use bemu_chips::fdc::FdcDrive;
+use bemu_chips::fdc::{DriveKind, FdcDrive};
 use crate::frame::FRAME_T_STATES;
 use bemu_input::joystick::JoystickState;
 use bemu_core::mice::Pointer;
@@ -556,7 +556,7 @@ impl Machine {
             .collect();
         let fdc = self.motherboard.fdc();
         let two_sides = fdc.image(FdcDrive::A).is_some_and(|disc| disc.is_double_sided());
-        let side = (two_sides && !fdc.drive_kind(FdcDrive::A).is_double_sided())
+        let side = two_sides
             .then(|| if fdc.disc_side(FdcDrive::A) == 0 { 'A' } else { 'B' });
         Discs { discs, side }
     }
@@ -572,7 +572,9 @@ impl Machine {
         }
         let disc = bemu_media::disc_image::load_disc_bytes(bytes, &name, None)?;
         self.keep_drive();
-        self.motherboard.fdc_mut().insert_image(FdcDrive::A, Some(disc));
+        let fdc = self.motherboard.fdc_mut();
+        fdc.set_drive_kind(FdcDrive::A, config::DRIVE);
+        fdc.insert_image(FdcDrive::A, Some(disc));
         self.in_drive = Some(index);
         Ok(name)
     }
@@ -614,13 +616,21 @@ impl Machine {
         self.change_disc(first.expect("discs_of gives a disc"))
     }
 
-    /// The disc of drive A taken out and put back the other side up (a 3" drive has one head:
-    /// the second side of an image is read so). The side now up: `A` or `B`.
+    /// The disc of drive A taken out and put back the other side up: its second side is read by a
+    /// 3" drive, which has one head, until the disc is turned again or changed. The side now up:
+    /// `A` or `B`.
     pub fn turn_disc_over(&mut self) -> Result<char, String> {
-        match self.motherboard.fdc_mut().flip_disc(FdcDrive::A) {
-            Some(0) => Ok('A'),
-            Some(_) => Ok('B'),
-            None => Err("no disc to turn over in drive A".to_owned()),
+        let fdc = self.motherboard.fdc_mut();
+        if fdc.image(FdcDrive::A).is_none() {
+            return Err("no disc to turn over in drive A".to_owned());
+        }
+        fdc.set_drive_kind(FdcDrive::A, DriveKind::ThreeInch);
+        match fdc.flip_disc(FdcDrive::A) {
+            Some(0) => {
+                fdc.set_drive_kind(FdcDrive::A, config::DRIVE);
+                Ok('A')
+            }
+            _ => Ok('B'),
         }
     }
 
@@ -843,7 +853,7 @@ impl Machine {
             machine.change_disc(index).ok()?;
         }
         if state.turned_over {
-            machine.motherboard.fdc_mut().flip_disc(FdcDrive::A);
+            machine.turn_disc_over().ok()?;
         }
         bemu_snapshot::snapshot::load_sna_bytes(&mut machine.motherboard, &sna).ok()?;
         Some(machine)
@@ -1502,7 +1512,13 @@ mod tests {
         assert_eq!(machine.discs().side, Some('A'));
         assert_eq!(machine.turn_disc_over(), Ok('B'));
         assert_eq!(machine.discs().side, Some('B'));
+        // (its second side is the one a 3" drive reads, saved and restored so)
+        let dir = sd().join("state-side");
+        machine.save_state(&dir).unwrap();
+        assert_eq!(Machine::restore(Config::default(), sd(), &dir).unwrap().discs().side, Some('B'));
+        Machine::forget_state(&dir);
         assert_eq!(machine.turn_disc_over(), Ok('A'));
+        assert_eq!(machine.motherboard.fdc().drive_kind(FdcDrive::A), config::DRIVE, "both its sides read");
     }
 
     #[test]

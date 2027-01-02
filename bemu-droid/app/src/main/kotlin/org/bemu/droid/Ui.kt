@@ -71,8 +71,27 @@ fun monitorChoices() = listOf(
     "raw" to stringResource(R.string.monitor_raw),
 )
 
+/** The model, the CRTC and the RAM of the CPC. */
 @Composable
-fun crtcChoices() = Settings.CRTCS.map {
+fun MachineChoices(settings: Settings, change: (Settings) -> Unit) {
+    Choice(stringResource(R.string.model), Settings.MODELS.map { it to modelName(it) }, settings.model) { change(settings.withModel(it)) }
+    Choice(stringResource(R.string.crtc), crtcChoices(), settings.crtc) { change(settings.withCrtc(it)) }
+    if (settings.model != "gx4000") {
+        Choice(stringResource(R.string.ram), ramChoices(), settings.ram) { change(settings.copy(ram = it)) }
+    }
+}
+
+@Composable
+private fun ramChoices() = Settings.RAMS.map {
+    it to when (it) {
+        Settings.AUTO -> stringResource(R.string.ram_auto)
+        "4160" -> stringResource(R.string.megabytes, 4)
+        else -> stringResource(R.string.kilobytes, it.toInt())
+    }
+}
+
+@Composable
+private fun crtcChoices() = Settings.CRTCS.map {
     it to when (it) {
         Settings.AUTO -> stringResource(R.string.crtc_auto)
         "1" -> "1A"

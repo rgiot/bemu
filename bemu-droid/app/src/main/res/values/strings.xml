@@ -28,6 +28,11 @@
     <string name="model">Model</string>
     <string name="crtc">CRTC</string>
     <string name="crtc_auto">The model’s</string>
+    <string name="ram">RAM</string>
+    <string name="ram_auto">The model’s</string>
+    <string name="kilobytes">%d KB</string>
+    <string name="megabytes">%d MB</string>
+    <string name="machine_kept">The model, the CRTC and the RAM chosen here are kept for this program.</string>
     <string name="restart_title">Restart the CPC?</string>
     <string name="restart_text">This change restarts the CPC. What the program running has not saved is lost.</string>
     <string name="restart">Restart</string>

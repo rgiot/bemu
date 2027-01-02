@@ -1,6 +1,8 @@
 package org.bemu.droid
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNotNull
 import org.junit.Test
 import java.util.Locale
@@ -418,7 +420,8 @@ class CatalogueTest {
     @Test
     fun aProductionOfTheCpcPlusStartsOnOne() {
         assertEquals("6128plus", modelFor(listOf("Amstrad Plus")))
-        assertEquals(null, modelFor(listOf("Amstrad Plus", "Amstrad CPC")))
+        assertEquals("6128plus", modelFor(listOf("Amstrad CPC", "Amstrad Plus")))
+        assertEquals(null, modelFor(listOf("Amstrad CPC", "C16/116/plus4")))
         assertEquals(null, modelFor(emptyList()))
         assertEquals("6128plus", Settings(model = "464").on("6128plus").model)
         assertEquals("464plus", Settings(model = "464plus").on("6128plus").model)
@@ -431,6 +434,47 @@ class CatalogueTest {
         assertEquals("6128plus", library.find(bugs.id)!!.model)
         assertEquals("6128plus", library.add("bugs.zip", byteArrayOf(1)).model)
         root.deleteRecursively()
+    }
+
+    @Test
+    fun aProgramKeepsTheMachineTheUserChoseForIt() {
+        val root = java.nio.file.Files.createTempDirectory("library").toFile()
+        val library = Library(root)
+        val demo = library.add("demo.dsk", byteArrayOf(1), about = About("Demo", true, "6128plus"))
+        val chosen = Settings(crtc = "1", ram = "576")
+        // (a CPC+ has no CRTC 1)
+        assertEquals(Machine("6128plus", Settings.AUTO, "576"), chosen.on(demo).machine)
+        library.machine(demo, Machine("6128", "2", "4160"))
+        // (the catalogue says its model again)
+        library.add("demo.dsk", byteArrayOf(1), about = About("Demo", true, "6128plus"))
+        assertEquals(Machine("6128", "2", "4160"), chosen.on(library.holding(byteArrayOf(1))!!).machine)
+        assertEquals(null, library.holding(byteArrayOf(2)))
+        root.deleteRecursively()
+    }
+
+    @Test
+    fun aModelAndItsCrtcAreOfACpcThatWasMade() {
+        for (model in Settings.MODELS) for (crtc in Settings.CRTCS) {
+            val byModel = Settings(crtc = crtc).withModel(model)
+            val byCrtc = Settings(model = model).withCrtc(crtc)
+            assertEquals(model, byModel.model)
+            assertEquals(crtc, byCrtc.crtc)
+            assertTrue(Settings.made(byModel.model, byModel.crtc) && Settings.made(byCrtc.model, byCrtc.crtc))
+        }
+        assertEquals("464plus", Settings(model = "464").withCrtc("3").model)
+        assertEquals("464", Settings(model = "464plus").withCrtc("0").model)
+    }
+
+    @Test
+    fun theRamIsSavedAndGivenToTheEmulator() {
+        val more = Settings(ram = "4160")
+        assertEquals(4160, JSONObject(more.toEngineJson(Locale.US)).getInt("ramKb"))
+        assertTrue(!JSONObject(Settings().toEngineJson(Locale.US)).has("ramKb"))
+        assertTrue(!JSONObject(more.copy(model = "gx4000").toEngineJson(Locale.US)).has("ramKb"))
+        assertEquals(more, Settings.fromPrefsJson(more.toPrefsJson()))
+        assertTrue(more.requiresRestart(Settings(), Locale.US))
+        assertEquals("576", Settings().withMachineOf("""{"ramKb":576}""", Locale.US).ram)
+        assertEquals(Settings.AUTO, more.withMachineOf("""{"ramKb":null}""", Locale.US).ram)
     }
 
     @Test

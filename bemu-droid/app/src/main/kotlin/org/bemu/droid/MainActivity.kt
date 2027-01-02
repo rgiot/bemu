@@ -546,9 +546,15 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         }
     }
 
-    /** The settings are now [new]. The machine of a program saved is not the user's choice, unless they change it. */
+    /**
+     * The settings are now [new]. The machine of a program saved is not the user's choice, unless they
+     * change it; the model, the CRTC and the RAM changed while a program runs are for it alone.
+     */
     private fun keep(new: Settings) {
-        chosen = if (new.requiresRestart(settings)) new else new.withMachineOf(chosen)
+        val running = program
+        if (running != null && new.machine != settings.machine) program = library.machine(running, new.machine) ?: running
+        val changed = new.on(settings.machine).requiresRestart(settings)
+        chosen = (if (changed) new else new.withMachineOf(chosen)).on(if (running == null) new.machine else chosen.machine)
         settings = new
         chosen.save(this)
     }
@@ -746,7 +752,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         // its discs as the CPC wrote them are in the machine left last; a program that does not
         // start from a disc is started from its file
         if (!original && Program.saved(program.auto)) {
-            val machine = chosen.on(program.model)
+            val machine = chosen.on(program)
             val answer = afresh(machine) ?: Native.loadFrom(handle, program.auto.path, true)
             Log.i("bemu", "restart ${program.file}: ${answer.take(40)}")
             if (answer.startsWith("ok:")) {
@@ -754,7 +760,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                 return@work runOnUiThread { started(program, machine) }
             }
         }
-        told(program.file, start(program.file, program.medium.readBytes(), model = program.model))
+        told(program.file, start(program.file, program.medium.readBytes()))
     }
 
     override fun favourite(program: Program, favourite: Boolean) {
@@ -800,7 +806,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
             runOnUiThread { started(program, chosen.withMachineOf(answer.removePrefix("ok:"))) }
         } else {
             runOnUiThread { Toast.makeText(this, R.string.not_restored, Toast.LENGTH_LONG).show() }
-            if (folder == program.auto) told(program.file, start(program.file, program.medium.readBytes(), model = program.model))
+            if (folder == program.auto) told(program.file, start(program.file, program.medium.readBytes()))
         }
     }
 
@@ -814,14 +820,16 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
 
     /**
      * The file [name] put in the library and started on a CPC of its own, off the UI thread; the
-     * program that ran is saved first, and back if the file cannot be started. [model]: the one it is made for. As [Native.load].
+     * program that ran is saved first, and back if the file cannot be started. Its CPC is the one the
+     * user chose for it, or of the model it is made for, by [about] now or before. As [Native.load].
      */
     @Synchronized
-    private fun start(name: String, bytes: ByteArray, about: About? = null, model: String? = about?.model): String {
+    private fun start(name: String, bytes: ByteArray, about: About? = null): String {
+        val known = library.holding(bytes)
+        val machine = known?.machine?.let(chosen::on) ?: chosen.on(about?.model ?: known?.model)
         val left = program
         left?.let(::leave)
         leaving = true
-        val machine = chosen.on(model)
         val answer = afresh(machine) ?: loadGroup(name, bytes)
         if (answer.startsWith("ok:")) {
             val new = library.add(name, bytes, about = about)

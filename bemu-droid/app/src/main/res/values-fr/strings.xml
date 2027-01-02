@@ -13,10 +13,10 @@
     <string name="rewind_nothing">Rien à revoir pour le moment</string>
     <string name="fast_speed">Rapide ×%1$s</string>
     <string name="discs">Disquettes</string>
-    <string name="controls_edit">Placer les commandes</string>
+    <string name="controls_edit">Placer la manette</string>
     <string name="screenshot">Partager l’image</string>
     <string name="screenshot_none">Pas d’image à partager</string>
-    <string name="reset">Redémarrer</string>
+    <string name="reset">Relancer</string>
     <string name="settings">Réglages</string>
     <string name="no_program">Amstrad CPC</string>
     <string name="monitor">Moniteur</string>
@@ -27,6 +27,11 @@
     <string name="model">Modèle</string>
     <string name="crtc">CRTC</string>
     <string name="crtc_auto">Celui du modèle</string>
+    <string name="ram">Mémoire</string>
+    <string name="ram_auto">Celle du modèle</string>
+    <string name="kilobytes">%d Ko</string>
+    <string name="megabytes">%d Mo</string>
+    <string name="machine_kept">Le modèle, le CRTC et la mémoire choisis ici sont gardés pour ce programme.</string>
     <string name="restart_title">Redémarrer le CPC ?</string>
     <string name="restart_text">Ce changement redémarre le CPC. Ce que le programme en cours n’a pas sauvegardé est perdu.</string>
     <string name="restart">Redémarrer</string>
