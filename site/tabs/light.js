@@ -1,4 +1,4 @@
-// Tab 3: no menu bar and no card; the page's own controls drive the emulator.
+// Tab 4: no menu bar and no card; the page's own controls drive the emulator.
 import { mountEmulator, download } from '../app.js';
 import { insertFile } from './full.js';
 

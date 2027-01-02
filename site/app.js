@@ -4,7 +4,7 @@ import * as full from './tabs/full.js';
 import * as light from './tabs/light.js';
 import * as validation from './tabs/validation.js';
 
-const TABS = { about: null, full, light, validation };
+const TABS = { about: null, android: null, full, light, validation };
 
 /** The emulator of the open tab, and the element it draws in. */
 let current = null;
@@ -213,7 +213,7 @@ async function show(hash) {
 // a click on a tab (or on a link to one) is the visitor's gesture: the sound may start
 document.addEventListener('click', (event) => {
   const link = event.target.closest('a[href^="#"]');
-  if (link && link.getAttribute('href').slice(1) in TABS && link.getAttribute('href') !== '#about') unlockAudio();
+  if (link && TABS[link.getAttribute('href').slice(1)]) unlockAudio();
 });
 window.addEventListener('hashchange', () => show(location.hash.slice(1)));
 show(location.hash.slice(1));
