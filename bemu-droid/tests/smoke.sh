@@ -135,7 +135,11 @@ for _ in $(seq 1 30); do
 done
 adb logcat -d > "$out/logcat.txt"
 grep -E "bemu *: film: [1-9][0-9]* s, [1-9][0-9]* pictures" "$out/logcat.txt" || { echo "no video was made"; grep -iE "film|MediaCodec" "$out/logcat.txt" | tail -n 20; exit 1; }
-adb exec-out run-as "$package" sh -c 'cat cache/videos/*.mp4' > "$out/film.mp4"
+# (one argument: adb joins several with spaces, and the phone's shell reads them again)
+timeout 60 adb exec-out "run-as $package sh -c 'cat cache/videos/*.mp4'" > "$out/film.mp4"
+tracks=$(grep -ao trak "$out/film.mp4" | wc -l)
+[ "$(head -c 8 "$out/film.mp4" | tail -c 4)" = ftyp ] && grep -aq moov "$out/film.mp4" && [ "$tracks" -ge 2 ] \
+    || { echo "the video is no MP4 with a picture and a sound: $(wc -c < "$out/film.mp4") bytes, $tracks tracks"; exit 1; }
 sleep 2
 adb exec-out screencap -p > "$out/sharing.png"
 # (the apps offered go)

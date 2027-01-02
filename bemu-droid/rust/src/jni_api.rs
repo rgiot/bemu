@@ -490,7 +490,7 @@ pub extern "system" fn Java_org_bemu_droid_Native_goBack(_env: JNIEnv, _this: JO
 
 /// A film being made, the side of the app: its shots, and the one being encoded.
 struct Filmed {
-    shots: std::sync::mpsc::Receiver<film::Shot>,
+    shots: film::Shots,
     shot: Option<film::Shot>,
 }
 

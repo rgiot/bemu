@@ -43,6 +43,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -102,8 +103,9 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     private var chosen = Settings()
     /** The home screen is shown, the CPC waiting behind it. */
     private var home by mutableStateOf(false)
-    /** A program is being started, or one left being saved. */
-    private var busy by mutableStateOf(false)
+    /** How many things are being done: a program started, or one left being saved... */
+    private var tasks by mutableIntStateOf(0)
+    private val busy: Boolean get() = tasks > 0
     private val library by lazy { Library(File(filesDir, "library")) }
     private val games by lazy { Games.load(this) }
     /** What is known of the program running. */
@@ -116,8 +118,11 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         )
     }
     private var programs by mutableStateOf(emptyList<Program>())
-    /** [program] was left and saved, the machine is another's already: not to be saved as its own. */
-    @Volatile private var leaving = false
+    /**
+     * The program (its id) whose machine the emulator has; null: none's. [program], the one of the screen, may be
+     * another for a moment: a machine is only saved as the one it is.
+     */
+    @Volatile private var inside: String? = null
     /** Programs are left, saved and started here, one thing at a time. */
     private val worker = Executors.newSingleThreadExecutor()
     /** The saves are shown, to save (true) or to go back to one. */
@@ -151,8 +156,6 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     private var fast by mutableStateOf(false)
     /** The video being made of the CPC. */
     private var film by mutableStateOf<Film?>(null)
-    /** One that ended while the app was away: shared when it is back. */
-    @Volatile private var filmed: File? = null
     /** The demos are shown one after the other. */
     private var show by mutableStateOf<Show?>(null)
     private var showing: Job? = null
@@ -164,7 +167,9 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     private var resumed = false
     /** Something covers the game: the CPC waits, and the keys are not for it. */
     private val covered: Boolean
-        get() = home || showPanel || showSettings || showLicences || catalogue != null || found != null || editing || rewinding != null
+        get() = home || showPanel || overHome || editing || rewinding != null
+    /** Another screen is over the home screen, or over the game. */
+    private val overHome: Boolean get() = showSettings || showLicences || catalogue != null || found != null
     /** The player goes back in time, the CPC paused. */
     private var rewinding by mutableStateOf<Rewinding?>(null)
     /** The button of a gamepad that goes back while it is held. */
@@ -234,6 +239,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
             if (answer.startsWith("ok:")) {
                 settings = chosen.withMachineOf(answer.removePrefix("ok:"))
                 program = left
+                inside = left.id
             } else {
                 home = true
             }
@@ -401,10 +407,9 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         applyOrientation()
         resumed = true
         play()
-        filmed?.let {
-            filmed = null
-            share(it, "video/mp4")
-        }
+        // (a video that ended while the app was away, its activity maybe another)
+        videos.listFiles()?.find { it.extension == "mp4" && System.currentTimeMillis() - it.lastModified() in 0..AWAY }
+            ?.takeIf { !File(videos, GIVEN).exists() }?.let(::shareVideo)
     }
 
     override fun onStop() {
@@ -413,9 +418,8 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         film?.stop()
         val running = program
         when {
-            leaving -> null
-            running != null -> Native.saveTo(handle, running.auto.path)
-            home -> null
+            running != null -> if (inside == running.id) saveTo(running.auto) else null
+            home || inside != null -> null
             else -> Native.save(handle)
         }?.let { Log.w("bemu", "not saved: $it") }
         super.onStop()
@@ -433,6 +437,8 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         // (what the worker does ends first: a handle destroyed is not to be used)
         worker.shutdown()
         worker.awaitTermination(2, TimeUnit.SECONDS)
+        // (it ends by itself, its emulator gone)
+        film = null
         if (handle != 0L) {
             Native.destroy(handle)
             handle = 0L
@@ -609,7 +615,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         // (the program that runs, as it is now)
         program?.let(::leave)
         val said = try {
-            val count = checkNotNull(contentResolver.openOutputStream(uri, "wt")) { "cannot be written" }.use { Backup.write(library, chosen, it) }
+            val count = checkNotNull(contentResolver.openOutputStream(uri, "wt")) { "cannot be written" }.use { Backup.write(library, chosen, it, File(filesDir, "backup")) }
             Said(R.string.backup_written, listOf("$count"))
         } catch (e: Exception) {
             Log.w("bemu", "no backup: $e")
@@ -626,17 +632,21 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
 
     /** What the backup at [uri] holds added to the library, and its settings taken. */
     private fun readBackup(uri: Uri) = work {
+        // (the program left behind the home screen is saved already: not to be saved again over what comes)
+        if (program == null) inside = null
+        var said = R.string.backup_refused
         val brought = try {
             checkNotNull(contentResolver.openInputStream(uri)) { "unreadable" }.use { Backup.read(it, library, File(filesDir, "backup")) }
         } catch (e: Exception) {
             Log.w("bemu", "backup not read: $e")
+            if (e is Backup.Partly) said = R.string.backup_partly
             null
         }
         runOnUiThread {
-            if (brought == null) return@runOnUiThread Toast.makeText(this, R.string.backup_refused, Toast.LENGTH_LONG).show()
-            brought.settings?.let(::takeSettings)
             programs = library.programs()
             showShortcuts()
+            if (brought == null) return@runOnUiThread Toast.makeText(this, said, Toast.LENGTH_LONG).show()
+            brought.settings?.let(::takeSettings)
             showSettings = false
             Toast.makeText(this, getString(R.string.backup_brought, "${brought.programs}"), Toast.LENGTH_LONG).show()
         }
@@ -684,11 +694,16 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     }
 
     /** [now] runs (null: nothing, the CPC alone) on the machine of [machine]: nothing over it. */
-    private fun started(now: Program?, machine: Settings, ofShow: Boolean = false) {
-        if (!ofShow) endShow()
+    private fun started(now: Program?, machine: Settings, ofShow: Show? = null) {
+        if (isDestroyed) return
+        if (ofShow != null && ofShow !== show) {
+            // (the show ended meanwhile: what the screen has is back)
+            program?.let { back(it, it.auto) }
+            return
+        }
+        if (ofShow == null) endShow()
         film?.stop()
         program = now
-        leaving = false
         settings = machine
         seeMachine()
         programs = library.programs()
@@ -895,7 +910,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         showPanel = false
         if (!saving) return back(program, program.slot(slot))
         work {
-            val error = Native.saveTo(handle, program.slot(slot).path)
+            val error = if (inside == program.id) saveTo(program.slot(slot)) else "error:"
             runOnUiThread { Toast.makeText(this, error?.let(resources::reason) ?: getString(R.string.saved, slot), Toast.LENGTH_SHORT).show() }
         }
     }
@@ -910,9 +925,11 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         // start from a disc is started from its file
         if (!original && Program.saved(program.auto)) {
             val machine = chosen.on(program).tried(games.of(program) != null)
+            inside = null
             val answer = afresh(machine) ?: Native.loadFrom(handle, program.auto.path, true)
             Log.i("bemu", "restart ${program.file}: ${answer.take(40)}")
             if (answer.startsWith("ok:")) {
+                inside = program.id
                 library.opened(program)
                 return@work runOnUiThread { started(program, machine) }
             }
@@ -945,6 +962,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     override fun openFile() = picker.launch(arrayOf("*/*"))
 
     override fun basic() = work {
+        inside = null
         val error = afresh(chosen)
         runOnUiThread {
             if (error != null) Toast.makeText(this, resources.reason(error), Toast.LENGTH_LONG).show() else started(null, chosen)
@@ -954,7 +972,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     /** [task] on the worker, the home screen waiting. */
     private fun work(task: () -> Unit) {
         if (worker.isShutdown) return
-        busy = true
+        tasks++
         worker.execute {
             try {
                 task()
@@ -962,7 +980,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                 Log.w("bemu", "$e")
                 runOnUiThread { Toast.makeText(this, R.string.failed, Toast.LENGTH_LONG).show() }
             }
-            runOnUiThread { busy = false }
+            runOnUiThread { tasks-- }
         }
     }
 
@@ -971,6 +989,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         val answer = Native.loadFrom(handle, folder.path, false)
         Log.i("bemu", "back ${program.file}: ${answer.take(40)}")
         if (answer.startsWith("ok:")) {
+            inside = program.id
             library.opened(program)
             runOnUiThread { started(program, chosen.withMachineOf(answer.removePrefix("ok:"))) }
         } else {
@@ -979,9 +998,13 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         }
     }
 
-    /** The machine of [program], that runs, kept for when it is asked again. */
+    /** The machine there is saved in [folder]; null, or why not. */
+    private fun saveTo(folder: File): String? = synchronized(library.saves) { Native.saveTo(handle, folder.path) }
+
+    /** The machine of [program], if it still is there, kept for when it is asked again. */
     private fun leave(program: Program) {
-        Native.saveTo(handle, program.auto.path)?.let { Log.w("bemu", "${program.file} not saved: $it") }
+        if (inside != program.id) return
+        saveTo(program.auto)?.let { Log.w("bemu", "${program.file} not saved: $it") }
     }
 
     /** A CPC of these [settings], with nothing in it: null, or "error:" and why not. */
@@ -990,27 +1013,33 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     /**
      * The file [name] put in the library and started on a CPC of its own, off the UI thread; the
      * program that ran is saved first, and back if the file cannot be started. Its CPC is the one the
-     * user chose for it, or of the model it is made for, by [about] now or before. [ofShow]: by [Show]. As
-     * [Native.load].
+     * user chose for it, or of the model it is made for, by [about] now or before. [ofShow]: for that
+     * show, unless it ended. As [Native.load].
      */
     @Synchronized
-    private fun start(name: String, bytes: ByteArray, about: About? = null, ofShow: Boolean = false): String {
+    private fun start(name: String, bytes: ByteArray, about: About? = null, ofShow: Show? = null): String {
+        if (ofShow != null && ofShow !== show) return "error:$name: not any more"
         val known = library.holding(bytes)
         val demo = about?.watched ?: (known?.game == false)
         val listed = !demo && games.find(about?.title ?: known?.title ?: name, name) != null
         val machine = (known?.machine?.let(chosen::on) ?: chosen.on(about?.model ?: known?.model)).tried(listed)
-        val left = program
+        val left = inside?.let(library::find)
         left?.let(::leave)
-        leaving = true
+        inside = null
         val answer = afresh(machine) ?: loadGroup(name, bytes)
-        if (answer.startsWith("ok:")) {
-            val new = library.add(name, bytes, about = about)
-            runOnUiThread { started(new, machine, ofShow) }
-        } else {
-            left?.let { Native.loadFrom(handle, it.auto.path, false) }
-            leaving = false
+        val new = try {
+            if (answer.startsWith("ok:")) library.add(name, bytes, about = about) else null
+        } catch (e: Exception) {
+            Log.w("bemu", "$name not kept: $e")
+            null
         }
-        return answer
+        if (new != null) {
+            inside = new.id
+            runOnUiThread { started(new, machine, ofShow) }
+            return answer
+        }
+        if (left != null && Native.loadFrom(handle, left.auto.path, false).startsWith("ok:")) inside = left.id
+        return if (answer.startsWith("ok:")) "error:$name: cannot be kept" else answer
     }
 
     /** Says what the file [name] answered. */
@@ -1057,16 +1086,23 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         showPanel = false
         film?.let { return it.stop() }
         runFast(false)
-        film = Film(handle, shared("videos", "mp4")) { one, whole ->
+        film = Film(handle, shared(VIDEOS, "mp4")) { one, whole ->
             runOnUiThread {
                 film = null
                 when {
                     !whole -> Toast.makeText(this, R.string.film_none, Toast.LENGTH_LONG).show()
-                    resumed -> share(one.file, "video/mp4")
-                    else -> filmed = one.file
+                    resumed -> shareVideo(one.file)
                 }
             }
         }
+    }
+
+    private val videos: File get() = File(cacheDir, VIDEOS)
+
+    private fun shareVideo(file: File) {
+        // (once)
+        File(videos, GIVEN).createNewFile()
+        share(file, "video/mp4")
     }
 
     /** The file of a [kind] to share, named as the program; the one shared before goes. */
@@ -1217,15 +1253,29 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
             demos,
             fetch = { found ->
                 withContext(Dispatchers.IO) {
-                    there[found]?.let { (id, about) -> library.find(id)?.let { Ready(it.file, it.medium.readBytes(), about) } } ?: catalogues.file(found)
+                    try {
+                        there[found]?.let { (id, about) -> library.find(id)?.let { Ready(it.file, it.medium.readBytes(), about) } } ?: catalogues.file(found)
+                    } catch (e: Exception) {
+                        Log.w("bemu", "${found.entry.title}: $e")
+                        null
+                    }
                 }
             },
             start = { found, ready ->
                 // (not under what the user does)
-                while (!resumed || busy || (covered && !home)) delay(SHOW_STEP)
-                val answer = withContext(worker.asCoroutineDispatcher()) { start(ready.name, ready.bytes, ready.about, ofShow = true) }
-                Log.i("bemu", "show ${ready.name}: $answer")
-                answer.startsWith("ok:").also { if (it) program?.let { now -> there[found] = now.id to ready.about } }
+                while (!resumed || busy || (if (home) overHome else covered)) delay(SHOW_STEP)
+                tasks++
+                val id = try {
+                    withContext(worker.asCoroutineDispatcher()) {
+                        val answer = start(ready.name, ready.bytes, ready.about, ofShow = show)
+                        Log.i("bemu", "show ${ready.name}: $answer")
+                        inside.takeIf { answer.startsWith("ok:") }
+                    }
+                } finally {
+                    tasks--
+                }
+                id?.let { there[found] = it to ready.about }
+                id != null
             },
             watch = {
                 var seen = 0L
@@ -1352,7 +1402,12 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
 
     companion object {
         /** Media bigger than this are refused (a DSK is a few hundred K). */
-        private const val MAX_FILE = 32 * 1024 * 1024
+        const val MAX_FILE = 32 * 1024 * 1024
+        /** The folder of the videos shared, and what says that the one in it was. */
+        private const val VIDEOS = "videos"
+        private const val GIVEN = "given"
+        /** A video that ended longer ago than this, in milliseconds, is not proposed any more. */
+        private const val AWAY = 3_600_000L
         /** A disc to insert is chosen among this many of the last programs, or from a file. */
         private const val MAX_RECENT = 8
         /** Between two steps of [Rewinding], while a gamepad's button goes back: four times as fast as time went. */

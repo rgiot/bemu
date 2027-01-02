@@ -2,7 +2,9 @@
 //! encoders (`Film.kt`). A phone too slow for them loses pictures, never sound nor time. What runs fast
 //! (a wait skipped, the fast forward) is not in the film, nor is a pause.
 
-use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
 use std::time::Duration;
 
 use image::RgbImage;
@@ -29,26 +31,39 @@ pub struct Shot {
 
 /// The side of the emulator.
 pub struct Film {
-    shots: SyncSender<Shot>,
+    shots: Sender<Shot>,
+    /// The pictures not taken yet.
+    waiting: Arc<AtomicUsize>,
     /// How long the film is, in T-states.
     time: u64,
     /// The sound given, in samples for each ear.
     heard: u64,
     resampler: Resampler,
-    /// The sound of the pictures lost.
-    sound: Vec<i16>,
+}
+
+/// The side of the encoders.
+pub struct Shots {
+    shots: Receiver<Shot>,
+    waiting: Arc<AtomicUsize>,
 }
 
 /// A film, and what its shots come from.
-pub fn film() -> (Film, Receiver<Shot>) {
-    let (shots, taken) = sync_channel(WAITING);
-    (Film { shots, time: 0, heard: 0, resampler: Resampler::default(), sound: Vec::new() }, taken)
+pub fn film() -> (Film, Shots) {
+    let (shots, taken) = channel();
+    let waiting = Arc::new(AtomicUsize::new(0));
+    let film = Film { shots, waiting: Arc::clone(&waiting), time: 0, heard: 0, resampler: Resampler::default() };
+    (film, Shots { shots: taken, waiting })
 }
 
 /// The next shot, or that there is none yet (`Ok(None)`); the film is over (`Err`).
-pub fn next(shots: &Receiver<Shot>, wait: Duration) -> Result<Option<Shot>, ()> {
-    match shots.recv_timeout(wait) {
-        Ok(shot) => Ok(Some(shot)),
+pub fn next(shots: &Shots, wait: Duration) -> Result<Option<Shot>, ()> {
+    match shots.shots.recv_timeout(wait) {
+        Ok(shot) => {
+            if shot.picture.is_some() {
+                shots.waiting.fetch_sub(1, Ordering::Relaxed);
+            }
+            Ok(Some(shot))
+        }
         Err(RecvTimeoutError::Timeout) => Ok(None),
         Err(RecvTimeoutError::Disconnected) => Err(()),
     }
@@ -60,26 +75,22 @@ impl Film {
     pub fn push(&mut self, t_states: u64, picture: Option<&RgbImage>, samples: &[f32], rate: u32) -> bool {
         let time = self.time * 1_000_000 / T_STATES_PER_SECOND;
         self.time += t_states;
-        let before = self.sound.len();
-        self.resampler.run(samples, rate, &mut self.sound);
+        let mut sound = Vec::new();
+        self.resampler.run(samples, rate, &mut sound);
         let due = self.time * u64::from(RATE) / T_STATES_PER_SECOND;
-        let heard = self.heard + ((self.sound.len() - before) / 2) as u64;
+        let heard = self.heard + (sound.len() / 2) as u64;
         if samples.is_empty() && heard < due || heard + APART < due {
-            self.sound.resize(self.sound.len() + 2 * (due - heard) as usize, 0);
+            sound.resize(sound.len() + 2 * (due - heard) as usize, 0);
         } else if heard > due + APART {
-            let more = (2 * (heard - due) as usize).min(self.sound.len() - before);
-            self.sound.truncate(self.sound.len() - more);
+            sound.truncate(sound.len().saturating_sub(2 * (heard - due) as usize));
         }
-        self.heard += ((self.sound.len() - before) / 2) as u64;
-        let shot = Shot { time, picture: picture.cloned(), sound: std::mem::take(&mut self.sound) };
-        match self.shots.try_send(shot) {
-            Ok(()) => true,
-            Err(TrySendError::Full(shot)) => {
-                self.sound = shot.sound;
-                true
-            }
-            Err(TrySendError::Disconnected(_)) => false,
+        self.heard += (sound.len() / 2) as u64;
+        // (the sound, small, always waits)
+        let picture = picture.filter(|_| self.waiting.load(Ordering::Relaxed) < WAITING).cloned();
+        if picture.is_some() {
+            self.waiting.fetch_add(1, Ordering::Relaxed);
         }
+        self.shots.send(Shot { time, picture, sound }).is_ok()
     }
 }
 
@@ -192,7 +203,7 @@ mod tests {
                 while let Ok(Some(shot)) = next(&shots, Duration::ZERO) {
                     assert!(shot.time >= last && shot.time % 19_968 == 0, "{}", shot.time);
                     last = shot.time;
-                    pictures += 1;
+                    pictures += usize::from(shot.picture.is_some());
                     heard += shot.sound.len() / 2;
                 }
             }
@@ -201,7 +212,7 @@ mod tests {
         assert_eq!(pictures, 500 - (30 - WAITING) - 1);
         assert_eq!(last, 499 * 19_968);
         let due = (500 * FRAME * 48_000 / 4_000_000) as usize;
-        assert!(heard.abs_diff(due) < 5_000, "{heard} for {due}");
+        assert!(heard.abs_diff(due) < 100, "{heard} for {due}");
         drop(shots);
         assert!(!film.push(FRAME, None, &[], 0));
     }

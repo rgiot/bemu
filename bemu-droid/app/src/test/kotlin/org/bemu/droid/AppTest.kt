@@ -404,7 +404,7 @@ class LibraryTest {
     private fun saved(folder: java.io.File) = java.io.File(folder, "state.sna").readText()
 
     private fun backup(settings: Settings = Settings()) =
-        java.io.ByteArrayOutputStream().also { assertEquals(library.programs().size, Backup.write(library, settings, it)) }.toByteArray()
+        java.io.ByteArrayOutputStream().also { assertEquals(library.programs().size, Backup.write(library, settings, it, java.io.File(root, "room"))) }.toByteArray()
 
     private fun bring(bytes: ByteArray, to: Library) = Backup.read(bytes.inputStream(), to, java.io.File(root, "room"))
 
@@ -448,6 +448,18 @@ class LibraryTest {
     }
 
     @Test
+    fun aDamagedProgramIsLeftOutOfTheBackup() {
+        val gryzor = library.add("Gryzor.dsk", byteArrayOf(1, 2), now = 10)
+        library.add("klax.dsk", byteArrayOf(3), now = 20)
+        gryzor.medium.writeBytes(byteArrayOf(9))
+        val out = java.io.ByteArrayOutputStream()
+        assertEquals(1, Backup.write(library, Settings(), out, java.io.File(root, "room")))
+        val other = Library(java.io.File(root, "other"))
+        assertEquals(1, bring(out.toByteArray(), other).programs)
+        assertEquals(listOf("klax"), other.programs().map { it.title })
+    }
+
+    @Test
     fun aFileThatIsNoWholeBackupChangesNothing() {
         library.add("Gryzor.dsk", ByteArray(5000) { (it * it).toByte() }, now = 10)
         library.add("klax.dsk", byteArrayOf(3), now = 20)
@@ -473,6 +485,9 @@ class LibraryTest {
             zip("bemu.json" to head.replace("1,\"p", "2,\"p")),
             // (not the program it says, and names that go elsewhere)
             zip("bemu.json" to head, "$id/medium" to "a", "$id/meta.json" to meta),
+            // (a small zip, much too big once out of it)
+            zip("bemu.json" to head + " ".repeat(2 shl 20)),
+            zip("bemu.json" to head, "$id/meta.json" to meta + " ".repeat(2 shl 20)),
             zip("bemu.json" to head, "../$id/medium" to "a", "$id/../../evil" to "a"),
         ).forEachIndexed { index, bytes ->
             assertEquals("$index", null, runCatching { bring(bytes, other) }.getOrNull())

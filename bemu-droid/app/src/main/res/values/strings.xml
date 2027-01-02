@@ -147,6 +147,7 @@
     <string name="backup_failed">The file could not be written</string>
     <string name="backup_brought">Programs brought back: %1$s</string>
     <string name="backup_refused">This is not a file saved by bemu, or it is not whole: nothing was changed</string>
+    <string name="backup_partly">The programs could not all be brought back: some are, try again</string>
     <string name="hurry">No waiting for a game to load</string>
     <string name="offer">Latest demos and games on the home screen</string>
     <string name="demos">Demos</string>

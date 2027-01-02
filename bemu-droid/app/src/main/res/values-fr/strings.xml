@@ -146,6 +146,7 @@
     <string name="backup_failed">Le fichier n’a pas pu être écrit</string>
     <string name="backup_brought">Programmes récupérés : %1$s</string>
     <string name="backup_refused">Ce n’est pas un fichier sauvé par bemu, ou il n’est pas entier : rien n’a changé</string>
+    <string name="backup_partly">Les programmes n’ont pas tous été récupérés : certains le sont, réessayez</string>
     <string name="hurry">Ne pas attendre le chargement des jeux</string>
     <string name="offer">Dernières démos et jeux sur l’accueil</string>
     <string name="demos">Démos</string>

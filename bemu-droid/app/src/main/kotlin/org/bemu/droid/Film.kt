@@ -42,7 +42,9 @@ class Film(private val handle: Long, val file: File, private val onEnd: (Film, B
 
     private fun make(): Boolean {
         file.parentFile?.mkdirs()
-        val muxer = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        // (under its name once it is whole)
+        val part = File(file.path + ".part")
+        val muxer = MediaMuxer(part.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         val tracks = mutableListOf<Track>()
         try {
             val (video, width, height) = video()
@@ -51,6 +53,7 @@ class Film(private val handle: Long, val file: File, private val onEnd: (Film, B
             val both = Muxing(muxer, tracks)
             var pictures = 0
             var heard = 0L
+            var end = 0L
             while (true) {
                 val time = Native.filmNext(film, WAIT)
                 if (time == OVER) break
@@ -62,6 +65,7 @@ class Film(private val handle: Long, val file: File, private val onEnd: (Film, B
                         paint(video, input, width, height)
                         video.queueInputBuffer(input, 0, width * height * 3 / 2, time, 0)
                         pictures++
+                        end = time + PICTURE
                     }
                     seconds = (time / 1_000_000).toInt()
                     if (seconds >= LONGEST) break
@@ -69,14 +73,18 @@ class Film(private val handle: Long, val file: File, private val onEnd: (Film, B
                 both.drain()
             }
             if (pictures == 0) return false
-            tracks.forEach { it.end(both) }
+            // (no time goes back, whatever an encoder makes of the last one)
+            picture.end(end, both)
+            sound.end(heard * 1_000_000 / RATE, both)
             both.finish()
+            check(part.renameTo(file)) { "${file.name} cannot be written" }
             // (the CI's smoke test reads it: bemu-droid/tests/smoke.sh)
             Log.i("bemu", "film: $seconds s, $pictures pictures of $width x $height, ${heard / RATE} s of sound, ${file.length()} bytes")
             return true
         } finally {
             tracks.forEach { it.codec.release() }
             muxer.release()
+            part.delete()
         }
     }
 
@@ -145,7 +153,8 @@ class Film(private val handle: Long, val file: File, private val onEnd: (Film, B
             return (sound.size / FRAME).toLong()
         }
 
-        fun end(both: Muxing) = codec.queueInputBuffer(input(both), 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+        /** Nothing more, at [time]. */
+        fun end(time: Long, both: Muxing) = codec.queueInputBuffer(input(both), 0, 0, time, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
 
         /** A buffer to fill, once there is one: what is encoded is taken meanwhile. */
         private fun input(both: Muxing): Int {
@@ -219,6 +228,9 @@ class Film(private val handle: Long, val file: File, private val onEnd: (Film, B
         /** Of the sound: for a second, and the bytes of both ears. */
         private const val RATE = 48_000
         private const val FRAME = 4
+
+        /** How long a picture lasts, in microseconds. */
+        private const val PICTURE = 19_968L
 
         /** How long something is waited for at once, in milliseconds, and how many times. */
         private const val WAIT = 20
