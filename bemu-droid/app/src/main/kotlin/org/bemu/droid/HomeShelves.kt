@@ -83,9 +83,10 @@ class LatestDemos(
 
 /** Games of bemu's list that are not in the library, others each [day]. */
 fun Games.offered(programs: List<Program>, day: Long): List<Found> {
-    val there = programs.mapNotNull { find(it.title, it.file) }.toSet()
-    return all.filter { it !in there && it.files.isNotEmpty() }
-        .shuffled(Random(day))
+    val there = programs.mapNotNull(::of).toSet()
+    // (in the day's order whatever the library has: one played is replaced, the others stay)
+    return all.shuffled(Random(day))
+        .filter { it !in there && it.files.isNotEmpty() }
         .take(OFFERED)
         .map { Found(Shelf.GAMES, Games.SOURCE, it.entry) }
 }

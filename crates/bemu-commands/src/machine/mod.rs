@@ -348,7 +348,7 @@ impl Machine {
         machine.set_audio(self.audio);
         #[cfg(feature = "rewind")]
         machine.keep_past(self.past.is_some());
-        machine.heard = std::mem::take(&mut self.heard);
+        machine.heard = self.heard.passed_on();
         *self = machine;
         Ok(())
     }
@@ -833,7 +833,7 @@ impl Machine {
         machine.set_audio(self.audio);
         #[cfg(feature = "rewind")]
         machine.keep_past(self.past.is_some());
-        machine.heard = std::mem::take(&mut self.heard);
+        machine.heard = self.heard.passed_on();
         *self = machine;
         Ok(())
     }

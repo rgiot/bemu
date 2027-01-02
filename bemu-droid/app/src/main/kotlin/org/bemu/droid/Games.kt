@@ -69,6 +69,9 @@ class Games(private val games: List<Game>) {
         listOf(title, title.substringBefore('('), file.substringBeforeLast('.'), file.substringBefore('('))
             .firstNotNullOfOrNull { byName[plain(it)] }
 
+    /** The game [program] is; a demo has the name of none. */
+    fun of(program: Program): Game? = if (program.game == false) null else find(program.title, program.file)
+
     /** Those with [text] in one of their names, or in who made them. */
     fun search(text: String): List<Game> {
         val plain = plain(text)

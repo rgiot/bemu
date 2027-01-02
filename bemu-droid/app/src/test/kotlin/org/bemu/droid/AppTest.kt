@@ -374,7 +374,6 @@ class LibraryTest {
         assertEquals("1B", chosen.withMachineOf("""{"model":"464","crtc":"1B"}""", Locale.US).crtc)
         assertEquals(Settings.AUTO, chosen.withMachineOf("""{"crtc":null}""", Locale.US).crtc)
         assertEquals("fr", chosen.withMachineOf("""{"language":"fr"}""", Locale.US).languageChoice)
-        assertEquals(chosen, own.withMachineOf(chosen))
     }
 }
 
@@ -721,6 +720,36 @@ class GamesTest {
         assertEquals("fr", french.language(Locale.FRANCE))
         assertEquals("en", french.tried(true).language(Locale.FRANCE))
         assertEquals("fr", french.tried(false).language(Locale.FRANCE))
+    }
+
+    @Test
+    fun whatAProgramRunsOnIsNotTheUsersChoice() {
+        val chosen = Settings(ram = "576")
+        // a game of the list, English, on a 464: PlayCity plugged in while it runs
+        val runs = chosen.withModel("464").tried(true)
+        val after = chosen.choosing(runs, runs.copy(playcity = true, audio = false))
+        assertEquals(chosen.copy(playcity = true, audio = false), after)
+        // a program saved with an M4, the language chosen while it runs
+        val saved = chosen.copy(m4 = true, unidos = true)
+        assertEquals(chosen.copy(languageChoice = "es"), chosen.choosing(saved, saved.copy(languageChoice = "es")))
+        assertEquals(chosen.copy(m4 = false), chosen.copy(m4 = true).choosing(saved, saved.copy(m4 = false)))
+        // the monitor kept stays so the next time
+        assertEquals(listOf(false, true), listOf(Settings(), Settings(keepMonitor = true)).map { Settings.fromPrefsJson(it.toPrefsJson())!!.keepMonitor })
+    }
+
+    @Test
+    fun aDemoNamedAsAGameIsNotIt() {
+        val program = Program(java.io.File("x"), "gryzor.dsk", "Gryzor", 0)
+        assertEquals("gryzor", games.of(program)!!.id)
+        assertEquals("gryzor", games.of(program.copy(game = true))!!.id)
+        assertEquals(null, games.of(program.copy(game = false)))
+    }
+
+    @Test
+    fun aGamePlayedLeavesTheOthersOffered() {
+        val before = games.offered(emptyList(), 3).map { it.entry.title }
+        val after = games.offered(listOf(Program(java.io.File("x"), "x.dsk", before[4], 0)), 3).map { it.entry.title }
+        assertEquals(before - before[4], after.dropLast(1))
     }
 
     @Test
