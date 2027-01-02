@@ -86,8 +86,8 @@ interface HomeActions {
 /** Searched from this many programs on: fewer are all in sight. */
 private const val SEARCH_FROM = 7
 
-/** What the home screen offers of the catalogues. */
-class Offer(val demos: List<Found>, val games: List<Found>, val catalogues: Catalogues)
+/** What the home screen offers of the catalogues; [known]: the game of the list that a program is, if it is one. */
+class Offer(val demos: List<Found>, val games: List<Found>, val catalogues: Catalogues, val known: (Program) -> Game? = { null })
 
 /**
  * What the app opens on: the program left last, one touch away, what is [offer]ed, then all the
@@ -157,7 +157,7 @@ fun HomeScreen(programs: List<Program>, busy: Boolean, actions: HomeActions, off
                 }
             }
             val shown = Library.search(programs, if (programs.size >= SEARCH_FROM) text else "")
-            items(shown, key = { it.id }) { ProgramCard(it, actions) }
+            items(shown, key = { it.id }) { ProgramCard(it, actions, offer) }
         }
         if (busy) {
             // (touches wait too)
@@ -204,7 +204,7 @@ private fun LastProgram(program: Program, actions: HomeActions) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ProgramCard(program: Program, actions: HomeActions) {
+private fun ProgramCard(program: Program, actions: HomeActions, offer: Offer?) {
     var menu by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
     Column(
@@ -213,7 +213,12 @@ private fun ProgramCard(program: Program, actions: HomeActions) {
             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .combinedClickable(onLongClick = { menu = true }) { actions.resume(program) },
     ) {
-        Picture(Program.picture(program.auto), program.title, Modifier.fillMaxWidth())
+        // (a game left in the menu of who cracked it would look like all the others)
+        val game = remember(program, offer) { offer?.known?.invoke(program)?.id }
+        val own by produceState(game?.let { Pictures.known(Games.SOURCE, it) }, game) {
+            if (game != null && offer != null) value = Pictures.of(offer.catalogues, Games.SOURCE, game)
+        }
+        own?.let { Shot(it, Modifier.fillMaxWidth()) } ?: Picture(Program.picture(program.auto), program.title, Modifier.fillMaxWidth())
         Row(Modifier.padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 if (program.favourite) "★ ${program.title}" else program.title,

@@ -19,7 +19,7 @@ bemu-droid/
 
 ## What it does
 
-- **The home screen** has every program you opened, with the picture it was left on. The last one is at the top.
+- **The home screen** has every program you opened, with the picture it was left on, or, of a game of the list, the picture of the game. The last one is at the top.
   - A program left (Menu > Home, another one opened, the app closed) is saved as it is, and a tap brings it back there, on
     the machine it ran on. "Start again" starts it from the beginning, its discs as the game wrote them; "Start with the
     original disc" forgets what was written.

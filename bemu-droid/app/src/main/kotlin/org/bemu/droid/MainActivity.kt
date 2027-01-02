@@ -257,7 +257,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                         }
                         val offered = remember(programs) { games.offered(programs, LocalDate.now().toEpochDay()) }
                         val catalogues = remember { Catalogues(games) }
-                        HomeScreen(programs, busy, this, if (settings.offer) Offer(demos, offered, catalogues) else null)
+                        HomeScreen(programs, busy, this, if (settings.offer) Offer(demos, offered, catalogues) { games.find(it.title, it.file) } else null)
                     }
                     if (showPanel) {
                         val discs = remember { DiscsAtHand.parse(Native.discs(handle)).discs }
