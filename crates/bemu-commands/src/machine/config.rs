@@ -46,6 +46,10 @@ pub struct Config {
     pub autorun: bool,
     /// Sound.
     pub audio: bool,
+    /// The disc drive heard too, its recording downloaded the first time (a build with `drive-sounds`).
+    pub drive_sounds: bool,
+    /// The keyboard heard too (a build with `keyboard-sounds`).
+    pub keyboard_sounds: bool,
     /// What the host's mouse moves: "none", "kempston" (a Kempston mouse on the expansion port),
     /// "amx" (an AMX mouse on the joystick port) or "gunstick" (MHT's light gun, on the
     /// joystick port).
@@ -69,6 +73,8 @@ impl Default for Config {
             playcity: false,
             autorun: true,
             audio: true,
+            drive_sounds: false,
+            keyboard_sounds: false,
             mouse: "none".to_owned(),
         }
     }
@@ -130,6 +136,8 @@ impl Config {
             curvature: host.curvature,
             autorun: host.autorun,
             audio: host.audio,
+            drive_sounds: host.drive_sounds,
+            keyboard_sounds: host.keyboard_sounds,
             mouse: host.mouse.clone(),
             ..self
         }

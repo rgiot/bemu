@@ -93,7 +93,7 @@ class SettingsTest {
         // rust/src/config.rs refuses unknown fields
         val keys = org.json.JSONObject(Settings().toEngineJson(Locale.US)).keys().asSequence().toSet()
         assertEquals(
-            setOf("model", "language", "display", "m4", "m4Wifi", "rulezcharge", "unidos", "playcity", "autorun", "audio", "mouse"),
+            setOf("model", "language", "display", "m4", "m4Wifi", "rulezcharge", "unidos", "playcity", "autorun", "audio", "driveSounds", "keyboardSounds", "mouse"),
             keys,
         )
         val chosen = org.json.JSONObject(Settings(crtc = "1B", monitor = "mm12").toEngineJson(Locale.US))
@@ -466,6 +466,22 @@ class CatalogueTest {
     }
 
     @Test
+    fun theDiscOfADemoIsNotHurried() {
+        val root = java.nio.file.Files.createTempDirectory("library").toFile()
+        val library = Library(root)
+        fun game(byte: Byte, about: About?) = library.find(library.add("a.dsk", byteArrayOf(byte), about = about).id)!!.game
+        assertEquals(true, game(1, About("A game", false)))
+        assertEquals(false, game(2, About("A demo", true)))
+        assertEquals(null, game(3, null))
+        // (opened again from the phone: still the game of the catalogue)
+        assertEquals(true, game(1, null))
+        assertEquals(listOf(2, 1), listOf(true, false).map(Settings()::waits))
+        assertEquals(0, Settings(hurry = false).waits(true))
+        assertEquals(false, Settings.fromPrefsJson(Settings(hurry = false).toPrefsJson())!!.hurry)
+        root.deleteRecursively()
+    }
+
+    @Test
     fun theRamIsSavedAndGivenToTheEmulator() {
         val more = Settings(ram = "4160")
         assertEquals(4160, JSONObject(more.toEngineJson(Locale.US)).getInt("ramKb"))
@@ -684,6 +700,50 @@ class GamesTest {
         assertEquals(setOf(8), roland.held(Joystick.LEFT))
         assertEquals(setOf(1, 22), roland.held(Joystick.RIGHT or Joystick.FIRE2))
         assertEquals(setOf(71), roland.held(Joystick.FIRE1))
+    }
+
+    @Test
+    fun theKeysOfTheTrainersAreThoseOfTheEnglishKeyboard() {
+        // (the firmware's numbers, which the trainers were tried with)
+        val numbers = mapOf(
+            "Y" to 43, "N" to 46, "O" to 34, "E" to 58, "D" to 61, "1" to 64, "2" to 65, "3" to 57, "4" to 56, "5" to 49, "6" to 48,
+            "7" to 41, "8" to 40, "9" to 33, "0" to 32, "f1" to 13, "f2" to 14, "RETURN" to 18, "ESC" to 66, "CLR" to 16, "TAB" to 68, "COPY" to 9,
+        )
+        val seen = mutableSetOf<String>()
+        for (game in games.all) for ((label, number) in game.keys) numbers[label]?.let {
+            assertEquals("${game.title}: $label", it, number)
+            seen += label
+        }
+        assertEquals(numbers.keys, seen)
+        assertEquals(listOf("Y", "N", "1", "2", "3", "4"), games.withId("green-beret")!!.keys.map { it.first })
+        // (a French phone makes a French CPC, where the key of 1 writes &)
+        val french = Settings()
+        assertEquals("fr", french.language(Locale.FRANCE))
+        assertEquals("en", french.tried(true).language(Locale.FRANCE))
+        assertEquals("fr", french.tried(false).language(Locale.FRANCE))
+    }
+
+    @Test
+    fun theKeysOfEveryGameHaveRoom() {
+        for (game in games.all) for ((layout, landscape) in listOf(ControlLayout.LANDSCAPE to true, ControlLayout.PORTRAIT to false)) {
+            val spots = game.on(layout, landscape).keys.map { it.spot }
+            assert(spots.all { it.x in 0f..1f && it.y in 0f..1f }) { game.title }
+            // a phone of 400 by 850 dp, whose keys are 52 dp wide
+            val (width, height) = if (landscape) 850f to 400f else 400f to 850f
+            for ((i, a) in spots.withIndex()) for (b in spots.drop(i + 1)) {
+                val apart = maxOf(Math.abs(a.x - b.x) * width, Math.abs(a.y - b.y) * height)
+                assert(apart >= 52 * (a.scale + b.scale) / 2 - 1) { "${game.title}, landscape $landscape: $apart" }
+            }
+        }
+    }
+
+    @Test
+    fun theSoundsBesideTheCpcAreTurnedOff() {
+        val engine = org.json.JSONObject(Settings(driveSounds = false).toEngineJson(Locale.US))
+        assertEquals(listOf(false, true), listOf("driveSounds", "keyboardSounds").map(engine::getBoolean))
+        val kept = Settings.fromPrefsJson(Settings(driveSounds = false, keyboardSounds = false).toPrefsJson())!!
+        assertEquals(listOf(false, false), listOf(kept.driveSounds, kept.keyboardSounds))
+        assertEquals(false, Settings().requiresRestart(Settings(driveSounds = false, keyboardSounds = false), Locale.US))
     }
 
     @Test

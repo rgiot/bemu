@@ -60,6 +60,8 @@
     <string name="orientation_landscape">Landscape</string>
     <string name="orientation_portrait">Portrait</string>
     <string name="sound">Sound</string>
+    <string name="drive_sounds">The disc drive heard</string>
+    <string name="keyboard_sounds">The keyboard heard</string>
     <string name="autorun">Start discs and tapes by themselves</string>
     <string name="touch_joystick">Joystick on the screen</string>
     <string name="vibrate">Vibrate when touched</string>
@@ -122,6 +124,7 @@
     <string name="games_to_play">Games to play now</string>
     <string name="your_programs">Your programs</string>
     <string name="see_all">See all</string>
+    <string name="hurry">No waiting for a game to load</string>
     <string name="offer">Latest demos and games on the home screen</string>
     <string name="demos">Demos</string>
     <string name="games">Games</string>

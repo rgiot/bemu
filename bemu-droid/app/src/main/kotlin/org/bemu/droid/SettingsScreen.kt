@@ -77,7 +77,12 @@ fun SettingsScreen(
             }
             Section(R.string.section_sound) {
                 Toggle(stringResource(R.string.sound), s.audio) { change(s.copy(audio = it)) }
+                if (s.audio) {
+                    Toggle(stringResource(R.string.drive_sounds), s.driveSounds) { change(s.copy(driveSounds = it)) }
+                    Toggle(stringResource(R.string.keyboard_sounds), s.keyboardSounds) { change(s.copy(keyboardSounds = it)) }
+                }
                 Toggle(stringResource(R.string.autorun), s.autorun) { change(s.copy(autorun = it)) }
+                Toggle(stringResource(R.string.hurry), s.hurry) { change(s.copy(hurry = it)) }
                 Toggle(stringResource(R.string.offer), s.offer) { change(s.copy(offer = it)) }
             }
             Section(R.string.section_controls) {

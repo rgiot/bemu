@@ -59,6 +59,8 @@
     <string name="orientation_landscape">Paysage</string>
     <string name="orientation_portrait">Portrait</string>
     <string name="sound">Son</string>
+    <string name="drive_sounds">Bruit du lecteur de disquettes</string>
+    <string name="keyboard_sounds">Bruit du clavier</string>
     <string name="autorun">Lancer seuls les disquettes et les cassettes</string>
     <string name="touch_joystick">Joystick à l’écran</string>
     <string name="vibrate">Vibrer au toucher</string>
@@ -121,6 +123,7 @@
     <string name="games_to_play">À jouer tout de suite</string>
     <string name="your_programs">Vos programmes</string>
     <string name="see_all">Tout voir</string>
+    <string name="hurry">Ne pas attendre le chargement des jeux</string>
     <string name="offer">Dernières démos et jeux sur l’accueil</string>
     <string name="demos">Démos</string>
     <string name="games">Jeux</string>

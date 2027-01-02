@@ -39,12 +39,17 @@ data class Settings(
     val mouse: String = "none",
     val autorun: Boolean = true,
     val audio: Boolean = true,
+    /** The disc drive and the keyboard heard beside the CPC's own sound. */
+    val driveSounds: Boolean = true,
+    val keyboardSounds: Boolean = true,
     /** A short vibration when a key, the stick or a fire button is touched. */
     val vibrate: Boolean = true,
     /** The screen's orientation: "landscape", "portrait" or "auto" (follows the device). */
     val orientation: String = "auto",
     /** The home screen offers the latest demos and games: it asks the network. */
     val offer: Boolean = true,
+    /** The user does not wait for the CPC to boot, nor for a tape or the disc of a game to load (see [waits]). */
+    val hurry: Boolean = true,
     /** The stick and the fire buttons over the game (hidden while a gamepad is used). */
     val joystick: Boolean = true,
     /** The speed of the emulation written over the picture. */
@@ -75,6 +80,12 @@ data class Settings(
 
     /** These settings for [program]: on the machine the user chose for it, or on the model it is made for. */
     fun on(program: Program) = program.machine?.let(::on) ?: on(program.model)
+
+    /**
+     * These settings for a game of the list ([listed]): on an English CPC, where it was tried. Its keys are
+     * named after that keyboard, and on an AZERTY one its menus hear "&" for 1.
+     */
+    fun tried(listed: Boolean) = if (listed) copy(languageChoice = "en") else this
 
     /** These settings for a program made for [model] (null: any); a CPC+ chosen is as good as another. */
     fun on(model: String?) = if (model == null || (model.endsWith("plus") && this.model.endsWith("plus"))) this else withModel(model)
@@ -125,10 +136,15 @@ data class Settings(
         .put("mouse", mouse)
         .put("autorun", autorun)
         .put("audio", audio)
+        .put("driveSounds", driveSounds)
+        .put("keyboardSounds", keyboardSounds)
         .apply { if (crtc != AUTO) put("crtc", crtc) }
         // (nothing plugs in a GX4000)
         .apply { if (ram != AUTO && model != "gx4000") put("ramKb", ram.toInt()) }
         .toString()
+
+    /** What [Native.hurry] is told; [game]: of a game, whose disc says nothing while it loads (a demo plays meanwhile). */
+    fun waits(game: Boolean): Int = if (!hurry) 0 else if (game) 2 else 1
 
     /** What the app saves. */
     fun toPrefsJson(): String = JSONObject()
@@ -146,10 +162,13 @@ data class Settings(
         .put("mouse", mouse)
         .put("autorun", autorun)
         .put("audio", audio)
+        .put("driveSounds", driveSounds)
+        .put("keyboardSounds", keyboardSounds)
         .put("vibrate", vibrate)
         .put("orientation", orientation)
         .put("joystick", joystick)
         .put("offer", offer)
+        .put("hurry", hurry)
         .put("speed", speed)
         .put("landscape", landscape.toJson())
         .put("portrait", portrait.toJson())
@@ -218,10 +237,13 @@ data class Settings(
                 mouse = o.optString("mouse", d.mouse),
                 autorun = o.optBoolean("autorun", d.autorun),
                 audio = o.optBoolean("audio", d.audio),
+                driveSounds = o.optBoolean("driveSounds", d.driveSounds),
+                keyboardSounds = o.optBoolean("keyboardSounds", d.keyboardSounds),
                 vibrate = o.optBoolean("vibrate", d.vibrate),
                 orientation = o.optString("orientation", d.orientation),
                 joystick = o.optBoolean("joystick", d.joystick),
                 offer = o.optBoolean("offer", d.offer),
+                hurry = o.optBoolean("hurry", d.hurry),
                 speed = o.optBoolean("speed", d.speed),
                 landscape = ControlLayout.fromJson(o.optJSONObject("landscape"), d.landscape),
                 portrait = ControlLayout.fromJson(o.optJSONObject("portrait"), d.portrait),

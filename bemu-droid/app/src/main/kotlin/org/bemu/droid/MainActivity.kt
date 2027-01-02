@@ -257,7 +257,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                         }
                         val offered = remember(programs) { games.offered(programs, LocalDate.now().toEpochDay()) }
                         val catalogues = remember { Catalogues(games) }
-                        HomeScreen(programs, busy, this, if (settings.offer) Offer(demos, offered, catalogues) else null)
+                        HomeScreen(programs, busy, this, if (settings.offer) Offer(demos, offered, catalogues) { games.find(it.title, it.file) } else null)
                     }
                     if (showPanel) {
                         val discs = remember { DiscsAtHand.parse(Native.discs(handle)).discs }
@@ -582,6 +582,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     /** What runs now: a cartridge chooses its machine. */
     private fun seeMachine() {
         running = Running.parse(Native.machine(handle), settings.model)
+        Native.hurry(handle, settings.waits(program?.game ?: (game != null)))
     }
 
     // what the playing screen asks
@@ -752,7 +753,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         // its discs as the CPC wrote them are in the machine left last; a program that does not
         // start from a disc is started from its file
         if (!original && Program.saved(program.auto)) {
-            val machine = chosen.on(program)
+            val machine = chosen.on(program).tried(games.find(program.title, program.file) != null)
             val answer = afresh(machine) ?: Native.loadFrom(handle, program.auto.path, true)
             Log.i("bemu", "restart ${program.file}: ${answer.take(40)}")
             if (answer.startsWith("ok:")) {
@@ -826,7 +827,8 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     @Synchronized
     private fun start(name: String, bytes: ByteArray, about: About? = null): String {
         val known = library.holding(bytes)
-        val machine = known?.machine?.let(chosen::on) ?: chosen.on(about?.model ?: known?.model)
+        val listed = games.find(about?.title ?: known?.title ?: name, name) != null
+        val machine = (known?.machine?.let(chosen::on) ?: chosen.on(about?.model ?: known?.model)).tried(listed)
         val left = program
         left?.let(::leave)
         leaving = true

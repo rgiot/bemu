@@ -14,7 +14,7 @@ libc = "0.2"
 # The whole machine, the CTM's CRT on the GPU, the M4 (its WiFi: RulezCharge), UniDOS...
 bemu = { path = "../..", default-features = false, features = [
     "ext-m4", "ext-m4-wifi", "os-unidos", "ext-albireo", "ext-nova", "ext-playcity", "ext-digiblaster", "ext-willy",
-    "ext-dandanator", "rewind",
+    "ext-dandanator", "rewind", "drive-sounds", "keyboard-sounds",
 ] }
 # the catalogues of Amstrad CPC / Amstrad Plus productions
 cpclib-amstrad-database = { version = "0.15.1", git = "https://github.com/cpcsdk/rust.cpclib", rev = "b60fa2c7332436b29049634afcb21983b3935453" }
