@@ -79,6 +79,11 @@ tap() {
         esac
         sleep 2
     done
+    # (an app that does not respond: what its main thread waits for)
+    if adb root > /dev/null 2>&1; then
+        sleep 2; adb wait-for-device
+        adb shell 'cat $(ls -t /data/anr/* | head -n 1)' 2>/dev/null | grep -A 40 '^"main"' | head -n 50 || true
+    fi
     echo "\"$1\" is not on the screen, which says:"
     tr '>' '\n' < "$out/screen.xml" | sed -n 's/.* text="\([^"][^"]*\)".*bounds="\([^"]*\)".*/  \1 \2/p'
     cat "$out/dump.txt"

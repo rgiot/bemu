@@ -574,6 +574,18 @@ class GamesTest {
     }
 
     @Test
+    fun theStickHoldsTheKeysOfAGameWithoutJoystick() {
+        // (the keys each game was seen to answer)
+        val renegade = games.withId("target-renegade")!!
+        assertEquals(setOf(37), renegade.held(Joystick.LEFT))
+        assertEquals(setOf(36, 47), renegade.held(Joystick.RIGHT or Joystick.FIRE2))
+        val roland = games.withId("roland-in-the-caves")!!
+        assertEquals(setOf(8), roland.held(Joystick.LEFT))
+        assertEquals(setOf(1, 22), roland.held(Joystick.RIGHT or Joystick.FIRE2))
+        assertEquals(setOf(71), roland.held(Joystick.FIRE1))
+    }
+
+    @Test
     fun theListIsSearched() {
         assertEquals(listOf("barbarian", "barbarian-ii"), games.search(" barbar").map { it.id })
         assert(games.search("ocean").size > 5)

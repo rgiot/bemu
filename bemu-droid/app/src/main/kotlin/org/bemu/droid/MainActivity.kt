@@ -124,7 +124,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     private var showDiagnostics by mutableStateOf(false)
     private var showCatalogue by mutableStateOf(false)
     /** The phone was found too slow for the CTM: the app says so (once). */
-    private var crtDropped by mutableStateOf(false)
+    private var monitorDropped by mutableStateOf<String?>(null)
     /** The panel over the game: the CPC waits behind it. */
     private var showPanel by mutableStateOf(false)
     /** The CPC's keyboard is on the screen. */
@@ -304,19 +304,17 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                 LaunchedEffect(Unit) {
                     while (true) {
                         delay(1000)
-                        if (Native.takeCrtDropped(handle)) crtDropped = true
+                        if (Native.takeCrtDropped(handle)) {
+                            monitorDropped = settings.monitor
+                            keep(settings.copy(monitor = "raw"))
+                        }
                     }
                 }
-                if (crtDropped) {
-                    AlertDialog(
-                        onDismissRequest = { slowPhone(keepCrt = false) },
-                        title = { Text(stringResource(R.string.crt_dropped)) },
-                        text = {
-                            Text(stringResource(R.string.crt_dropped_text))
-                        },
-                        confirmButton = { TextButton(onClick = { slowPhone(keepCrt = false) }) { Text("OK") } },
-                        dismissButton = { TextButton(onClick = { slowPhone(keepCrt = true) }) { Text(stringResource(R.string.crt_keep)) } },
-                    )
+                monitorDropped?.let { monitor ->
+                    Notice(stringResource(R.string.crt_dropped), stringResource(R.string.crt_keep), onEnd = { monitorDropped = null }) {
+                        Native.keepCrt(handle)
+                        keep(settings.copy(monitor = monitor))
+                    }
                 }
                 if (showCatalogue) {
                     CatalogueScreen(
@@ -509,12 +507,6 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
             }
         }
         return uri.lastPathSegment?.substringAfterLast('/') ?: getString(R.string.file)
-    }
-
-    /** The answer to the slow phone's notice: the raw picture saved in the settings, or the CTM kept. */
-    private fun slowPhone(keepCrt: Boolean) {
-        crtDropped = false
-        if (keepCrt) Native.keepCrt(handle) else keep(settings.copy(monitor = "raw"))
     }
 
     /** Applied, and saved unless the emulator refuses them (it says why). */

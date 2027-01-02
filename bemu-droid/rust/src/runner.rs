@@ -127,6 +127,8 @@ struct Runner {
     reports: u32,
     /// What a phone too slow gives up.
     governor: Governor,
+    /// The monitor given up, to take back if the user keeps it.
+    dropped: Option<String>,
     /// Frames run, for the skipping (one in two drawn).
     frames: u64,
     /// Where the machine is saved.
@@ -155,6 +157,7 @@ impl Runner {
             machine,
             reports: 0,
             governor: Governor::default(),
+            dropped: None,
             frames: 0,
             state,
             input,
@@ -406,7 +409,10 @@ impl Runner {
             }
             Command::KeepCrt => {
                 self.governor.crt_droppable = false;
-                self.machine.config.display = "ctm".to_owned();
+                // (the monitor there was: a green one is not the colour one)
+                if let Some(display) = self.dropped.take() {
+                    self.machine.config.display = display;
+                }
                 self.governor.reset();
                 self.reset_performance();
             }
@@ -505,12 +511,12 @@ impl Runner {
         let changed = match decision {
             Decision::Keep => false,
             Decision::Detail(kept) => {
-                log::warn!("{:?} a frame: the detail of the picture kept: {kept}", self.governor.average());
+                log::warn!("{:?} a frame: the detail of the picture kept: {kept}", self.governor.decided_at());
                 true
             }
             Decision::DropCrt => {
-                log::warn!("{:?} a frame with the CRT: the picture raw", self.governor.average());
-                self.machine.config.display = "raw".to_owned();
+                log::warn!("{:?} a frame with the CRT: the picture raw", self.governor.decided_at());
+                self.dropped = Some(std::mem::replace(&mut self.machine.config.display, "raw".to_owned()));
                 self.input.crt_dropped.store(true, std::sync::atomic::Ordering::Relaxed);
                 true
             }
