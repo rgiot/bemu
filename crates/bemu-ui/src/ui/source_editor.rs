@@ -23,6 +23,8 @@ const LOOK: f64 = 1.0;
 pub struct SourceEditor {
     pub text: String,
     pub file: Option<PathBuf>,
+    /// Its name while it is in no file, no other source's.
+    unsaved: PathBuf,
     /// The text is not what the file has.
     pub changed: bool,
     /// The line to go to at the next frame, from 1.
@@ -219,9 +221,12 @@ pub(super) fn kept(was: &str, now: &str, line: usize) -> Option<usize> {
 
 impl SourceEditor {
     pub fn new(language: Language, text: &str) -> Self {
+        static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+        let number = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Self {
             text: text.into(),
             file: None,
+            unsaved: format!("unsaved-{number}.asm").into(),
             changed: false,
             go: None,
             checked: true,
@@ -261,6 +266,11 @@ impl SourceEditor {
     pub fn name(&self) -> Option<String> {
         let name = self.file.as_ref()?.file_name()?.to_string_lossy();
         Some(format!("{name}{}", if self.changed { "*" } else { "" }))
+    }
+
+    /// Its file, or the name that stands for it.
+    pub fn path(&self) -> &Path {
+        self.file.as_ref().unwrap_or(&self.unsaved)
     }
 
     /// Whether it is `file` that it has.
