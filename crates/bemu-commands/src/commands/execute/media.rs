@@ -186,10 +186,27 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
             let arg = arg!(command, "Save the project", ArgKind::SaveFile(PROJECTS, "bndbuild.yml"));
             save_from(target, View::Build, id!("build-project-save"), &arg)
         }
+        #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+        id!("build-start") => {
+            let arg = arg!(command, "What the bemu started by a build is asked", ArgKind::Text);
+            let start: crate::handover::Start = serde_json::from_str(&arg.text()).map_err(failed)?;
+            start.run(target)
+        }
         id!("build-target") | id!("build-target-open") => {
-            let arg = arg!(command, "The target to build (empty: the one chosen in the Build window)", ArgKind::Text);
+            let arg = arg!(command, "The target to build (empty: the one chosen in the bndbuild window)", ArgKind::Text);
             let open = command.id == id!("build-target-open");
-            host(target, HostRequest::Build { target: arg.text().trim().to_owned(), open })
+            host(target, HostRequest::Build { target: arg.text().trim().to_owned(), command: None, open })
+        }
+        id!("build-command") => {
+            let arg = arg!(command, "The command of a rule to run: TARGET:NUMBER, from 1", ArgKind::Text);
+            let text = arg.text();
+            let (target_name, number) = text
+                .trim()
+                .rsplit_once(':')
+                .and_then(|(target, number)| Some((target.to_owned(), number.parse::<usize>().ok()?.checked_sub(1)?)))
+                .filter(|(target, _)| !target.is_empty())
+                .ok_or_else(|| CommandError::Invalid(format!("{text}: not TARGET:NUMBER")))?;
+            host(target, HostRequest::Build { target: target_name, command: Some(number), open: false })
         }
         id!("assembler-save") => {
             let arg = arg!(command, "Save the source", ArgKind::SaveFile(SOURCES, "source.asm"));
@@ -695,8 +712,10 @@ pub(super) fn state(id: Id, cx: &StateCx) -> Option<CommandState> {
             text: String::new(),
             line: None,
         })),
-        id!("build-target") | id!("build-target-open") => CommandState::enabled(target.can(&HostRequest::Build {
+        id!("build-start") => CommandState::enabled(true),
+        id!("build-target") | id!("build-target-open") | id!("build-command") => CommandState::enabled(target.can(&HostRequest::Build {
             target: String::new(),
+            command: None,
             open: false,
         })),
         id!("assembler-language-server") => {

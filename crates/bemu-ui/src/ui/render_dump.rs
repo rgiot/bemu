@@ -424,7 +424,7 @@ fn render_dump_on() {
         gui.handle(&HostRequest::OpenSource {
             view: View::Build, line: None, file: folder.join("bndbuild.yml"), text: project.into(),
         });
-        gui.handle(&HostRequest::Build { target: "wrong.o".into(), open: false });
+        gui.handle(&HostRequest::Build { target: "wrong.o".into(), command: None, open: false });
         dump_after(&dir, "build", &mut gui, View::Build, &target, [760.0, 620.0], std::time::Duration::from_secs(3));
         // with cpclib-lsp on the PATH: coloured, its errors underlined
         for theme in [commands::Theme::Dark, commands::Theme::Light] {
@@ -867,7 +867,7 @@ fn gallery_on() {
         gui.handle(&HostRequest::OpenSource { view: View::Assembler, line: None, file: folder.join("hello.asm"), text: source.into() });
         gui.windows.assembler(ViewKey::of(View::Assembler)).assemble_now(&gui.ctx.clone());
         gui.handle(&HostRequest::OpenSource { view: View::Build, line: None, file: folder.join("bndbuild.yml"), text: project.into() });
-        gui.handle(&HostRequest::Build { target: "hello.bin".into(), open: false });
+        gui.handle(&HostRequest::Build { target: "hello.bin".into(), command: None, open: false });
     }
     for (view, saved) in [
         (View::Watch, json!([{ "text": "TXT_OUTPUT" }, { "text": "&AE68" }, { "text": "hl" }, { "text": "peek(sp)" }])),

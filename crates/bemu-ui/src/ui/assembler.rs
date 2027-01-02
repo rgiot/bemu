@@ -359,7 +359,7 @@ impl AssemblerWindow {
         let lines = self
             .said
             .iter()
-            .map(|said| (said.text.as_str(), said.line.map(|line| (line, format!("line {line}")))));
+            .map(|said| (source_editor::Line::from(said.text.as_str()), said.line.map(|line| (line, format!("line {line}")))));
         if let Some(line) = source_editor::said(ui, lines, std::mem::take(&mut self.new)) {
             self.source.go = Some(line);
         }

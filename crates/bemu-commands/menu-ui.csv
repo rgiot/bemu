@@ -402,7 +402,7 @@ BASIC,,,,,,,,sep,,
 BASIC,Add line breakpoint…,,,breakpoint-add-basic,,Stop at a BASIC line,Asks the line: one of the program's,inp,,
 BASIC,Toggle breakpoint…,,,breakpoint-toggle-basic,,"Add or remove a BASIC breakpoint: a line (its number) or a statement (its address, &HHHH)",The BASIC debugger's gutter,inp,,
 Code,Assembler,,,view-assembler,,"Open the assembler: a source typed or read from a file, assembled by basm, rasm, sjasmplus, vasm... into the machine's memory, started or not, its symbols given to the debugger","basm is in bemu; the others are downloaded the first time they are used",act,Emu+E,
-Code,Build,,,view-build,,"Open the build window: a bndbuild project edited, its targets built, what they make opened in the machine","bndbuild, or cpclib-lsp, of the PATH if there is one; else bemu's own",act,Emu+Shift+E,
+Code,bndbuild,,,view-build,,"Open the bndbuild window: a bndbuild project edited, its targets built, what they make opened in the machine","bndbuild, or cpclib-lsp, of the PATH if there is one; else bemu's own",act,Emu+Shift+E,
 Code,BASIC program,,,view-basic-editor,,"Open the BASIC program window: the program in memory as text, a change on either side made on the other",Desktop only,act,Emu+L,
 Code,CSL script,,,view-csl-script,,"Open the CSL script window: a script typed or read from a file, played by the machine","Desktop only",act,Emu+C,
 Debug,Run,,,debug-run,,Resume the emulation,Enable only when paused,act,,
@@ -586,10 +586,12 @@ Tools,Disc tools,Convert disc image…,,tools-disc-convert,,Convert a DSK to HFE
 ,,,,symbol-source,,"Go to the line that defines a symbol, in the sources of the program",No menu item: a click on a symbol; asks the symbol or its address,inp,,
 ,,,,assembler-open,,Open a source in the Assembler window,No menu item: a button of the window; asks the file,inp,,
 ,,,,assembler-save,,Save the Assembler window's source to a file,No menu item: a button of the window; asks the file,inp,,
-,,,,build-project-open,,Open a bndbuild project in the Build window,No menu item: a button of the window; asks the file,inp,,
-,,,,build-project-save,,Save the Build window's project to a file,No menu item: a button of the window; asks the file,inp,,
-,,,,build-target,,"Build a target of the Build window's project, the sources being edited saved first",No menu item: a button of the window; asks the target,inp,,
+,,,,build-project-open,,Open a bndbuild project in the bndbuild window,No menu item: a button of the window; asks the file,inp,,
+,,,,build-project-save,,Save the bndbuild window's project to a file,No menu item: a button of the window; asks the file,inp,,
+,,,,build-target,,"Build a target of the bndbuild window's project, the sources being edited saved first",No menu item: a button of the window; asks the target,inp,,
 ,,,,build-target-open,,"Build a target, then open the file it makes: a disc, a snapshot, a cartridge, an AMSDOS file...",No menu item: a button of the window; asks the target,inp,,
+,,,,build-command,,"Run one command of a rule of the bndbuild window's project, and nothing else",No menu item: the margin of the window; asks TARGET:NUMBER,inp,,
+,,,,build-start,,"Start the machine again with the discs, the cartridge... a program of the build asked, as a bemu of its own would",No menu item: a bemu started by a build; asks its options (JSON),inp,,
 ,,,,csl-open,,Open a script in the CSL script window,No menu item: a button of the window; asks the file,inp,,
 ,,,,csl-save,,Save the CSL script window's script to a file,No menu item: a button of the window; asks the file,inp,,
 ,,,,basic-open,,"Open a BASIC listing in the BASIC program window, or a BASIC program saved by a CPC: put in memory, not run",No menu item: a button of the window; asks the file,inp,,
@@ -605,7 +607,7 @@ Tools,Disc tools,Convert disc image…,,tools-disc-convert,,Convert a DSK to HFE
 ,,,,compare-file-b,,"Compare a snapshot as B in the Compare states window",No menu item: the B side of the Compare states window; asks the file,inp,,
 Tools,Disc tools,Disc editor,,view-disc,,"Open the disc editor: a disc image opened there, in no drive, or the disc of a drive: its files (import, export, copy, rename, delete, attributes, header) and its sectors (bytes, IDs, flags, copies)",,act,,
 Tools,cpclib's tools,Download now,,cpclib-tools-download,,"Download cpclib-lsp (the colours and errors of the sources) and bndbuild from cpclib's release, or what replaced them since","Kept in bemu's folder; those of the PATH are used first, unless Use bemu's cpclib-lsp is on",act,,,assembler
-Tools,cpclib's tools,Download when needed,,cpclib-tools-automatically-toggle,,"Download cpclib-lsp and bndbuild when the Assembler or the Build window needs one that is not on this machine, then look for a newer one once a day","Checkable; on by default",tog,,host.downloadTools*
+Tools,cpclib's tools,Download when needed,,cpclib-tools-automatically-toggle,,"Download cpclib-lsp and bndbuild when the Assembler or the bndbuild window needs one that is not on this machine, then look for a newer one once a day","Checkable; on by default",tog,,host.downloadTools*
 Tools,cpclib's tools,Use bemu's cpclib-lsp,,cpclib-lsp-own-toggle,,"Use the cpclib-lsp bemu downloads, even when this machine has one of its own (the PATH's, or the one of cargo), which may be older","Checkable; off by default: this machine's first. The one chosen in a window is used there all the same",tog,,host.ownLanguageServer
 Tools,Compare snapshots…,,,compare-file-a,,"Compare a snapshot with the machine now, or with another snapshot or a bookmark of its past: the chips' fields and the RAM bytes that differ","Opens the Compare states window, the snapshot as A; asks the file",inp,,
 ,,,,disc-editor-open,,"Open a disc image in the disc editor, without putting it in a drive","No menu item: a button of the window; DSK, HFE, zip, or archive.zip#name.dsk; asks the file",inp,,

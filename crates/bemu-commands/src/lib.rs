@@ -38,7 +38,11 @@ pub mod music;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 pub mod assembler;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+pub mod ansi;
+#[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 pub mod builder;
+#[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+pub mod handover;
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 pub mod cpclib_tools;
 #[cfg(feature = "update")]

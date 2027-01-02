@@ -495,11 +495,11 @@ impl Windows {
         window.downcast_mut::<super::tabs::Tabs<_>>().expect("the Assembler window").shown()
     }
 
-    /// The Build window (made when it first opens).
+    /// The bndbuild window (made when it first opens).
     #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
     pub(super) fn build(&mut self, key: ViewKey) -> &mut super::build::BuildWindow {
         let window: &mut dyn Any = self.get(key);
-        window.downcast_mut::<super::tabs::Tabs<_>>().expect("the Build window").shown()
+        window.downcast_mut::<super::tabs::Tabs<_>>().expect("the bndbuild window").shown()
     }
 
     /// The BASIC window (made when it first opens).

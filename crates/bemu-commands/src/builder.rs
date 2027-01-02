@@ -15,6 +15,8 @@ use cpclib_bndbuild::BndBuildArgs;
 
 use crate::cpclib_tools::Tool;
 use crate::language_server::in_path;
+use crate::ansi::{self, Style};
+use crate::handover::{Inbox, Start};
 use crate::tool_output::plain;
 
 /// What makes the `bemu` program bndbuild, as its first argument (the others are bndbuild's).
@@ -186,8 +188,84 @@ fn targets(listed: &str) -> Vec<Target> {
     targets
 }
 
+/// What of a project is built.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Wanted {
+    /// Its own choice: its first target.
+    #[default]
+    Default,
+    Target(String),
+    /// One command, from 0, of the rule of a target, and nothing else.
+    Command(String, usize),
+}
+
+impl Wanted {
+    /// A target by its name (none: the default one), or only a command of its rule.
+    pub fn of(target: &str, command: Option<usize>) -> Self {
+        match command {
+            _ if target.is_empty() => Self::Default,
+            Some(command) => Self::Command(target.to_owned(), command),
+            None => Self::Target(target.to_owned()),
+        }
+    }
+
+    fn args(&self) -> Vec<String> {
+        match self {
+            Self::Default => Vec::new(),
+            // after --, a target is not an option
+            Self::Target(target) => vec!["--".into(), target.clone()],
+            Self::Command(target, number) => vec![format!("--only-task={target}:{number}")],
+        }
+    }
+
+    /// For the user.
+    pub fn told(&self) -> String {
+        match self {
+            Self::Default => "The default target".into(),
+            Self::Target(target) => target.clone(),
+            Self::Command(target, number) => format!("Command {} of {target}", number + 1),
+        }
+    }
+}
+
+/// A line a build said.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Said {
+    pub line: ansi::Line,
+    /// It says what went wrong.
+    pub error: bool,
+}
+
+impl Said {
+    pub fn error(text: &str) -> Self {
+        Self {
+            line: ansi::line(text, &mut Style::default()),
+            error: true,
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.line.text
+    }
+}
+
+/// Whether `text` is the head of an error, as bndbuild, basm and most compilers say it.
+fn is_error(text: &str) -> bool {
+    let text = text.trim_start();
+    let starts = |start: &str| {
+        text.get(..start.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(start))
+    };
+    starts("[FAIL]")
+        || starts("Failure")
+        || ["error", "fatal error"].iter().any(|word| {
+            starts(word) && text[word.len()..].starts_with([':', '['])
+                || text.contains(&format!(" {word}: "))
+        })
+}
+
 enum Event {
-    Line(String),
+    Line(Said),
     End(Result<(), String>),
 }
 
@@ -195,21 +273,26 @@ enum Event {
 pub struct Job {
     child: Arc<Mutex<Child>>,
     events: Receiver<Event>,
-    pub lines: Vec<String>,
+    pub lines: Vec<Said>,
     ended: bool,
+    /// Where a bemu it starts leaves what it is asked (`None`: it opens its own window).
+    inbox: Option<Inbox>,
 }
 
 impl Job {
-    /// Build `target` of `file` (`None`: the default one); `wake` is called when it said something.
+    /// Build `wanted` of `file`; `wake` is called when it said something.
     pub fn start(
         bndbuild: &Bndbuild,
         file: &Path,
-        target: Option<&str>,
+        wanted: &Wanted,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, String> {
         let mut command = bndbuild.command(file)?;
-        // after --, a target is not an option
-        command.args(target.map(|target| ["--", target]).into_iter().flatten());
+        command.args(wanted.args());
+        let inbox = Inbox::new().ok();
+        if let Some(inbox) = &inbox {
+            inbox.tell(&mut command);
+        }
         let mut child = command.spawn().map_err(|e| format!("{}: {e}", bndbuild.told()))?;
         let (sender, events) = channel();
         let wake = Arc::new(wake);
@@ -219,8 +302,16 @@ impl Job {
         ];
         let child = Arc::new(Mutex::new(child));
         let waited = child.clone();
+        let folder = inbox.as_ref().map(|inbox| inbox.folder().to_owned());
         std::thread::spawn(move || {
+            let mut given = false;
             let status = loop {
+                // (once: the window takes it when it is drawn)
+                let waits = folder.as_deref().is_some_and(crate::handover::waits);
+                if waits && !given {
+                    wake();
+                }
+                given = waits;
                 let status = waited.lock().map(|mut child| child.try_wait());
                 match status {
                     Ok(Ok(None)) => std::thread::sleep(Duration::from_millis(30)),
@@ -240,7 +331,13 @@ impl Job {
             let _ = sender.send(Event::End(end));
             wake();
         });
-        Ok(Self { child, events, lines: Vec::new(), ended: false })
+        Ok(Self {
+            child,
+            events,
+            lines: Vec::new(),
+            ended: false,
+            inbox,
+        })
     }
 
     /// Take what it said; how it ended, once.
@@ -263,6 +360,11 @@ impl Job {
                 }
             }
         }
+    }
+
+    /// What the bemus it started are asked.
+    pub fn starts(&self) -> Vec<Start> {
+        self.inbox.as_ref().map(Inbox::take).unwrap_or_default()
     }
 
     /// Stop it, and what it started.
@@ -306,11 +408,13 @@ fn read(
     std::thread::spawn(move || {
         let mut pipe = BufReader::new(pipe);
         let mut line = Vec::new();
+        let mut style = Style::default();
         while matches!(pipe.read_until(b'\n', &mut line), Ok(n) if n > 0) {
-            let text = plain(&String::from_utf8_lossy(&line));
+            let mut said = ansi::line(&String::from_utf8_lossy(&line), &mut style);
             line.clear();
-            let text = text.trim_end();
-            if !text.is_empty() && to.send(Event::Line(text.to_owned())).is_err() {
+            said.trim_end();
+            let error = is_error(&said.text);
+            if !said.text.is_empty() && to.send(Event::Line(Said { line: said, error })).is_err() {
                 return;
             }
             wake();
@@ -349,6 +453,37 @@ mod test {
         assert_eq!(names, ["all", "broken.o", "C:\\a.o", "last"]);
         assert_eq!((listed[0].from.as_str(), listed[0].help.as_str()), ("hello.dsk", "Everything\nat once"));
         assert_eq!(listed[2].from, "b c");
+    }
+
+    #[test]
+    fn errors_are_told_apart() {
+        for text in [
+            "[FAIL] a.bin",
+            "Failure",
+            "error: Unknown symbol",
+            "main.c:3:1: error: no",
+            "Error[E1]: x",
+        ] {
+            assert!(is_error(text), "{text}");
+        }
+        for text in [
+            "[1/2] Handle error.bin",
+            "\t$ basm errors.asm",
+            "errors: 0",
+            "> Done.",
+            "é",
+        ] {
+            assert!(!is_error(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_target_is_not_an_option() {
+        assert_eq!(Wanted::Target("--clear".into()).args(), ["--", "--clear"]);
+        assert_eq!(
+            Wanted::Command("a.bin".into(), 1).args(),
+            ["--only-task=a.bin:1"]
+        );
     }
 
     #[test]
@@ -393,17 +528,67 @@ mod test {
         }));
         let here = std::env::current_dir().unwrap();
         for (target, good) in [("a.bin", true), ("b.bin", false)] {
-            let mut job = Job::start(&bndbuild, &file, Some(target), || {}).unwrap();
+            let mut job =
+                Job::start(&bndbuild, &file, &Wanted::Target(target.into()), || {}).unwrap();
             wait(Box::new(move || {
                 let Some(end) = job.poll() else { return false };
                 assert_eq!(end.is_ok(), good, "{:?}", job.lines);
-                let placed = job.lines.iter().any(|line| place(line).is_some_and(|(file, line)| file.ends_with("b.asm") && line == 2));
+                let placed = job.lines.iter().any(|line| {
+                    place(line.text())
+                        .is_some_and(|(file, line)| file.ends_with("b.asm") && line == 2)
+                });
                 assert_eq!(placed, !good, "{:?}", job.lines);
                 true
             }));
         }
         assert_eq!(std::fs::read(folder.join("a.bin")).unwrap(), [0x3e, 1, 0xc9]);
         assert_eq!(std::env::current_dir().unwrap(), here);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A bemu a build starts leaves what it is asked to the window, and its colours and errors are read.
+    #[cfg(unix)]
+    #[test]
+    fn what_a_build_starts_is_given() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = std::env::temp_dir().join(format!("bemu-start-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let program = folder.join("starts");
+        let script = "#!/bin/sh\nf=$BEMU_BUILD_WINDOW/1\necho '{\"discs\":[\"/a.dsk\",null],\"symbols\":[],\"autorun\":true}' > $f.part\nmv $f.part $f.json\nwhile [ -e $f.json ]; do sleep 0.01; done\nprintf '\\033[32mgiven\\033[0m\\n'\necho 'error: no' >&2\n";
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let bndbuild = Bndbuild {
+            program,
+            first: None,
+        };
+        let mut job = Job::start(
+            &bndbuild,
+            &folder.join("bndbuild.yml"),
+            &Wanted::Default,
+            || {},
+        )
+        .unwrap();
+        let (mut starts, limit) = (
+            Vec::new(),
+            std::time::Instant::now() + Duration::from_secs(20),
+        );
+        let end = loop {
+            starts.extend(job.starts());
+            if let Some(end) = job.poll() {
+                break end;
+            }
+            assert!(std::time::Instant::now() < limit);
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(end.is_ok() && starts.len() == 1 && starts[0].autorun);
+        assert_eq!(starts[0].discs[0].as_deref(), Some("/a.dsk"));
+        let mut lines: Vec<_> = job
+            .lines
+            .iter()
+            .map(|said| (said.text(), said.error, said.line.styles.len()))
+            .collect();
+        lines.sort();
+        assert_eq!(lines, [("error: no", true, 0), ("given", false, 1)]);
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -419,9 +604,19 @@ mod test {
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         let bndbuild = Bndbuild { program, first: None };
         let started = std::time::Instant::now();
-        let mut job = Job::start(&bndbuild, &folder.join("bndbuild.yml"), None, || {}).unwrap();
+        let mut job = Job::start(
+            &bndbuild,
+            &folder.join("bndbuild.yml"),
+            &Wanted::Default,
+            || {},
+        )
+        .unwrap();
         let end = loop {
-            if job.lines.first().is_some_and(|line| line == "started") {
+            if job
+                .lines
+                .first()
+                .is_some_and(|line| line.text() == "started")
+            {
                 job.stop();
             }
             if let Some(end) = job.poll() {
@@ -430,7 +625,10 @@ mod test {
             std::thread::sleep(Duration::from_millis(5));
         };
         assert!(end.is_err() && started.elapsed() < Duration::from_secs(20));
-        assert_eq!(job.lines, ["started"]);
+        assert_eq!(
+            job.lines.iter().map(Said::text).collect::<Vec<_>>(),
+            ["started"]
+        );
         let _ = std::fs::remove_dir_all(&folder);
     }
 }
