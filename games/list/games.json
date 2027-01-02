@@ -1,7 +1,7 @@
 {"games": [
   {"title": "Gryzor", "id": "gryzor", "by": "Ocean", "year": "1987", "files": ["https://ftp.nvg.ntnu.no/pub/cpc/games/arcade/gryzor.zip"], "keys": ["N"]},
   {"title": "Renegade", "id": "renegade", "by": "Imagine", "year": "1987", "files": ["https://ftp.nvg.ntnu.no/pub/cpc/games/arcade/renegadi.zip"], "keys": ["1", "f0", "f.", "ENTER"]},
-  {"title": "Target Renegade", "id": "target-renegade", "names": ["Renegade II"], "by": "Imagine", "year": "1988", "files": ["https://ftp.nvg.ntnu.no/pub/cpc/games/arcade/targrene.zip"], "keys": ["N", "1"]},
+  {"title": "Target Renegade", "id": "target-renegade", "names": ["Renegade II"], "by": "Imagine", "year": "1988", "files": ["https://ftp.nvg.ntnu.no/pub/cpc/games/arcade/targrene.zip"], "keys": ["N", "1"], "stick": {"up": "Q", "down": "A", "left": "K", "right": "L", "fire": "SPACE"}},
   {"title": "Barbarian", "id": "barbarian", "names": ["Barbarian: The Ultimate Warrior", "Death Sword"], "by": "Palace", "year": "1987", "files": ["https://ftp.nvg.ntnu.no/pub/cpc/games/arcade/barbulti.zip"], "keys": ["1", "N", "RETURN"]},
   {"title": "Barbarian II", "id": "barbarian-ii", "by": "Palace", "year": "1989", "files": ["https://ftp.nvg.ntnu.no/pub/cpc/games/arcade/barbari2.zip"], "keys": ["1", "0", "2"], "stick": {"up": "Q", "down": "A", "left": "O", "right": "P", "fire": "SPACE"}},
   {"title": "Head Over Heels", "id": "head-over-heels", "by": "Ocean", "year": "1987", "files": ["https://ftp.nvg.ntnu.no/pub/cpc/games/arcade/headover.zip"], "keys": ["N", "RETURN"]},
@@ -73,7 +73,7 @@
   {"title": "Fruity Frank", "id": "fruity-frank", "by": "Kuma", "year": "1984", "files": ["https://ftp.nvg.ntnu.no/pub/cpc/games/arcade/fruitfra.zip"], "keys": ["N", "RETURN", "M"]},
   {"title": "Harrier Attack", "id": "harrier-attack", "by": "Amsoft", "year": "1984", "files": ["https://ftp.nvg.ntnu.no/pub/cpc/games/arcade/harratta.zip"], "keys": ["J", "1"]},
   {"title": "Roland on the Ropes", "id": "roland-on-the-ropes", "by": "Amsoft", "year": "1984", "files": ["https://ftp.nvg.ntnu.no/pub/cpc/games/arcade/rolanrop.zip"], "keys": ["N", "1", "2", "5"]},
-  {"title": "Roland in the Caves", "id": "roland-in-the-caves", "by": "Amsoft", "year": "1984", "files": ["https://ftp.nvg.ntnu.no/pub/cpc/games/arcade/rolancav.zip"], "keys": ["G"], "stick": {"left": "Z", "right": "\\"}},
+  {"title": "Roland in the Caves", "id": "roland-in-the-caves", "by": "Amsoft", "year": "1984", "files": ["https://ftp.nvg.ntnu.no/pub/cpc/games/arcade/rolancav.zip"], "keys": ["G", "Z", "\\"], "stick": {"left": "←", "right": "→", "fire": "\\", "fire2": "Z"}},
   {"title": "Oh Mummy", "id": "oh-mummy", "by": "Amsoft", "year": "1984", "files": ["https://ftp.nvg.ntnu.no/pub/cpc/games/arcade/ohmummye.zip"], "keys": ["RETURN", "C", "P"]},
   {"title": "Chuckie Egg", "id": "chuckie-egg", "by": "A'n'F", "year": "1985", "files": ["https://ftp.nvg.ntnu.no/pub/cpc/games/arcade/chuckegg.zip"], "keys": ["N", "S", "1"], "stick": {"left": ",", "right": ".", "up": "A", "down": "Z", "fire": "SPACE"}},
   {"title": "Pac-Mania", "id": "pac-mania", "names": ["Pacmania"], "by": "Grandslam", "year": "1988", "files": ["https://ftp.nvg.ntnu.no/pub/cpc/games/arcade/pacmania.zip"], "keys": ["N"]},
