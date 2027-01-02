@@ -1,5 +1,9 @@
 package org.bemu.droid
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -537,6 +541,32 @@ class CatalogueTest {
         assertTrue(more.requiresRestart(Settings(), Locale.US))
         assertEquals("576", Settings().withMachineOf("""{"ramKb":576}""", Locale.US).ram)
         assertEquals(Settings.AUTO, more.withMachineOf("""{"ramKb":null}""", Locale.US).ram)
+    }
+
+    @Test
+    fun theDemosAreShownOneAfterTheOther() {
+        val demos = listOf("a", "missing", "b", "broken", "c").map { Found(Shelf.DEMOS, "pouet", Entry(it, it, "", "demo", "")) }
+        fun show(seen: MutableList<String>, fetched: MutableList<String>, last: Int) = Show(
+            demos,
+            fetch = { fetched += it.entry.id; if (it.entry.id == "missing") null else Ready(it.entry.id, ByteArray(0), About(it.entry.title, true)) },
+            start = { _, ready -> ready.name != "broken" },
+            watch = {
+                seen += it.shown!!.entry.id
+                // (the next one is fetched meanwhile)
+                yield()
+                if (seen.size == last) throw CancellationException()
+            },
+        )
+        val (seen, fetched) = mutableListOf<String>() to mutableListOf<String>()
+        runBlocking { launch { show(seen, fetched, 7).run() } }
+        assertEquals("a b c a b c a", seen.joinToString(" "))
+        assertEquals("a missing b broken c a b c a b", fetched.joinToString(" "))
+        // nothing can be shown: it ends
+        var fetches = 0
+        runBlocking { Show(demos, { fetches++; null }, { _, _ -> true }, { }).run() }
+        assertEquals(demos.size, fetches)
+        assertEquals(10, Settings.fromPrefsJson(Settings(showMinutes = 10).toPrefsJson())!!.showMinutes)
+        assertEquals(5, Settings.fromPrefsJson("""{"showMinutes":0}""")!!.showMinutes)
     }
 
     @Test

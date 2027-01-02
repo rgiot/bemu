@@ -91,12 +91,13 @@ fun Games.offered(programs: List<Program>, day: Long): List<Found> {
         .map { Found(Shelf.GAMES, Games.SOURCE, it.entry) }
 }
 
-/** [found] side by side under [title]: a touch opens one, or the whole shelf. */
+/** [found] side by side under [title]: a touch opens one, or the whole shelf; [more]: what else to do with them. */
 @Composable
-fun HomeShelf(title: String, found: List<Found>, catalogues: Catalogues, onOpen: (Found) -> Unit, onAll: () -> Unit) {
+fun HomeShelf(title: String, found: List<Found>, catalogues: Catalogues, onOpen: (Found) -> Unit, onAll: () -> Unit, more: @Composable () -> Unit = {}) {
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+            more()
             TextButton(onClick = onAll) { Text(stringResource(R.string.see_all)) }
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

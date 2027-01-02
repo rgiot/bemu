@@ -49,6 +49,10 @@ interface PanelActions {
     fun sharePicture()
     /** The CPC filmed from now on; if it is already, the film ended and given to another app. */
     fun film()
+    /** The next demo of those shown one after the other. */
+    fun nextDemo()
+    /** The one shown stays: no other follows. */
+    fun keepDemo()
     fun reset()
     fun settings()
     /** To the home screen, the program kept as it is. */
@@ -60,10 +64,18 @@ interface PanelActions {
  * The panel over the game, the CPC paused behind it: everything there is to do with the program
  * running ([program]: its name). [discs]: the drive has a use
  * (a cartridge or a snapshot has no disc). [joystick]: the one of the screen is shown. [filmed]: a
- * video is being made.
+ * video is being made. [show]: demos are shown one after the other.
  */
 @Composable
-fun PlayerPanel(program: String?, discs: Boolean, joystick: Boolean, settings: Settings, actions: PanelActions, filmed: Boolean = false) {
+fun PlayerPanel(
+    program: String?,
+    discs: Boolean,
+    joystick: Boolean,
+    settings: Settings,
+    actions: PanelActions,
+    filmed: Boolean = false,
+    show: Boolean = false,
+) {
     /** A change that restarts the CPC, until it is confirmed. */
     var restart by remember { mutableStateOf<(() -> Unit)?>(null) }
     fun apply(new: Settings) {
@@ -101,6 +113,10 @@ fun PlayerPanel(program: String?, discs: Boolean, joystick: Boolean, settings: S
                 ) {
                     val tile = Modifier.weight(1f).widthIn(min = 76.dp)
                     Tile(R.string.resume, tile, main = true, onClick = actions::resume)
+                    if (show) {
+                        Tile(R.string.next_demo, tile, onClick = actions::nextDemo)
+                        Tile(R.string.keep_demo, tile, onClick = actions::keepDemo)
+                    }
                     if (program != null) {
                         Tile(R.string.save, tile, onClick = actions::save)
                         Tile(R.string.load, tile, onClick = actions::load)

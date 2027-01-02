@@ -84,6 +84,13 @@ fun SettingsScreen(
                 Toggle(stringResource(R.string.autorun), s.autorun) { change(s.copy(autorun = it)) }
                 Toggle(stringResource(R.string.hurry), s.hurry) { change(s.copy(hurry = it)) }
                 Toggle(stringResource(R.string.offer), s.offer) { change(s.copy(offer = it)) }
+                if (s.offer) {
+                    Choice(
+                        stringResource(R.string.show_minutes),
+                        Settings.SHOWN.map { it.toString() to stringResource(R.string.minutes, it) },
+                        s.showMinutes.toString(),
+                    ) { change(s.copy(showMinutes = it.toInt())) }
+                }
             }
             Section(R.string.section_controls) {
                 Toggle(stringResource(R.string.touch_joystick), s.joystick) { change(s.copy(joystick = it)) }

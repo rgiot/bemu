@@ -61,6 +61,7 @@ import kotlinx.coroutines.withContext
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlin.concurrent.thread
 import java.io.File
@@ -151,6 +152,9 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     private var film by mutableStateOf<Film?>(null)
     /** One that ended while the app was away: shared when it is back. */
     @Volatile private var filmed: File? = null
+    /** The demos are shown one after the other. */
+    private var show by mutableStateOf<Show?>(null)
+    private var showing: Job? = null
     /** The program running; null: the CPC was only switched on. */
     private var program by mutableStateOf<Program?>(null)
     /** The joystick is wanted on the screen: as chosen for the program, or for all of them. */
@@ -257,7 +261,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                         }
                     }
                     PlayerScreen(
-                        PlayerView(played, running, joystickShown, keyboard, editing, gamepad, if (fast) speed else null, game, film?.let { filmSeconds }),
+                        PlayerView(played, running, joystickShown, keyboard, editing, gamepad, if (fast) speed else null, game, film?.let { filmSeconds }, show?.shown?.entry, show?.skipped == true),
                         this,
                     ) { modifier -> EmulatorSurface(handle, settings.mouse != "none", modifier) }
                     if (settings.speed) SpeedOverlay(handle)
@@ -270,11 +274,11 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
                         }
                         val offered = remember(programs) { games.offered(programs, LocalDate.now().toEpochDay()) }
                         val catalogues = remember { Catalogues(games) }
-                        HomeScreen(programs, busy, this, if (settings.offer) Offer(demos, offered, catalogues, games::of) else null)
+                        HomeScreen(programs, busy, this, if (settings.offer) Offer(demos, offered, catalogues, games::of, awaited = show != null) else null)
                     }
                     if (showPanel) {
                         val discs = remember { DiscsAtHand.parse(Native.discs(handle)).discs }
-                        PlayerPanel(program?.title, discs.isNotEmpty() || program == null, joystickShown, settings, this, filmed = film != null)
+                        PlayerPanel(program?.title, discs.isNotEmpty() || program == null, joystickShown, settings, this, filmed = film != null, show = show != null)
                     }
                     rewinding?.let { past ->
                         RewindBar(
@@ -612,7 +616,8 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     }
 
     /** [now] runs (null: nothing, the CPC alone) on the machine of [machine]: nothing over it. */
-    private fun started(now: Program?, machine: Settings) {
+    private fun started(now: Program?, machine: Settings, ofShow: Boolean = false) {
+        if (!ofShow) endShow()
         film?.stop()
         program = now
         leaving = false
@@ -791,6 +796,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     }
 
     override fun home() {
+        endShow()
         showPanel = false
         keyboard = false
         runFast(false)
@@ -916,10 +922,11 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
     /**
      * The file [name] put in the library and started on a CPC of its own, off the UI thread; the
      * program that ran is saved first, and back if the file cannot be started. Its CPC is the one the
-     * user chose for it, or of the model it is made for, by [about] now or before. As [Native.load].
+     * user chose for it, or of the model it is made for, by [about] now or before. [ofShow]: by [Show]. As
+     * [Native.load].
      */
     @Synchronized
-    private fun start(name: String, bytes: ByteArray, about: About? = null): String {
+    private fun start(name: String, bytes: ByteArray, about: About? = null, ofShow: Boolean = false): String {
         val known = library.holding(bytes)
         val demo = about?.watched ?: (known?.game == false)
         val listed = !demo && games.find(about?.title ?: known?.title ?: name, name) != null
@@ -930,7 +937,7 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         val answer = afresh(machine) ?: loadGroup(name, bytes)
         if (answer.startsWith("ok:")) {
             val new = library.add(name, bytes, about = about)
-            runOnUiThread { started(new, machine) }
+            runOnUiThread { started(new, machine, ofShow) }
         } else {
             left?.let { Native.loadFrom(handle, it.auto.path, false) }
             leaving = false
@@ -1132,6 +1139,59 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         this.found = found
     }
 
+    override fun show(demos: List<Found>) {
+        endShow()
+        if (demos.isEmpty()) return
+        val catalogues = Catalogues(games)
+        // (the second time, from the library)
+        val there = mutableMapOf<Found, Pair<String, About>>()
+        val one = Show(
+            demos,
+            fetch = { found ->
+                withContext(Dispatchers.IO) {
+                    there[found]?.let { (id, about) -> library.find(id)?.let { Ready(it.file, it.medium.readBytes(), about) } } ?: catalogues.file(found)
+                }
+            },
+            start = { found, ready ->
+                // (not under what the user does)
+                while (!resumed || busy || (covered && !home)) delay(SHOW_STEP)
+                val answer = withContext(worker.asCoroutineDispatcher()) { start(ready.name, ready.bytes, ready.about, ofShow = true) }
+                Log.i("bemu", "show ${ready.name}: $answer")
+                answer.startsWith("ok:").also { if (it) program?.let { now -> there[found] = now.id to ready.about } }
+            },
+            watch = {
+                var seen = 0L
+                while (!it.skipped && seen < settings.showMinutes * 60_000L) {
+                    delay(SHOW_STEP)
+                    if (resumed && !covered && film == null) seen += SHOW_STEP
+                }
+            },
+        )
+        show = one
+        showing = lifecycleScope.launch {
+            one.run()
+            show = null
+            Toast.makeText(this@MainActivity, R.string.show_nothing, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** No demo follows the one there is. */
+    private fun endShow() {
+        showing?.cancel()
+        showing = null
+        show = null
+    }
+
+    override fun nextDemo() {
+        showPanel = false
+        show?.skip()
+    }
+
+    override fun keepDemo() {
+        showPanel = false
+        endShow()
+    }
+
     /**
      * A file a catalogue gave, given to the emulator (called off the main thread): the same answer as
      * [Native.load] ("ok:" and what autorun types, or "error:" and why).
@@ -1184,6 +1244,11 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
 
     private fun physicalKey(event: KeyEvent): Boolean {
         val down = event.action == KeyEvent.ACTION_DOWN
+        // (a television's remote control, a headset)
+        if (event.keyCode == KeyEvent.KEYCODE_MEDIA_NEXT && show?.shown != null && !home) {
+            if (down && event.repeatCount == 0) nextDemo()
+            return true
+        }
         // (a keyboard shares a bit with a gamepad: the whole source is asked for)
         val pad = event.isFromSource(InputDevice.SOURCE_GAMEPAD) || event.isFromSource(InputDevice.SOURCE_JOYSTICK)
         val action = if (pad) padAction(event.keyCode) else null
@@ -1224,6 +1289,8 @@ class MainActivity : ComponentActivity(), PlayerActions, PanelActions, HomeActio
         private const val MAX_RECENT = 8
         /** Between two steps of [Rewinding], while a gamepad's button goes back: four times as fast as time went. */
         private const val REWIND_STEP = 125L
+        /** Between two looks at how long a demo was shown, in milliseconds. */
+        private const val SHOW_STEP = 250L
         /** The instance state's key for [loading]. */
         private const val PENDING_LOAD = "pending_load"
         /** The instance state's keys for [program] and [home]. */

@@ -133,6 +133,13 @@
     <string name="games_to_play">Games to play now</string>
     <string name="your_programs">Your programs</string>
     <string name="see_all">See all</string>
+    <string name="show_all">Watch them all</string>
+    <string name="next_demo">Next demo</string>
+    <string name="next_demo_awaited">Next demo…</string>
+    <string name="keep_demo">Stay on this demo</string>
+    <string name="show_nothing">None of these demos can be shown now</string>
+    <string name="show_minutes">Each demo of “Watch them all” is shown</string>
+    <string name="minutes">%1$d min</string>
     <string name="hurry">No waiting for a game to load</string>
     <string name="offer">Latest demos and games on the home screen</string>
     <string name="demos">Demos</string>

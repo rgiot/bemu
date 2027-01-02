@@ -132,6 +132,13 @@
     <string name="games_to_play">À jouer tout de suite</string>
     <string name="your_programs">Vos programmes</string>
     <string name="see_all">Tout voir</string>
+    <string name="show_all">Tout regarder</string>
+    <string name="next_demo">Démo suivante</string>
+    <string name="next_demo_awaited">Démo suivante…</string>
+    <string name="keep_demo">Rester sur cette démo</string>
+    <string name="show_nothing">Aucune de ces démos ne peut être montrée pour l’instant</string>
+    <string name="show_minutes">Durée de chaque démo de « Tout regarder »</string>
+    <string name="minutes">%1$d min</string>
     <string name="hurry">Ne pas attendre le chargement des jeux</string>
     <string name="offer">Dernières démos et jeux sur l’accueil</string>
     <string name="demos">Démos</string>
