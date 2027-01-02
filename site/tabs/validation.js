@@ -1,4 +1,4 @@
-// Tab 4: the validation content. An item picked is run on the machine it needs: a CSL script of
+// Tab 5: the validation content. An item picked is run on the machine it needs: a CSL script of
 // its own, or one made here (the disc inserted once BASIC is up, its program run).
 import { mountEmulator, currentEmulator, unlockAudio } from '../app.js';
 

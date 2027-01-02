@@ -1,4 +1,4 @@
-// Tab 2: the emulator with its own menu bar, and a lot plugged in.
+// Tab 3: the emulator with its own menu bar, and a lot plugged in.
 import { mountEmulator } from '../app.js';
 
 const CONFIG = {
