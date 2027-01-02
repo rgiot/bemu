@@ -74,6 +74,9 @@ mod plus_real_machine;
 mod plus_roudoudou;
 mod plus_sprite_ram;
 mod ppirace_probe;
+// (WinAPE's pokes are downloaded)
+#[cfg(feature = "poke-games")]
+mod poke_games;
 mod precision;
 mod precision_scripts;
 mod psg_sound;

@@ -78,6 +78,13 @@ impl Poke {
         Ok(Self::new(&name, vec![(at, value)]))
     }
 
+    /// Write its bytes now, and leave them to the program.
+    pub fn write(&self, mb: &mut Motherboard) {
+        for (at, value) in &self.bytes {
+            write(mb, *at, *value);
+        }
+    }
+
     /// Hold its bytes from now on, or put back what was there.
     pub fn hold(&mut self, held: bool, mb: &mut Motherboard) {
         if held && !self.held {
@@ -95,9 +102,7 @@ impl Poke {
     /// Its bytes there again, when it is held.
     pub fn apply(&self, mb: &mut Motherboard) {
         if self.held {
-            for (at, value) in &self.bytes {
-                write(mb, *at, *value);
-            }
+            self.write(mb);
         }
     }
 }

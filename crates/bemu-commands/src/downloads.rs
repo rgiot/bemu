@@ -1,7 +1,7 @@
-//! The archives bemu downloads the first time they are asked for (SymbOS, FutureOS, impDOS), from their authors'
+//! The archives bemu downloads the first time they are asked for (SymbOS, FutureOS, impDOS, WinAPE's pokes), from their authors'
 //! sites, and what is taken out of them.
 
-#[cfg(any(feature = "os-symbos", feature = "os-futureos"))]
+#[cfg(any(feature = "os-symbos", feature = "os-futureos", feature = "poke-games"))]
 use std::io::Cursor;
 use std::io::Read;
 use std::path::Path;
@@ -23,7 +23,7 @@ pub(crate) fn fetch(url: &str, cache: &Path) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn download(url: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn download(url: &str) -> Result<Vec<u8>, String> {
     // (a server that says nothing more is not waited for; no file is as big)
     let (silence, most) = (std::time::Duration::from_secs(30), 256 << 20);
     let agent = ureq::AgentBuilder::new().timeout_connect(silence).timeout_read(silence).build();
@@ -41,7 +41,7 @@ fn download(url: &str) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(target_arch = "wasm32")]
-fn download(url: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn download(url: &str) -> Result<Vec<u8>, String> {
     Err(format!("{url}: a page cannot download it"))
 }
 
@@ -52,7 +52,7 @@ pub(crate) fn entry(archive: &[u8], name: &str) -> Result<Vec<u8>, String> {
 }
 
 /// The first file of the zip `archive` whose name is one `wanted`, which `what` describes.
-#[cfg(any(feature = "os-symbos", feature = "os-futureos"))]
+#[cfg(any(feature = "os-symbos", feature = "os-futureos", feature = "poke-games"))]
 pub(crate) fn entry_named(archive: &[u8], what: &str, wanted: impl Fn(&str) -> bool) -> Result<Vec<u8>, String> {
     let mut zip = zip::ZipArchive::new(Cursor::new(archive)).map_err(|e| e.to_string())?;
     for index in 0..zip.len() {

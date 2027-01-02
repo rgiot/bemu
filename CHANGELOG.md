@@ -21,6 +21,8 @@ The first release. Until now there were only development builds.
 - **The bndbuild window**: a triangle in the margin runs a rule or one of its commands, the targets and the
   sources are followed with Ctrl (Cmd) and a click, the log has its colours, and a rule that starts bemu
   plays what it made in the window already open.
+- **Pokes**: bytes held, `.pok` files, the finder of a byte, and the pokes of some 400 games downloaded
+  from WinAPE, listed for the game in memory.
 - **Counters and variables**: count NOPs, lines, frames, syncs, interrupts, or each time an
   expression becomes true, reset by any of these; a right click on a label counts its runs.
   Breakpoints, counters and watches share one expression language, with the registers, the

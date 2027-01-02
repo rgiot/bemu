@@ -311,7 +311,7 @@ zstd = { workspace = true }
 fatfs = { workspace = true, features = ["std", "alloc"] }
 
 [features]
-default = ["native-dialogs", "audio", "databases", "ext-all", "os-all", "app-all", "gpu-window", "music", "assembler", "debug", "rewind", "drive-sounds", "keyboard-sounds", "update"]
+default = ["native-dialogs", "audio", "databases", "ext-all", "os-all", "app-all", "gpu-window", "music", "assembler", "debug", "rewind", "drive-sounds", "keyboard-sounds", "poke-games", "update"]
 # The debugger: breakpoints, steps, history, counters, the debug API and its server (the `bemu`
 # program needs it). Left out of the Android app.
 debug = ["dep:bemu-debug-server", "bemu-commands/debug"]
@@ -375,6 +375,8 @@ os-futureos = ["bemu-commands/os-futureos"]
 os-impdos = ["bemu-commands/os-impdos"]
 # the sounds of the disc drive, in the window: a recording under CC BY-NC 4.0, downloaded when it is asked for
 drive-sounds = ["bemu-commands/drive-sounds"]
+# the pokes of some 400 games: WinAPE's database, downloaded when it is asked for
+poke-games = ["bemu-commands/poke-games", "dep:ureq"]
 # the sounds of the keyboard, in the window
 keyboard-sounds = ["bemu-commands/keyboard-sounds"]
 # songs (Arkos Tracker, CHIPNSFX, YM) played: made into a player program by cpclib-bndbuild, whose

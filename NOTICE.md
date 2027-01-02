@@ -91,6 +91,12 @@ the 3" drive of a CPC 6128, licensed under [CC BY-NC 4.0](https://creativecommon
 to be credited, and they may not be used for profit. bemu keeps the file as it is, plays it louder and fades one sound into
 the next. The code that plays it is bemu's own. A build without the `drive-sounds` feature leaves it out.
 
+### WinAPE's pokes
+
+bemu does not contain them: Tools > Pokes > Download WinAPE's pokes gets `WINAPE.POK` out of the archive of
+[WinAPE](http://www.winape.net), by Richard Wilson, from its site. The code that reads it is bemu's own, written from the
+format he published. A build without the `poke-games` feature does not download it.
+
 ### Libraries under copyleft or special licences
 
 - **HxC floppy library** (`hxcfe`, `hxcfe-sys`): GPL-3.0-only, see above. Besides ADFlib, the FAT File IO

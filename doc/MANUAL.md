@@ -793,6 +793,13 @@ could reach and the pictures skipped.
 The Pokes window (Tools > Pokes) holds bytes of the RAM at a value, reads and writes `.pok` files
 (the text ones: `N` a name, `M` and `Z` a byte), and finds the byte to change: start, play until
 the number of lives changes, keep the bytes that changed as it did, and so on until few are left.
+"WinAPE download" gets the database of pokes of [WinAPE](http://www.winape.net), some 400 games, out of
+its archive and keeps it in the configuration folder (Load… takes a `WINAPE.POK` too, on the web for
+instance). The window then lists the pokes of the game in memory, or of one looked for by its name:
+"Hold" keeps the poke written, "Once" writes it and leaves it to the program, which suits a score or a
+level. Some ask a value, whose bounds are shown. The commands `poke-game-hold` and `poke-game-once` do the
+same by name: `Gryzor > CP: Lives = 9`, without the game when it is the one in memory. A copy of a game may
+differ from the one the pokes were made for, and not be recognised.
 
 The Saved states window (File > Snapshot > Saved states, desktop only) keeps the machine's state
 under a name, with its picture, in the `states` folder of the configuration. File > Record inputs
