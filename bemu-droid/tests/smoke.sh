@@ -124,6 +124,12 @@ tap "Fast forward"
 adb shell input keyevent KEYCODE_BACK
 sleep 2
 tap "Make a video"
+# (a program encodes here, on 2 cores: it takes its time to start)
+for _ in $(seq 1 30); do
+    adb logcat -d -s bemu:I > "$out/logcat.txt"
+    grep -q "filming, the encoders ready" "$out/logcat.txt" && break
+    sleep 1
+done
 sleep 8
 adb exec-out screencap -p > "$out/filming.png"
 adb shell input keyevent KEYCODE_BACK
@@ -134,7 +140,7 @@ for _ in $(seq 1 30); do
     sleep 1
 done
 adb logcat -d > "$out/logcat.txt"
-grep "filmed: " "$out/logcat.txt" || true
+grep -E "filmed: |filming" "$out/logcat.txt" || true
 grep -E "bemu *: film: [1-9][0-9]* s, [1-9][0-9]* pictures" "$out/logcat.txt" || { echo "no video was made"; grep -iE "film|MediaCodec" "$out/logcat.txt" | tail -n 20; exit 1; }
 # (one argument: adb joins several with spaces, and the phone's shell reads them again)
 timeout 60 adb exec-out "run-as $package sh -c 'cat cache/videos/*.mp4'" > "$out/film.mp4"

@@ -5,6 +5,7 @@ import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import java.io.File
 import java.nio.ByteBuffer
@@ -12,7 +13,7 @@ import kotlin.concurrent.thread
 
 /**
  * The CPC of [handle] filmed in [file], an MP4, from now until [stop]: its picture without the monitor and
- * its sound, at a CPC's speed whatever the phone's (rust/src/film.rs). [onEnd]: the film is whole (true),
+ * its sound, once the phone's encoders are ready, at a CPC's speed whatever the phone's (rust/src/film.rs). [onEnd]: the film is whole (true),
  * or there is none; called on a thread of its own.
  */
 class Film(private val handle: Long, val file: File, private val onEnd: (Film, Boolean) -> Unit) {
@@ -45,6 +46,7 @@ class Film(private val handle: Long, val file: File, private val onEnd: (Film, B
         file.parentFile?.mkdirs()
         // (under its name once it is whole)
         val part = File(file.path + ".part")
+        val asked = SystemClock.elapsedRealtime()
         val muxer = MediaMuxer(part.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         val tracks = mutableListOf<Track>()
         try {
@@ -52,14 +54,23 @@ class Film(private val handle: Long, val file: File, private val onEnd: (Film, B
             val picture = Track(video).also(tracks::add)
             val sound = Track(sound()).also(tracks::add)
             val both = Muxing(muxer, tracks)
+            // (the encoders take their time to start: the film is what follows, not a part of what was before)
+            do {
+                val before = Native.filmNext(film, 0)
+            } while (before >= 0)
+            Log.i("bemu", "filming, the encoders ready after ${SystemClock.elapsedRealtime() - asked} ms")
+            var start = -1L
+            var made = 0L
             var pictures = 0
             var shots = 0
             var heard = 0L
             var end = 0L
             while (true) {
-                val time = Native.filmNext(film, WAIT)
-                if (time == OVER) break
-                if (time >= 0) {
+                val at = Native.filmNext(film, WAIT)
+                if (at == OVER) break
+                if (at >= 0) {
+                    if (start < 0) start = at
+                    val time = at - start
                     shots++
                     heard += sound.hear(Native.filmSound(film), heard, both)
                     // (an encoder late for a moment is waited for, the next pictures wait too: rust/src/film.rs)
@@ -68,6 +79,7 @@ class Film(private val handle: Long, val file: File, private val onEnd: (Film, B
                         paint(video, input, width, height)
                         video.queueInputBuffer(input, 0, width * height * 3 / 2, time, 0)
                         pictures++
+                        if (pictures == MANY) made = SystemClock.elapsedRealtime()
                         end = time + PICTURE
                     }
                     seconds = (time / 1_000_000).toInt()
@@ -76,6 +88,7 @@ class Film(private val handle: Long, val file: File, private val onEnd: (Film, B
                 both.drain()
             }
             if (pictures == 0) return false
+            if (made > 0) Log.i("bemu", "filming: $MANY pictures after ${made - asked} ms")
             // (no time goes back, whatever an encoder makes of the last one)
             picture.end(end, both)
             sound.end(heard * 1_000_000 / RATE, both)
@@ -254,6 +267,9 @@ class Film(private val handle: Long, val file: File, private val onEnd: (Film, B
         private const val WAIT = 20
         private const val TRIES = 500
         private const val LATE = 10
+
+        /** How many pictures the log tells the time of. */
+        private const val MANY = 20
 
         /** What [Native.filmNext] says of a film that is over. */
         private const val OVER = -1L
