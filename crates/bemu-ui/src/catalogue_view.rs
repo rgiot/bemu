@@ -35,7 +35,6 @@ enum Shelf {
 /// The sites, the best of each shelf first.
 fn sources() -> Vec<Source> {
     use cpclib_amstrad_database::{demozoo_api, nvg, pouet_api, power, rulez};
-    let client = client;
     vec![
         Source::new(
             Shelf::Demos,
@@ -57,6 +56,8 @@ struct Source {
     values: BTreeMap<String, String>,
     /// It is asked.
     on: bool,
+    /// It needs a key the user has not given (looked for in a file: not at each frame).
+    needs_key: bool,
 }
 
 impl Source {
@@ -68,10 +69,12 @@ impl Source {
             values: BTreeMap::new(),
             fields,
             on: true,
+            needs_key: false,
         };
         source.values = source.defaults();
         // (a site whose key the user never gave is not asked until it is ticked)
-        source.on = !source.needs_key();
+        source.look_for_key();
+        source.on = !source.needs_key;
         source
     }
 
@@ -83,9 +86,10 @@ impl Source {
         self.fields.iter().filter_map(first).collect()
     }
 
-    fn needs_key(&self) -> bool {
+    fn look_for_key(&mut self) {
         let secret = self.catalogue.secret();
-        secret.is_some_and(|need| cpclib_amstrad_database::secrets::get(need.name).is_none())
+        self.needs_key =
+            secret.is_some_and(|need| cpclib_amstrad_database::secrets::get(need.name).is_none());
     }
 }
 
@@ -108,6 +112,8 @@ impl Row {
 /// What a site has answered to the search.
 #[derive(Default)]
 struct Found {
+    /// Which request it waits for: an older answer is dropped.
+    asked: u64,
     pages: Vec<Vec<Entry>>,
     loading: bool,
     /// Another page follows.
@@ -164,7 +170,11 @@ fn merged(found: &[Found], text: &str) -> Vec<Row> {
 const SEEN: Duration = Duration::from_millis(350);
 /// The pictures asked for at once: hobbyists' sites answer.
 const TURNS: usize = 2;
-/// A picture of the list: as wide as that at most.
+/// A picture that could not be had is asked for again after that.
+const AGAIN: Duration = Duration::from_secs(60);
+/// The pictures kept: beyond, those out of sight are let go (the files are on the disk).
+const KEPT: usize = 200;
+/// A picture of the list: as wide and as high as that at most.
 const THUMBNAIL: u32 = 160;
 
 /// The picture of a line of the list (its sheet's: the lists have none).
@@ -172,9 +182,18 @@ enum Thumbnail {
     /// On the screen since then.
     Waiting(Instant),
     Asked,
-    /// There is none, or it could not be had.
+    /// There is none.
     None,
+    /// It could not be had, then.
+    Failed(Instant),
     Here(egui::TextureHandle),
+}
+
+/// What `ask` answers, a panic in it too (the pages and the pictures of the sites are not ours): the
+/// window would wait for ever.
+fn answer_of<T>(ask: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(ask))
+        .unwrap_or_else(|_| Err("the answer could not be read".to_owned()))
 }
 
 /// What a request to the catalogue has become.
@@ -219,8 +238,10 @@ enum Run {
 
 /// What the threads write, and the window reads: behind one lock, held for a moment only.
 struct Shared {
-    /// Which search and which sheet the window waits for: an older answer is dropped.
+    /// How many searches were made, and requests of them.
     search_id: u64,
+    asked: u64,
+    /// Which sheet and which download the window waits for: an older answer is dropped.
     sheet_id: u64,
     run_id: u64,
     /// The answers, a site each, and the list they make.
@@ -230,10 +251,10 @@ struct Shared {
     /// The sheets read, for their pictures in the list too.
     sheets: HashMap<Key, Sheet>,
     /// The pictures of the list that came, and how many are being asked for.
-    thumbnails: Vec<(Key, Option<egui::ColorImage>)>,
+    thumbnails: Vec<(Key, Result<Option<egui::ColorImage>, String>)>,
     asking: usize,
     /// The pictures of the sheet that came (address, bytes), the first first.
-    screens: Vec<(String, Vec<u8>)>,
+    screens: Vec<(String, Arc<[u8]>)>,
     /// What the download running is for, and what the captcha waiting was asked for.
     action: Action,
     captcha_action: Action,
@@ -249,10 +270,12 @@ pub(crate) struct CatalogueView {
     /// The form, being edited, and what each site was last asked.
     text: String,
     searched: Option<Vec<Query>>,
+    /// The form was filled by the session before: what it says is searched.
+    restored: bool,
     selected: Option<Key>,
     thumbnails: HashMap<Key, Thumbnail>,
-    /// The textures of the sheet's pictures, by address.
-    textures: HashMap<String, egui::TextureHandle>,
+    /// The textures of the sheet's pictures, by address (`None`: not a picture).
+    textures: HashMap<String, Option<egui::TextureHandle>>,
     /// The texture of the captcha, and its bytes' length.
     captcha_texture: Option<(u64, egui::TextureHandle)>,
     captcha_answer: String,
@@ -269,7 +292,7 @@ pub(crate) struct CatalogueView {
 impl CatalogueView {
     /// The list on the left, the sheet on the right. Each pane has a column layout of its own:
     /// `allocate_ui` alone would keep the row layout of the parent, and everything in the panes
-    /// (the pager, the rows, the sheet's lines) would flow side by side.
+    /// (the rows, the sheet's lines) would flow side by side.
     fn panes(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let width = ui.available_width();
         // the window is resizable: the panes take what is left, and never less than a usable size
@@ -298,6 +321,7 @@ impl CatalogueView {
         Self {
             shared: Arc::new(Mutex::new(Shared {
                 search_id: 0,
+                asked: 0,
                 sheet_id: 0,
                 run_id: 0,
                 found: sources.iter().map(|_| Found::default()).collect(),
@@ -315,6 +339,7 @@ impl CatalogueView {
             sources,
             text: String::new(),
             searched: None,
+            restored: false,
             selected: None,
             thumbnails: HashMap::new(),
             textures: HashMap::new(),
@@ -356,57 +381,82 @@ impl CatalogueView {
     /// dropped when it comes (the request itself cannot be stopped).
     fn stop_waiting(&mut self) {
         let mut shared = self.lock();
-        shared.search_id += 1;
-        shared.sheet_id += 1;
-        shared.run_id += 1;
-        shared
-            .found
-            .iter_mut()
-            .for_each(|found| found.loading = false);
-        if shared.sheet.is_loading() {
+        for found in shared.found.iter_mut().filter(|found| found.loading) {
+            // (asked again if the window comes back)
+            (found.loading, found.more, found.asked) = (false, true, 0);
+        }
+        let sheet = shared.sheet.is_loading();
+        if sheet {
+            shared.sheet_id += 1;
             shared.sheet = Job::Idle;
         }
+        shared.run_id += 1;
         if matches!(shared.run, Run::Downloading(_)) {
             shared.run = Run::Idle;
         }
         shared.opened = None;
+        drop(shared);
+        if sheet {
+            self.selected = None;
+        }
     }
 
-    /// What the form says, asked to the sites ticked.
-    fn search(&mut self, ctx: &egui::Context) {
-        {
-            let mut shared = self.lock();
-            shared.search_id += 1;
-            shared
-                .found
-                .iter_mut()
-                .for_each(|found| *found = Found::default());
-            shared.rows = Arc::default();
-        }
+    /// Whether to search what the form says without being asked: once, in a window that comes back
+    /// with the session.
+    fn comes_back(&mut self) -> bool {
+        std::mem::take(&mut self.restored) && !self.form_is_empty()
+    }
+
+    /// What the form says, asked to the sites ticked. Unless all is to be asked `again`, a site that
+    /// has answered the same is not: a site ticked or not changes nothing to the others.
+    fn search(&mut self, ctx: &egui::Context, again: bool) {
+        self.sources.iter_mut().for_each(Source::look_for_key);
         let alone = self.alone();
-        // (a site's own fields are out of sight when other sites are asked too)
-        let fields = |(at, source): (usize, &Source)| {
-            if alone == Some(at) {
+        let query = |(at, source): (usize, &Source)| {
+            // (a site's own fields are out of sight when other sites are asked too)
+            let fields = if alone == Some(at) {
                 source.values.clone()
             } else {
                 source.defaults()
+            };
+            // (an empty one says nothing)
+            let fields = fields.into_iter().filter(|(_, value)| !value.is_empty());
+            Query {
+                text: self.text.clone(),
+                fields: fields.collect(),
             }
         };
-        let fields = self.sources.iter().enumerate().map(fields);
-        self.searched = Some(
-            fields
-                .map(|fields| Query {
-                    text: self.text.clone(),
-                    fields,
-                })
-                .collect(),
-        );
-        self.thumbnails.clear();
-        for at in 0..self.sources.len() {
-            if self.sources[at].on && !self.sources[at].needs_key() {
-                self.ask(ctx, at);
+        let queries: Vec<Query> = self.sources.iter().enumerate().map(query).collect();
+        let before = self.searched.replace(queries.clone());
+        let same = |at: usize| {
+            before
+                .as_ref()
+                .is_some_and(|before| before[at] == queries[at])
+        };
+        let mut ask = Vec::new();
+        {
+            let mut shared = self.lock();
+            if again
+                || before
+                    .as_ref()
+                    .is_none_or(|before| before[0].text != self.text)
+            {
+                shared.search_id += 1;
             }
+            for (at, source) in self.sources.iter().enumerate() {
+                let wanted = source.on && !source.needs_key;
+                let found = &mut shared.found[at];
+                let answers = (found.loading || !found.pages.is_empty()) && found.error.is_none();
+                if !(wanted && !again && same(at) && answers) {
+                    *found = Found::default();
+                    if wanted {
+                        ask.push(at);
+                    }
+                }
+            }
+            shared.rows = merged(&shared.found, &self.text).into();
         }
+        ask.into_iter().for_each(|at| self.ask(ctx, at));
     }
 
     /// The next page of every site that has one.
@@ -432,8 +482,11 @@ impl CatalogueView {
         };
         let (id, page) = {
             let mut shared = self.lock();
-            shared.found[at].loading = true;
-            (shared.search_id, shared.found[at].pages.len())
+            shared.asked += 1;
+            let id = shared.asked;
+            let found = &mut shared.found[at];
+            (found.loading, found.asked) = (true, id);
+            (id, found.pages.len())
         };
         let (catalogue, shared, ctx) = (
             self.sources[at].catalogue.clone(),
@@ -441,9 +494,9 @@ impl CatalogueView {
             ctx.clone(),
         );
         std::thread::spawn(move || {
-            let result = catalogue.search(&query, page);
+            let result = answer_of(|| catalogue.search(&query, page));
             let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
-            if shared.search_id == id {
+            if shared.found[at].asked == id {
                 let found = &mut shared.found[at];
                 found.loading = false;
                 match result {
@@ -489,7 +542,7 @@ impl CatalogueView {
             start.elapsed() < Duration::from_secs(60)
         };
         self.text = text.to_owned();
-        self.search(&ctx);
+        self.search(&ctx, true);
         while self.lock().found.iter().any(|found| found.loading) && wait() {}
         let (rows, errors) = {
             let shared = self.lock();
@@ -537,28 +590,15 @@ impl CatalogueView {
             ctx.clone(),
         );
         std::thread::spawn(move || {
-            let sheet = sheet.map_or_else(|| catalogue.sheet(&key.1), Ok).ok();
-            let url = sheet.as_ref().and_then(|sheet| sheet.screenshot.as_ref());
-            let picture =
-                url.and_then(|url| image::load_from_memory(&catalogue.image(url).ok()?).ok());
-            let picture = picture.map(|picture| {
-                let picture = picture.to_rgba8();
-                let (wide, high) = picture.dimensions();
-                let small = if wide > THUMBNAIL {
-                    image::imageops::thumbnail(
-                        &picture,
-                        THUMBNAIL,
-                        (high * THUMBNAIL / wide).max(1),
-                    )
-                } else {
-                    picture
-                };
-                let size = [small.width() as usize, small.height() as usize];
-                egui::ColorImage::from_rgba_unmultiplied(size, small.as_raw())
+            let sheet = answer_of(|| sheet.map_or_else(|| catalogue.sheet(&key.1), Ok));
+            let picture = answer_of(|| {
+                let url = sheet.as_ref().map_err(String::clone)?.screenshot.as_ref();
+                let bytes = url.map(|url| catalogue.image(url)).transpose()?;
+                Ok(bytes.and_then(|bytes| thumbnail_of(&bytes)))
             });
             let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
             shared.asking -= 1;
-            if let Some(sheet) = sheet {
+            if let Ok(sheet) = sheet {
                 shared.sheets.insert(key.clone(), sheet);
             }
             shared.thumbnails.push((key, picture));
@@ -574,13 +614,21 @@ impl CatalogueView {
         };
         for (key, picture) in come {
             let name = format!("catalogue-thumbnail-{}-{}", key.0, key.1);
-            let shown = picture.map(|picture| {
-                Thumbnail::Here(ctx.load_texture(name, picture, egui::TextureOptions::LINEAR))
-            });
-            self.thumbnails
-                .insert(key, shown.unwrap_or(Thumbnail::None));
+            let shown = match picture {
+                Ok(Some(picture)) => {
+                    Thumbnail::Here(ctx.load_texture(name, picture, egui::TextureOptions::LINEAR))
+                }
+                Ok(None) => Thumbnail::None,
+                Err(_) => Thumbnail::Failed(Instant::now()),
+            };
+            self.thumbnails.insert(key, shown);
         }
         let now = Instant::now();
+        if self.thumbnails.len() > KEPT {
+            self.thumbnails.retain(|key, thumbnail| {
+                matches!(thumbnail, Thumbnail::Asked) || seen.contains(key)
+            });
+        }
         self.thumbnails.retain(|key, thumbnail| {
             !matches!(thumbnail, Thumbnail::Waiting(_)) || seen.contains(key)
         });
@@ -592,6 +640,7 @@ impl CatalogueView {
                 .or_insert(Thumbnail::Waiting(now))
             {
                 Thumbnail::Waiting(since) => *since,
+                Thumbnail::Failed(then) if now.duration_since(*then) >= AGAIN => *then,
                 _ => continue,
             };
             if free > 0 && now.duration_since(since) >= SEEN {
@@ -627,7 +676,7 @@ impl CatalogueView {
         self.captcha_answer.clear();
         let (catalogue, shared, ctx) = (self.of_selected(), self.shared.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let result = known.map_or_else(|| catalogue.sheet(&key.1), Ok);
+            let result = answer_of(|| known.map_or_else(|| catalogue.sheet(&key.1), Ok));
             let urls: Vec<String> = result
                 .as_ref()
                 .ok()
@@ -646,12 +695,12 @@ impl CatalogueView {
             }
             ctx.request_repaint();
             for url in urls {
-                if let Ok(bytes) = catalogue.image(&url) {
+                if let Ok(bytes) = answer_of(|| catalogue.image(&url)) {
                     let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
                     if shared.sheet_id != id {
                         return;
                     }
-                    shared.screens.push((url, bytes));
+                    shared.screens.push((url, bytes.into()));
                 }
                 ctx.request_repaint();
             }
@@ -669,7 +718,7 @@ impl CatalogueView {
         };
         let (catalogue, shared, ctx) = (self.of_selected(), self.shared.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let result = catalogue.resolve(&link);
+            let result = answer_of(|| catalogue.resolve(&link));
             finish(&shared, id, result);
             ctx.request_repaint();
         });
@@ -687,7 +736,7 @@ impl CatalogueView {
         let answer = std::mem::take(&mut self.captcha_answer);
         let (catalogue, shared, ctx) = (self.of_selected(), self.shared.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let result = catalogue.answer(&captcha, &answer);
+            let result = answer_of(|| catalogue.answer(&captcha, &answer));
             finish(&shared, id, result);
             ctx.request_repaint();
         });
@@ -723,9 +772,10 @@ impl CatalogueView {
         }
     }
 
-    /// The form: the text, the sites, the fields of the one that is alone. Whether to search.
-    fn form(&mut self, ui: &mut egui::Ui) -> bool {
-        let mut go = false;
+    /// The form: the text, the sites, the fields of the one that is alone. Whether to search, and
+    /// whether only the sites changed.
+    fn form(&mut self, ui: &mut egui::Ui) -> (bool, bool) {
+        let (mut go, mut sites) = (false, false);
         ui.horizontal_wrapped(|ui| {
             let text = ui.add(
                 egui::TextEdit::singleline(&mut self.text)
@@ -744,7 +794,7 @@ impl CatalogueView {
                 ("All", None),
             ] {
                 let wanted = |source: &Source| {
-                    shelf.is_none_or(|shelf| source.shelf == shelf) && !source.needs_key()
+                    shelf.is_none_or(|shelf| source.shelf == shelf) && !source.needs_key
                 };
                 let chosen = self
                     .sources
@@ -759,7 +809,7 @@ impl CatalogueView {
                     self.sources
                         .iter_mut()
                         .for_each(|source| source.on = wanted(source));
-                    go |= self.searched.is_some();
+                    sites |= self.searched.is_some();
                 }
             }
         });
@@ -785,7 +835,7 @@ impl CatalogueView {
                 let label = egui::RichText::new(format!("{}{count}", source.catalogue.name()))
                     .color(tag(ui, at));
                 if ui.checkbox(&mut source.on, label).changed() {
-                    go |= self.searched.is_some();
+                    sites |= self.searched.is_some();
                 }
                 if loading {
                     ui.add(egui::Spinner::new().size(12.0));
@@ -802,7 +852,7 @@ impl CatalogueView {
                 }
             }
         });
-        go
+        (go, sites)
     }
 
     /// The form of the secret (an API key) that a site ticked needs and does not have, or refused.
@@ -825,7 +875,7 @@ impl CatalogueView {
             .sources
             .iter()
             .zip(refused)
-            .find(|(source, refused)| source.on && (*refused || source.needs_key()));
+            .find(|(source, refused)| source.on && (*refused || source.needs_key));
         let Some((name, need)) = source
             .and_then(|(source, _)| Some((source.catalogue.name(), source.catalogue.secret()?)))
         else {
@@ -844,6 +894,7 @@ impl CatalogueView {
                 let secret = cpclib_amstrad_database::secrets::Secret::new(std::mem::take(&mut self.key_input));
                 match cpclib_amstrad_database::secrets::set(need.name, &secret) {
                     Ok(()) => {
+                        self.sources.iter_mut().for_each(Source::look_for_key);
                         self.key_error.clear();
                         given = true;
                     }
@@ -888,7 +939,12 @@ impl CatalogueView {
                 ui.weak("No site is ticked.");
             } else if self.searched.is_none() {
                 ui.weak("Type a title or a group, or Search for the first of each site.");
-            } else if errors.is_empty() {
+            } else if errors.is_empty()
+                && self
+                    .sources
+                    .iter()
+                    .any(|source| source.on && !source.needs_key)
+            {
                 ui.weak("Nothing found.");
             }
         }
@@ -921,7 +977,8 @@ impl CatalogueView {
         self.rows_shown = drawn.len();
         let seen: Vec<Key> = rows[drawn.clone()].iter().map(Row::key).collect();
         self.thumbnails_of(ctx, &seen);
-        if !rows.is_empty() && drawn.end + 5 >= rows.len() {
+        // (with no line yet, there is more of a site whose answer was not waited for)
+        if drawn.end + 5 >= rows.len() {
             self.more(ctx);
         }
         if let Some(key) = clicked {
@@ -993,7 +1050,11 @@ impl CatalogueView {
 
     /// The texture of the picture shown now: with several pictures they follow each other, three
     /// seconds each.
-    fn screenshot_texture(&mut self, ctx: &egui::Context, screens: &[(String, Vec<u8>)]) -> Option<egui::TextureHandle> {
+    fn screenshot_texture(
+        &mut self,
+        ctx: &egui::Context,
+        screens: &[(String, Arc<[u8]>)],
+    ) -> Option<egui::TextureHandle> {
         if screens.is_empty() {
             return None;
         }
@@ -1004,12 +1065,11 @@ impl CatalogueView {
             0
         };
         let (url, bytes) = &screens[at];
-        if let Some(texture) = self.textures.get(url) {
-            return Some(texture.clone());
-        }
-        let texture = texture_of(ctx, &format!("catalogue-screenshot-{url}"), bytes)?;
-        self.textures.insert(url.clone(), texture.clone());
-        Some(texture)
+        let texture = || texture_of(ctx, &format!("catalogue-screenshot-{url}"), bytes);
+        self.textures
+            .entry(url.clone())
+            .or_insert_with(texture)
+            .clone()
     }
 
     /// The Run button, the other links, and what the download is doing.
@@ -1223,7 +1283,13 @@ fn list_row(
     let time = ui.input(|i| i.time);
     let body = egui::TextStyle::Body.resolve(ui.style());
     let small = egui::TextStyle::Small.resolve(ui.style());
-    let (strong, weak) = (ui.visuals().strong_text_color(), ui.visuals().weak_text_color());
+    let strong = ui.visuals().strong_text_color();
+    // (the weak colour is not read on the selection's)
+    let weak = if selected {
+        ui.visuals().selection.stroke.color
+    } else {
+        ui.visuals().weak_text_color()
+    };
     // each line scrolls (or ends with an ellipsis) in the width of the row
     let (height, first) = marquee::paint_line(&painter, area, &entry.title, body, strong, moving, time);
     let below = egui::Rect::from_min_max(egui::pos2(area.left(), area.top() + height), area.max);
@@ -1284,6 +1350,25 @@ fn save_in(
     Ok(path)
 }
 
+/// The small picture of a line of the list. `None`: the bytes are not a picture.
+fn thumbnail_of(bytes: &[u8]) -> Option<egui::ColorImage> {
+    let picture = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (wide, high) = picture.dimensions();
+    let most = wide.max(high);
+    let small = if most > THUMBNAIL {
+        let side =
+            |side: u32| (u64::from(side) * u64::from(THUMBNAIL) / u64::from(most)).max(1) as u32;
+        image::imageops::thumbnail(&picture, side(wide), side(high))
+    } else {
+        picture
+    };
+    let size = [small.width() as usize, small.height() as usize];
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        size,
+        small.as_raw(),
+    ))
+}
+
 /// A texture from the bytes of a picture (what the `image` crate reads).
 fn texture_of(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<egui::TextureHandle> {
     let rgba = image::load_from_memory(bytes).ok()?.to_rgba8();
@@ -1325,6 +1410,7 @@ impl ViewWindow for CatalogueView {
         if let Some(text) = saved["text"].as_str() {
             self.text = text.to_owned();
         }
+        self.restored = self.searched.is_none();
         for source in &mut self.sources {
             let saved = &saved["sources"][source.catalogue.name()];
             source.on = saved["on"].as_bool().unwrap_or(source.on);
@@ -1353,11 +1439,12 @@ impl ViewWindow for CatalogueView {
         }
         // nothing is asked of the network before the user asks: a window opened searches only
         // what its form already says
-        let mut go = self.searched.is_none() && !self.form_is_empty();
-        go |= self.form(ui);
-        go |= self.key_form(ui);
-        if go {
-            self.search(&ctx);
+        let back = self.comes_back();
+        let (go, mut sites) = self.form(ui);
+        // (the site whose key was given joins the search made)
+        sites |= self.key_form(ui) && self.searched.is_some();
+        if back || go || sites {
+            self.search(&ctx, go);
         }
         crate::ui::widgets::rule(ui);
         self.panes(ui, &ctx);
@@ -1454,14 +1541,16 @@ mod tests {
         }
     }
 
-    /// Another site, with one production.
-    struct Other;
+    /// Another site, with one production: how many searches it was asked.
+    #[derive(Default)]
+    struct Other(std::sync::atomic::AtomicUsize);
 
     impl Catalogue for Other {
         fn name(&self) -> &'static str {
             "Other"
         }
         fn search(&self, query: &Query, page: usize) -> Result<Page, String> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let entry = Entry {
                 id: "one".into(),
                 title: "One more".into(),
@@ -1501,7 +1590,7 @@ mod tests {
     fn view() -> CatalogueView {
         CatalogueView::new(vec![
             Source::new(Shelf::Demos, Arc::new(Fake)),
-            Source::new(Shelf::Games, Arc::new(Other)),
+            Source::new(Shelf::Games, Arc::<Other>::default()),
         ])
     }
 
@@ -1616,7 +1705,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut view = view();
         view.text = "one".into();
-        view.search(&ctx);
+        view.search(&ctx, true);
         answered(&view);
         let row = |source: usize, title: &str| (source, title.to_owned());
         assert_eq!(
@@ -1638,7 +1727,7 @@ mod tests {
         );
         // no text: the first of each site, then the second
         view.text.clear();
-        view.search(&ctx);
+        view.search(&ctx, true);
         answered(&view);
         assert_eq!(
             titles(&view),
@@ -1651,7 +1740,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut view = view();
         view.text = "boom".into();
-        view.search(&ctx);
+        view.search(&ctx, true);
         answered(&view);
         assert_eq!(titles(&view), [(1, "One more".into())]);
         assert!(view.lock().found[0]
@@ -1661,9 +1750,58 @@ mod tests {
             .contains("network"));
         view.sources[1].on = false;
         view.text = "slow".into();
-        view.search(&ctx);
+        view.search(&ctx, true);
         answered(&view);
         assert_eq!(titles(&view).len(), 2);
+    }
+
+    /// A site ticked or not asks nothing of the others, and a letter typed asks nothing at all.
+    #[test]
+    fn a_site_is_asked_once() {
+        let ctx = egui::Context::default();
+        let other = Arc::<Other>::default();
+        let asked = || other.0.load(std::sync::atomic::Ordering::Relaxed);
+        let mut view = view();
+        view.sources[1].catalogue = other.clone();
+        view.text = "o".into();
+        assert!(!view.comes_back(), "typed, not searched");
+        let saved = view.save();
+        view.search(&ctx, true);
+        answered(&view);
+        for on in [false, true] {
+            view.sources[0].on = on;
+            view.search(&ctx, false);
+            answered(&view);
+            assert_eq!((titles(&view).len(), asked()), (if on { 3 } else { 1 }, 1));
+        }
+        view.search(&ctx, true);
+        answered(&view);
+        assert_eq!(asked(), 2, "Search asks again");
+        // the window of the session before searches what it says, once
+        let mut again = self::view();
+        again.load(&saved);
+        assert!(again.comes_back() && !again.comes_back());
+    }
+
+    /// A window closed before the answer, then opened again, still has them to come.
+    #[test]
+    fn a_search_left_goes_on_when_the_window_comes_back() {
+        let ctx = egui::Context::default();
+        let mut view = view();
+        view.text = "slow".into();
+        view.search(&ctx, true);
+        wait("the other site", || !view.lock().found[1].loading);
+        view.stop_waiting();
+        assert_eq!(titles(&view).len(), 1);
+        view.more(&ctx);
+        answered(&view);
+        assert_eq!(titles(&view).len(), 3);
+    }
+
+    #[test]
+    fn a_site_that_cannot_be_read_is_an_error() {
+        let answer: Result<(), _> = answer_of(|| panic!("a page that changed"));
+        assert!(answer.is_err());
     }
 
     /// The fields of a site are those of a search of it alone.
@@ -1672,11 +1810,11 @@ mod tests {
         let ctx = egui::Context::default();
         let mut view = view();
         view.sources[0].values.insert("type".into(), "1".into());
-        view.search(&ctx);
+        view.search(&ctx, true);
         answered(&view);
         assert_eq!(titles(&view).len(), 3);
         view.sources[1].on = false;
-        view.search(&ctx);
+        view.search(&ctx, true);
         answered(&view);
         assert_eq!(titles(&view), [(0, "Demo".into())]);
         // kept with the window
@@ -1709,6 +1847,14 @@ mod tests {
         wait("the pictures", || view.lock().asking == 0);
         view.thumbnails_of(&ctx, &seen);
         assert!(matches!(view.thumbnails[&seen[0]], Thumbnail::None));
+        // as small as the list's whatever its shape, and what is not a picture is none
+        let mut tall = std::io::Cursor::new(Vec::new());
+        let picture = image::DynamicImage::new_rgba8(200, 20_000);
+        picture
+            .write_to(&mut tall, image::ImageFormat::Png)
+            .unwrap();
+        assert_eq!(thumbnail_of(&tall.into_inner()).unwrap().size(), [1, 160]);
+        assert!(thumbnail_of(b"<html>").is_none());
         let Thumbnail::Here(picture) = &view.thumbnails[&seen[1]] else {
             panic!("a picture")
         };
@@ -1752,7 +1898,7 @@ mod tests {
         // slow too: an answer come before the window is closed is kept
         view.sources[1].on = false;
         view.text = "slow".into();
-        view.search(&ctx);
+        view.search(&ctx, true);
         view.stop_waiting();
         std::thread::sleep(Duration::from_millis(500));
         let shared = view.lock();
