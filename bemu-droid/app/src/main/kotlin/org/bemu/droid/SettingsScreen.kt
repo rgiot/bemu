@@ -85,10 +85,7 @@ fun SettingsScreen(
                 Toggle(stringResource(R.string.vibrate), s.vibrate) { change(s.copy(vibrate = it)) }
             }
             Section(R.string.section_machine) {
-                Choice(stringResource(R.string.model), Settings.MODELS.map { it to modelName(it) }, s.model) {
-                    change(s.copy(model = it))
-                }
-                Choice(stringResource(R.string.crtc), crtcChoices(), s.crtc) { change(s.copy(crtc = it)) }
+                MachineChoices(s, ::change)
             }
             Section(R.string.section_advanced) {
                 Choice(

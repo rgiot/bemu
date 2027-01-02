@@ -31,7 +31,7 @@ bemu-droid/
   of the network before you search.
 - **Finds demos and games online**: Home > Find online lists those of Demozoo (with a free API key) and Pouet, the NVG archive,
   CPCRulez and CPC Power, with their pictures. One button downloads and starts a program, and keeps it in the library. A demo starts
-  without the touch controls.
+  without the touch controls, and one of the CPC+ on a 6128+, even when it also runs on a CPC.
 - **100 games checked**: Find online > Games starts with a list of bemu's own ([`games/`](../games/README.md)), each game with a picture
   of it in bemu, and where its disc is. A game of that list, wherever its file comes from, brings the keys it asks for as buttons, and
   holds keys for the stick when it reads no joystick. The buttons moved while it runs are kept for it alone.
@@ -43,7 +43,8 @@ bemu-droid/
 - **The pad of the GX4000** for a CPC+: its cross and its two buttons. A cartridge also gets the console's pause button (the P key).
 - **Opens discs, tapes, cartridges and snapshots**: `.dsk`, `.hfe`, `.cdt`/`.tzx`/`.wav`/`.voc`, `.cpr`/`.xpr`/`.cro` and `.sna`, plus zip, 7z
   and tar.gz archives that hold them. You can open them with Open a file on the home screen, with "Open with" from a file
-  manager, or by sharing from another app. A cartridge switches the machine to a 6128+.
+  manager, or by sharing from another app. A cartridge switches the machine to a 6128+. Drive A is a 3.5" one, as the demos of
+  today expect; the second side of an old game's disc is one button away.
 - **Autorun** (on by default). Once the machine has booted, the medium starts by itself, as you would start it:
   - A disc gets `RUN"` of its menu or loader, or `|CPM` for a CP/M system disc.
   - A tape gets `|TAPE` then `RUN"`.
@@ -61,7 +62,8 @@ bemu-droid/
   slow, turn it off in the settings to get the raw picture, which is the cheapest. A CPC+ (or a cartridge) has its CM14.
 - **The menu** pauses the CPC and holds everything there is to do with the program running: save and load, the
   keyboard, fast forward, the discs, the place of the controls, the picture shared with another app, reset, the settings,
-  the monitor, the model and the CRTC (0, 1A, 1B, 2, 3 or 4, for a demo that wants its own). Back opens it, as does the
+  the monitor, the model, the CRTC (0, 1A, 1B, 2, 3 or 4) and the RAM (up to 4 MB), kept for the
+  program that wants its own. Back opens it, as does the
   Select button of a gamepad. What restarts the CPC asks first.
 - **Touch controls**: a stick, two fire buttons and a SPACE button, shown from the start, dimmed when left alone and hidden
   while a gamepad is used. Menu > Move the controls places each one, changes its size, and adds a button for any key
@@ -98,7 +100,7 @@ bemu-droid/
   seconds, then use Copy to share the measurements. Draw attempts may not result in a presented frame, and draw
   submission time is CPU-side and does not measure GPU execution time.
 - **Live settings**: changing the monitor, sound, autorun, or touch vibration preserves the running CPC. Changing
-  the model, CRTC, language, or extensions restarts it, once confirmed. Autorun changes apply the next time a medium is started.
+  the model, CRTC, RAM, language, or extensions restarts it, once confirmed. Autorun changes apply the next time a medium is started.
 
 ## Building
 

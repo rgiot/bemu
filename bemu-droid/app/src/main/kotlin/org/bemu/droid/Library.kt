@@ -21,6 +21,10 @@ data class Program(
     /** The touch controls as placed for this program, the phone held either way; null: see [Game.on]. */
     val landscape: ControlLayout? = null,
     val portrait: ControlLayout? = null,
+    /** The model it is made for (see [modelFor]); null: as the settings say. */
+    val model: String? = null,
+    /** The machine the user chose for this program; null: see [Settings.on]. */
+    val machine: Machine? = null,
 ) {
     val id: String get() = folder.name
 
@@ -45,8 +49,12 @@ data class Program(
     }
 }
 
-/** What a catalogue says of a program: its [title], and whether it is [watched] (a demo) rather than played. */
-data class About(val title: String, val watched: Boolean)
+/** What a catalogue says of a program: its [title], whether it is [watched] (a demo) rather than played, and the [model] it is for. */
+data class About(val title: String, val watched: Boolean, val model: String? = null)
+
+/** The model for a production of these [platforms]: a CPC+ if it is one of them, as it may show more there; null: any. */
+fun modelFor(platforms: List<String>): String? =
+    "6128plus".takeIf { platforms.any { it.startsWith("Amstrad", true) && it.endsWith("Plus", true) } }
 
 /**
  * The programs the user opened, each once (by what its file holds, whatever its name), in
@@ -61,6 +69,15 @@ class Library(private val root: File) {
     @Synchronized
     fun find(id: String): Program? = read(File(root, id))
 
+    /** The program whose file is [bytes], if it was opened before. */
+    @Synchronized
+    fun holding(bytes: ByteArray): Program? = read(folderOf(bytes))
+
+    private fun folderOf(bytes: ByteArray): File {
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        return File(root, digest.take(16).joinToString("") { "%02x".format(it) })
+    }
+
     /**
      * The program of the file [name], put in the library if it is not there; opened [now]. [about]:
      * what the catalogue it comes from says of it.
@@ -69,11 +86,13 @@ class Library(private val root: File) {
     fun add(name: String, bytes: ByteArray, now: Long = System.currentTimeMillis(), about: About? = null): Program {
         // a name from another app: never a path
         val file = name.substringAfterLast('/').substringAfterLast('\\').ifBlank { "file" }
-        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-        val folder = File(root, digest.take(16).joinToString("") { "%02x".format(it) })
-        read(folder)?.let { return write(it.copy(played = now)) }
+        val folder = folderOf(bytes)
+        read(folder)?.let { return write(it.copy(played = now, model = about?.model ?: it.model)) }
         folder.mkdirs()
-        val program = Program(folder, file, about?.title?.ifBlank { null } ?: titleOf(file), now, joystick = false.takeIf { about?.watched == true })
+        val program = Program(
+            folder, file, about?.title?.ifBlank { null } ?: titleOf(file), now,
+            joystick = false.takeIf { about?.watched == true }, model = about?.model,
+        )
         whole(program.medium) { it.writeBytes(bytes) }
         return write(program)
     }
@@ -86,6 +105,11 @@ class Library(private val root: File) {
     @Synchronized
     fun joystick(program: Program, joystick: Boolean): Program? =
         read(program.folder)?.let { write(it.copy(joystick = joystick)) }
+
+    /** The machine the user chose for [program]. */
+    @Synchronized
+    fun machine(program: Program, machine: Machine): Program? =
+        read(program.folder)?.let { write(it.copy(machine = machine)) }
 
     /** The touch controls placed for [program] alone. */
     @Synchronized
@@ -122,6 +146,11 @@ class Library(private val root: File) {
         Program(
             folder, file, o.optString("title", titleOf(file)), o.optLong("played"), o.optBoolean("favourite"), joystick,
             layout("landscape", ControlLayout.LANDSCAPE), layout("portrait", ControlLayout.PORTRAIT),
+            o.optString("model").takeIf { it in Settings.MODELS },
+            o.optJSONObject("machine")?.let { m ->
+                Machine(m.getString("model"), m.getString("crtc"), m.getString("ram"))
+                    .takeIf { it.model in Settings.MODELS && it.crtc in Settings.CRTCS && it.ram in Settings.RAMS }
+            },
         )
             .takeIf { it.medium.isFile }
     } catch (e: Exception) {
@@ -137,6 +166,8 @@ class Library(private val root: File) {
             .putOpt("joystick", program.joystick)
             .putOpt("landscape", program.landscape?.toJson())
             .putOpt("portrait", program.portrait?.toJson())
+            .putOpt("model", program.model)
+            .putOpt("machine", program.machine?.let { JSONObject().put("model", it.model).put("crtc", it.crtc).put("ram", it.ram) })
         whole(File(program.folder, META)) { it.writeText(meta.toString()) }
         return program
     }

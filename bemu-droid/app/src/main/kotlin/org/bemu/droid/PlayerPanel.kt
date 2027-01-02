@@ -113,16 +113,20 @@ fun PlayerPanel(program: String?, discs: Boolean, joystick: Boolean, settings: S
                     Tile(R.string.settings, tile, onClick = actions::settings)
                     Tile(R.string.home, tile, onClick = actions::home)
                 }
+                MachineChoices(settings, ::apply)
+                if (program != null) {
+                    Text(
+                        stringResource(R.string.machine_kept),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Choice(stringResource(R.string.monitor), monitorChoices(), settings.monitor) {
                     apply(settings.copy(monitor = it))
                 }
                 if (settings.monitor != "raw") {
                     Toggle(stringResource(R.string.bezel), settings.bezel) { apply(settings.copy(bezel = it)) }
                 }
-                Choice(stringResource(R.string.model), Settings.MODELS.map { it to modelName(it) }, settings.model) {
-                    apply(settings.copy(model = it))
-                }
-                Choice(stringResource(R.string.crtc), crtcChoices(), settings.crtc) { apply(settings.copy(crtc = it)) }
             }
         }
     }

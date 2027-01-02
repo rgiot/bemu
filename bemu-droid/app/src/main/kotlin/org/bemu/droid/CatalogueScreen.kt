@@ -475,7 +475,7 @@ private fun SheetPage(
     suspend fun handle(followed: Followed) {
         when (followed) {
             is Followed.File -> {
-                val about = About(entry.title, isWatched(shelf, entry.kind))
+                val about = About(entry.title, isWatched(shelf, entry.kind), modelFor(sheet?.platforms.orEmpty()))
                 val answer = withContext(Dispatchers.IO) {
                     val bytes = Native.catalogueTake(followed.token)
                     if (bytes == null) "error:unreadable or too big" else onFile(followed.name, bytes, about)

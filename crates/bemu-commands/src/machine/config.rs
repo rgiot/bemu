@@ -2,6 +2,7 @@
 //! default, optionally with the M4 board (its WiFi, RulezCharge), UniDOS on top of AMSDOS, the
 //! PlayCity, and the media started by themselves (autorun).
 
+use bemu_chips::fdc::{DriveKind, FdcDrive};
 use bemu_display::display::DisplayMode;
 use bemu_core::motherboard::{CpcModel, Motherboard};
 use bemu_base::roms::load_rom;
@@ -15,6 +16,8 @@ pub struct Config {
     /// The CRTC: 0-4 (1 is a 1A), "1A" or "1B" (none: the model's).
     #[serde(with = "bemu_chips::crtc::setting")]
     pub crtc: Option<bemu_chips::crtc::CrtcType>,
+    /// All the RAM, in KB: 64 to 576 by 64, or 4160 (a 4 MB card); none: the model's.
+    pub ram_kb: Option<usize>,
     /// How finely the machine is stepped: "auto" (every tick of the Gate Array; as nop while
     /// the host does not keep up, or runs the machine faster than a CPC), "ga" (every tick of
     /// the Gate Array) or "nop" (by short cuts, the picture made a character of the CRTC at a
@@ -54,6 +57,7 @@ impl Default for Config {
         Self {
             model: "6128".to_owned(),
             crtc: None,
+            ram_kb: None,
             precision: "auto".to_owned(),
             language: "en".to_owned(),
             display: "ctm".to_owned(),
@@ -109,6 +113,7 @@ impl Config {
     pub(crate) fn requires_restart(&self, other: &Self) -> bool {
         self.model != other.model
             || self.crtc != other.crtc
+            || self.ram_kb != other.ram_kb
             || self.language != other.language
             || self.m4 != other.m4
             || self.m4_wifi != other.m4_wifi
@@ -148,6 +153,7 @@ impl Config {
         let spec = crate::machine_spec::MachineSpec {
             model: Some(model),
             crtc: self.crtc,
+            ram_kb: self.ram_kb,
             precision: Some(self.precision()?),
             language,
             playcity: self.playcity,
@@ -159,6 +165,7 @@ impl Config {
         let mut motherboard = builder.build();
         // the drives of the 6128 and the CPC+
         let disc = motherboard.has_disc_interface();
+        motherboard.fdc_mut().set_drive_kind(FdcDrive::A, DRIVE);
         #[cfg(feature = "ext-m4")]
         if self.m4 {
             std::fs::create_dir_all(sd).map_err(|e| format!("{}: {e}", sd.display()))?;
@@ -219,6 +226,10 @@ impl Config {
     }
 }
 
+/// Drive A: what the CPCs still in use have, and what the demos of today are made for. Some of
+/// their loaders start the motor faster than a 3" drive gets to its speed.
+pub(crate) const DRIVE: DriveKind = DriveKind::ThreeAndHalfInch;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,6 +273,7 @@ mod tests {
         let hardware = [
             Config { model: "464".into(), ..config.clone() },
             Config { crtc: Some(bemu_chips::crtc::CrtcType::Crtc1A), ..config.clone() },
+            Config { ram_kb: Some(576), ..config.clone() },
             Config { language: "fr".into(), ..config.clone() },
             Config { m4: false, ..config.clone() },
             Config { m4_wifi: false, ..config.clone() },
@@ -289,6 +301,18 @@ mod tests {
         assert!(Config::from_json(r#"{"display": "tv"}"#).unwrap().display().is_err());
         let plus = config.build(Some(CpcModel::Cpc6128Plus), &sd()).unwrap();
         assert!(plus.model().is_plus());
+    }
+
+    #[test]
+    fn any_machine_takes_more_ram() {
+        for model in ["464", "664", "6128", "464plus", "6128plus"] {
+            for kb in [128, 576, 4160] {
+                let config = Config::from_json(&format!(r#"{{"model": "{model}", "ramKb": {kb}}}"#)).unwrap();
+                assert_eq!(config.build(None, &sd()).unwrap().total_ram_kb(), kb, "{model}");
+            }
+        }
+        assert_eq!(Config::default().build(None, &sd()).unwrap().total_ram_kb(), 128);
+        assert!(Config { ram_kb: Some(100), ..Config::default() }.build(None, &sd()).is_err());
     }
 
     /// `crtc`: a number (1 is a 1A) or a name, written back as before for all but a 1B.

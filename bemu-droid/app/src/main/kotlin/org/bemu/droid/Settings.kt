@@ -5,6 +5,9 @@ import android.content.res.Resources
 import org.json.JSONObject
 import java.util.Locale
 
+/** What a program may want of the CPC: its model, its CRTC and its RAM, as [Settings] has them. */
+data class Machine(val model: String, val crtc: String, val ram: String)
+
 /**
  * The app's settings. The emulator reads [toEngineJson] (rust/src/config.rs); the app keeps
  * [toPrefsJson], which also has what only the app uses. The defaults: a 6128 on its CTM644 colour
@@ -18,6 +21,8 @@ data class Settings(
     val languageChoice: String = AUTO,
     /** The CRTC: "auto" (the model's), "0", "1" (a 1A), "1B", "2", "3" or "4". */
     val crtc: String = AUTO,
+    /** All the RAM in KB: "auto" (the model's), "128", "576" or "4160". */
+    val ram: String = AUTO,
     /** "ctm" (the colour monitor; a CPC+ has its own), "gt65" (green), "mm12" (grey) or "raw" (no monitor). */
     val monitor: String = "ctm",
     /** The cabinet of the monitor is drawn around the picture, in landscape (see [Bezel]). */
@@ -50,7 +55,7 @@ data class Settings(
 ) {
     /** Hardware and ROM changes require rebuilding the CPC. */
     fun requiresRestart(other: Settings, locale: Locale = phoneLocale()): Boolean =
-        model != other.model || crtc != other.crtc || language(locale) != other.language(locale) ||
+        machine != other.machine || language(locale) != other.language(locale) ||
             m4 != other.m4 || m4Wifi != other.m4Wifi || rulezcharge != other.rulezcharge ||
             unidos != other.unidos || playcity != other.playcity
 
@@ -60,8 +65,32 @@ data class Settings(
 
     /** These settings on the machine of [other]: what [requiresRestart] compares. */
     fun withMachineOf(other: Settings) = copy(
-        model = other.model, crtc = other.crtc, languageChoice = other.languageChoice, m4 = other.m4, m4Wifi = other.m4Wifi,
+        model = other.model, crtc = other.crtc, ram = other.ram, languageChoice = other.languageChoice, m4 = other.m4, m4Wifi = other.m4Wifi,
         rulezcharge = other.rulezcharge, unidos = other.unidos, playcity = other.playcity,
+    )
+
+    val machine: Machine get() = Machine(model, crtc, ram)
+
+    fun on(machine: Machine) = copy(model = machine.model, crtc = machine.crtc, ram = machine.ram)
+
+    /** These settings for [program]: on the machine the user chose for it, or on the model it is made for. */
+    fun on(program: Program) = program.machine?.let(::on) ?: on(program.model)
+
+    /** These settings for a program made for [model] (null: any); a CPC+ chosen is as good as another. */
+    fun on(model: String?) = if (model == null || (model.endsWith("plus") && this.model.endsWith("plus"))) this else withModel(model)
+
+    /** With this [model], and a CRTC that it was made with. */
+    fun withModel(model: String) = copy(model = model, crtc = crtc.takeIf { made(model, it) } ?: AUTO)
+
+    /** With this [crtc], and a model that was made with it. */
+    fun withCrtc(crtc: String) = copy(
+        crtc = crtc,
+        model = when {
+            made(model, crtc) -> model
+            crtc == "3" -> if (model == "464") "464plus" else "6128plus"
+            model == "464plus" -> "464"
+            else -> "6128"
+        },
     )
 
     /** These settings on the machine of a program saved ([json]: the emulator's settings, as [toEngineJson]). */
@@ -71,6 +100,7 @@ data class Settings(
         copy(
             model = o.optString("model", model),
             crtc = if (o.isNull("crtc")) AUTO else CRTCS.find { it.equals(o.get("crtc").toString().removeSuffix("A"), true) } ?: AUTO,
+            ram = o.optInt("ramKb").toString().takeIf { it in RAMS } ?: AUTO,
             languageChoice = if (language == language(locale)) languageChoice else language,
             m4 = o.optBoolean("m4"),
             m4Wifi = o.optBoolean("m4Wifi"),
@@ -96,6 +126,8 @@ data class Settings(
         .put("autorun", autorun)
         .put("audio", audio)
         .apply { if (crtc != AUTO) put("crtc", crtc) }
+        // (nothing plugs in a GX4000)
+        .apply { if (ram != AUTO && model != "gx4000") put("ramKb", ram.toInt()) }
         .toString()
 
     /** What the app saves. */
@@ -103,6 +135,7 @@ data class Settings(
         .put("model", model)
         .put("languageChoice", languageChoice)
         .put("crtc", crtc)
+        .put("ram", ram)
         .put("monitor", monitor)
         .put("bezel", bezel)
         .put("m4", m4)
@@ -135,7 +168,14 @@ data class Settings(
 
         val MODELS = listOf("464", "664", "6128", "6128plus", "464plus", "gx4000")
         val CRTCS = listOf(AUTO, "0", "1", "1B", "2", "3", "4")
+        val RAMS = listOf(AUTO, "128", "576", "4160")
         val MONITORS = listOf("ctm", "gt65", "mm12", "raw")
+
+        /** Whether a [model] was made with this [crtc]: the CPC+ has the 3 in its ASIC, and no 664 has a 4. */
+        fun made(model: String, crtc: String): Boolean {
+            val plus = model.endsWith("plus") || model == "gx4000"
+            return crtc == AUTO || (crtc == "3") == plus && !(model == "664" && crtc == "4")
+        }
 
         /** The CPC's language for a phone in [locale]: French for any French locale, English otherwise. */
         fun languageFor(locale: Locale): String = when (locale.language) {
@@ -161,6 +201,7 @@ data class Settings(
                 // the first version saved "language" (English unless chosen): the phone's from now on
                 languageChoice = o.optString("languageChoice", AUTO),
                 crtc = o.optString("crtc", d.crtc).takeIf { it in CRTCS } ?: d.crtc,
+                ram = o.optString("ram", d.ram).takeIf { it in RAMS } ?: d.ram,
                 // the versions before kept "ctm" (or "display"): the CTM or the raw picture
                 monitor = when {
                     o.has("monitor") -> o.optString("monitor").takeIf { it in MONITORS } ?: d.monitor
