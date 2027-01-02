@@ -659,7 +659,10 @@ built in, the others (rasm, sjasmplus, vasm...) are downloaded the first time, a
 "Assemble" writes the program at its first `ORG`, or at the address given; "Run" starts it too, at
 its `RUN` address or its first byte, "Reset first" on a machine that has just booted. "Symbols" gives
 its labels to the debugger. A message that names a line leads to it when clicked. Ctrl (Cmd on a Mac)
-and a click on the name of an included file (`include "lib.asm"`) open it. The text comes back
+and a click on the name of an included file (`include "lib.asm"`) open it, and on a symbol go to the line that defines it.
+cpclib-lsp finds them, in the files of the project too. So does a click on a symbol in the Disassembly, History
+and Symbols windows, once its program is assembled; where a click does something else, it is "Go to its definition
+in the source", on a right click. A label cpclib-lsp does not find (a macro's) is shown at its first instruction. The text comes back
 at the next session, saved in a file or not. Orgams sources are not assembled here.
 A click in the margin, left of a line's number, adds an execution breakpoint there, or removes it. A
 full dot is one the debugger has, as the Disassembly window shows it; a ring waits for its line to be

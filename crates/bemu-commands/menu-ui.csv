@@ -583,6 +583,7 @@ Tools,Auto-type,Stop typing,,autotype-cancel,,"Stop what is being typed (a paste
 Tools,Auto-type,Typing speed…,,autotype-delays,,"How long a typed key is held, the pause after it and after a whole text (µs)","CSL's key_delay: PRESS [AFTER_KEY [AFTER_TEXT]], 70000 70000 400000 by default",inp,,
 Tools,Disc tools,Catalogue of a disc…,,tools-disc-catalog,,Show the files of a disc image,,inp,,
 Tools,Disc tools,Convert disc image…,,tools-disc-convert,,Convert a DSK to HFE (and back),,inp,,
+,,,,symbol-source,,"Go to the line that defines a symbol, in the sources of the program",No menu item: a click on a symbol; asks the symbol or its address,inp,,
 ,,,,assembler-open,,Open a source in the Assembler window,No menu item: a button of the window; asks the file,inp,,
 ,,,,assembler-save,,Save the Assembler window's source to a file,No menu item: a button of the window; asks the file,inp,,
 ,,,,build-project-open,,Open a bndbuild project in the Build window,No menu item: a button of the window; asks the file,inp,,

@@ -179,7 +179,7 @@ fn address_link_to(
             bus.push_with(id!("debug-run-to-address"), Some(Arg::Number(i64::from(address))));
             ui.close();
         }
-        super::counters::count_entry(ui, target, bus, address);
+        super::counters::label_entries(ui, target, bus, address);
     });
 }
 
@@ -1510,7 +1510,8 @@ impl ViewWindow for Symbols {
             {
                 any = true;
                 address_link(ui, target, widgets::fmt::address(address), address, links, bus);
-                super::counters::countable(ui.label(name), target, bus, || vec![address]);
+                let named = super::counters::countable(ui.label(name), target, bus, || vec![address]);
+                super::counters::to_source(named, target, bus, address);
                 ui.end_row();
             }
         });

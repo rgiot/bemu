@@ -103,6 +103,25 @@ struct Line {
     tokens: Vec<Token>,
 }
 
+/// Where a symbol is defined, or the file an include names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Definition {
+    /// `None`: in the source itself.
+    pub file: Option<PathBuf>,
+    /// From 1.
+    pub line: usize,
+}
+
+/// A definition asked: the request's number, and the source with the symbol added that it is about,
+/// if it is not the source itself: its address, its lines.
+struct Defining {
+    id: i64,
+    place: Value,
+    copy: Option<(String, usize)>,
+    /// How many times it is asked again when nothing is found.
+    again: u8,
+}
+
 /// The server at work on one source.
 pub struct Server {
     child: Child,
@@ -124,6 +143,9 @@ pub struct Server {
     /// The request of candidates whose answer is waited for: the last one.
     completing: Option<i64>,
     candidates: Option<Vec<Candidate>>,
+    /// The request of a definition whose answer is waited for, and the last answer.
+    defining: Option<Defining>,
+    defined: Option<Option<Definition>>,
     /// The request of the rules whose answer is waited for, and the text it is about.
     ruling: Option<(i64, String)>,
     rules: Option<(String, Vec<Rule>)>,
@@ -226,6 +248,8 @@ impl Server {
             id: 0,
             completing: None,
             candidates: None,
+            defining: None,
+            defined: None,
             ruling: None,
             rules: None,
             lines: Vec::new(),
@@ -313,13 +337,9 @@ impl Server {
     /// Ask what may be typed at `column` (in bytes) of line `number`, from 0, of the source as
     /// last given; [`Self::candidates`] has the answer. `false`: the server is not ready yet.
     pub fn complete(&mut self, number: usize, column: usize) -> bool {
-        let Some((uri, text)) = &self.source else { return false };
-        let line = text.split('\n').nth(number).unwrap_or_default();
-        let units = line.get(..column).unwrap_or(line).encode_utf16().count();
-        let params = json!({
-            "textDocument": { "uri": uri },
-            "position": { "line": number, "character": units },
-        });
+        let Some(params) = self.place(number, column) else {
+            return false;
+        };
         self.candidates = None;
         self.completing = Some(self.request("textDocument/completion", params));
         true
@@ -328,6 +348,85 @@ impl Server {
     /// What the last [`Self::complete`] found, once.
     pub fn candidates(&mut self) -> Option<Vec<Candidate>> {
         self.candidates.take()
+    }
+
+    /// Byte `column` of line `number`, from 0, of the source as last given, as a request says it.
+    fn place(&self, number: usize, column: usize) -> Option<Value> {
+        let (uri, text) = self.source.as_ref()?;
+        let line = text.split('\n').nth(number).unwrap_or_default();
+        let units = line.get(..column).unwrap_or(line).encode_utf16().count();
+        Some(json!({
+            "textDocument": { "uri": uri },
+            "position": { "line": number, "character": units },
+        }))
+    }
+
+    /// Ask where what is at byte `column` of line `number`, from 0, is defined: a symbol, the file of
+    /// an include. [`Self::definition`] has the answer. `false`: the server is not ready yet.
+    pub fn define_at(&mut self, number: usize, column: usize) -> bool {
+        let Some(params) = self.place(number, column) else {
+            return false;
+        };
+        // (no colours yet: the source may not be read)
+        let again = if self.lines.is_empty() { UNREADY } else { 0 };
+        self.ask_definition(params, None, again);
+        true
+    }
+
+    fn ask_definition(&mut self, place: Value, copy: Option<(String, usize)>, again: u8) {
+        self.defined = None;
+        let id = self.request("textDocument/definition", place.clone());
+        if let Some(Defining {
+            copy: Some((before, _)),
+            ..
+        }) = self.defining.take()
+        {
+            if copy.as_ref().is_none_or(|(copy, _)| *copy != before) {
+                self.notify(
+                    "textDocument/didClose",
+                    json!({ "textDocument": { "uri": before } }),
+                );
+            }
+        }
+        self.defining = Some(Defining {
+            id,
+            place,
+            copy,
+            again,
+        });
+    }
+
+    /// As [`Self::define_at`] for a symbol by its name, as the source would see it. The protocol asks
+    /// about a place: that of the name written at the end of a copy of the source, in no file.
+    pub fn define(&mut self, symbol: &str) -> bool {
+        let Some((uri, text)) = &self.source else {
+            return false;
+        };
+        let folder = uri.rfind(['/', ':']).map_or("", |at| &uri[..=at]);
+        let copy = format!("{folder}bemu-symbol.asm");
+        let text = format!("{text}\n dw {symbol}\n");
+        let lines = text.matches('\n').count() - 1;
+        self.version += 1;
+        let (language, _) = self.language.names();
+        self.notify(
+            "textDocument/didOpen",
+            json!({ "textDocument": {
+                "uri": copy, "languageId": language, "version": self.version, "text": text,
+            }}),
+        );
+        // (the last character: a local label is a part of its name)
+        let column = " dw ".len() + symbol.encode_utf16().count().saturating_sub(1);
+        let params = json!({
+            "textDocument": { "uri": copy },
+            "position": { "line": lines, "character": column },
+        });
+        self.ask_definition(params, Some((copy, lines)), UNREAD);
+        true
+    }
+
+    /// What the last of them found, once (`Some(None)`: nothing).
+    pub fn definition(&mut self) -> Option<Option<Definition>> {
+        self.defined.take()
     }
 
     /// The rules of the project `text`, asked when it is the source as last given. `None`: they are
@@ -435,6 +534,22 @@ impl Server {
                 self.completing = None;
                 self.candidates = Some(candidates(&message["result"]));
             }
+            None if id.is_some() && id == self.defining.as_ref().map(|asked| asked.id) => {
+                let asked = self.defining.take().expect("asked");
+                // (asked before the source was read, as the tokens may be)
+                if message["result"].is_null() && asked.again > 0 {
+                    self.ask_definition(asked.place, asked.copy, asked.again - 1);
+                    return;
+                }
+                if let Some((copy, _)) = &asked.copy {
+                    self.notify(
+                        "textDocument/didClose",
+                        json!({ "textDocument": { "uri": copy } }),
+                    );
+                }
+                let own = self.source.as_ref().map_or("", |(uri, _)| uri);
+                self.defined = Some(definition(&message["result"], own, asked.copy.as_ref()));
+            }
             None if id.is_some() && id == self.ruling.as_ref().map(|(asked, _)| *asked) => {
                 let (_, text) = self.ruling.take().expect("asked");
                 self.rules = Some((text, rules(&message["result"])));
@@ -469,6 +584,9 @@ impl Server {
 /// How many times tokens are asked again before the server is taken to have none.
 const UNREADY: u8 = 200;
 
+/// How many times the definition of a name is: nothing else tells that the copy it is in was read.
+const UNREAD: u8 = 5;
+
 impl Drop for Server {
     fn drop(&mut self) {
         // it writes nothing of the source: no farewell to wait for
@@ -493,6 +611,57 @@ fn file_uri(file: &Path) -> String {
         }
     }
     uri
+}
+
+/// The file whose address is `uri` (`None`: it is no file).
+fn uri_file(uri: &str) -> Option<PathBuf> {
+    let path = uri.strip_prefix("file://")?;
+    let (mut bytes, mut left) = (Vec::new(), path.as_bytes());
+    while let Some((&byte, after)) = left.split_first() {
+        let hex = after
+            .get(..2)
+            .and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok());
+        let (byte, after) = match hex {
+            Some(escaped) if byte == b'%' => (escaped, &after[2..]),
+            _ => (byte, after),
+        };
+        bytes.push(byte);
+        left = after;
+    }
+    let path = String::from_utf8(bytes).ok()?;
+    // (`/C:/...` on Windows)
+    let path = if cfg!(windows) {
+        path.trim_start_matches('/')
+    } else {
+        &path
+    };
+    Some(path.into())
+}
+
+/// The definition a server answers, one or several, `own` being the source, or its `copy`.
+fn definition(result: &Value, own: &str, copy: Option<&(String, usize)>) -> Option<Definition> {
+    let one = result
+        .as_array()
+        .map_or(Some(result), |several| several.first())?;
+    let (uri, range) = match one["targetUri"].as_str() {
+        Some(uri) => (uri, &one["targetSelectionRange"]),
+        None => (one["uri"].as_str()?, &one["range"]),
+    };
+    let line = range["start"]["line"].as_u64()? as usize;
+    let in_copy = copy.filter(|(copy, _)| copy == uri);
+    // (the line added is not one of the source)
+    if in_copy.is_some_and(|(_, lines)| line >= *lines) {
+        return None;
+    }
+    let file = if in_copy.is_some() || uri == own {
+        None
+    } else {
+        Some(uri_file(uri)?)
+    };
+    Some(Definition {
+        file,
+        line: line + 1,
+    })
 }
 
 /// The next message (`None`: no more, or not one).
@@ -788,7 +957,81 @@ mod test {
     #[cfg(unix)]
     #[test]
     fn a_file_has_its_address() {
-        assert_eq!(file_uri(Path::new("/a b/é.asm")), "file:///a%20b/%C3%A9.asm");
+        assert_eq!(
+            file_uri(Path::new("/a b/é.asm")),
+            "file:///a%20b/%C3%A9.asm"
+        );
+        assert_eq!(
+            uri_file("file:///a%20b/%C3%A9.asm").as_deref(),
+            Some(Path::new("/a b/é.asm"))
+        );
+        assert_eq!(uri_file("untitled:source.asm"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_definition_is_in_the_source_or_in_a_file() {
+        let at = |uri: &str, line: usize| json!({ "uri": uri, "range": { "start": { "line": line, "character": 0 } } });
+        let (own, copy) = (
+            "file:///p/main.asm",
+            ("file:///p/bemu-symbol.asm".to_owned(), 9),
+        );
+        let found = |result: &Value| {
+            definition(result, own, Some(&copy)).map(|found| (found.file, found.line))
+        };
+        assert_eq!(found(&at(own, 4)), Some((None, 5)));
+        assert_eq!(found(&at(&copy.0, 4)), Some((None, 5)));
+        assert_eq!(found(&at(&copy.0, 9)), None, "the line added");
+        assert_eq!(
+            found(&json!([at("file:///p/lib.asm", 0)])),
+            Some((Some("/p/lib.asm".into()), 1))
+        );
+        assert_eq!(found(&Value::Null), None);
+        assert_eq!(found(&json!([])), None);
+    }
+
+    /// The server itself finds a label, a constant, a macro's file, by a place or by a name.
+    #[test]
+    #[ignore = "needs cpclib-lsp on the PATH"]
+    fn the_server_finds_definitions() {
+        let folder = std::env::temp_dir().join(format!("bemu-definitions-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("lib.asm"), "width equ 40\ndraw\n ret\n").unwrap();
+        let file = folder.join("main.asm");
+        let text = " org &4000\nstart\n call draw\n include \"lib.asm\"\n";
+        std::fs::write(&file, text).unwrap();
+        let (woken, wake) = channel();
+        let mut server = Server::start(&find().expect("cpclib-lsp"), Language::Basm, move || {
+            let _ = woken.send(());
+        })
+        .unwrap();
+        let mut answer = |ask: &dyn Fn(&mut Server) -> bool| {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let mut asked = false;
+            loop {
+                assert!(server.update(Some(&file), text) && std::time::Instant::now() < end);
+                asked = asked || ask(&mut server);
+                if let Some(found) = server.definition() {
+                    let name =
+                        |file: PathBuf| file.file_name().unwrap().to_string_lossy().into_owned();
+                    return found.map(|found| (found.file.map(name), found.line));
+                }
+                let _ = wake.recv_timeout(std::time::Duration::from_millis(100));
+            }
+        };
+        let lib = |line| Some((Some("lib.asm".to_owned()), line));
+        assert_eq!(answer(&|server| server.define_at(2, 8)), lib(2));
+        assert_eq!(answer(&|server| server.define_at(3, 12)), lib(1));
+        assert_eq!(
+            answer(&|server| server.define_at(2, 2)),
+            None,
+            "an instruction"
+        );
+        assert_eq!(answer(&|server| server.define("draw")), lib(2));
+        assert_eq!(answer(&|server| server.define("width")), lib(1));
+        assert_eq!(answer(&|server| server.define("start")), Some((None, 2)));
+        assert_eq!(answer(&|server| server.define("nowhere")), None);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     /// The server itself: `cpclib-lsp` on the `PATH`.

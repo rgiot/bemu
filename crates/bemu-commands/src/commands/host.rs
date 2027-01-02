@@ -1002,6 +1002,9 @@ pub enum HostRequest {
     /// Open a source (the text of a file) in `view`: the Assembler, Build, CSL script or BASIC
     /// program window (this one puts it in memory).
     OpenSource { view: View, file: PathBuf, text: String, line: Option<usize> },
+    /// Show the line that defines `symbol` in the Assembler window, as cpclib-lsp says it from `files`,
+    /// the sources of the program. `at`: the file and the line of its instruction, shown meanwhile.
+    ShowDefinition { symbol: String, files: Vec<String>, at: Option<(String, usize)> },
     /// Build that target in the Build window (empty: the one chosen there), and open what it makes.
     Build { target: String, open: bool },
     /// The language server of the windows that show a source is that program.

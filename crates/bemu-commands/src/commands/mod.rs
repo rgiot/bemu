@@ -186,7 +186,7 @@ pub fn file_picker(id: &str) -> Option<&'static [&'static str]> {
 /// Whether the command `id` does not exist in this build, so that no menu, nor the palette, shows it
 /// (the online catalogues and the assemblers are not on the web, nor without their feature).
 pub fn absent(id: &str) -> bool {
-    if matches!(id, "view-assembler" | "assembler-open" | "assembler-save" | "assembler-language-server"
+    if matches!(id, "view-assembler" | "assembler-open" | "symbol-source" | "assembler-save" | "assembler-language-server"
         | "view-build" | "build-project-open" | "build-project-save" | "build-target" | "build-target-open"
         | "view-csl-script" | "view-basic-editor" | "csl-open" | "csl-save" | "basic-open" | "basic-save" | "cpclib-tools-download" | "cpclib-tools-automatically-toggle"
         | "cpclib-lsp-own-toggle") {

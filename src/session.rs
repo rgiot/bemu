@@ -219,6 +219,7 @@ impl CommandTarget for Core<'_> {
             | HostRequest::EditDisc { .. }
             | HostRequest::ImportToDisc(_)
             | HostRequest::OpenSource { .. }
+            | HostRequest::ShowDefinition { .. }
             | HostRequest::LanguageServer(_)
             | HostRequest::Build { .. }
             | HostRequest::SaveFrom { .. }

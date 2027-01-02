@@ -100,8 +100,30 @@ pub trait ViewWindow: Any {
     /// Another source is opened: it asks what becomes of the changes it would replace.
     #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
     fn open_file(&mut self, file: &std::path::Path, text: String, line: Option<usize>) {
+        // (a line of the source being typed: it is where it was moved to)
+        let being_typed =
+            |source: &&mut super::source_editor::SourceEditor| source.changed && source.is_of(file);
+        if let (Some(line), Some(source)) = (line, self.source().filter(being_typed)) {
+            source.go =
+                Some(super::source_editor::moved(&text, &source.text, line).unwrap_or(line));
+            return;
+        }
         if !self.source().is_some_and(|source| source.hold(file, &text, line)) {
             self.set_file(file, text, line);
+        }
+    }
+    /// The source that `is` the one wanted is shown, and the definition of `symbol` asked there, its
+    /// instruction being at `line` of the program.
+    #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+    fn seek(
+        &mut self,
+        is: &dyn Fn(&super::source_editor::SourceEditor) -> bool,
+        symbol: &str,
+        line: Option<usize>,
+    ) {
+        if let Some(source) = self.source().filter(|source| is(source)) {
+            source.go = line;
+            source.seek(symbol, line.is_some());
         }
     }
     /// The part of it that asked to be a window of its own.
