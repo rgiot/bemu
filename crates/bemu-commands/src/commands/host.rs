@@ -751,11 +751,8 @@ views! {
     GotekB,
     /// The X-MEM: its switches, its ROMs.
     XMem,
-    Demozoo,
-    Pouet,
-    CpcPower,
-    CpcRulez,
-    Nvg,
+    /// The online catalogues, searched together.
+    Online,
     /// Two states of the machine compared (now, a bookmark of its past, a snapshot file).
     Compare,
     /// A source assembled into the machine's memory.
@@ -888,21 +885,7 @@ impl View {
             View::GotekA => I::window("drive-a-gotek-window", "Gotek, drive A").resizable(400.0, 480.0),
             View::GotekB => I::window("drive-b-gotek-window", "Gotek, drive B").resizable(400.0, 480.0),
             View::PicoGx => I::window("picogx-window", "PicoGX").resizable(400.0, 460.0),
-            View::Demozoo => I::window("demozoo-open", "Demozoo")
-                .copies()
-                .resizable(1000.0, 700.0),
-            View::Pouet => I::window("pouet-open", "Pouet")
-                .copies()
-                .resizable(1000.0, 700.0),
-            View::CpcPower => I::window("cpc-power-open", "CPC-Power")
-                .copies()
-                .resizable(1000.0, 700.0),
-            View::CpcRulez => I::window("cpc-rulez-open", "CPC-Rulez")
-                .copies()
-                .resizable(1000.0, 700.0),
-            View::Nvg => I::window("nvg-open", "NVG")
-                .copies()
-                .resizable(1000.0, 700.0),
+            View::Online => I::window("online-open", "Online catalogues").copies().resizable(1000.0, 700.0),
         }
     }
 

@@ -199,7 +199,7 @@ pub fn absent(id: &str) -> bool {
     if id == "ui-menu-system-toggle" {
         return !cfg!(target_os = "macos");
     }
-    matches!(id, "demozoo-open" | "pouet-open" | "cpc-power-open" | "cpc-rulez-open" | "nvg-open")
+    id == "online-open"
         && !cfg!(all(feature = "databases", feature = "gui", not(target_arch = "wasm32")))
 }
 

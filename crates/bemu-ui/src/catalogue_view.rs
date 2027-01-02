@@ -1,15 +1,17 @@
-//! The windows of the online catalogues (Demozoo, Pouet, CPC Power, CPCRulez, NVG): one window for the
-//! five, a search form on top, the paged list of productions on the left, the sheet of the one
-//! selected on the right (title, authors, screenshot, links) and a Run button that downloads the
-//! file and hands it to `file-open`, which puts it where it belongs.
+//! The window of the online catalogues (Demozoo, Pouet, NVG, CPCRulez, CPC Power): one search asked to
+//! the sites that are ticked, their answers in one list as they come, with their pictures; the sheet of
+//! the production selected on the right (title, authors, screenshot, links) and a Run button that
+//! downloads the file and hands it to `file-open`, which puts it where it belongs.
 //!
-//! The network is the catalogue's ([`cpclib_amstrad_database::catalogue::Catalogue`]): every call runs on a thread
-//! of its own and the window only keeps the last answer it asked for.
+//! The network is the catalogues' ([`cpclib_amstrad_database::catalogue::Catalogue`]): every call runs on a
+//! thread of its own and the window only keeps the answers it still waits for.
 
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use cpclib_amstrad_database::catalogue::{
-    Captcha, Catalogue, Entry, Field, FieldKind, Link, Page, Query, Resolved, Sheet,
+    Captcha, Catalogue, Entry, Field, FieldKind, Link, Query, Resolved, Sheet,
 };
 use cpclib_amstrad_database::net::Client;
 
@@ -23,29 +25,156 @@ fn client() -> Arc<Client> {
     CLIENT.get_or_init(Client::new).clone()
 }
 
-/// The window of Demozoo.
-pub fn demozoo() -> Box<dyn ViewWindow> {
-    Box::new(CatalogueView::new(Arc::new(cpclib_amstrad_database::demozoo_api::DemozooApi::new(client()))))
+/// What the sites are asked for most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shelf {
+    Demos,
+    Games,
 }
 
-/// The window of Pouet.
-pub fn pouet() -> Box<dyn ViewWindow> {
-    Box::new(CatalogueView::new(Arc::new(cpclib_amstrad_database::pouet_api::PouetApi::new(client()))))
+/// The sites, the best of each shelf first.
+fn sources() -> Vec<Source> {
+    use cpclib_amstrad_database::{demozoo_api, nvg, pouet_api, power, rulez};
+    let client = client;
+    vec![
+        Source::new(
+            Shelf::Demos,
+            Arc::new(demozoo_api::DemozooApi::new(client())),
+        ),
+        Source::new(Shelf::Demos, Arc::new(pouet_api::PouetApi::new(client()))),
+        Source::new(Shelf::Games, Arc::new(nvg::Nvg::new(client()))),
+        Source::new(Shelf::Games, Arc::new(rulez::CpcRulez::new(client()))),
+        Source::new(Shelf::Games, Arc::new(power::CpcPower::new(client()))),
+    ]
 }
 
-/// The window of CPC Power.
-pub(crate) fn cpc_power() -> Box<dyn ViewWindow> {
-    Box::new(CatalogueView::new(Arc::new(cpclib_amstrad_database::power::CpcPower::new(client()))))
+/// A site, and what its own form says.
+struct Source {
+    catalogue: Arc<dyn Catalogue>,
+    shelf: Shelf,
+    fields: Vec<Field>,
+    /// Its fields' values (the text is the window's).
+    values: BTreeMap<String, String>,
+    /// It is asked.
+    on: bool,
 }
 
-/// The window of CPCRulez.
-pub(crate) fn cpc_rulez() -> Box<dyn ViewWindow> {
-    Box::new(CatalogueView::new(Arc::new(cpclib_amstrad_database::rulez::CpcRulez::new(client()))))
+impl Source {
+    fn new(shelf: Shelf, catalogue: Arc<dyn Catalogue>) -> Self {
+        let fields = catalogue.fields();
+        let mut source = Self {
+            catalogue,
+            shelf,
+            values: BTreeMap::new(),
+            fields,
+            on: true,
+        };
+        source.values = source.defaults();
+        // (a site whose key the user never gave is not asked until it is ticked)
+        source.on = !source.needs_key();
+        source
+    }
+
+    fn defaults(&self) -> BTreeMap<String, String> {
+        let first = |field: &Field| match &field.kind {
+            FieldKind::Choice(values) => Some((field.key.to_owned(), values.first()?.0.to_owned())),
+            FieldKind::Text => None,
+        };
+        self.fields.iter().filter_map(first).collect()
+    }
+
+    fn needs_key(&self) -> bool {
+        let secret = self.catalogue.secret();
+        secret.is_some_and(|need| cpclib_amstrad_database::secrets::get(need.name).is_none())
+    }
 }
 
-/// The window of the archive of NVG.
-pub(crate) fn nvg() -> Box<dyn ViewWindow> {
-    Box::new(CatalogueView::new(Arc::new(cpclib_amstrad_database::nvg::Nvg::new(client()))))
+/// A production: the site it is of (its place in [`CatalogueView::sources`]), and its name there.
+type Key = (usize, String);
+
+/// A line of the list.
+#[derive(Clone, Debug)]
+struct Row {
+    source: usize,
+    entry: Entry,
+}
+
+impl Row {
+    fn key(&self) -> Key {
+        (self.source, self.entry.id.clone())
+    }
+}
+
+/// What a site has answered to the search.
+#[derive(Default)]
+struct Found {
+    pages: Vec<Vec<Entry>>,
+    loading: bool,
+    /// Another page follows.
+    more: bool,
+    total: Option<usize>,
+    error: Option<String>,
+}
+
+/// The answers as one list: the first page of each site, then the second of each... In each, the titles
+/// nearest to `text` first; without a text, the first of every site (their latest), then the second.
+fn merged(found: &[Found], text: &str) -> Vec<Row> {
+    let plain = |title: &str| title.replace('_', " ").trim().to_lowercase();
+    let text = plain(text);
+    let rounds = found
+        .iter()
+        .map(|found| found.pages.len())
+        .max()
+        .unwrap_or(0);
+    let mut rows = Vec::new();
+    for round in 0..rounds {
+        let mut page = Vec::new();
+        for (source, found) in found.iter().enumerate() {
+            for (place, entry) in found.pages.get(round).into_iter().flatten().enumerate() {
+                let title = plain(&entry.title);
+                let far = [
+                    title == text,
+                    title.starts_with(&text),
+                    title.contains(&text),
+                    true,
+                ];
+                let far = far.iter().position(|is| *is);
+                let title = if text.is_empty() {
+                    String::new()
+                } else {
+                    title
+                };
+                // (the same title of several sites together)
+                page.push((
+                    (far.filter(|_| !text.is_empty()), title, place, source),
+                    entry,
+                ));
+            }
+        }
+        page.sort_by(|(a, _), (b, _)| a.cmp(b));
+        rows.extend(page.into_iter().map(|((.., source), entry)| Row {
+            source,
+            entry: entry.clone(),
+        }));
+    }
+    rows
+}
+
+/// How long a line is on the screen before its picture is asked for: a list that flies by asks nothing.
+const SEEN: Duration = Duration::from_millis(350);
+/// The pictures asked for at once: hobbyists' sites answer.
+const TURNS: usize = 2;
+/// A picture of the list: as wide as that at most.
+const THUMBNAIL: u32 = 160;
+
+/// The picture of a line of the list (its sheet's: the lists have none).
+enum Thumbnail {
+    /// On the screen since then.
+    Waiting(Instant),
+    Asked,
+    /// There is none, or it could not be had.
+    None,
+    Here(egui::TextureHandle),
 }
 
 /// What a request to the catalogue has become.
@@ -94,8 +223,15 @@ struct Shared {
     search_id: u64,
     sheet_id: u64,
     run_id: u64,
-    search: Job<Page>,
-    sheet: Job<(String, Sheet)>,
+    /// The answers, a site each, and the list they make.
+    found: Vec<Found>,
+    rows: Arc<Vec<Row>>,
+    sheet: Job<(Key, Sheet)>,
+    /// The sheets read, for their pictures in the list too.
+    sheets: HashMap<Key, Sheet>,
+    /// The pictures of the list that came, and how many are being asked for.
+    thumbnails: Vec<(Key, Option<egui::ColorImage>)>,
+    asking: usize,
     /// The pictures of the sheet that came (address, bytes), the first first.
     screens: Vec<(String, Vec<u8>)>,
     /// What the download running is for, and what the captcha waiting was asked for.
@@ -106,18 +242,17 @@ struct Shared {
     opened: Option<(Action, String, Vec<u8>)>,
 }
 
-/// A window on a catalogue.
+/// The window.
 pub(crate) struct CatalogueView {
-    catalogue: Arc<dyn Catalogue>,
-    fields: Vec<Field>,
+    sources: Vec<Source>,
     shared: Arc<Mutex<Shared>>,
-    /// The form, being edited, and the search it was last started with.
-    query: Query,
-    searched: Option<Query>,
-    page: usize,
-    selected: Option<String>,
+    /// The form, being edited, and what each site was last asked.
+    text: String,
+    searched: Option<Vec<Query>>,
+    selected: Option<Key>,
+    thumbnails: HashMap<Key, Thumbnail>,
     /// The textures of the sheet's pictures, by address.
-    textures: std::collections::HashMap<String, egui::TextureHandle>,
+    textures: HashMap<String, egui::TextureHandle>,
     /// The texture of the captcha, and its bytes' length.
     captcha_texture: Option<(u64, egui::TextureHandle)>,
     captcha_answer: String,
@@ -155,36 +290,34 @@ impl CatalogueView {
         });
     }
 
-    pub fn new(catalogue: Arc<dyn Catalogue>) -> Self {
-        let fields = catalogue.fields();
-        let mut query = Query::default();
-        for field in &fields {
-            if let FieldKind::Choice(values) = &field.kind {
-                if let Some((value, _)) = values.first() {
-                    query.fields.insert(field.key.to_owned(), (*value).to_owned());
-                }
-            }
-        }
+    pub fn online() -> Self {
+        Self::new(sources())
+    }
+
+    fn new(sources: Vec<Source>) -> Self {
         Self {
-            catalogue,
-            fields,
             shared: Arc::new(Mutex::new(Shared {
                 search_id: 0,
                 sheet_id: 0,
                 run_id: 0,
-                search: Job::Idle,
+                found: sources.iter().map(|_| Found::default()).collect(),
+                rows: Arc::default(),
                 sheet: Job::Idle,
+                sheets: HashMap::new(),
+                thumbnails: Vec::new(),
+                asking: 0,
                 screens: Vec::new(),
                 action: Action::Run,
                 captcha_action: Action::Run,
                 run: Run::Idle,
                 opened: None,
             })),
-            query,
+            sources,
+            text: String::new(),
             searched: None,
-            page: 0,
             selected: None,
-            textures: std::collections::HashMap::new(),
+            thumbnails: HashMap::new(),
+            textures: HashMap::new(),
             captcha_texture: None,
             captcha_answer: String::new(),
             key_input: String::new(),
@@ -199,12 +332,24 @@ impl CatalogueView {
         self.shared.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// The site whose own fields are shown, and asked: the only one ticked.
+    fn alone(&self) -> Option<usize> {
+        let mut on = (0..self.sources.len()).filter(|at| self.sources[*at].on);
+        on.next().filter(|_| on.next().is_none())
+    }
+
     /// Whether the form asks nothing: no text, no field typed (a choice always has a value).
     fn form_is_empty(&self) -> bool {
-        self.query.text.trim().is_empty()
-            && self.fields.iter().all(|field| {
-                matches!(field.kind, FieldKind::Choice(_)) || self.query.field(field.key).trim().is_empty()
+        let typed = |source: &Source| {
+            source.fields.iter().any(|field| {
+                matches!(field.kind, FieldKind::Text)
+                    && source
+                        .values
+                        .get(field.key)
+                        .is_some_and(|value| !value.trim().is_empty())
             })
+        };
+        self.text.trim().is_empty() && !self.alone().is_some_and(|at| typed(&self.sources[at]))
     }
 
     /// What is asked of the network and not answered yet is no more waited for: its answer is
@@ -214,9 +359,10 @@ impl CatalogueView {
         shared.search_id += 1;
         shared.sheet_id += 1;
         shared.run_id += 1;
-        if shared.search.is_loading() {
-            shared.search = Job::Idle;
-        }
+        shared
+            .found
+            .iter_mut()
+            .for_each(|found| found.loading = false);
         if shared.sheet.is_loading() {
             shared.sheet = Job::Idle;
         }
@@ -226,85 +372,247 @@ impl CatalogueView {
         shared.opened = None;
     }
 
-    /// Ask the catalogue for page `page` of what the form says.
-    fn search(&mut self, ctx: &egui::Context, page: usize) {
-        self.search_of(ctx, self.query.clone(), page);
+    /// What the form says, asked to the sites ticked.
+    fn search(&mut self, ctx: &egui::Context) {
+        {
+            let mut shared = self.lock();
+            shared.search_id += 1;
+            shared
+                .found
+                .iter_mut()
+                .for_each(|found| *found = Found::default());
+            shared.rows = Arc::default();
+        }
+        let alone = self.alone();
+        // (a site's own fields are out of sight when other sites are asked too)
+        let fields = |(at, source): (usize, &Source)| {
+            if alone == Some(at) {
+                source.values.clone()
+            } else {
+                source.defaults()
+            }
+        };
+        let fields = self.sources.iter().enumerate().map(fields);
+        self.searched = Some(
+            fields
+                .map(|fields| Query {
+                    text: self.text.clone(),
+                    fields,
+                })
+                .collect(),
+        );
+        self.thumbnails.clear();
+        for at in 0..self.sources.len() {
+            if self.sources[at].on && !self.sources[at].needs_key() {
+                self.ask(ctx, at);
+            }
+        }
     }
 
-    /// The window, on `catalogue` from now on.
+    /// The next page of every site that has one.
+    fn more(&mut self, ctx: &egui::Context) {
+        let next: Vec<usize> = {
+            let shared = self.lock();
+            let has = |found: &Found| found.more && !found.loading;
+            shared
+                .found
+                .iter()
+                .enumerate()
+                .filter(|(_, found)| has(found))
+                .map(|(at, _)| at)
+                .collect()
+        };
+        next.into_iter().for_each(|at| self.ask(ctx, at));
+    }
+
+    /// The next page of the site `at`, of the search made (the form may have been edited since).
+    fn ask(&mut self, ctx: &egui::Context, at: usize) {
+        let Some(query) = self.searched.as_ref().map(|queries| queries[at].clone()) else {
+            return;
+        };
+        let (id, page) = {
+            let mut shared = self.lock();
+            shared.found[at].loading = true;
+            (shared.search_id, shared.found[at].pages.len())
+        };
+        let (catalogue, shared, ctx) = (
+            self.sources[at].catalogue.clone(),
+            self.shared.clone(),
+            ctx.clone(),
+        );
+        std::thread::spawn(move || {
+            let result = catalogue.search(&query, page);
+            let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
+            if shared.search_id == id {
+                let found = &mut shared.found[at];
+                found.loading = false;
+                match result {
+                    Ok(mut page) => {
+                        let mut known: HashSet<String> = found
+                            .pages
+                            .iter()
+                            .flatten()
+                            .map(|entry| entry.id.clone())
+                            .collect();
+                        page.entries.retain(|entry| known.insert(entry.id.clone()));
+                        found.more = page.more && !page.entries.is_empty();
+                        found.total = page.total;
+                        found.pages.push(page.entries);
+                    }
+                    // (not asked again and again by a list at its end)
+                    Err(error) => (found.more, found.error) = (false, Some(error)),
+                }
+                shared.rows = merged(&shared.found, &query.text).into();
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    /// The window, on `catalogue` in the place of the site of the same name.
     #[cfg(test)]
     pub(crate) fn set_catalogue(&mut self, catalogue: Arc<dyn Catalogue>) {
-        self.catalogue = catalogue;
+        let source = self
+            .sources
+            .iter_mut()
+            .find(|source| source.catalogue.name() == catalogue.name());
+        source.expect("one of the sites").catalogue = catalogue;
     }
 
-    /// Search `text` and open the production titled `title` (else the first one), its picture
-    /// come: for a picture of the window.
+    /// Search `text` and open the production titled `title` (else the first one), the pictures come:
+    /// for a picture of the window. What each site that failed said.
     #[cfg(test)]
-    pub(crate) fn prepare(&mut self, text: &str, title: &str) -> Result<(), String> {
+    pub(crate) fn prepare(&mut self, text: &str, title: &str) -> Result<Vec<String>, String> {
         let ctx = egui::Context::default();
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let wait = || {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            start.elapsed() < std::time::Duration::from_secs(60)
+            std::thread::sleep(Duration::from_millis(50));
+            start.elapsed() < Duration::from_secs(60)
         };
-        self.query.text = text.to_owned();
-        self.search(&ctx, 0);
-        while self.lock().search.is_loading() && wait() {}
-        let entry = match &self.lock().search {
-            Job::Done(page) => page
-                .entries
+        self.text = text.to_owned();
+        self.search(&ctx);
+        while self.lock().found.iter().any(|found| found.loading) && wait() {}
+        let (rows, errors) = {
+            let shared = self.lock();
+            let errors = shared
+                .found
                 .iter()
-                .find(|entry| entry.title.eq_ignore_ascii_case(title))
-                .or(page.entries.first())
-                .cloned()
-                .ok_or("nothing found")?,
-            Job::Failed(error) => return Err(error.clone()),
-            _ => return Err("no answer".into()),
+                .filter_map(|found| found.error.clone())
+                .collect::<Vec<_>>();
+            (shared.rows.clone(), errors)
         };
-        self.select(&ctx, &entry);
+        let named = rows
+            .iter()
+            .find(|row| row.entry.title.eq_ignore_ascii_case(title));
+        let row = named
+            .or(rows.first())
+            .cloned()
+            .ok_or_else(|| format!("nothing found {errors:?}"))?;
+        self.select(&ctx, row.key());
         while self.lock().sheet.is_loading() && wait() {}
+        for row in rows.iter().take(12) {
+            while self.lock().asking >= TURNS && wait() {}
+            self.ask_thumbnail(&ctx, row.key());
+        }
+        while self.lock().asking > 0 && wait() {}
         let pictures = match &self.lock().sheet {
             Job::Done((_, sheet)) => sheet.screenshot.is_some(),
             Job::Failed(error) => return Err(error.clone()),
             _ => return Err("no answer".into()),
         };
         while pictures && self.lock().screens.is_empty() && wait() {}
-        Ok(())
+        Ok(errors)
     }
 
-    /// Another page of the search already made (the form may have been edited since).
-    fn search_page(&mut self, ctx: &egui::Context, page: usize) {
-        let query = self.searched.clone().unwrap_or_else(|| self.query.clone());
-        self.search_of(ctx, query, page);
-    }
-
-    fn search_of(&mut self, ctx: &egui::Context, query: Query, page: usize) {
-        self.page = page;
-        self.searched = Some(query.clone());
-        let id = {
+    /// The picture of a line of the list, asked for (its sheet says where it is).
+    fn ask_thumbnail(&mut self, ctx: &egui::Context, key: Key) {
+        self.thumbnails.insert(key.clone(), Thumbnail::Asked);
+        let sheet = {
             let mut shared = self.lock();
-            shared.search_id += 1;
-            shared.search = Job::Loading;
-            shared.search_id
+            shared.asking += 1;
+            shared.sheets.get(&key).cloned()
         };
-        let (catalogue, shared, ctx) = (self.catalogue.clone(), self.shared.clone(), ctx.clone());
+        let (catalogue, shared, ctx) = (
+            self.sources[key.0].catalogue.clone(),
+            self.shared.clone(),
+            ctx.clone(),
+        );
         std::thread::spawn(move || {
-            let result = catalogue.search(&query, page);
-            let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
-            if shared.search_id == id {
-                shared.search = match result {
-                    Ok(found) => Job::Done(found),
-                    Err(error) => Job::Failed(error),
+            let sheet = sheet.map_or_else(|| catalogue.sheet(&key.1), Ok).ok();
+            let url = sheet.as_ref().and_then(|sheet| sheet.screenshot.as_ref());
+            let picture =
+                url.and_then(|url| image::load_from_memory(&catalogue.image(url).ok()?).ok());
+            let picture = picture.map(|picture| {
+                let picture = picture.to_rgba8();
+                let (wide, high) = picture.dimensions();
+                let small = if wide > THUMBNAIL {
+                    image::imageops::thumbnail(
+                        &picture,
+                        THUMBNAIL,
+                        (high * THUMBNAIL / wide).max(1),
+                    )
+                } else {
+                    picture
                 };
+                let size = [small.width() as usize, small.height() as usize];
+                egui::ColorImage::from_rgba_unmultiplied(size, small.as_raw())
+            });
+            let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
+            shared.asking -= 1;
+            if let Some(sheet) = sheet {
+                shared.sheets.insert(key.clone(), sheet);
             }
+            shared.thumbnails.push((key, picture));
             ctx.request_repaint();
         });
     }
 
-    /// Show the sheet of `entry`.
-    fn select(&mut self, ctx: &egui::Context, entry: &Entry) {
-        self.selected = Some(entry.id.clone());
-        let id = {
+    /// The pictures of the lines `seen`, asked for when they stay on the screen.
+    fn thumbnails_of(&mut self, ctx: &egui::Context, seen: &[Key]) {
+        let (come, asking) = {
+            let mut shared = self.lock();
+            (std::mem::take(&mut shared.thumbnails), shared.asking)
+        };
+        for (key, picture) in come {
+            let name = format!("catalogue-thumbnail-{}-{}", key.0, key.1);
+            let shown = picture.map(|picture| {
+                Thumbnail::Here(ctx.load_texture(name, picture, egui::TextureOptions::LINEAR))
+            });
+            self.thumbnails
+                .insert(key, shown.unwrap_or(Thumbnail::None));
+        }
+        let now = Instant::now();
+        self.thumbnails.retain(|key, thumbnail| {
+            !matches!(thumbnail, Thumbnail::Waiting(_)) || seen.contains(key)
+        });
+        let mut free = TURNS.saturating_sub(asking);
+        for key in seen {
+            let since = match self
+                .thumbnails
+                .entry(key.clone())
+                .or_insert(Thumbnail::Waiting(now))
+            {
+                Thumbnail::Waiting(since) => *since,
+                _ => continue,
+            };
+            if free > 0 && now.duration_since(since) >= SEEN {
+                free -= 1;
+                self.ask_thumbnail(ctx, key.clone());
+            } else if free > 0 {
+                ctx.request_repaint_after(SEEN);
+            }
+        }
+    }
+
+    /// The site of the production selected.
+    fn of_selected(&self) -> Arc<dyn Catalogue> {
+        let at = self.selected.as_ref().map_or(0, |(at, _)| *at);
+        self.sources[at].catalogue.clone()
+    }
+
+    /// Show the sheet of `key`.
+    fn select(&mut self, ctx: &egui::Context, key: Key) {
+        self.selected = Some(key.clone());
+        let (id, known) = {
             let mut shared = self.lock();
             shared.sheet_id += 1;
             shared.sheet = Job::Loading;
@@ -312,15 +620,14 @@ impl CatalogueView {
             // a download or a captcha of the production left is not this one's
             shared.run_id += 1;
             shared.run = Run::Idle;
-            shared.sheet_id
+            (shared.sheet_id, shared.sheets.get(&key).cloned())
         };
         self.textures.clear();
         self.captcha_texture = None;
         self.captcha_answer.clear();
-        let (catalogue, shared, entry_id, ctx) =
-            (self.catalogue.clone(), self.shared.clone(), entry.id.clone(), ctx.clone());
+        let (catalogue, shared, ctx) = (self.of_selected(), self.shared.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let result = catalogue.sheet(&entry_id);
+            let result = known.map_or_else(|| catalogue.sheet(&key.1), Ok);
             let urls: Vec<String> = result
                 .as_ref()
                 .ok()
@@ -333,7 +640,7 @@ impl CatalogueView {
                     return;
                 }
                 shared.sheet = match result {
-                    Ok(sheet) => Job::Done((entry_id, sheet)),
+                    Ok(sheet) => Job::Done((key, sheet)),
                     Err(error) => Job::Failed(error),
                 };
             }
@@ -360,7 +667,7 @@ impl CatalogueView {
             shared.run = Run::Downloading(link.label.clone());
             shared.run_id
         };
-        let (catalogue, shared, ctx) = (self.catalogue.clone(), self.shared.clone(), ctx.clone());
+        let (catalogue, shared, ctx) = (self.of_selected(), self.shared.clone(), ctx.clone());
         std::thread::spawn(move || {
             let result = catalogue.resolve(&link);
             finish(&shared, id, result);
@@ -378,7 +685,7 @@ impl CatalogueView {
             shared.run_id
         };
         let answer = std::mem::take(&mut self.captcha_answer);
-        let (catalogue, shared, ctx) = (self.catalogue.clone(), self.shared.clone(), ctx.clone());
+        let (catalogue, shared, ctx) = (self.of_selected(), self.shared.clone(), ctx.clone());
         std::thread::spawn(move || {
             let result = catalogue.answer(&captcha, &answer);
             finish(&shared, id, result);
@@ -416,59 +723,118 @@ impl CatalogueView {
         }
     }
 
-    /// The form: the text, the catalogue's other fields, Search.
+    /// The form: the text, the sites, the fields of the one that is alone. Whether to search.
     fn form(&mut self, ui: &mut egui::Ui) -> bool {
         let mut go = false;
         ui.horizontal_wrapped(|ui| {
             let text = ui.add(
-                egui::TextEdit::singleline(&mut self.query.text)
+                egui::TextEdit::singleline(&mut self.text)
                     .hint_text("title, group…")
                     .desired_width(220.0),
             );
-            if crate::ui::widgets::submitted(&text) {
-                go = true;
-            }
-            for field in &self.fields {
-                if let FieldKind::Choice(values) = &field.kind {
-                    let current = self.query.fields.get(field.key).cloned().unwrap_or_default();
-                    let shown = values
-                        .iter()
-                        .find(|(value, _)| *value == current)
-                        .map_or("", |(_, label)| *label);
-                    egui::ComboBox::from_label(field.label)
-                        .selected_text(shown)
-                        .show_ui(ui, |ui| {
-                            for (value, label) in values {
-                                let mut chosen = current.clone();
-                                if ui.selectable_value(&mut chosen, (*value).to_owned(), *label).changed() {
-                                    self.query.fields.insert(field.key.to_owned(), chosen);
-                                    go = true;
-                                }
-                            }
-                        });
-                } else {
-                    let value = self.query.fields.entry(field.key.to_owned()).or_default();
-                    ui.label(field.label);
-                    let edit = ui.add(egui::TextEdit::singleline(value).desired_width(120.0));
-                    if crate::ui::widgets::submitted(&edit) {
-                        go = true;
-                    }
+            go |= crate::ui::widgets::submitted(&text);
+            go |= ui
+                .button("Search")
+                .on_hover_text("With no text: the first of each site's own list")
+                .clicked();
+            ui.separator();
+            for (label, shelf) in [
+                ("Demos", Some(Shelf::Demos)),
+                ("Games", Some(Shelf::Games)),
+                ("All", None),
+            ] {
+                let wanted = |source: &Source| {
+                    shelf.is_none_or(|shelf| source.shelf == shelf) && !source.needs_key()
+                };
+                let chosen = self
+                    .sources
+                    .iter()
+                    .all(|source| source.on == wanted(source));
+                if ui
+                    .selectable_label(chosen, label)
+                    .on_hover_text("The sites that have them")
+                    .clicked()
+                    && !chosen
+                {
+                    self.sources
+                        .iter_mut()
+                        .for_each(|source| source.on = wanted(source));
+                    go |= self.searched.is_some();
                 }
             }
-            if ui.button("Search").clicked() {
-                go = true;
+        });
+        let found: Vec<(bool, String)> = {
+            let shared = self.lock();
+            let count = |found: &Found| match (
+                found.total,
+                found.pages.iter().map(Vec::len).sum::<usize>(),
+            ) {
+                _ if found.pages.is_empty() => String::new(),
+                (Some(total), _) => format!(" ({total})"),
+                (None, here) => format!(" ({here}{})", if found.more { "+" } else { "" }),
+            };
+            shared
+                .found
+                .iter()
+                .map(|found| (found.loading, count(found)))
+                .collect()
+        };
+        ui.horizontal_wrapped(|ui| {
+            for (at, (loading, count)) in found.into_iter().enumerate() {
+                let source = &mut self.sources[at];
+                let label = egui::RichText::new(format!("{}{count}", source.catalogue.name()))
+                    .color(tag(ui, at));
+                if ui.checkbox(&mut source.on, label).changed() {
+                    go |= self.searched.is_some();
+                }
+                if loading {
+                    ui.add(egui::Spinner::new().size(12.0));
+                }
+            }
+            if let Some(at) = self.alone() {
+                let source = &mut self.sources[at];
+                for field in &source.fields {
+                    go |= field_ui(
+                        ui,
+                        field,
+                        source.values.entry(field.key.to_owned()).or_default(),
+                    );
+                }
             }
         });
         go
     }
 
-    /// The form of the secret (an API key) the catalogue needs and does not have yet.
-    fn key_form(&mut self, ui: &mut egui::Ui) {
-        let Some(need) = self.catalogue.secret() else { return };
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-        ui.heading(format!("{} needs {}", self.catalogue.name(), need.what));
+    /// The form of the secret (an API key) that a site ticked needs and does not have, or refused.
+    /// Whether it was given.
+    fn key_form(&mut self, ui: &mut egui::Ui) -> bool {
+        let refused: Vec<bool> = {
+            let shared = self.lock();
+            shared
+                .found
+                .iter()
+                .map(|found| {
+                    found
+                        .error
+                        .as_ref()
+                        .is_some_and(|error| error.starts_with(NEEDS_KEY))
+                })
+                .collect()
+        };
+        let source = self
+            .sources
+            .iter()
+            .zip(refused)
+            .find(|(source, refused)| source.on && (*refused || source.needs_key()));
+        let Some((name, need)) = source
+            .and_then(|(source, _)| Some((source.catalogue.name(), source.catalogue.secret()?)))
+        else {
+            return false;
+        };
+        let mut given = false;
         ui.horizontal_wrapped(|ui| {
-            ui.label("Create one on");
+            ui.strong(format!("{name} needs {}:", need.what));
+            ui.label("create one on");
             ui.hyperlink(need.help_url);
             ui.label("and paste it here; it is kept in your configuration folder, for you only.");
         });
@@ -479,7 +845,7 @@ impl CatalogueView {
                 match cpclib_amstrad_database::secrets::set(need.name, &secret) {
                     Ok(()) => {
                         self.key_error.clear();
-                        self.searched = None;
+                        given = true;
                     }
                     Err(error) => self.key_error = error,
                 }
@@ -488,71 +854,78 @@ impl CatalogueView {
         if !self.key_error.is_empty() {
             crate::ui::widgets::error(ui, &self.key_error);
         }
+        given
     }
 
-    /// The list of productions, with its pages.
+    /// The list of productions: the next pages come as its end does.
     fn list(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let (entries, number, more, total, failed, loading) = {
+        let (rows, loading, errors) = {
             let shared = self.lock();
-            match &shared.search {
-                Job::Done(page) => {
-                    (page.entries.clone(), page.number, page.more, page.total, None, false)
-                }
-                Job::Failed(error) => (Vec::new(), self.page, false, None, Some(error.clone()), false),
-                Job::Loading => (Vec::new(), self.page, false, None, None, true),
-                Job::Idle => (Vec::new(), self.page, false, None, None, false),
-            }
+            let errors = shared
+                .found
+                .iter()
+                .enumerate()
+                .filter_map(|(at, found)| Some((at, found.error.clone()?)));
+            (
+                shared.rows.clone(),
+                shared.found.iter().any(|found| found.loading),
+                errors.collect::<Vec<_>>(),
+            )
         };
-        if let Some(error) = &failed {
-            crate::ui::widgets::error(ui, error);
+        for (at, error) in errors
+            .iter()
+            .filter(|(_, error)| !error.starts_with(NEEDS_KEY))
+        {
+            crate::ui::widgets::error(
+                ui,
+                format!("{}: {error}", self.sources[*at].catalogue.name()),
+            );
         }
-        ui.horizontal(|ui| {
-            if ui.add_enabled(number > 0 && !loading, egui::Button::new("Previous")).clicked() {
-                self.search_page(ctx, number - 1);
-            }
-            ui.label(match total {
-                Some(total) => format!("page {} · {total} productions", number + 1),
-                None => format!("page {}", number + 1),
-            });
-            if ui.add_enabled(more && !loading, egui::Button::new("Next")).clicked() {
-                self.search_page(ctx, number + 1);
-            }
+        if rows.is_empty() {
             if loading {
                 ui.spinner();
+            } else if !self.sources.iter().any(|source| source.on) {
+                ui.weak("No site is ticked.");
+            } else if self.searched.is_none() {
+                ui.weak("Type a title or a group, or Search for the first of each site.");
+            } else if errors.is_empty() {
+                ui.weak("Nothing found.");
             }
-        });
-        crate::ui::widgets::rule(ui);
-        // a fixed height: a text too long for its row scrolls (the hovered and the selected row)
-        // or ends with an ellipsis, it does not make the row taller
-        let row_height =
-            ui.text_style_height(&egui::TextStyle::Body) + ui.text_style_height(&egui::TextStyle::Small) + 8.0;
+        }
         let mut clicked = None;
-        let drawn = std::cell::Cell::new(0);
-        egui::ScrollArea::vertical().id_salt("catalogue-list").auto_shrink([false, false]).show_rows(
-            ui,
-            row_height,
-            entries.len(),
-            |ui, rows| {
-                drawn.set(rows.end - rows.start);
-                for index in rows {
-                    let entry = &entries[index];
-                    let selected = self.selected.as_deref() == Some(entry.id.as_str());
-                    if list_row(ui, row_height, selected, entry).clicked() {
-                        clicked = Some(entry.clone());
+        let mut drawn = 0..0;
+        // (from the top again for another search)
+        let search = self.lock().search_id;
+        egui::ScrollArea::vertical()
+            .id_salt(("catalogue-list", search))
+            .auto_shrink([false, false])
+            .show_rows(ui, ROW, rows.len(), |ui, range| {
+                drawn = range.clone();
+                for row in &rows[range] {
+                    let key = row.key();
+                    let selected = self.selected.as_ref() == Some(&key);
+                    let picture = match self.thumbnails.get(&key) {
+                        Some(Thumbnail::Here(texture)) => Some(texture),
+                        _ => None,
+                    };
+                    let site = (
+                        self.sources[row.source].catalogue.name(),
+                        tag(ui, row.source),
+                    );
+                    if list_row(ui, ROW, selected, &row.entry, picture, site).clicked() {
+                        clicked = Some(key);
                     }
                 }
             },
         );
-        self.rows_shown = drawn.get();
-        if let Some(entry) = clicked {
-            self.select(ctx, &entry);
+        self.rows_shown = drawn.len();
+        let seen: Vec<Key> = rows[drawn.clone()].iter().map(Row::key).collect();
+        self.thumbnails_of(ctx, &seen);
+        if !rows.is_empty() && drawn.end + 5 >= rows.len() {
+            self.more(ctx);
         }
-        if entries.is_empty() && !loading && failed.is_none() {
-            ui.weak(if self.searched.is_some() {
-                "Nothing found."
-            } else {
-                "Type a title or a group, or Search for all of them."
-            });
+        if let Some(key) = clicked {
+            self.select(ctx, key);
         }
     }
 
@@ -755,9 +1128,58 @@ impl CatalogueView {
     }
 }
 
-/// One line of the list: the title and under it the authors, the kind and the date, on a fixed
-/// height.
-fn list_row(ui: &mut egui::Ui, height: f32, selected: bool, entry: &Entry) -> egui::Response {
+/// A catalogue's error that asks for its key.
+const NEEDS_KEY: &str = "needs-key:";
+
+/// The height of a line of the list, its picture's too.
+const ROW: f32 = 46.0;
+
+/// The colour of the site `at`, in the form and in the list.
+fn tag(ui: &egui::Ui, at: usize) -> egui::Color32 {
+    let hue = [0.0, 0.1, 0.35, 0.55, 0.8][at % 5];
+    let (saturation, value) = if ui.visuals().dark_mode {
+        (0.45, 0.95)
+    } else {
+        (0.9, 0.55)
+    };
+    egui::ecolor::Hsva::new(hue, saturation, value, 1.0).into()
+}
+
+/// A field of a site's own form. Whether to search.
+fn field_ui(ui: &mut egui::Ui, field: &Field, value: &mut String) -> bool {
+    let FieldKind::Choice(choices) = &field.kind else {
+        ui.label(field.label);
+        let edit = ui.add(egui::TextEdit::singleline(value).desired_width(120.0));
+        return crate::ui::widgets::submitted(&edit);
+    };
+    let shown = choices
+        .iter()
+        .find(|(choice, _)| choice == value)
+        .map_or("", |(_, label)| *label);
+    let mut go = false;
+    egui::ComboBox::from_label(field.label)
+        .selected_text(shown)
+        .show_ui(ui, |ui| {
+            for (choice, label) in choices {
+                go |= ui
+                    .selectable_value(value, (*choice).to_owned(), *label)
+                    .changed();
+            }
+        });
+    go
+}
+
+/// One line of the list: the picture, the title and under it the site, the authors, the kind and the
+/// date, on a fixed height: a text too long scrolls (the hovered and the selected row) or ends with an
+/// ellipsis.
+fn list_row(
+    ui: &mut egui::Ui,
+    height: f32,
+    selected: bool,
+    entry: &Entry,
+    picture: Option<&egui::TextureHandle>,
+    (site, colour): (&str, egui::Color32),
+) -> egui::Response {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::click());
     if !ui.is_rect_visible(rect) {
@@ -775,8 +1197,28 @@ fn list_row(ui: &mut egui::Ui, height: f32, selected: bool, entry: &Entry) -> eg
         .copied()
         .collect::<Vec<_>>()
         .join(" · ");
-    let area = rect.shrink2(egui::vec2(4.0, 3.0));
     let painter = ui.painter().clone();
+    // (a CPC's screen; the blue of an empty one before its picture is there, or if there is none)
+    let screen = egui::Rect::from_min_size(
+        rect.min + egui::vec2(3.0, 3.0),
+        egui::vec2((height - 6.0) * 4.0 / 3.0, height - 6.0),
+    );
+    painter.rect_filled(screen, 2.0, egui::Color32::from_rgb(0x12, 0x12, 0x4A));
+    if let Some(picture) = picture {
+        let size = picture.resolution_vec2();
+        let size = size * (screen.width() / size.x).min(screen.height() / size.y);
+        let whole = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+        painter.image(
+            picture.id(),
+            egui::Rect::from_center_size(screen.center(), size),
+            whole,
+            egui::Color32::WHITE,
+        );
+    }
+    let area = egui::Rect::from_min_max(
+        egui::pos2(screen.right() + 6.0, rect.top() + 5.0),
+        rect.max - egui::vec2(4.0, 3.0),
+    );
     let moving = selected || response.hovered();
     let time = ui.input(|i| i.time);
     let body = egui::TextStyle::Body.resolve(ui.style());
@@ -785,6 +1227,14 @@ fn list_row(ui: &mut egui::Ui, height: f32, selected: bool, entry: &Entry) -> eg
     // each line scrolls (or ends with an ellipsis) in the width of the row
     let (height, first) = marquee::paint_line(&painter, area, &entry.title, body, strong, moving, time);
     let below = egui::Rect::from_min_max(egui::pos2(area.left(), area.top() + height), area.max);
+    let site = painter.text(
+        below.min,
+        egui::Align2::LEFT_TOP,
+        site,
+        small.clone(),
+        colour,
+    );
+    let below = below.with_min_x(site.right() + 6.0);
     let (_, second) = marquee::paint_line(&painter, below, &detail, small, weak, moving, time);
     if first || second {
         ui.ctx().request_repaint();
@@ -865,21 +1315,31 @@ fn finish(shared: &Mutex<Shared>, id: u64, result: Result<Resolved, String>) {
 
 impl ViewWindow for CatalogueView {
     fn save(&self) -> serde_json::Value {
-        serde_json::json!({ "text": self.query.text, "fields": self.query.fields })
+        let sources = self.sources.iter().map(|source| {
+            let saved = serde_json::json!({ "on": source.on, "fields": source.values });
+            (source.catalogue.name().to_owned(), saved)
+        });
+        serde_json::json!({ "text": self.text, "sources": sources.collect::<serde_json::Map<_, _>>() })
     }
     fn load(&mut self, saved: &serde_json::Value) {
         if let Some(text) = saved["text"].as_str() {
-            self.query.text = text.to_owned();
+            self.text = text.to_owned();
         }
-        // (the fields the catalogue has now: a choice it no longer offers is left as it is)
-        for field in &self.fields {
-            let Some(value) = saved["fields"][field.key].as_str() else { continue };
-            let offered = match &field.kind {
-                FieldKind::Choice(values) => values.iter().any(|(known, _)| *known == value),
-                _ => true,
-            };
-            if offered {
-                self.query.fields.insert(field.key.to_owned(), value.to_owned());
+        for source in &mut self.sources {
+            let saved = &saved["sources"][source.catalogue.name()];
+            source.on = saved["on"].as_bool().unwrap_or(source.on);
+            // (the fields the catalogue has now: a choice it no longer offers is left as it is)
+            for field in &source.fields {
+                let Some(value) = saved["fields"][field.key].as_str() else {
+                    continue;
+                };
+                let offered = match &field.kind {
+                    FieldKind::Choice(values) => values.iter().any(|(known, _)| *known == value),
+                    FieldKind::Text => true,
+                };
+                if offered {
+                    source.values.insert(field.key.to_owned(), value.to_owned());
+                }
             }
         }
     }
@@ -891,20 +1351,13 @@ impl ViewWindow for CatalogueView {
         if let Some((action, name, data)) = opened {
             self.act_on(cx, action, name, data);
         }
-        // the secret the catalogue needs and has not: its form first
-        let needs_key = self.catalogue.secret().is_some_and(|need| cpclib_amstrad_database::secrets::get(need.name).is_none());
-        let key_refused = matches!(&self.lock().search, Job::Failed(error) if error.starts_with("needs-key:"));
-        if needs_key || key_refused {
-            self.key_form(ui);
-            return;
-        }
         // nothing is asked of the network before the user asks: a window opened searches only
         // what its form already says
-        if self.searched.is_none() && !self.form_is_empty() {
-            self.search(&ctx, 0);
-        }
-        if self.form(ui) {
-            self.search(&ctx, 0);
+        let mut go = self.searched.is_none() && !self.form_is_empty();
+        go |= self.form(ui);
+        go |= self.key_form(ui);
+        if go {
+            self.search(&ctx);
         }
         crate::ui::widgets::rule(ui);
         self.panes(ui, &ctx);
@@ -916,13 +1369,14 @@ impl ViewWindow for CatalogueView {
 
     fn forget_textures(&mut self) {
         self.textures.clear();
+        self.thumbnails.clear();
         self.captcha_texture = None;
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use cpclib_amstrad_database::catalogue::Page;
 
     use super::*;
 
@@ -933,7 +1387,34 @@ mod tests {
         fn name(&self) -> &'static str {
             "Fake"
         }
+        fn fields(&self) -> Vec<Field> {
+            vec![
+                Field {
+                    key: "type",
+                    label: "Type",
+                    kind: FieldKind::Choice(vec![("", "all"), ("1", "demo")]),
+                },
+                Field {
+                    key: "year",
+                    label: "Year",
+                    kind: FieldKind::Text,
+                },
+            ]
+        }
         fn search(&self, query: &Query, page: usize) -> Result<Page, String> {
+            if query.field("type") == "1" {
+                let entry = Entry {
+                    id: "demo".into(),
+                    title: "Demo".into(),
+                    ..Default::default()
+                };
+                return Ok(Page {
+                    entries: vec![entry],
+                    number: page,
+                    more: false,
+                    total: None,
+                });
+            }
             if query.text == "boom" {
                 return Err("the network is down".into());
             }
@@ -973,6 +1454,71 @@ mod tests {
         }
     }
 
+    /// Another site, with one production.
+    struct Other;
+
+    impl Catalogue for Other {
+        fn name(&self) -> &'static str {
+            "Other"
+        }
+        fn search(&self, query: &Query, page: usize) -> Result<Page, String> {
+            let entry = Entry {
+                id: "one".into(),
+                title: "One more".into(),
+                ..Default::default()
+            };
+            let entries = if query.text == "none" {
+                Vec::new()
+            } else {
+                vec![entry]
+            };
+            Ok(Page {
+                entries,
+                number: page,
+                more: false,
+                total: Some(1),
+            })
+        }
+        fn sheet(&self, _: &str) -> Result<Sheet, String> {
+            Ok(Sheet {
+                title: "the other's".into(),
+                screenshot: Some("picture".into()),
+                ..Default::default()
+            })
+        }
+        fn resolve(&self, _: &Link) -> Result<Resolved, String> {
+            Err("no file".into())
+        }
+        fn image(&self, _: &str) -> Result<Vec<u8>, String> {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::new_rgba8(320, 200)
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .unwrap();
+            Ok(bytes.into_inner())
+        }
+    }
+
+    fn view() -> CatalogueView {
+        CatalogueView::new(vec![
+            Source::new(Shelf::Demos, Arc::new(Fake)),
+            Source::new(Shelf::Games, Arc::new(Other)),
+        ])
+    }
+
+    fn answered(view: &CatalogueView) {
+        wait("the answers", || {
+            !view.lock().found.iter().any(|found| found.loading)
+        });
+    }
+
+    fn titles(view: &CatalogueView) -> Vec<(usize, String)> {
+        view.lock()
+            .rows
+            .iter()
+            .map(|row| (row.source, row.entry.title.clone()))
+            .collect()
+    }
+
     fn wait(what: &str, mut done: impl FnMut() -> bool) {
         let start = Instant::now();
         while !done() {
@@ -984,15 +1530,19 @@ mod tests {
     #[test]
     fn the_window_lays_the_list_and_the_sheet_out_in_columns() {
         let ctx = egui::Context::default();
-        let mut view = CatalogueView::new(Arc::new(Fake));
+        let mut view = view();
         let entries: Vec<Entry> = (0..30)
             .map(|i| Entry { id: i.to_string(), title: format!("Production {i}"), ..Default::default() })
             .collect();
         {
             let mut shared = view.lock();
-            shared.search = Job::Done(Page { entries, number: 0, more: true, total: Some(90) });
+            let rows = entries
+                .into_iter()
+                .map(|entry| Row { source: 0, entry })
+                .collect::<Vec<_>>();
+            shared.rows = rows.into();
             shared.sheet = Job::Done((
-                "1".into(),
+                (0, "1".into()),
                 Sheet {
                     title: "A production with a title".into(),
                     authors: vec!["First".into(), "Second".into()],
@@ -1005,7 +1555,7 @@ mod tests {
                 },
             ));
         }
-        view.selected = Some("1".into());
+        view.selected = Some((0, "1".into()));
         // the window of the desktop: 1000 x 700
         for _ in 0..3 {
             let input = egui::RawInput {
@@ -1046,7 +1596,11 @@ mod tests {
             ctx.run_ui(input, |root| {
                 egui::CentralPanel::default().show(root, |ui| {
                     for entry in &entries {
-                        heights.push(list_row(ui, 36.0, false, entry).rect.height());
+                        heights.push(
+                            list_row(ui, 36.0, false, entry, None, ("NVG", egui::Color32::RED))
+                                .rect
+                                .height(),
+                        );
                     }
                 });
             })
@@ -1056,52 +1610,126 @@ mod tests {
         assert!(heights.iter().all(|h| *h == 36.0), "{heights:?}");
     }
 
+    /// The sites' answers are one list: the titles nearest to the text first, a page after the other.
     #[test]
-    fn a_search_pages_and_a_failure_is_shown() {
+    fn the_answers_are_one_list() {
         let ctx = egui::Context::default();
-        let mut view = CatalogueView::new(Arc::new(Fake));
-        view.search(&ctx, 0);
-        wait("the first page", || matches!(view.lock().search, Job::Done(_)));
-        {
-            let shared = view.lock();
-            match &shared.search {
-                Job::Done(page) => assert_eq!((page.entries.len(), page.more), (2, true)),
-                _ => unreachable!(),
-            }
-        }
-        view.search(&ctx, 1);
-        wait("the second page", || matches!(&view.lock().search, Job::Done(p) if p.number == 1));
-        view.query.text = "boom".into();
-        view.search(&ctx, 0);
-        wait("the failure", || matches!(view.lock().search, Job::Failed(_)));
+        let mut view = view();
+        view.text = "one".into();
+        view.search(&ctx);
+        answered(&view);
+        let row = |source: usize, title: &str| (source, title.to_owned());
+        assert_eq!(
+            titles(&view),
+            [row(0, "ONE"), row(1, "One more"), row(0, "TWO")]
+        );
+        // edited, not searched: the next page is of the search made, and of the site that has one
+        view.text = "boom".into();
+        view.more(&ctx);
+        answered(&view);
+        assert_eq!(
+            titles(&view),
+            [
+                row(0, "ONE"),
+                row(1, "One more"),
+                row(0, "TWO"),
+                row(0, "SLOW")
+            ]
+        );
+        // no text: the first of each site, then the second
+        view.text.clear();
+        view.search(&ctx);
+        answered(&view);
+        assert_eq!(
+            titles(&view),
+            [row(0, "ONE"), row(1, "One more"), row(0, "TWO")]
+        );
     }
 
     #[test]
-    fn the_next_page_is_of_the_search_made_not_of_the_form_edited() {
+    fn a_site_that_fails_or_is_not_ticked_leaves_the_others() {
         let ctx = egui::Context::default();
-        let mut view = CatalogueView::new(Arc::new(Fake));
-        view.query.text = "batman".into();
-        view.search(&ctx, 0);
-        wait("the first page", || matches!(view.lock().search, Job::Done(_)));
-        // edited, not searched: a search of this text would fail
-        view.query.text = "boom".into();
-        view.search_page(&ctx, 1);
-        wait("the second page", || matches!(&view.lock().search, Job::Done(p) if p.number == 1));
+        let mut view = view();
+        view.text = "boom".into();
+        view.search(&ctx);
+        answered(&view);
+        assert_eq!(titles(&view), [(1, "One more".into())]);
+        assert!(view.lock().found[0]
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("network"));
+        view.sources[1].on = false;
+        view.text = "slow".into();
+        view.search(&ctx);
+        answered(&view);
+        assert_eq!(titles(&view).len(), 2);
+    }
+
+    /// The fields of a site are those of a search of it alone.
+    #[test]
+    fn a_sites_own_fields_are_for_it_alone() {
+        let ctx = egui::Context::default();
+        let mut view = view();
+        view.sources[0].values.insert("type".into(), "1".into());
+        view.search(&ctx);
+        answered(&view);
+        assert_eq!(titles(&view).len(), 3);
+        view.sources[1].on = false;
+        view.search(&ctx);
+        answered(&view);
+        assert_eq!(titles(&view), [(0, "Demo".into())]);
+        // kept with the window
+        let mut again = self::view();
+        again.load(&view.save());
+        assert_eq!(
+            (again.alone(), again.sources[0].values["type"].as_str()),
+            (Some(0), "1")
+        );
+    }
+
+    /// The same name in two sites is two productions, each with its sheet and its picture.
+    #[test]
+    fn a_production_is_of_its_site() {
+        let ctx = egui::Context::default();
+        let mut view = view();
+        let title = |view: &CatalogueView| match &view.lock().sheet {
+            Job::Done((_, sheet)) => sheet.title.clone(),
+            _ => String::new(),
+        };
+        for (source, expected) in [(0, "ONE"), (1, "the other's")] {
+            view.select(&ctx, (source, "one".into()));
+            wait("the sheet", || title(&view) == expected);
+        }
+        let seen = [(0, "one".to_owned()), (1, "one".to_owned())];
+        view.thumbnails_of(&ctx, &seen);
+        assert_eq!(view.lock().asking, 0, "a list that flies by asks nothing");
+        std::thread::sleep(SEEN);
+        view.thumbnails_of(&ctx, &seen);
+        wait("the pictures", || view.lock().asking == 0);
+        view.thumbnails_of(&ctx, &seen);
+        assert!(matches!(view.thumbnails[&seen[0]], Thumbnail::None));
+        let Thumbnail::Here(picture) = &view.thumbnails[&seen[1]] else {
+            panic!("a picture")
+        };
+        assert_eq!(picture.resolution(), [160, 100]);
     }
 
     #[test]
     fn the_sheet_asked_last_is_the_one_shown() {
         let ctx = egui::Context::default();
-        let mut view = CatalogueView::new(Arc::new(Fake));
-        let entry = |id: &str| Entry { id: id.into(), ..Default::default() };
+        let mut view = view();
+        let entry = |id: &str| (0, id.to_owned());
         // the slow one first, then a quick one: the slow answer must not replace the quick one
-        view.select(&ctx, &entry("slow"));
-        view.select(&ctx, &entry("two"));
+        view.select(&ctx, entry("slow"));
+        view.select(&ctx, entry("two"));
         wait("the sheet", || matches!(view.lock().sheet, Job::Done(_)));
         std::thread::sleep(Duration::from_millis(500));
         let shared = view.lock();
         match &shared.sheet {
-            Job::Done((id, sheet)) => assert_eq!((id.as_str(), sheet.title.as_str()), ("two", "TWO")),
+            Job::Done(((_, id), sheet)) => {
+                assert_eq!((id.as_str(), sheet.title.as_str()), ("two", "TWO"))
+            }
             _ => unreachable!(),
         }
     }
@@ -1109,9 +1737,9 @@ mod tests {
     /// A window opened asks nothing of the network: its form says nothing yet.
     #[test]
     fn an_empty_form_is_not_searched_unasked() {
-        let mut view = CatalogueView::new(Arc::new(Fake));
+        let mut view = view();
         assert!(view.form_is_empty());
-        view.query.text = " batman ".into();
+        view.text = " batman ".into();
         assert!(!view.form_is_empty());
     }
 
@@ -1119,22 +1747,24 @@ mod tests {
     #[test]
     fn a_window_closed_drops_what_comes_after() {
         let ctx = egui::Context::default();
-        let mut view = CatalogueView::new(Arc::new(Fake));
-        view.select(&ctx, &Entry { id: "slow".into(), ..Default::default() });
+        let mut view = view();
+        view.select(&ctx, (0, "slow".into()));
         // slow too: an answer come before the window is closed is kept
-        view.query.text = "slow".into();
-        view.search(&ctx, 0);
+        view.sources[1].on = false;
+        view.text = "slow".into();
+        view.search(&ctx);
         view.stop_waiting();
         std::thread::sleep(Duration::from_millis(500));
         let shared = view.lock();
         assert!(matches!(shared.sheet, Job::Idle));
-        assert!(matches!(shared.search, Job::Idle));
+        assert!(shared.rows.is_empty() && !shared.found[0].loading);
     }
 
     #[test]
     fn run_hands_the_file_over_and_a_page_is_told() {
         let ctx = egui::Context::default();
-        let mut view = CatalogueView::new(Arc::new(Fake));
+        let mut view = view();
+        view.selected = Some((0, "one".into()));
         view.run(&ctx, Link { label: "disc".into(), url: "https://example.org/a.dsk".into() }, Action::InsertB);
         wait("the file", || view.lock().opened.is_some());
         let (action, name, bytes) = view.lock().opened.take().unwrap();

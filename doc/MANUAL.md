@@ -801,6 +801,15 @@ level. Some ask a value, whose bounds are shown. The commands `poke-game-hold` a
 same by name: `Gryzor > CP: Lives = 9`, without the game when it is the one in memory. A copy of a game may
 differ from the one the pokes were made for, and not be recognised.
 
+The Online catalogues window (Tools > Online catalogues) searches demos and games on Demozoo, Pouet, NVG,
+CPCRulez and CPC Power together. The sites to ask are ticked, or chosen at once with Demos, Games and All;
+their answers make one list, the titles nearest to the text first, each with the name of its site. With no
+text, it shows the first of each site's own list. The list goes on as it is scrolled, and a site that does
+not answer leaves the others. A site ticked alone also shows its own fields (the type, the year, the
+language…). Demozoo needs a free API key, asked when it is ticked. "Run" downloads the production selected
+and starts it; "Insert A" and "Insert B" put its disc in a drive, "Save" keeps the file. A window
+opened for the first time asks nothing of the network before a search; one that kept a text searches it again.
+
 The Saved states window (File > Snapshot > Saved states, desktop only) keeps the machine's state
 under a name, with its picture, in the `states` folder of the configuration. File > Record inputs
 writes the machine's state and what is then done on the keyboard and the joysticks; File > Replay

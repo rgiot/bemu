@@ -266,15 +266,7 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
         View::Multiface => plain(|ui, cx| super::multiface::multiface(ui, cx.target.motherboard(), cx.bus)),
         View::MirageImager => plain(|ui, cx| super::multiface::imager(ui, cx.target.motherboard(), cx.bus)),
         #[cfg(all(feature = "databases", not(target_arch = "wasm32")))]
-        View::Demozoo => crate::catalogue_view::demozoo(),
-        #[cfg(all(feature = "databases", not(target_arch = "wasm32")))]
-        View::Pouet => crate::catalogue_view::pouet(),
-        #[cfg(all(feature = "databases", not(target_arch = "wasm32")))]
-        View::CpcPower => crate::catalogue_view::cpc_power(),
-        #[cfg(all(feature = "databases", not(target_arch = "wasm32")))]
-        View::CpcRulez => crate::catalogue_view::cpc_rulez(),
-        #[cfg(all(feature = "databases", not(target_arch = "wasm32")))]
-        View::Nvg => crate::catalogue_view::nvg(),
+        View::Online => Box::new(crate::catalogue_view::CatalogueView::online()),
         View::Memory => Box::new(Memory {
             id: format!("memory-{copy}"),
             window: MemoryWindow::default(),
@@ -310,7 +302,7 @@ pub(crate) fn new_window(view: View, copy: u8) -> Box<dyn ViewWindow> {
             id: format!("disassembly-{copy}"),
             window: DisassemblyWindow::default(),
         }),
-        // demozoo not compiled in: an empty window (View::Demozoo still exists in the enum)
+        // not compiled in: an empty window (its view is there all the same)
         _ => plain(|_, _| {}),
     }
 }
