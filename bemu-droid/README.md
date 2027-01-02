@@ -83,7 +83,7 @@ bemu-droid/
   they join those there are: of a program that both have, the more recent of each save stays. The keys of the sites and the M4's SD card
   are not in it.
 - **Videos to share** (Menu > Make a video, then "End" over the picture): an MP4 for another app, five minutes at most. It has the
-  picture without the monitor (1536 by 1152, or 768 by 576 on a phone whose encoder takes no more) and the sound if it is on. It runs
+  picture without the monitor (1536 by 1152, or 768 by 576 on a phone whose encoder is not fast enough) and the sound if it is on. It runs
   at a CPC's speed whatever the phone's: pauses, waits skipped and the fast forward are not in it.
 - **Touch controls**: a stick, two fire buttons and a SPACE button, shown from the start, dimmed when left alone and hidden
   while a gamepad is used. Menu > Move the controls places each one, changes its size, and adds a button for any key

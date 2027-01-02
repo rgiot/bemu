@@ -4,6 +4,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.os.Build
 import android.util.Log
 import java.io.File
 import java.nio.ByteBuffer
@@ -52,12 +53,14 @@ class Film(private val handle: Long, val file: File, private val onEnd: (Film, B
             val sound = Track(sound()).also(tracks::add)
             val both = Muxing(muxer, tracks)
             var pictures = 0
+            var shots = 0
             var heard = 0L
             var end = 0L
             while (true) {
                 val time = Native.filmNext(film, WAIT)
                 if (time == OVER) break
                 if (time >= 0) {
+                    shots++
                     heard += sound.hear(Native.filmSound(film), heard, both)
                     // (an encoder behind: a picture less)
                     val input = if (Native.filmHasPicture(film)) video.dequeueInputBuffer(WAIT * 1000L) else -1
@@ -79,7 +82,7 @@ class Film(private val handle: Long, val file: File, private val onEnd: (Film, B
             both.finish()
             check(part.renameTo(file)) { "${file.name} cannot be written" }
             // (the CI's smoke test reads it: bemu-droid/tests/smoke.sh)
-            Log.i("bemu", "film: $seconds s, $pictures pictures of $width x $height, ${heard / RATE} s of sound, ${file.length()} bytes")
+            Log.i("bemu", "film: $seconds s, $pictures pictures of $width x $height for $shots frames by ${video.name}, ${heard / RATE} s of sound, ${file.length()} bytes")
             return true
         } finally {
             tracks.forEach { it.codec.release() }
@@ -93,7 +96,7 @@ class Film(private val handle: Long, val file: File, private val onEnd: (Film, B
         Native.filmPaint(film, width, height, y.buffer, y.rowStride, u.buffer, u.rowStride, u.pixelStride, v.buffer, v.rowStride, v.pixelStride)
     }
 
-    /** The encoder of the picture, at the biggest size the phone takes: 4 by 3, one or two pixels for each of the CPC's. */
+    /** The encoder of the picture, at the biggest size the phone makes in time: 4 by 3, one or two pixels for each of the CPC's. */
     private fun video(): Triple<MediaCodec, Int, Int> {
         for ((width, height, rate) in listOf(Triple(1536, 1152, 6_000_000), Triple(768, 576, 2_500_000))) {
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
@@ -105,9 +108,16 @@ class Film(private val handle: Long, val file: File, private val onEnd: (Film, B
                 setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
                 setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
             }
-            encoder(format)?.let { return Triple(it, width, height) }
+            encoder(format) { width <= SMALL_WIDTH || keepsUp(it, width, height) }?.let { return Triple(it, width, height) }
         }
         error("no encoder of pictures")
+    }
+
+    /** Whether an encoder makes 50 pictures of this size a second: one of the phone's chips, that says so. */
+    private fun keepsUp(codec: MediaCodec, width: Int, height: Int): Boolean {
+        val info = codec.codecInfo
+        val chip = if (Build.VERSION.SDK_INT >= 29) info.isHardwareAccelerated else SOFTWARE.none(info.name::startsWith)
+        return chip && info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).videoCapabilities.areSizeAndRateSupported(width, height, 50.0)
     }
 
     private fun sound(): MediaCodec {
@@ -118,10 +128,11 @@ class Film(private val handle: Long, val file: File, private val onEnd: (Film, B
         return encoder(format) ?: error("no encoder of sound")
     }
 
-    /** An encoder that makes [format], started; null: the phone has none. */
-    private fun encoder(format: MediaFormat): MediaCodec? {
+    /** An encoder that makes [format], and that is [good] enough, started; null: the phone has none. */
+    private fun encoder(format: MediaFormat, good: (MediaCodec) -> Boolean = { true }): MediaCodec? {
         val codec = MediaCodec.createEncoderByType(checkNotNull(format.getString(MediaFormat.KEY_MIME)))
         return try {
+            check(good(codec)) { "${codec.name} is too slow" }
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             codec.start()
             codec
@@ -228,6 +239,10 @@ class Film(private val handle: Long, val file: File, private val onEnd: (Film, B
         /** Of the sound: for a second, and the bytes of both ears. */
         private const val RATE = 48_000
         private const val FRAME = 4
+
+        /** A picture that any encoder is fast enough for; and the names of those that are programs, before Android 10. */
+        private const val SMALL_WIDTH = 768
+        private val SOFTWARE = listOf("OMX.google.", "c2.android.")
 
         /** How long a picture lasts, in microseconds. */
         private const val PICTURE = 19_968L
