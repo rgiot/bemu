@@ -694,13 +694,26 @@ Tools > cpclib's tools > Download when needed turns this off, for cpclib-lsp and
 now" does it at once. "Use bemu's cpclib-lsp", in the same menu, uses the one downloaded even when this
 machine has its own: an older one may not know CSL scripts. The release has them for Windows, Linux and macOS, on x86-64 and ARM64.
 
-The Build window (Code > Build, desktop only) has a bndbuild project
+The bndbuild window (Code > bndbuild, desktop only) has a bndbuild project
 (`bndbuild.yml`, `*.bnd`, `*.build`): its text, with cpclib-lsp's colours and errors as in the
 Assembler window, and its targets, each with the help its rule gives. "Build" makes the target chosen,
-or the project's default one, in the project's folder, once what was changed in the Build and Assembler
+or the project's default one, in the project's folder, once what was changed in the bndbuild and Assembler
 windows is saved; "Build and open" then opens the file it made in the machine, as File > Open file does: a
 disc, a snapshot, a cartridge, an AMSDOS file. "Stop" ends the build and what it started. A message that
-names a line of a source opens it in the Assembler window when clicked. The build runs in a program of
+names a line of a source opens it in the Assembler window when clicked. What bndbuild says has the colours
+it has in a terminal, its errors in red, and is followed to its last line; "Clear" empties it.
+
+A triangle in the margin builds the rule of its line, a smaller one runs a single command of a rule and
+nothing else (a menu, where a template's line makes several rules); Ctrl (Cmd on a Mac) and a click on a
+target or a source goes to its rule or opens the file. Both come from cpclib-lsp; a command alone needs a
+bndbuild of cpclib 0.12 or later.
+
+When a rule starts bemu (the `bemu` command of bndbuild), no second window opens: the machine of
+the window is switched off and on again with the disc, the tape, the cartridge, the snapshot, the symbols,
+the CRTC, the RAM and the text to type it was asked. With other options (`--debug-server`...), or a bemu older
+than this, it has a window of its own.
+
+The build runs in a program of
 its own: the `bndbuild` of the `PATH` or of `~/.cargo/bin`, else the one downloaded,
 else cpclib-lsp, else bemu itself. The rules it is at are over a background in the project while it
 builds, those that failed have their line numbers in red. A rule made by the project's template (a loop, a

@@ -120,7 +120,7 @@ impl ScriptWindow {
                 .map(|entry| format!("{:>10.3} s  {}", entry.at_us as f64 / 1e6, entry.text))
                 .collect()
         };
-        source_editor::said::<()>(ui, lines.iter().map(|line| (line.as_str(), None)), false);
+        source_editor::said::<()>(ui, lines.iter().map(|line| (line.as_str().into(), None)), false);
     }
 }
 

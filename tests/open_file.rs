@@ -151,6 +151,57 @@ fn a_disc_goes_in_drive_a_and_starts() {
     assert!(host.marked());
 }
 
+/// A bemu started by a build of the bndbuild window gives what it is asked to the machine there.
+#[cfg(feature = "assembler")]
+#[test]
+fn what_a_build_starts_is_played() {
+    let folder = std::env::temp_dir().join(format!("bemu-build-start-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("game.dsk");
+    std::fs::write(&file, disc()).unwrap();
+    let start = |host: &mut Host, more: &[&str]| {
+        let inbox = bemu::handover::Inbox::new().unwrap();
+        let mut bemu = std::process::Command::new(env!("CARGO_BIN_EXE_bemu"));
+        // (from its own folder: the disc's name is the one of that folder)
+        bemu.current_dir(&folder)
+            .args(["--window", "--dsk", "game.dsk"])
+            .args(more);
+        inbox.tell(&mut bemu);
+        let mut bemu = bemu.stdout(std::process::Stdio::null()).spawn().unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let asked = loop {
+            let asked = inbox.take();
+            if !asked.is_empty() || std::time::Instant::now() > end {
+                break asked;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        if asked.is_empty() {
+            let _ = bemu.kill();
+        }
+        assert!(bemu.wait().unwrap().success() && asked.len() == 1);
+        let asked = serde_json::to_string(&asked[0]).unwrap();
+        Command::with_arg(name!("build-start"), Arg::Text(asked))
+            .unwrap()
+            .execute(host)
+            .unwrap();
+        host.run(8.0);
+    };
+    let mut host = Host::new("6128");
+    host.settings.autorun = true;
+    // in the drive, and nothing more: the options say what starts
+    start(&mut host, &[]);
+    assert!(host.motherboard.fdc().has_disk(FdcDrive::A) && !host.marked());
+    assert!(host.settings.autorun, "the user's choice stays");
+    start(&mut host, &["--autorun", "--ram", "256"]);
+    assert!(host.marked());
+    // on a machine just switched on, what is typed is for its prompt
+    let mut host = Host::new("6128");
+    start(&mut host, &["--type", "poke &5000,&42\\n"]);
+    assert!(host.motherboard.read_bank_byte(1, 0x1000) == Some(0x42));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 #[test]
 fn a_csl_script_opens_in_its_window_or_is_played_from_its_own_folder() {
     let folder = std::env::temp_dir().join("bemu-open-csl-test");

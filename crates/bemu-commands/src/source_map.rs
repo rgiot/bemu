@@ -99,6 +99,30 @@ fn base64(text: &str) -> Vec<u8> {
         .collect()
 }
 
+/// How many lines `was` and `now` have the same at their start, and after that at their end.
+pub fn same_lines(was: &[&str], now: &[&str]) -> (usize, usize) {
+    let above = was
+        .iter()
+        .zip(now)
+        .take_while(|(was, now)| was == now)
+        .count();
+    let under = was[above..].iter().rev().zip(now[above..].iter().rev());
+    (above, under.take_while(|(was, now)| was == now).count())
+}
+
+/// Where line `line` of the text `was`, from 1, is in `now`, edited since. `None`: it was changed.
+pub fn moved(was: &str, now: &str, line: usize) -> Option<usize> {
+    if was == now {
+        return Some(line);
+    }
+    let (was, now): (Vec<&str>, Vec<&str>) = (was.lines().collect(), now.lines().collect());
+    let (above, under) = same_lines(&was, &now);
+    if line <= above {
+        return Some(line);
+    }
+    (line <= was.len() && line > was.len() - under).then(|| line + now.len() - was.len())
+}
+
 #[cfg(test)]
 mod test {
     use super::*;

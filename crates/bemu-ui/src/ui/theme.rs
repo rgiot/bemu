@@ -105,6 +105,12 @@ pub(crate) fn code(visuals: &Visuals, code: Code) -> Color32 {
     }
 }
 
+/// What starts something: the triangles of a project's margin.
+#[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+pub(crate) fn run(visuals: &Visuals) -> Color32 {
+    pick(visuals, [110, 190, 100], [35, 125, 35])
+}
+
 /// A piece of a source, by what it is (`None`: the text's own colour).
 #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
 pub(crate) fn source(visuals: &Visuals, kind: bemu_commands::language_server::Kind) -> Option<Color32> {
@@ -119,8 +125,30 @@ pub(crate) fn source(visuals: &Visuals, kind: bemu_commands::language_server::Ki
         Kind::Comment => pick(visuals, [120, 150, 110], [90, 115, 85]),
         Kind::Constant => pick(visuals, [90, 200, 220], [0, 105, 130]),
         Kind::Label => code(visuals, Code::Label),
+        Kind::Operator => visuals.weak_text_color(),
         Kind::Other => return None,
     })
+}
+
+/// A colour a program asks the terminal for, readable on the window's background.
+#[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
+pub(crate) fn terminal(visuals: &Visuals, colour: bemu_commands::ansi::Colour) -> Color32 {
+    use bemu_commands::ansi::Colour;
+    let named = match colour {
+        Colour::Rgb(r, g, b) => return legible(visuals, Color32::from_rgb(r, g, b)),
+        Colour::Named(named) => named,
+    };
+    match named % 8 {
+        // (black and white are the text's own, one of them would not be seen)
+        0 => visuals.weak_text_color(),
+        1 => visuals.error_fg_color,
+        2 => pick(visuals, [120, 200, 110], [30, 120, 30]),
+        3 => pick(visuals, [225, 190, 90], [135, 95, 0]),
+        4 => pick(visuals, [120, 165, 245], [30, 75, 190]),
+        5 => pick(visuals, [205, 140, 220], [135, 30, 150]),
+        6 => pick(visuals, [90, 200, 220], [0, 105, 130]),
+        _ => visuals.text_color(),
+    }
 }
 
 /// The text on a block filled with one of the colours above.

@@ -18,6 +18,9 @@ The first release. Until now there were only development builds.
 - **For developers**: debugger windows, a kept past to step back in, breakpoints with conditions,
   a profiler, a BASIC debugger, an HTTP debug API, an MCP server for assistants (`--mcp`), an
   assembler, `bndbuild` projects, CSL scripts.
+- **The bndbuild window**: a triangle in the margin runs a rule or one of its commands, the targets and the
+  sources are followed with Ctrl (Cmd) and a click, the log has its colours, and a rule that starts bemu
+  plays what it made in the window already open.
 - **Counters and variables**: count NOPs, lines, frames, syncs, interrupts, or each time an
   expression becomes true, reset by any of these; a right click on a label counts its runs.
   Breakpoints, counters and watches share one expression language, with the registers, the

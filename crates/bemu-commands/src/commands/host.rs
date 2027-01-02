@@ -852,7 +852,7 @@ impl View {
             View::Asic => I::window("view-asic", "ASIC (CPC+)"),
             View::Screen => I::window("view-screen", "Screen memory").resizable(700.0, 640.0),
             View::Compare => I::window("view-compare", "Compare states").resizable(760.0, 600.0),
-            View::Build => I::window("view-build", "Build").copies().resizable(760.0, 620.0),
+            View::Build => I::window("view-build", "bndbuild").copies().resizable(760.0, 620.0),
             View::Profile => I::window("view-profile", "Access map and profile").resizable(760.0, 660.0),
             View::Events => I::window("view-events", "Events").resizable(960.0, 460.0),
             View::Pokes => I::window("view-pokes", "Pokes").resizable(520.0, 520.0),
@@ -1005,8 +1005,9 @@ pub enum HostRequest {
     /// Show the line that defines `symbol` in the Assembler window, as cpclib-lsp says it from `files`,
     /// the sources of the program. `at`: the file and the line of its instruction, shown meanwhile.
     ShowDefinition { symbol: String, files: Vec<String>, at: Option<(String, usize)> },
-    /// Build that target in the Build window (empty: the one chosen there), and open what it makes.
-    Build { target: String, open: bool },
+    /// Build that target in the bndbuild window (empty: the one chosen there), and open what it makes.
+    /// `command`: only that one of its rule, from 0.
+    Build { target: String, command: Option<usize>, open: bool },
     /// The language server of the windows that show a source is that program.
     LanguageServer(PathBuf),
     /// Wait on that TCP port for other bemus, whose CPCs are linked to this one: those of the local

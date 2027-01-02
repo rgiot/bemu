@@ -47,6 +47,7 @@ pub enum Kind {
     Comment,
     Constant,
     Label,
+    Operator,
     Other,
 }
 
@@ -63,6 +64,7 @@ impl Kind {
             "comment" => Self::Comment,
             "enumMember" => Self::Constant,
             "type" | "namespace" => Self::Label,
+            "operator" => Self::Operator,
             _ => Self::Other,
         }
     }
@@ -94,6 +96,16 @@ pub struct Rule {
     pub target: String,
     pub first: usize,
     pub last: usize,
+}
+
+/// What can be run from a line of a project.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Run {
+    /// From 1.
+    pub line: usize,
+    pub target: String,
+    /// One command of the rule, from 0 (`None`: the rule).
+    pub command: Option<usize>,
 }
 
 /// A line and what was said of it: shown while the line is still that one.
@@ -149,6 +161,9 @@ pub struct Server {
     /// The request of the rules whose answer is waited for, and the text it is about.
     ruling: Option<(i64, String)>,
     rules: Option<(String, Vec<Rule>)>,
+    /// The same of what can be run.
+    running: Option<(i64, String)>,
+    runs: Option<(String, Vec<Run>)>,
     lines: Vec<Line>,
     /// Each with the text of its line and its number, from 0.
     problems: Vec<(usize, String, Problem)>,
@@ -252,6 +267,8 @@ impl Server {
             defined: None,
             ruling: None,
             rules: None,
+            running: None,
+            runs: None,
             lines: Vec::new(),
             problems: Vec::new(),
             changes: 0,
@@ -441,6 +458,53 @@ impl Server {
         self.rules.as_ref().filter(|_| known).map(|(_, rules)| rules.as_slice())
     }
 
+    /// What can be run in the project, asked again when the source as last given changed: its rules, then
+    /// their commands, each with its line in `now`, the text as it is.
+    pub fn runs(&mut self, now: &str) -> Vec<Run> {
+        if let Some((_, text)) = self.source.clone().filter(|_| !self.lines.is_empty()) {
+            self.rules(&text);
+        }
+        self.ask_runs();
+        let rules = self.rules.iter().flat_map(|(of, rules)| {
+            let run = |rule: &Rule| Run {
+                line: rule.first,
+                target: rule.target.clone(),
+                command: None,
+            };
+            rules.iter().map(move |rule| (of, run(rule)))
+        });
+        let commands = self
+            .runs
+            .iter()
+            .flat_map(|(of, runs)| runs.iter().map(move |run| (of, run.clone())));
+        // (the lines above and under what is typed are the same)
+        let place = |(of, run): (&String, Run)| {
+            Some(Run {
+                line: crate::source_map::moved(of, now, run.line)?,
+                ..run
+            })
+        };
+        rules.chain(commands).filter_map(place).collect()
+    }
+
+    fn ask_runs(&mut self) {
+        // (one request at a time; not before the source was read: nothing would be found)
+        if self.running.is_none() && !self.lines.is_empty() {
+            let known = self.runs.as_ref().map(|(of, _)| of);
+            if let Some((uri, text)) = self
+                .source
+                .clone()
+                .filter(|(_, given)| known != Some(given))
+            {
+                let id = self.request(
+                    "textDocument/codeLens",
+                    json!({ "textDocument": { "uri": uri } }),
+                );
+                self.running = Some((id, text));
+            }
+        }
+    }
+
     /// The tokens of line `number`, from 0, which reads `text` now.
     pub fn tokens(&self, number: usize, text: &str) -> Vec<Token> {
         let Some(line) = self.lines.get(number) else { return Vec::new() };
@@ -553,6 +617,10 @@ impl Server {
             None if id.is_some() && id == self.ruling.as_ref().map(|(asked, _)| *asked) => {
                 let (_, text) = self.ruling.take().expect("asked");
                 self.rules = Some((text, rules(&message["result"])));
+            }
+            None if id.is_some() && id == self.running.as_ref().map(|(asked, _)| *asked) => {
+                let (_, text) = self.running.take().expect("asked");
+                self.runs = Some((text, runs(&message["result"])));
             }
             None => {
                 if self.asked.as_ref().map(|(asked, _)| *asked) != id {
@@ -754,6 +822,29 @@ fn problems(diagnostics: &Value, text: &str) -> Vec<(usize, String, Problem)> {
     problems
 }
 
+/// The commands the server offers to run in a terminal: a rule's target, the project's file, the command's
+/// number. (Its rules are not read there: a loop of a template has only its first.)
+fn runs(lenses: &Value) -> Vec<Run> {
+    let run = |lens: &Value| {
+        let command = &lens["command"];
+        let args = command["arguments"].as_array()?;
+        if command["command"] != "cpclib.runTaskInTerminal" {
+            return None;
+        }
+        Some(Run {
+            line: lens["range"]["start"]["line"].as_u64()? as usize + 1,
+            target: args.first()?.as_str()?.to_owned(),
+            command: Some(args.get(2)?.as_u64()? as usize),
+        })
+    };
+    lenses
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(run)
+        .collect()
+}
+
 /// The targets among the symbols of a project (the others: its variables).
 fn rules(result: &Value) -> Vec<Rule> {
     const FILE: u64 = 1;
@@ -860,6 +951,33 @@ fn message(text: &str) -> String {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn what_the_server_runs_is_read() {
+        let lens = |line: usize, command: &str, arguments: Value| json!({ "range": { "start": { "line": line, "character": 0 } }, "command": { "title": "", "command": command, "arguments": arguments } });
+        let read = runs(&json!([
+            lens(0, "cpclib.showGraph", json!(["/a/bndbuild.yml"])),
+            lens(
+                2,
+                "cpclib.runRuleInTerminal",
+                json!(["a.bin", "/a/bndbuild.yml"])
+            ),
+            lens(
+                4,
+                "cpclib.runTaskInTerminal",
+                json!(["a.bin", "/a/bndbuild.yml", 1])
+            ),
+        ]));
+        assert_eq!(
+            read,
+            [Run {
+                line: 5,
+                target: "a.bin".into(),
+                command: Some(1)
+            }]
+        );
+        assert!(runs(&Value::Null).is_empty());
+    }
 
     #[test]
     fn the_server_is_the_one_wanted() {
@@ -1051,8 +1169,18 @@ mod test {
             }
         };
         until(&mut server, "\tld a,5\n", &|server| {
-            let kinds: Vec<Kind> = server.tokens(0, "\tld a,5").iter().map(|t| t.kind).collect();
-            kinds == [Kind::Instruction, Kind::Register, Kind::Other, Kind::Number]
+            let kinds: Vec<Kind> = server
+                .tokens(0, "\tld a,5")
+                .iter()
+                .map(|t| t.kind)
+                .collect();
+            kinds
+                == [
+                    Kind::Instruction,
+                    Kind::Register,
+                    Kind::Operator,
+                    Kind::Number,
+                ]
         });
         until(&mut server, "\tld a,5\n\tld a,\n", &|server| {
             server.problems(1, "\tld a,").any(|problem| problem.error)
@@ -1078,7 +1206,28 @@ mod test {
                 None => std::thread::sleep(std::time::Duration::from_millis(20)),
             }
         };
+        let runs = loop {
+            assert!(server.update(Some(&file), text) && std::time::Instant::now() < end);
+            match server.runs(text) {
+                runs if runs.iter().any(|run| run.command.is_some()) => break runs,
+                _ => std::thread::sleep(std::time::Duration::from_millis(20)),
+            }
+        };
         let _ = std::fs::remove_dir_all(&folder);
+        let runs: Vec<_> = runs
+            .iter()
+            .map(|run| (run.line, run.target.as_str(), run.command))
+            .collect();
+        for run in [
+            (3, "demo.dsk", None),
+            (7, "part1.bin", None),
+            (7, "part2.bin", None),
+            (8, "part1.bin", Some(0)),
+            (14, "clean", Some(0)),
+        ] {
+            assert!(runs.contains(&run), "{run:?}: {runs:?}");
+        }
+        assert!(runs.iter().all(|(line, ..)| *line > 1), "{runs:?}");
         let rules: Vec<_> = rules.iter().map(|rule| (rule.target.as_str(), rule.first, rule.last)).collect();
         assert_eq!(
             rules,

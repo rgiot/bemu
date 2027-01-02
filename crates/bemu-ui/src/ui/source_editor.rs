@@ -6,9 +6,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use bemu_commands::ansi;
 use bemu_commands::commands::{CommandBus, CommandTarget};
 use bemu_commands::cpclib_tools::{self, Tool};
-use bemu_commands::language_server::{self, Candidate, Definition, Language, Problem, Server};
+use bemu_commands::language_server::{self, Candidate, Definition, Language, Problem, Run, Server};
+pub(super) use bemu_commands::source_map::moved;
+use bemu_commands::source_map::same_lines;
 
 use super::completion::{self, Completion};
 use super::theme;
@@ -34,6 +37,9 @@ pub struct SourceEditor {
     pub breakpoints: Option<BTreeMap<usize, bool>>,
     /// The line whose breakpoint was clicked.
     pub break_clicked: Option<usize>,
+    /// Whether what can be run from its lines is offered, and what was clicked (a project's).
+    pub runnable: bool,
+    pub run_clicked: Option<Run>,
     /// Whether it is typed in.
     pub focused: bool,
     /// The line followed last.
@@ -125,36 +131,80 @@ fn breakpoint(ui: &egui::Ui, column: egui::Rect, id: egui::Id, set: Option<&bool
         .clicked()
 }
 
+/// What can be run from a line in its `column`; what was clicked.
+fn run_button(
+    ui: &egui::Ui,
+    column: egui::Rect,
+    id: egui::Id,
+    runs: &[Run],
+    enabled: bool,
+) -> Option<Run> {
+    let response = ui.interact(column, id, egui::Sense::click());
+    let colour = if !enabled {
+        ui.visuals().weak_text_color()
+    } else if response.hovered() {
+        ui.visuals().strong_text_color()
+    } else {
+        theme::run(ui.visuals())
+    };
+    let (center, size) = (
+        column.center(),
+        (column.height().min(column.width()) * 0.3).min(5.0),
+    );
+    // (a command is a part of its rule: smaller)
+    let size = if runs.iter().all(|run| run.command.is_some()) {
+        size * 0.75
+    } else {
+        size
+    };
+    let points = vec![
+        center + egui::vec2(-size * 0.8, -size),
+        center + egui::vec2(size, 0.0),
+        center + egui::vec2(-size * 0.8, size),
+    ];
+    ui.painter().add(egui::Shape::convex_polygon(
+        points,
+        colour,
+        egui::Stroke::NONE,
+    ));
+    let told = |run: &Run| match run.command {
+        None => format!("Build {}", run.target),
+        Some(command) => format!("Run only command {} of {}", command + 1, run.target),
+    };
+    let hover = if enabled {
+        runs.iter().map(told).collect::<Vec<_>>().join("\n")
+    } else {
+        "A build is running, or the project has no file yet".to_owned()
+    };
+    let response = response.on_hover_text(hover);
+    if !enabled {
+        return None;
+    }
+    if let [run] = runs {
+        return response.clicked().then(|| run.clone());
+    }
+    // (a template's line makes several rules)
+    let mut chosen = None;
+    egui::Popup::menu(&response).show(|ui| {
+        egui::ScrollArea::vertical()
+            .max_height(300.0)
+            .show(ui, |ui| {
+                for run in runs {
+                    if ui.button(told(run)).clicked() {
+                        chosen = Some(run.clone());
+                    }
+                }
+            });
+    });
+    chosen
+}
+
 /// The word of `text` its byte `at` is in, or ends.
 fn word_at(text: &str, at: usize) -> &str {
     let is_not = |c: char| !(c.is_ascii_alphanumeric() || "_.@$".contains(c));
     let start = text[..at].rfind(is_not).map_or(0, |before| before + text[before..].chars().next().map_or(1, char::len_utf8));
     let end = text[at..].find(is_not).map_or(text.len(), |after| at + after);
     &text[start..end]
-}
-
-/// How many lines `was` and `now` have the same at their start, and after that at their end.
-fn same_lines(was: &[&str], now: &[&str]) -> (usize, usize) {
-    let above = was
-        .iter()
-        .zip(now)
-        .take_while(|(was, now)| was == now)
-        .count();
-    let under = was[above..].iter().rev().zip(now[above..].iter().rev());
-    (above, under.take_while(|(was, now)| was == now).count())
-}
-
-/// Where line `line` of the text `was`, from 1, is in `now`, edited since. `None`: it was changed.
-pub(super) fn moved(was: &str, now: &str, line: usize) -> Option<usize> {
-    if was == now {
-        return Some(line);
-    }
-    let (was, now): (Vec<&str>, Vec<&str>) = (was.lines().collect(), now.lines().collect());
-    let (above, under) = same_lines(&was, &now);
-    if line <= above {
-        return Some(line);
-    }
-    (line <= was.len() && line > was.len() - under).then(|| line + now.len() - was.len())
 }
 
 /// [`moved`], a line changed being still a line: `None` only when it was taken out.
@@ -179,6 +229,8 @@ impl SourceEditor {
             follow: false,
             breakpoints: None,
             break_clicked: None,
+            runnable: false,
+            run_clicked: None,
             focused: false,
             followed: None,
             language,
@@ -522,7 +574,7 @@ impl SourceEditor {
         let glyph = ui.fonts_mut(|fonts| fonts.glyph_width(&font, '0'));
         // the lines of BASIC have numbers of their own
         let numbered = self.language != Language::Basic;
-        let dots = if self.breakpoints.is_some() {
+        let dots = if self.breakpoints.is_some() || self.language == Language::Bndbuild {
             BREAKPOINTS
         } else {
             0.0
@@ -558,6 +610,16 @@ impl SourceEditor {
             Colours::Running(server) => (Some(server), Colours::Unasked),
             other => (None, other),
         };
+        // what each line can run, from 1
+        let mut runs: BTreeMap<usize, Vec<Run>> = BTreeMap::new();
+        if let Some(server) = server
+            .as_mut()
+            .filter(|_| self.language == Language::Bndbuild)
+        {
+            for run in server.runs(&self.text) {
+                runs.entry(run.line).or_default().push(run);
+            }
+        }
         let mut colours = self.colours.take();
         let basm = self.checked;
         let paint = font.clone();
@@ -625,7 +687,7 @@ impl SourceEditor {
                     // a symbol, an include: followed with Ctrl or Cmd (on a Mac, Ctrl makes it the
                     // other button)
                     let response = &output.response.response;
-                    if self.language == Language::Basm
+                    if matches!(self.language, Language::Basm | Language::Bndbuild)
                         && ui.input(|i| i.modifiers.ctrl || i.modifiers.command)
                     {
                         let at = super::expressions::byte_under_pointer(
@@ -692,6 +754,21 @@ impl SourceEditor {
                                     ) {
                                         self.break_clicked = Some(number);
                                     }
+                                }
+                                if let Some(runs) = runs.get(&number) {
+                                    let at = egui::pos2(left - gutter + 6.0, rect.top());
+                                    let column = egui::Rect::from_min_size(
+                                        at,
+                                        egui::vec2(dots, rect.height()),
+                                    );
+                                    let clicked = run_button(
+                                        ui,
+                                        column,
+                                        id.with(("run", number)),
+                                        runs,
+                                        self.runnable,
+                                    );
+                                    self.run_clicked = clicked.or(self.run_clicked.take());
                                 }
                                 let mark = if numbered {
                                     number.to_string()
@@ -937,11 +1014,69 @@ pub(super) fn follow(
     state
 }
 
+/// A line a tool said: its text, the styles it has, whether it tells an error.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Line<'a> {
+    pub text: &'a str,
+    pub styles: &'a [(std::ops::Range<usize>, ansi::Style)],
+    pub error: bool,
+}
+
+impl<'a> From<&'a str> for Line<'a> {
+    fn from(text: &'a str) -> Self {
+        Self {
+            text,
+            ..Self::default()
+        }
+    }
+}
+
+impl Line<'_> {
+    fn job(&self, ui: &egui::Ui) -> egui::text::LayoutJob {
+        let visuals = ui.visuals();
+        let colour = if self.error {
+            visuals.error_fg_color
+        } else {
+            visuals.text_color()
+        };
+        let plain =
+            egui::TextFormat::simple(egui::TextStyle::Monospace.resolve(ui.style()), colour);
+        let mut job = egui::text::LayoutJob::default();
+        let mut add = |part: &str, format| {
+            if !part.is_empty() {
+                job.append(part, 0.0, format);
+            }
+        };
+        let mut at = 0;
+        for (part, style) in self.styles {
+            add(&self.text[at..part.start], plain.clone());
+            let mut format = plain.clone();
+            if let Some(colour) = style.colour {
+                format.color = theme::terminal(visuals, colour);
+            } else if style.bold && !self.error {
+                // (the window's font has no bold)
+                format.color = visuals.strong_text_color();
+            }
+            if style.weak {
+                format.color = format.color.gamma_multiply(0.7);
+            }
+            format.italics = style.italic;
+            if style.underlined {
+                format.underline = egui::Stroke::new(1.0_f32, format.color);
+            }
+            add(&self.text[part.clone()], format);
+            at = part.end;
+        }
+        add(&self.text[at..], plain);
+        job
+    }
+}
+
 /// What a tool said, line by line: the line clicked that leads somewhere. `new`: it was said just
 /// now, its last line is shown wherever the one before was scrolled to.
 pub(super) fn said<'a, T>(
     ui: &mut egui::Ui,
-    lines: impl Iterator<Item = (&'a str, Option<(T, String)>)>,
+    lines: impl Iterator<Item = (Line<'a>, Option<(T, String)>)>,
     new: bool,
 ) -> Option<T> {
     let mut clicked = None;
@@ -956,21 +1091,21 @@ pub(super) fn said<'a, T>(
         ui.ctx().request_discard("the end of what was said");
     }
     area.show(ui, |ui| {
-            for (text, place) in lines {
-                let text = egui::RichText::new(text).monospace();
-                let Some((place, name)) = place else {
-                    ui.label(text);
-                    continue;
-                };
-                let response = ui
-                    .add(egui::Label::new(text).sense(egui::Sense::click()))
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(format!("Go to {name}"));
-                if response.clicked() {
-                    clicked = Some(place);
-                }
+        for (text, place) in lines {
+            let text = text.job(ui);
+            let Some((place, name)) = place else {
+                ui.label(text);
+                continue;
+            };
+            let response = ui
+                .add(egui::Label::new(text).sense(egui::Sense::click()))
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(format!("Go to {name}"));
+            if response.clicked() {
+                clicked = Some(place);
             }
-        });
+        }
+    });
     clicked
 }
 
@@ -1084,7 +1219,7 @@ mod test {
                 // (taken, as the window does: the frame may be drawn twice)
                 said::<()>(
                     ui,
-                    lines.iter().map(|line| (line.as_str(), None)),
+                    lines.iter().map(|line| (line.as_str().into(), None)),
                     std::mem::take(&mut new),
                 );
             });
@@ -1455,6 +1590,94 @@ mod test {
             assert_eq!(
                 (found.0, found.1.map(|(_, line)| line)),
                 (gone, elsewhere),
+                "{word}"
+            );
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// The margin of a project runs its rules and their commands, and a Ctrl and a click on what a rule
+    /// is made of goes to it.
+    #[test]
+    #[ignore = "needs cpclib-lsp on the PATH"]
+    fn the_server_gives_a_project_its_buttons() {
+        let folder = std::env::temp_dir().join(format!("bemu_runs_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a.asm"), " nop\n").unwrap();
+        let text = "- tgt: all\n  dep: a.bin\n  phony: true\n\n- tgt: a.bin\n  dep: a.asm\n  cmd:\n    - echo one\n    - basm a.asm -o a.bin\n";
+        let mut typist = Typist::new(Language::Bndbuild, text);
+        typist.editor.file = Some(folder.join("bndbuild.yml"));
+        typist.editor.runnable = true;
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            assert!(std::time::Instant::now() < end);
+            if let Colours::Running(server) = &mut typist.editor.server {
+                if server.runs(text).iter().any(|run| run.command.is_some()) {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            typist.frame(Vec::new());
+        }
+        let font = egui::TextStyle::Monospace.resolve(&typist.ctx.style_of(egui::Theme::Dark));
+        let (glyph, row) = typist
+            .ctx
+            .fonts_mut(|fonts| (fonts.glyph_width(&font, '0'), fonts.row_height(&font)));
+        typist.frame(Vec::new());
+        let sheet = typist.editor.sheet.as_ref().unwrap().rect;
+        let at = |line: usize| sheet.min.y + 2.0 + row * (line as f32 - 0.5);
+        let click = |typist: &mut Typist, pos: egui::Pos2, modifiers: egui::Modifiers| {
+            typist.held(vec![egui::Event::PointerMoved(pos)], modifiers);
+            for pressed in [true, false] {
+                let button = egui::PointerButton::Primary;
+                typist.held(
+                    vec![egui::Event::PointerButton {
+                        pos,
+                        button,
+                        pressed,
+                        modifiers,
+                    }],
+                    modifiers,
+                );
+            }
+        };
+        let margin = sheet.left() - (glyph * 3.0 + 10.0) - BREAKPOINTS * 0.5;
+        for (line, command) in [(5, None), (8, Some(0)), (9, Some(1)), (6, Some(9))] {
+            click(
+                &mut typist,
+                egui::pos2(margin, at(line)),
+                egui::Modifiers::NONE,
+            );
+            let run = typist
+                .editor
+                .run_clicked
+                .take()
+                .map(|run| (run.target, run.command));
+            // (nothing to run there)
+            let wanted = (command != Some(9)).then(|| ("a.bin".to_owned(), command));
+            assert_eq!(run, wanted, "line {line}");
+        }
+        for (line, word, here, elsewhere) in
+            [(2, "a.bin", Some(5), None), (6, "a.asm", None, Some(1))]
+        {
+            let column = text.lines().nth(line - 1).unwrap().find(word).unwrap() as f32 + 1.5;
+            click(
+                &mut typist,
+                egui::pos2(sheet.left() + 4.0 + column * glyph, at(line)),
+                egui::Modifiers::COMMAND,
+            );
+            let mut found = (None, None);
+            for _ in 0..100 {
+                std::thread::sleep(Duration::from_millis(10));
+                typist.editor.ask_server(&typist.ctx.clone());
+                found = (
+                    found.0.or(typist.editor.go.take()),
+                    found.1.or(typist.editor.followed_to()),
+                );
+            }
+            assert_eq!(
+                (found.0, found.1.map(|(_, line)| line)),
+                (here, elsewhere),
                 "{word}"
             );
         }

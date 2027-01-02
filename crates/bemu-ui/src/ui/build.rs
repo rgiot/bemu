@@ -1,11 +1,12 @@
-//! The Build window: a bndbuild project ([`bemu_commands::builder`]) edited, its targets built, what
+//! The bndbuild window: a bndbuild project ([`bemu_commands::builder`]) edited, its targets built, what
 //! one makes opened in the machine. A click on a line that names a place of a source goes to it: in
-//! the Assembler window, or here for the project's own file.
+//! the Assembler window, or here for the project's own file. The margin has what cpclib-lsp knows to run:
+//! a rule, or one of its commands.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use bemu_commands::builder::{place, Bndbuild, Job, List, Target};
+use bemu_commands::builder::{place, Bndbuild, Job, List, Said, Target, Wanted};
 use bemu_commands::commands::{Arg, CommandBus, CommandTarget};
 use bemu_commands::cpclib_tools::Tool;
 use bemu_commands::language_server::{Language, Rule};
@@ -27,7 +28,7 @@ const SOURCE: f32 = 0.55;
 /// A build asked, or running.
 struct Building {
     job: Job,
-    target: Option<String>,
+    wanted: Wanted,
     /// Open what it makes once it is made.
     open: bool,
 }
@@ -41,7 +42,9 @@ pub(super) struct BuildWindow {
     /// The target chosen (empty: the project's default one).
     target: String,
     building: Option<Building>,
-    said: Vec<String>,
+    said: Vec<Said>,
+    /// Something was said since it was last shown.
+    new: bool,
     /// No bndbuild is on the `PATH`: one is downloaded.
     ours: bool,
     result: Option<Result<String, String>>,
@@ -62,6 +65,7 @@ impl Default for BuildWindow {
             target: String::new(),
             building: None,
             said: Vec::new(),
+            new: false,
             ours: !Bndbuild::on_path(),
             result: None,
             built: String::new(),
@@ -141,14 +145,18 @@ fn rule_lines(text: &str, target: &str) -> Option<std::ops::RangeInclusive<usize
 }
 
 impl BuildWindow {
-    /// Build `target` (empty: the one chosen in the window).
-    pub(super) fn build(&mut self, ctx: &egui::Context, target: &str, open: bool) {
+    /// Build `wanted` (the default one: that chosen in the window).
+    pub(super) fn build(&mut self, ctx: &egui::Context, wanted: Wanted, open: bool) {
         if self.building.is_some() {
             return;
         }
         self.said.clear();
         self.result = None;
-        if !target.is_empty() {
+        let wanted = match wanted {
+            Wanted::Default => Wanted::of(&self.target, None),
+            wanted => wanted,
+        };
+        if let Wanted::Target(target) = &wanted {
             target.clone_into(&mut self.target);
         }
         let Some(file) = self.source.file.clone() else {
@@ -158,15 +166,15 @@ impl BuildWindow {
         if !self.source.save_now() {
             return;
         }
-        let target = Some(self.target.clone()).filter(|target| !target.is_empty());
         let ctx = ctx.clone();
-        let started = Bndbuild::find(self.source.server_program())
-            .and_then(|bndbuild| Job::start(&bndbuild, &file, target.as_deref(), move || ctx.request_repaint()));
+        let started = Bndbuild::find(self.source.server_program()).and_then(|bndbuild| {
+            Job::start(&bndbuild, &file, &wanted, move || ctx.request_repaint())
+        });
         self.progress = Progress::default();
         self.built.clone_from(&self.source.text);
         self.rules.clear();
         match started {
-            Ok(job) => self.building = Some(Building { job, target, open }),
+            Ok(job) => self.building = Some(Building { job, wanted, open }),
             Err(e) => self.result = Some(Err(e)),
         }
     }
@@ -179,7 +187,8 @@ impl BuildWindow {
                 Ok(targets) => self.targets = targets,
                 Err(e) => {
                     self.targets.clear();
-                    self.said = e.lines().map(str::to_owned).collect();
+                    self.said = e.lines().map(Said::error).collect();
+                    self.new = true;
                     self.result = Some(Err("The project's targets are not known".into()));
                 }
             }
@@ -201,20 +210,37 @@ impl BuildWindow {
     fn follow(&mut self, bus: &mut CommandBus) {
         let Some(building) = &mut self.building else { return };
         let end = building.job.poll();
-        for line in &building.job.lines {
-            self.progress.line(line);
+        for start in building.job.starts() {
+            if let Ok(start) = serde_json::to_string(&start) {
+                bus.push_with(id!("build-start"), Some(Arg::Text(start)));
+            }
         }
+        for line in &building.job.lines {
+            self.progress.line(line.text());
+        }
+        self.new |= !building.job.lines.is_empty();
         self.said.append(&mut building.job.lines);
         let Some(end) = end else { return };
         self.progress.running.clear();
-        let Building { target, open, .. } = self.building.take().expect("building");
-        let name = target.as_deref().unwrap_or("The default target");
+        let Building { wanted, open, .. } = self.building.take().expect("building");
+        let name = wanted.told();
         self.result = Some(match end {
+            Ok(()) if matches!(wanted, Wanted::Command(..)) => Ok(format!("{name} is done")),
+            Err(why) if matches!(wanted, Wanted::Command(..)) => {
+                Err(format!("{name} failed ({why})"))
+            }
             Ok(()) => Ok(format!("{name} is built")),
             Err(why) => Err(format!("{name} is not built ({why})")),
         });
         if open && matches!(self.result, Some(Ok(_))) {
-            let made = self.folder().zip(target.as_deref()).map(|(folder, target)| folder.join(target));
+            let target = match &wanted {
+                Wanted::Target(target) => Some(target),
+                _ => None,
+            };
+            let made = self
+                .folder()
+                .zip(target)
+                .map(|(folder, target)| folder.join(target));
             match made.filter(|made| made.is_file()) {
                 // played, not edited
                 Some(made) if made.extension().is_some_and(|e| e.eq_ignore_ascii_case("csl")) => {
@@ -289,6 +315,69 @@ impl BuildWindow {
         // built meanwhile by cpclib-lsp, or by bemu
         let missing = Tool::Bndbuild.downloaded().is_none();
         source_editor::follow(ui, target, Tool::Bndbuild, self.ours, self.ours && missing);
+        ui.horizontal_wrapped(|ui| {
+            let clear = ui.add_enabled(!self.said.is_empty(), egui::Button::new("Clear"));
+            if clear.on_hover_text("Empty what bndbuild said").clicked() {
+                self.said.clear();
+                self.result = None;
+            }
+            self.told(ui);
+        });
+        let lines = self.said.iter().map(|said| {
+            let place = place(said.text()).map(|(file, line)| {
+                let name = format!("{}, line {line}", file.display());
+                ((file, line), name)
+            });
+            let line = source_editor::Line {
+                text: said.text(),
+                styles: &said.line.styles,
+                error: said.error,
+            };
+            (line, place)
+        });
+        let Some((file, line)) = source_editor::said(ui, lines, std::mem::take(&mut self.new))
+        else {
+            return;
+        };
+        let file = self
+            .folder()
+            .map_or(file.clone(), |folder| folder.join(&file));
+        self.go_to(&file, line, bus);
+    }
+
+    /// Show line `line` of `file` in the window of its kind.
+    fn go_to(&mut self, file: &Path, line: usize, bus: &mut CommandBus) {
+        if self.source.is_of(file) {
+            self.source.go = Some(line);
+            return;
+        }
+        let id = match std::fs::read(file) {
+            Err(_) => {
+                return self
+                    .source
+                    .warn(format!("{}: there is no such file (yet)", file.display()))
+            }
+            // (a program, a disc...)
+            Ok(bytes) if bytes.contains(&0) => {
+                return self
+                    .source
+                    .warn(format!("{}: not a source", file.display()))
+            }
+            Ok(_) => match file
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .unwrap_or_default()
+            {
+                "yml" | "yaml" | "bnd" | "build" => id!("build-project-open"),
+                "csl" => id!("csl-open"),
+                _ => id!("assembler-open"),
+            },
+        };
+        bus.push_with(id, Some(Arg::Text(format!("{}:{line}", file.display()))));
+    }
+
+    /// How the last build ended.
+    fn told(&self, ui: &mut egui::Ui) {
         match &self.result {
             Some(Ok(told)) => {
                 ui.label(told);
@@ -300,24 +389,6 @@ impl BuildWindow {
                 let bndbuild = Bndbuild::find(self.source.server_program());
                 ui.weak(bndbuild.map_or_else(|e| e, |bndbuild| format!("Built by {}", bndbuild.told())));
             }
-        }
-        let lines = self.said.iter().map(|text| {
-            let place = place(text).map(|(file, line)| {
-                let name = format!("{}, line {line}", file.display());
-                ((file, line), name)
-            });
-            (text.as_str(), place)
-        });
-        let Some((file, line)) = source_editor::said(ui, lines, false) else {
-            return;
-        };
-        let file = self
-            .folder()
-            .map_or(file.clone(), |folder| folder.join(&file));
-        if self.source.file.as_deref() == Some(&*file) {
-            self.source.go = Some(line);
-        } else {
-            bus.push_with(id!("assembler-open"), Some(Arg::Text(format!("{}:{line}", file.display()))));
         }
     }
 }
@@ -353,19 +424,35 @@ impl ViewWindow for BuildWindow {
         };
         self.source.at = self.progress.running.iter().flat_map(rule).collect();
         self.source.follow = !self.source.focused;
+        self.source.runnable = self.building.is_none() && self.source.file.is_some();
         let failed: Vec<usize> = self.progress.failed.iter().flat_map(rule).collect();
         let file = self.source.file.as_deref().and_then(Path::file_name);
         let lit = self
             .said
             .iter()
             .filter(|_| matches!(self.result, Some(Err(_))))
-            .filter_map(|text| place(text))
+            .filter_map(|said| place(said.text()))
             .filter(|(at, _)| file.is_some() && at.file_name() == file)
             .map(|(_, line)| line)
             .chain(failed)
             .collect();
         ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| self.source.show(ui, &lit));
         self.source.count_menu(target, bus);
+        if let Some((file, line)) = self.source.followed_to() {
+            self.go_to(&file, line, bus);
+        }
+        if let Some(run) = self.source.run_clicked.take() {
+            // (by the bus: the sources being edited are saved first)
+            match run.command {
+                Some(command) => {
+                    bus.push_with(
+                        id!("build-command"),
+                        Some(Arg::Text(format!("{}:{}", run.target, command + 1))),
+                    );
+                }
+                None => bus.push_with(id!("build-target"), Some(Arg::Text(run.target))),
+            }
+        }
         widgets::rule(ui);
         self.output(ui, target, bus);
     }

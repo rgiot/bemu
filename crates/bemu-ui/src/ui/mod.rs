@@ -1065,14 +1065,14 @@ impl Gui {
                 true
             }
             #[cfg(all(feature = "assembler", not(target_arch = "wasm32")))]
-            HostRequest::Build { target, open } => {
+            HostRequest::Build { target, command, open } => {
                 let key = self.windows.used(View::Build);
                 self.open(key);
                 // the sources being typed are part of what is built
                 let saved: Vec<bool> = self.windows.sources(View::Assembler).map(|(_, source)| source.save_now()).collect();
                 if saved.iter().all(|saved| *saved) {
                     let ctx = self.contexts.get(&key.into()).unwrap_or(&self.ctx).clone();
-                    self.windows.build(key).build(&ctx, target, *open);
+                    self.windows.build(key).build(&ctx, bemu_commands::builder::Wanted::of(target, *command), *open);
                 } else {
                     self.notify("A source of the Assembler windows could not be saved: nothing is built", true);
                 }

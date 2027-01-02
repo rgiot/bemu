@@ -211,7 +211,7 @@ fn run_csl(args: &Args, script: &str) {
 }
 
 fn main() {
-    // started by the Build window: this process is bndbuild
+    // started by the bndbuild window: this process is bndbuild
     #[cfg(feature = "assembler")]
     if let Some(code) = bemu::builder::asked() {
         std::process::exit(code);
@@ -226,6 +226,12 @@ fn main() {
         }
     }
     let args = parse_args();
+    // started by a build: what it asks is for the window that runs the build
+    #[cfg(feature = "assembler")]
+    if bemu::handover::give(std::env::args().skip(1)) {
+        println!("Opened in the bemu that runs the build");
+        return;
+    }
     #[cfg(feature = "update")]
     if let Some(channel) = &args.update {
         use bemu::update::Channel;
