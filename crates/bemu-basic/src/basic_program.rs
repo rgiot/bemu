@@ -43,6 +43,9 @@ pub struct BasicRom {
     /// address in `current_statement` (`LD (nnnn),HL`, the 3 bytes
     /// before): reached once per statement run, both pointers fresh.
     pub(crate) statement_hook: u16,
+    /// The firmware's: `&FF` while ESC breaks (`KM ARM BREAK`). BASIC has it so while it runs
+    /// something, and while `AUTO` waits for a line; not at its prompt.
+    pub(crate) break_armed: u16,
     /// The rest of the workspace.
     pub workspace: &'static Workspace,
 }
@@ -55,6 +58,7 @@ impl BasicRom {
         variable_chain_heads: Workspace::BASIC_11.variable_heads,
         flags: &[0xAC01, 0xAD90, 0xAE2C],
         statement_hook: 0xDE63,
+        break_armed: 0xB656,
         workspace: &Workspace::BASIC_11,
     };
     /// BASIC 1.1 of the 664: the same workspace, the code 5 bytes further.
@@ -71,6 +75,7 @@ impl BasicRom {
         // on the &19 shift of the rest.
         flags: &[0xAC1C, 0xADAA, 0xAE45],
         statement_hook: 0xDD7F,
+        break_armed: 0xB50C,
         workspace: &Workspace::BASIC_10,
     };
 
@@ -147,6 +152,92 @@ pub fn direct_mode(motherboard: &Motherboard) -> bool {
         && !(0x4000..0xb900).contains(&pc)
 }
 
+/// Whether what is typed in direct mode would not be a line of its own: one is begun, `AUTO` has
+/// given its number to the next, or a command runs. ESC ends all of them.
+pub fn line_begun(motherboard: &Motherboard) -> bool {
+    let rom = BasicRom::of_machine(motherboard);
+    peek(motherboard, rom.workspace.input_buffer) != 0 || peek(motherboard, rom.break_armed) == 0xFF
+}
+
+/// The error that stopped the program, BASIC back at its prompt since: its line, its number
+/// (`ERR`'s). `None` once the program is run again, or one of its lines is changed.
+///
+/// An error no `ON ERROR GOTO` takes leaves `CONT` at its own statement, where a `STOP`, an ESC
+/// or an `END` leave it after the last one run, or nowhere. A syntax error opens BASIC's line editor
+/// on its line, `ERR` being 0 again.
+pub fn stopped_by(motherboard: &Motherboard) -> Option<(u16, u8)> {
+    const SYNTAX_ERROR: u8 = 2;
+    let ws = BasicRom::of_machine(motherboard).workspace;
+    let state = state(motherboard);
+    let at = deek(motherboard, ws.error_line);
+    // (beside ERR: the statement of the error before it, CONT's before the error's line)
+    let resumes = deek(motherboard, ws.error_line - 2);
+    let in_program = (state.prog_start..state.txttop).contains(&at);
+    if !in_program || resumes != deek(motherboard, ws.err - 2) || !firmware_up(motherboard) {
+        return None;
+    }
+    let line = deek(motherboard, at);
+    let error = match state.line {
+        None => peek(motherboard, ws.err),
+        Some(run) if run == line => {
+            let edited = format!("{line} ");
+            let typed = (ws.input_buffer..).map(|address| peek(motherboard, address));
+            if typed
+                .zip(edited.bytes())
+                .all(|(typed, edited)| typed == edited)
+            {
+                SYNTAX_ERROR
+            } else {
+                0
+            }
+        }
+        Some(_) => 0,
+    };
+    (error != 0).then_some((line, error))
+}
+
+/// What BASIC says of the error `number`.
+pub fn error_name(number: u8) -> &'static str {
+    const NAMES: [&str; 32] = [
+        "Unexpected NEXT",
+        "Syntax error",
+        "Unexpected RETURN",
+        "DATA exhausted",
+        "Improper argument",
+        "Overflow",
+        "Memory full",
+        "Line does not exist",
+        "Subscript out of range",
+        "Array already dimensioned",
+        "Division by zero",
+        "Invalid direct command",
+        "Type mismatch",
+        "String space full",
+        "String too long",
+        "String expression too complex",
+        "Cannot CONTinue",
+        "Unknown user function",
+        "RESUME missing",
+        "Unexpected RESUME",
+        "Direct command found",
+        "Operand missing",
+        "Line too long",
+        "EOF met",
+        "File type error",
+        "NEXT missing",
+        "File already open",
+        "Unknown command",
+        "WEND missing",
+        "Unexpected WEND",
+        "File not open",
+        "Broken in",
+    ];
+    let name = usize::from(number)
+        .checked_sub(1)
+        .and_then(|at| NAMES.get(at));
+    name.copied().unwrap_or("Unknown error")
+}
+
 /// Whether the RAM's RST 7 at `&38` is the firmware's (see [`running`]).
 pub fn firmware_up(motherboard: &Motherboard) -> bool {
     (0x38..0x3b).all(|a| peek(motherboard, a) == motherboard.read_lower_rom_byte(a))
@@ -205,15 +296,40 @@ pub fn room_for(motherboard: &Motherboard, len: usize) -> Result<(), String> {
 /// typed), as `LOAD` would: no variables, no `AUTO`, no `ON ERROR`, not
 /// protected. Returns the program's size.
 pub fn load(motherboard: &mut Motherboard, source: &str) -> Result<usize, String> {
-    load_tokenised(motherboard, &typed(source)?.as_bytes())
+    let program = typed_over(source, &listing_now(motherboard))?;
+    load_tokenised(motherboard, &program.as_bytes())
 }
 
 /// The program `source` makes once typed: its lines by number, the last one of a number, those
 /// with nothing after it left out.
 pub fn typed(source: &str) -> Result<BasicProgram, String> {
+    typed_over(source, "")
+}
+
+/// The longest line BASIC takes, typed or in a listing it loads (`Line too long`).
+pub const LONGEST_LINE: usize = 255;
+
+/// The program in memory as text, if it can be read.
+pub fn listing_now(motherboard: &Motherboard) -> String {
+    listing(motherboard).map_or_else(|_| String::new(), |lines| listing_text(&lines))
+}
+
+/// As [`typed`], over the program `there` (its listing): a line of it is taken whatever its length.
+/// It may be listed longer than it was typed (`?` is listed `PRINT`).
+pub fn typed_over(source: &str, there: &str) -> Result<BasicProgram, String> {
+    let there: std::collections::HashSet<&str> = there
+        .lines()
+        .filter(|line| line.len() > LONGEST_LINE)
+        .collect();
     let mut lines = std::collections::BTreeMap::new();
     for (at, text) in source.lines().enumerate().filter(|(_, text)| !text.trim().is_empty()) {
         let wrong = |why: &str| format!("line {}: {why}", at + 1);
+        let long = text.chars().count();
+        if long > LONGEST_LINE && !there.contains(text) {
+            return Err(wrong(&format!(
+                "{long} characters, BASIC takes {LONGEST_LINE} at most"
+            )));
+        }
         let text = text.trim_start();
         let digits = text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len());
         let number: u16 = text[..digits].parse().map_err(|_| wrong("no line number (1 to 65535)"))?;
@@ -223,6 +339,15 @@ pub fn typed(source: &str) -> Result<BasicProgram, String> {
         }
         let spaced = if text[digits..].starts_with(' ') { text.to_owned() } else { format!("{number} {}", &text[digits..]) };
         let program = BasicProgram::parse(&spaced).map_err(|_| wrong("not understood"))?;
+        // (a statement it does not know may be left out: what was typed would be lost)
+        let kept = program.to_string();
+        let kept = kept
+            .trim_end()
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .trim();
+        if kept.is_empty() || (kept.ends_with(':') && !text.trim_end().ends_with(':')) {
+            return Err(wrong("not understood"));
+        }
         for line in program.lines() {
             lines.insert(line.line_number(), line.clone());
         }
@@ -230,9 +355,11 @@ pub fn typed(source: &str) -> Result<BasicProgram, String> {
     Ok(BasicProgram::new(lines.into_values().collect()))
 }
 
-/// The listing of the program `source` makes once typed, as [`listing_text`] writes it.
-pub fn typed_listing(source: &str) -> Result<String, String> {
-    cpclib::basic::memory::program_lines(&typed(source)?.as_bytes(), 0x170).map(|lines| listing_text(&lines))
+/// The listing of the program `source` makes once typed over `there` ([`typed_over`]), as
+/// [`listing_text`] writes it.
+pub fn typed_listing(source: &str, there: &str) -> Result<String, String> {
+    cpclib::basic::memory::program_lines(&typed_over(source, there)?.as_bytes(), 0x170)
+        .map(|lines| listing_text(&lines))
 }
 
 
@@ -255,6 +382,8 @@ pub fn load_tokenised(motherboard: &mut Motherboard, bytes: &[u8]) -> Result<usi
     for i in 0..VARIABLE_CHAIN_HEADS_SIZE {
         motherboard.write_base_ram(rom.variable_chain_heads + i, 0);
     }
+    // (no CONT: where it would go back to is no more)
+    doke(motherboard, ws.error_line - 2, 0);
     for &flag in rom.flags {
         motherboard.write_base_ram(flag, 0);
     }
