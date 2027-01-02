@@ -2,6 +2,7 @@ package org.bemu.droid
 
 import android.content.Context
 import android.view.Surface
+import java.nio.ByteBuffer
 
 /**
  * The emulator, in Rust (libbemu_droid.so, see rust/src/jni_api.rs). Everything runs there: the
@@ -95,6 +96,27 @@ object Native {
 
     /** The picture shown, without the monitor, as a PNG (also while paused); null when there is none. */
     external fun picture(handle: Long): ByteArray?
+
+    /** The machine filmed from now on, until [filmStop]: a film, for [Film] alone; 0 without an emulator. */
+    external fun filmStart(handle: Long): Long
+
+    external fun filmStop(handle: Long)
+
+    /** The next shot of [film], waited for [millis]: when it is, in microseconds; -1: no more, -2: not yet. */
+    external fun filmNext(film: Long, millis: Int): Long
+
+    /** The sound of the shot: 16 bits, stereo, 48 kHz. */
+    external fun filmSound(film: Long): ByteArray
+
+    external fun filmHasPicture(film: Long): Boolean
+
+    /** The picture of the shot in an encoder's planes (direct buffers) and their strides. */
+    external fun filmPaint(
+        film: Long, width: Int, height: Int, y: ByteBuffer, yLine: Int,
+        u: ByteBuffer, uLine: Int, uPixel: Int, v: ByteBuffer, vLine: Int, vPixel: Int,
+    )
+
+    external fun filmFree(film: Long)
 
     /** New settings (JSON): null, or why they were refused. */
     external fun configure(handle: Long, settings: String): String?

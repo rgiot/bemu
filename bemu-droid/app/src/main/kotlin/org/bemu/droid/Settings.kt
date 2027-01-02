@@ -50,6 +50,8 @@ data class Settings(
     val orientation: String = "auto",
     /** The home screen offers the latest demos and games: it asks the network. */
     val offer: Boolean = true,
+    /** How long each demo is shown when they follow one another ([Show]), in minutes. */
+    val showMinutes: Int = 5,
     /** The user does not wait for the CPC to boot, nor for a tape or the disc of a game to load (see [waits]). */
     val hurry: Boolean = true,
     /** The stick and the fire buttons over the game (hidden while a gamepad is used). */
@@ -178,6 +180,7 @@ data class Settings(
         .put("orientation", orientation)
         .put("joystick", joystick)
         .put("offer", offer)
+        .put("showMinutes", showMinutes)
         .put("hurry", hurry)
         .put("speed", speed)
         .put("landscape", landscape.toJson())
@@ -198,6 +201,7 @@ data class Settings(
         val MODELS = listOf("464", "664", "6128", "6128plus", "464plus", "gx4000")
         val CRTCS = listOf(AUTO, "0", "1", "1B", "2", "3", "4")
         val RAMS = listOf(AUTO, "128", "576", "4160")
+        val SHOWN = listOf(2, 5, 10)
         val MONITORS = listOf("ctm", "gt65", "mm12", "raw")
 
         /** Whether a [model] was made with this [crtc]: the CPC+ has the 3 in its ASIC, and no 664 has a 4. */
@@ -254,6 +258,7 @@ data class Settings(
                 orientation = o.optString("orientation", d.orientation),
                 joystick = o.optBoolean("joystick", d.joystick),
                 offer = o.optBoolean("offer", d.offer),
+                showMinutes = o.optInt("showMinutes").takeIf { it in SHOWN } ?: d.showMinutes,
                 hurry = o.optBoolean("hurry", d.hurry),
                 speed = o.optBoolean("speed", d.speed),
                 landscape = ControlLayout.fromJson(o.optJSONObject("landscape"), d.landscape),

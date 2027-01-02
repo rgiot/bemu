@@ -1,5 +1,9 @@
 package org.bemu.droid
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -390,6 +394,108 @@ class LibraryTest {
         assertEquals(2, library.programs().size)
     }
 
+    /** A machine saved in [folder], that holds [what]. */
+    private fun save(folder: java.io.File, what: String, at: Long) {
+        folder.mkdirs()
+        java.io.File(folder, "state.sna").writeText(what)
+        java.io.File(folder, "state.json").apply { writeText("{}") }.setLastModified(at)
+    }
+
+    private fun saved(folder: java.io.File) = java.io.File(folder, "state.sna").readText()
+
+    private fun backup(settings: Settings = Settings()) =
+        java.io.ByteArrayOutputStream().also { assertEquals(library.programs().size, Backup.write(library, settings, it, java.io.File(root, "room"))) }.toByteArray()
+
+    private fun bring(bytes: ByteArray, to: Library) = Backup.read(bytes.inputStream(), to, java.io.File(root, "room"))
+
+    @Test
+    fun aBackupComesBackOnAnotherPhone() {
+        val gryzor = library.add("Gryzor.dsk", byteArrayOf(1, 2), now = 10)
+        library.favourite(gryzor, true)
+        save(gryzor.auto, "left", 5_000_000)
+        save(gryzor.slot(4), "fourth", 6_000_000)
+        library.add("klax.dsk", byteArrayOf(3), now = 20)
+        val other = Library(java.io.File(root, "other"))
+        val brought = bring(backup(Settings(monitor = "gt65", vibrate = false)), other)
+        assertEquals(2, brought.programs)
+        assertEquals(Settings(monitor = "gt65", vibrate = false), brought.settings)
+        assertEquals(listOf("klax" to 20L, "Gryzor" to 10L), other.programs().map { it.title to it.played })
+        val there = other.find(gryzor.id)!!
+        assertEquals(true, there.favourite)
+        assertEquals(byteArrayOf(1, 2).toList(), there.medium.readBytes().toList())
+        assertEquals("left" to "fourth", saved(there.auto) to saved(there.slot(4)))
+        assertEquals(5_000_000, Program.savedAt(there.auto))
+        assertEquals(false, java.io.File(root, "room").exists())
+    }
+
+    @Test
+    fun aBackupNeverTakesTheMoreRecentAway() {
+        val gryzor = library.add("Gryzor.dsk", byteArrayOf(1, 2), now = 10)
+        library.favourite(gryzor, true)
+        save(gryzor.auto, "old left", 5_000_000)
+        save(gryzor.slot(1), "new first", 9_000_000)
+        val backup = backup()
+        val other = Library(java.io.File(root, "other"))
+        val there = other.add("mine.dsk", byteArrayOf(1, 2), now = 30)
+        save(there.auto, "new left", 7_000_000)
+        save(there.slot(1), "old first", 8_000_000)
+        save(there.slot(2), "only here", 1_000_000)
+        other.add("klax.dsk", byteArrayOf(3), now = 20)
+        bring(backup, other)
+        assertEquals(listOf("mine", "klax"), other.programs().map { it.title })
+        assertEquals(true, other.find(gryzor.id)!!.favourite)
+        assertEquals(listOf("new left", "new first", "only here"), listOf(there.auto, there.slot(1), there.slot(2)).map(::saved))
+    }
+
+    @Test
+    fun aDamagedProgramIsLeftOutOfTheBackup() {
+        val gryzor = library.add("Gryzor.dsk", byteArrayOf(1, 2), now = 10)
+        library.add("klax.dsk", byteArrayOf(3), now = 20)
+        gryzor.medium.writeBytes(byteArrayOf(9))
+        val out = java.io.ByteArrayOutputStream()
+        assertEquals(1, Backup.write(library, Settings(), out, java.io.File(root, "room")))
+        val other = Library(java.io.File(root, "other"))
+        assertEquals(1, bring(out.toByteArray(), other).programs)
+        assertEquals(listOf("klax"), other.programs().map { it.title })
+    }
+
+    @Test
+    fun aFileThatIsNoWholeBackupChangesNothing() {
+        library.add("Gryzor.dsk", ByteArray(5000) { (it * it).toByte() }, now = 10)
+        library.add("klax.dsk", byteArrayOf(3), now = 20)
+        val backup = backup()
+        val other = Library(java.io.File(root, "other"))
+        fun zip(vararg files: Pair<String, String>) = java.io.ByteArrayOutputStream().also { out ->
+            java.util.zip.ZipOutputStream(out).use { zip ->
+                for ((name, text) in files) {
+                    zip.putNextEntry(java.util.zip.ZipEntry(name))
+                    zip.write(text.toByteArray())
+                }
+            }
+        }.toByteArray()
+        val head = """{"version":1,"programs":1,"settings":"{}"}"""
+        val id = "0123456789abcdef0123456789abcdef"
+        val meta = """{"file":"a.dsk"}"""
+        listOf(
+            ByteArray(0),
+            "a disc".toByteArray(),
+            backup.copyOf(backup.size / 2),
+            zip("game.dsk" to "disc"),
+            zip("bemu.json" to head),
+            zip("bemu.json" to head.replace("1,\"p", "2,\"p")),
+            // (not the program it says, and names that go elsewhere)
+            zip("bemu.json" to head, "$id/medium" to "a", "$id/meta.json" to meta),
+            // (a small zip, much too big once out of it)
+            zip("bemu.json" to head + " ".repeat(2 shl 20)),
+            zip("bemu.json" to head, "$id/meta.json" to meta + " ".repeat(2 shl 20)),
+            zip("bemu.json" to head, "../$id/medium" to "a", "$id/../../evil" to "a"),
+        ).forEachIndexed { index, bytes ->
+            assertEquals("$index", null, runCatching { bring(bytes, other) }.getOrNull())
+        }
+        assertEquals(0, other.programs().size)
+        assertEquals(listOf("library"), root.list()!!.sorted())
+    }
+
     @Test
     fun aProgramIsRenamedAndGetsItsFilesNameBack() {
         val program = library.add("batmamov.dsk", byteArrayOf(1))
@@ -537,6 +643,32 @@ class CatalogueTest {
         assertTrue(more.requiresRestart(Settings(), Locale.US))
         assertEquals("576", Settings().withMachineOf("""{"ramKb":576}""", Locale.US).ram)
         assertEquals(Settings.AUTO, more.withMachineOf("""{"ramKb":null}""", Locale.US).ram)
+    }
+
+    @Test
+    fun theDemosAreShownOneAfterTheOther() {
+        val demos = listOf("a", "missing", "b", "broken", "c").map { Found(Shelf.DEMOS, "pouet", Entry(it, it, "", "demo", "")) }
+        fun show(seen: MutableList<String>, fetched: MutableList<String>, last: Int) = Show(
+            demos,
+            fetch = { fetched += it.entry.id; if (it.entry.id == "missing") null else Ready(it.entry.id, ByteArray(0), About(it.entry.title, true)) },
+            start = { _, ready -> ready.name != "broken" },
+            watch = {
+                seen += it.shown!!.entry.id
+                // (the next one is fetched meanwhile)
+                yield()
+                if (seen.size == last) throw CancellationException()
+            },
+        )
+        val (seen, fetched) = mutableListOf<String>() to mutableListOf<String>()
+        runBlocking { launch { show(seen, fetched, 7).run() } }
+        assertEquals("a b c a b c a", seen.joinToString(" "))
+        assertEquals("a missing b broken c a b c a b", fetched.joinToString(" "))
+        // nothing can be shown: it ends
+        var fetches = 0
+        runBlocking { Show(demos, { fetches++; null }, { _, _ -> true }, { }).run() }
+        assertEquals(demos.size, fetches)
+        assertEquals(10, Settings.fromPrefsJson(Settings(showMinutes = 10).toPrefsJson())!!.showMinutes)
+        assertEquals(5, Settings.fromPrefsJson("""{"showMinutes":0}""")!!.showMinutes)
     }
 
     @Test

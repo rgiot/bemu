@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -70,6 +71,12 @@ data class PlayerView(
     val fast: String? = null,
     /** What is known of the program, which has keys of its own. */
     val game: Game? = null,
+    /** How long the video being made is, in seconds; null: none is. */
+    val film: Int? = null,
+    /** The demo shown, when they follow one another. */
+    val show: Entry? = null,
+    /** The next one is awaited. */
+    val skipped: Boolean = false,
 )
 
 /** What the playing screen asks of the activity. */
@@ -80,6 +87,10 @@ interface PlayerActions {
     fun joystick(bits: Int)
     fun key(number: Int, down: Boolean)
     fun normalSpeed()
+    /** The video ended, and shared. */
+    fun film()
+    /** The next demo, of those shown one after the other. */
+    fun nextDemo()
     fun layout(landscape: Boolean, layout: ControlLayout)
     fun controlsPlaced()
     /** A finger on the screen: the gamepad was put down. */
@@ -88,6 +99,9 @@ interface PlayerActions {
 
 /** How long the controls stay lit after a touch. */
 private const val LIT_MILLIS = 4000L
+
+/** How long a demo that starts says its name. */
+private const val NAMED_MILLIS = 10_000L
 
 /**
  * The program and nothing else: the picture as big as it can be, the touch controls over it, and
@@ -183,21 +197,43 @@ fun PlayerScreen(view: PlayerView, actions: PlayerActions, picture: @Composable 
                 }
             }
         }
-        view.fast?.let { speed ->
-            Text(
-                stringResource(R.string.fast_speed, speed.ifEmpty { "…" }),
-                color = Color.Black,
-                fontSize = 14.sp,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(8.dp)
-                    .background(Color(0xDDFFD24D), CircleShape)
-                    .clickable(onClick = actions::normalSpeed)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-            )
+        Row(Modifier.align(Alignment.TopCenter).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            view.film?.let { Pill(stringResource(R.string.film_length, Film.length(it)), Color(0xDDB3261E), Color.White, actions::film) }
+            view.fast?.let { speed ->
+                Pill(stringResource(R.string.fast_speed, speed.ifEmpty { "…" }), Color(0xDDFFD24D), Color.Black, actions::normalSpeed)
+            }
+            if (view.show != null && (alpha > 0f || view.skipped)) {
+                Pill(stringResource(if (view.skipped) R.string.next_demo_awaited else R.string.next_demo) + " ›", Color(0xDD202028), Color.White, actions::nextDemo)
+            }
+        }
+        view.show?.let { demo ->
+            var named by remember { mutableStateOf(true) }
+            LaunchedEffect(demo) {
+                named = true
+                delay(NAMED_MILLIS)
+                named = false
+            }
+            if (named && !view.keyboard) {
+                Column(Modifier.align(Alignment.BottomStart).padding(16.dp).background(Color(0xAA000000), RoundedCornerShape(10.dp)).padding(horizontal = 14.dp, vertical = 8.dp)) {
+                    Text(demo.title, color = Color.White, fontSize = 20.sp)
+                    if (demo.authors.isNotEmpty()) Text(demo.authors, color = Color(0xFFCCCCCC), fontSize = 14.sp)
+                }
+            }
         }
     }
 }
+
+/** What goes on over the picture, which a touch ends. */
+@Composable
+private fun Pill(text: String, back: Color, color: Color, onClick: () -> Unit) = Text(
+    text,
+    color = color,
+    fontSize = 14.sp,
+    modifier = Modifier
+        .background(back, CircleShape)
+        .clickable(onClick = onClick)
+        .padding(horizontal = 14.dp, vertical = 8.dp),
+)
 
 /** The pause button of a GX4000, held while touched. */
 @Composable

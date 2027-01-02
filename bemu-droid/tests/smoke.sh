@@ -120,6 +120,39 @@ adb shell input keyevent KEYCODE_BACK
 sleep 2
 tap "Fast forward"
 
+# a video of a few seconds, which another app is offered (its sound is silence: the emulator has none)
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+tap "Make a video"
+# (a program encodes here, on 2 cores: it takes its time to start)
+for _ in $(seq 1 30); do
+    adb logcat -d -s bemu:I > "$out/logcat.txt"
+    grep -q "filming, the encoders ready" "$out/logcat.txt" && break
+    sleep 1
+done
+sleep 8
+adb exec-out screencap -p > "$out/filming.png"
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+tap "End the video"
+for _ in $(seq 1 30); do
+    adb logcat -d -s bemu:I | grep -q "film: " && break
+    sleep 1
+done
+adb logcat -d > "$out/logcat.txt"
+grep -E "filmed: |filming" "$out/logcat.txt" || true
+grep -E "bemu *: film: [1-9][0-9]* s, [1-9][0-9]* pictures" "$out/logcat.txt" || { echo "no video was made"; grep -iE "film|MediaCodec" "$out/logcat.txt" | tail -n 20; exit 1; }
+# (one argument: adb joins several with spaces, and the phone's shell reads them again)
+timeout 60 adb exec-out "run-as $package sh -c 'cat cache/videos/*.mp4'" > "$out/film.mp4"
+tracks=$(grep -ao trak "$out/film.mp4" | wc -l)
+[ "$(head -c 8 "$out/film.mp4" | tail -c 4)" = ftyp ] && grep -aq moov "$out/film.mp4" && [ "$tracks" -ge 2 ] \
+    || { echo "the video is no MP4 with a picture and a sound: $(wc -c < "$out/film.mp4") bytes, $tracks tracks"; exit 1; }
+sleep 2
+adb exec-out screencap -p > "$out/sharing.png"
+# (the apps offered go)
+adb shell input keyevent KEYCODE_BACK
+sleep 2
+
 # back in time: the bar over the picture, and played on from there
 adb shell input keyevent KEYCODE_BACK
 sleep 2

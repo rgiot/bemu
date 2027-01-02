@@ -9,10 +9,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -39,6 +41,7 @@ fun SettingsScreen(
     onLicences: () -> Unit,
     onDiagnostics: () -> Unit,
     onClose: () -> Unit,
+    backup: BackupActions? = null,
 ) {
     var s by remember { mutableStateOf(applied) }
     fun change(new: Settings) {
@@ -84,6 +87,13 @@ fun SettingsScreen(
                 Toggle(stringResource(R.string.autorun), s.autorun) { change(s.copy(autorun = it)) }
                 Toggle(stringResource(R.string.hurry), s.hurry) { change(s.copy(hurry = it)) }
                 Toggle(stringResource(R.string.offer), s.offer) { change(s.copy(offer = it)) }
+                if (s.offer) {
+                    Choice(
+                        stringResource(R.string.show_minutes),
+                        Settings.SHOWN.map { it.toString() to stringResource(R.string.minutes, it) },
+                        s.showMinutes.toString(),
+                    ) { change(s.copy(showMinutes = it.toInt())) }
+                }
             }
             Section(R.string.section_controls) {
                 Toggle(stringResource(R.string.touch_joystick), s.joystick) { change(s.copy(joystick = it)) }
@@ -91,6 +101,16 @@ fun SettingsScreen(
             }
             Section(R.string.section_machine) {
                 MachineChoices(s, ::change)
+            }
+            backup?.let {
+                Section(R.string.your_programs) {
+                    Text(stringResource(R.string.backup_hint), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = it.write, enabled = !it.busy) { Text(stringResource(R.string.backup_write)) }
+                        TextButton(onClick = it.read, enabled = !it.busy) { Text(stringResource(R.string.backup_read)) }
+                        if (it.busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    }
+                }
             }
             Section(R.string.section_advanced) {
                 Choice(
@@ -148,6 +168,9 @@ fun SettingsScreen(
         }
     }
 }
+
+/** The library and the settings to a file, and back; [busy]: it is being done. */
+class BackupActions(val busy: Boolean, val write: () -> Unit, val read: () -> Unit)
 
 /** The commit this is, a link to it, after its version if it is one. */
 @Composable

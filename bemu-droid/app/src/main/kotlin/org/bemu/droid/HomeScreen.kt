@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -85,6 +86,8 @@ interface HomeActions {
     fun catalogues(shelf: Shelf)
     /** The sheet of [found], to start it from. */
     fun open(found: Found)
+    /** [demos] shown one after the other; none: not any more. */
+    fun show(demos: List<Found>)
     /** A CPC with nothing in it. */
     fun basic()
     fun settings()
@@ -93,8 +96,17 @@ interface HomeActions {
 /** Searched from this many programs on: fewer are all in sight. */
 private const val SEARCH_FROM = 7
 
-/** What the home screen offers of the catalogues; [known]: the game of the list that a program is, if it is one. */
-class Offer(val demos: List<Found>, val games: List<Found>, val catalogues: Catalogues, val known: (Program) -> Game? = { null })
+/**
+ * What the home screen offers of the catalogues; [known]: the game of the list that a program is, if it is one.
+ * [awaited]: the demos are to be shown one after the other, the first is not there yet.
+ */
+class Offer(
+    val demos: List<Found>,
+    val games: List<Found>,
+    val catalogues: Catalogues,
+    val known: (Program) -> Game? = { null },
+    val awaited: Boolean = false,
+)
 
 /**
  * What the app opens on: the program left last, one touch away, what is [offer]ed, then all the
@@ -137,10 +149,15 @@ fun HomeScreen(programs: List<Program>, busy: Boolean, actions: HomeActions, off
                     last?.let { LastProgram(it, actions) }
                     if (!wide) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Ways(actions) }
                     offer?.demos?.takeIf { it.isNotEmpty() }?.let {
-                        HomeShelf(stringResource(R.string.latest_demos), it, offer.catalogues, actions::open) { actions.catalogues(Shelf.DEMOS) }
+                        HomeShelf(stringResource(R.string.latest_demos), it, offer.catalogues, actions::open, { actions.catalogues(Shelf.DEMOS) }) {
+                            if (offer.awaited) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            TextButton(onClick = { actions.show(if (offer.awaited) emptyList() else it) }) {
+                                Text(stringResource(if (offer.awaited) R.string.cancel else R.string.show_all))
+                            }
+                        }
                     }
                     offer?.games?.takeIf { it.isNotEmpty() }?.let {
-                        HomeShelf(stringResource(R.string.games_to_play), it, offer.catalogues, actions::open) { actions.catalogues(Shelf.GAMES) }
+                        HomeShelf(stringResource(R.string.games_to_play), it, offer.catalogues, actions::open, { actions.catalogues(Shelf.GAMES) })
                     }
                     if (offer != null && programs.isNotEmpty()) {
                         Text(

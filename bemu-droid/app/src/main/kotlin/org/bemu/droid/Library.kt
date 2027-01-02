@@ -2,6 +2,7 @@ package org.bemu.droid
 
 import org.json.JSONObject
 import java.io.File
+import java.io.InputStream
 import java.security.MessageDigest
 
 /**
@@ -79,6 +80,9 @@ fun modelFor(platforms: List<String>): String? =
  * folders of [root]. Called from several threads.
  */
 class Library(private val root: File) {
+    /** Held while a machine is saved in a program's folder, and while one is copied. */
+    val saves = Any()
+
     /** The last opened first. */
     @Synchronized
     fun programs(): List<Program> =
@@ -91,9 +95,13 @@ class Library(private val root: File) {
     @Synchronized
     fun holding(bytes: ByteArray): Program? = read(folderOf(bytes))
 
-    private fun folderOf(bytes: ByteArray): File {
-        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-        return File(root, digest.take(16).joinToString("") { "%02x".format(it) })
+    private fun folderOf(bytes: ByteArray): File = folderOf(bytes.inputStream())
+
+    private fun folderOf(bytes: InputStream): File {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        while (true) digest.update(buffer, 0, bytes.read(buffer).takeIf { it > 0 } ?: break)
+        return File(root, digest.digest().take(16).joinToString("") { "%02x".format(it) })
     }
 
     /**
@@ -148,6 +156,40 @@ class Library(private val root: File) {
     @Synchronized
     fun remove(program: Program) {
         program.folder.deleteRecursively()
+    }
+
+    /** Whether [folder] holds a program, and the file it is named after. */
+    fun isWhole(folder: File): Boolean = read(folder)?.let { it.medium.inputStream().use(::folderOf).name == folder.name } == true
+
+    /**
+     * The program of [folder], from another phone, moved in the library. If it is there already: the more
+     * recent of each of its saves, and what was said of it by the one opened last.
+     */
+    @Synchronized
+    fun merge(folder: File) {
+        val theirs = read(folder) ?: return
+        val to = File(root, folder.name)
+        val mine = read(to)
+        if (mine == null) {
+            root.mkdirs()
+            to.deleteRecursively()
+            check(folder.renameTo(to)) { "${theirs.file} cannot be moved" }
+            return
+        }
+        for (new in listOf(theirs.auto) + (1..Program.SLOTS).map(theirs::slot)) {
+            val old = File(to, new.name)
+            if (!Program.saved(new) || Program.saved(old) && Program.savedAt(old) >= Program.savedAt(new)) continue
+            val aside = File(to, "${new.name}.old")
+            aside.deleteRecursively()
+            old.renameTo(aside)
+            if (!new.renameTo(old)) {
+                aside.renameTo(old)
+                error("${theirs.file} cannot be moved")
+            }
+            aside.deleteRecursively()
+        }
+        val last = if (theirs.played > mine.played) theirs.copy(folder = to) else mine
+        write(last.copy(favourite = mine.favourite || theirs.favourite))
     }
 
     /** The files of [recent], what the versions before kept, become programs; the folder goes. */
