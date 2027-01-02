@@ -663,7 +663,7 @@ impl Gui {
         use bemu_base::source_lines::is_file;
         let line = |file: &String| at.and_then(|(of, line)| (of == file).then_some(*line));
         for file in at.map(|(file, _)| file).into_iter().chain(files) {
-            let is = |source: &source_editor::SourceEditor| is_file(file, source.file.as_deref());
+            let is = |source: &source_editor::SourceEditor| is_file(file, source.path());
             let open = self.windows.sources(View::Assembler).find(|(_, source)| is(source)).map(|(key, _)| key);
             let key = match (open, std::fs::read(file)) {
                 (Some(key), _) => key,

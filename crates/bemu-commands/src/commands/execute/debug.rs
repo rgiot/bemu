@@ -534,6 +534,10 @@ pub(super) fn run(command: &Command, target: &mut dyn CommandTarget) -> CommandR
         id!("source-map-load") => {
             let arg = arg!(command, "Load a source map", ArgKind::OpenFile(&["json", "map"]));
             let (name, bytes) = arg.bytes()?;
+            if bytes.is_empty() {
+                debugger(target)?.0.set_source_lines(Default::default());
+                return said(format!("{name}: no source line"));
+            }
             let lines = crate::source_map::read(&bytes)
                 .ok_or_else(|| CommandError::Invalid(format!("{name}: not a source map of basm")))?;
             let files = lines.files.len();

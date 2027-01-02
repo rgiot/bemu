@@ -745,13 +745,22 @@ impl CommandBus {
     /// Queue the command named `id` with its argument, if it has one (an unknown name is
     /// reported, as by [`Self::push_id`]).
     pub fn push_with(&mut self, id: impl AsRef<str>, arg: Option<Arg>) {
-        let id = id.as_ref();
+        self.queue_with(id.as_ref(), arg, VecDeque::push_back);
+    }
+
+    /// [`Self::push_with`], before the commands queued already: what takes a thing off must not take off
+    /// the one another window puts in its place.
+    pub fn push_first_with(&mut self, id: impl AsRef<str>, arg: Option<Arg>) {
+        self.queue_with(id.as_ref(), arg, VecDeque::push_front);
+    }
+
+    fn queue_with(&mut self, id: &str, arg: Option<Arg>, queue: fn(&mut VecDeque<Queued>, Queued)) {
         let command = match arg {
             Some(arg) => Command::with_arg(id, arg),
             None => Command::new(id),
         };
         match command {
-            Ok(command) => self.push(command),
+            Ok(command) => queue(&mut self.queue, Queued::new(command, [false; 2])),
             Err(error) => self.reports.push_back(Report {
                 id: None,
                 result: Err(error),

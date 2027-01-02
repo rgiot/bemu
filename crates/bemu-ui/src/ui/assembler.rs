@@ -58,6 +58,8 @@ pub(super) struct AssemblerWindow {
     made: Option<(Then, Vec<u8>)>,
     /// Its lines are not the debugger's yet.
     unknown: bool,
+    /// Its assembler does not say them: the debugger is to forget those of the program before.
+    lineless: bool,
     /// The `BREAKPOINT`s of its source, to be given to the debugger with them.
     asked: Option<Vec<(u16, u8)>>,
     /// Those of the program before: where the debugger has them.
@@ -83,6 +85,7 @@ impl Default for AssemblerWindow {
             breaks: SourceBreaks::default(),
             made: None,
             unknown: false,
+            lineless: false,
             asked: None,
             written: HashSet::new(),
         }
@@ -99,6 +102,7 @@ impl AssemblerWindow {
         let source = Source {
             text: self.source.text.clone(),
             file: self.source.file.clone(),
+            name: self.source.path().to_string_lossy().into_owned(),
             flavour: self.flavour.clone(),
             address,
         };
@@ -179,11 +183,11 @@ impl AssemblerWindow {
             ));
         }
         let lines = lines.to_data();
-        self.unknown = lines.is_some();
-        self.asked = lines.is_some().then_some(breakpoints);
-        if let Some(lines) = lines {
-            bus.push_with(id!("source-map-load"), Some(Arg::Bytes { name: "assembler".into(), data: lines }));
-        }
+        self.unknown = true;
+        self.lineless = lines.is_none();
+        self.asked = Some(breakpoints);
+        let lines = Arg::Bytes { name: "assembler".into(), data: lines.unwrap_or_default() };
+        bus.push_with(id!("source-map-load"), Some(lines));
         if then == Then::Run {
             told.push_str(&format!(", started at {}", fmt::address(start)));
         }
@@ -239,12 +243,19 @@ impl AssemblerWindow {
         };
         let lines = debugger.source_lines();
         if lines.is_empty() {
+            self.lines = None;
+            if std::mem::take(&mut self.lineless) {
+                self.unknown = false;
+                self.breaks.unplaced(bus);
+                let asked = self.asked.take().unwrap_or_default();
+                self.write_breaks(&asked, target, bus);
+            }
             return;
         }
         if !self.lines.as_ref().is_some_and(|(known, _)| Arc::ptr_eq(known, lines)) {
             let text = self.assembled.take().unwrap_or_else(|| self.source.text.clone());
             self.lines = Some((lines.clone(), text));
-            self.unknown = false;
+            (self.unknown, self.lineless) = (false, false);
             if let Some(made) = assembled(&self.lines, &self.source) {
                 self.breaks.program(made, target.motherboard(), bus);
             }
@@ -260,7 +271,7 @@ impl AssemblerWindow {
         }
         let mb = target.motherboard();
         let Some((file, line)) = lines.at(mb.pc(), |address| mb.read_byte(address)) else { return };
-        if is_file(file, self.source.file.as_deref()) {
+        if is_file(file, self.source.path()) {
             let was = self.lines.as_ref().map_or(&self.source.text, |(_, text)| text);
             self.source.at.extend(source_editor::moved(was, &self.source.text, line));
         }
@@ -273,7 +284,7 @@ impl AssemblerWindow {
         let Some((file, line)) = self.at.as_ref().filter(|_| target.debugger().is_some_and(|d| d.paused())) else {
             return;
         };
-        let here = is_file(file, self.source.file.as_deref());
+        let here = is_file(file, self.source.path());
         ui.horizontal(|ui| {
             let name = Path::new(file).file_name().unwrap_or_default().to_string_lossy();
             ui.label(if here { format!("Stopped at line {line}") } else { format!("Stopped at {name}, line {line}") })
@@ -374,7 +385,7 @@ fn assembled<'a>(
     let (lines, was) = lines.as_ref()?;
     Some(Assembled {
         lines,
-        file: source.file.as_deref(),
+        file: source.path(),
         was,
     })
 }
@@ -566,5 +577,129 @@ mod test {
         // another program there
         target.0.write_base_ram(0x4002, 0);
         assert!(at(&mut window, &mut target, 0x4002).is_empty());
+    }
+    /// Two sources, a machine and its debugger.
+    struct Desk {
+        target: Target,
+        bus: CommandBus,
+        windows: [AssemblerWindow; 2],
+    }
+
+    impl Desk {
+        fn new() -> Self {
+            let target =
+                Target(Motherboard::default(), bemu_commands::commands::debugger(), HostSettings::default());
+            Self { target, bus: CommandBus::default(), windows: Default::default() }
+        }
+
+        /// Two frames of the windows, the last one's first.
+        fn frames(&mut self) {
+            for _ in 0..2 {
+                for window in self.windows.iter_mut().rev() {
+                    window.follow(&self.target, &mut self.bus);
+                    window.launch(&mut self.bus);
+                }
+                self.bus.run(&mut self.target);
+            }
+        }
+
+        /// The margin of `line` of the source `at` clicked.
+        fn click(&mut self, at: usize, line: usize) {
+            let window = &mut self.windows[at];
+            window.breaks.edited(&window.source.text, &mut self.bus);
+            let known = assembled(&window.lines, &window.source);
+            window.breaks.toggle(line, known, &self.target.0, &mut self.bus);
+            self.frames();
+        }
+
+        /// The source `at` assembled by basm.
+        fn assemble(&mut self, at: usize) -> Program {
+            let window = &mut self.windows[at];
+            window.assemble(&egui::Context::default(), None, Then::Load);
+            let outcome = loop {
+                match window.job.as_ref().unwrap().0.poll() {
+                    Some(outcome) => break outcome,
+                    None => std::thread::sleep(std::time::Duration::from_millis(5)),
+                }
+            };
+            let program = outcome.program.as_ref().unwrap().clone();
+            window.finished(outcome, Then::Load, &mut self.bus);
+            self.bus.run(&mut self.target);
+            self.frames();
+            program
+        }
+
+        fn found(&self) -> Vec<u16> {
+            self.target.debugger().unwrap().exec_breakpoints_mapped(&self.target.0)
+        }
+
+        fn shown(&self, at: usize) -> Vec<(usize, bool)> {
+            self.windows[at].breaks.lines().collect()
+        }
+    }
+
+    /// A source's breakpoint goes where another's was.
+    #[test]
+    fn two_sources_change_places() {
+        use bemu_base::source_lines::Row;
+        let mut desk = Desk::new();
+        for (window, file) in desk.windows.iter_mut().zip(["a.asm", "b.asm"]) {
+            (window.source.file, window.source.text) = (Some(file.into()), " ret".into());
+        }
+        let mut program = |desk: &mut Desk, addresses: [u16; 2]| {
+            let row = |(file, address)| {
+                desk.target.0.write_base_ram(address, 0xC9);
+                Row { file, line: 1, address, len: 1, page: 0, first: 0xC9 }
+            };
+            let rows = (0..).zip(addresses).map(row).collect();
+            let lines = SourceLines::new(vec!["a.asm".into(), "b.asm".into()], rows);
+            desk.target.1.set_source_lines(lines);
+            desk.frames();
+        };
+        program(&mut desk, [0x4000, 0x4010]);
+        desk.click(0, 1);
+        desk.click(1, 1);
+        assert_eq!(desk.found(), [0x4000, 0x4010]);
+        for addresses in [[0x4020, 0x4000], [0x4000, 0x4020], [0x4020, 0x4000]] {
+            program(&mut desk, addresses);
+            let mut expected = addresses;
+            expected.sort();
+            assert_eq!(desk.found(), expected);
+            assert_eq!((desk.shown(0), desk.shown(1)), (vec![(1, true)], vec![(1, true)]));
+        }
+    }
+
+    /// Two sources in no file are not one.
+    #[test]
+    fn a_source_in_no_file_has_its_own_lines() {
+        let mut desk = Desk::new();
+        desk.click(0, 4);
+        desk.click(1, 5);
+        desk.assemble(0);
+        assert_eq!((desk.found(), desk.shown(0)), (vec![0x4002], vec![(4, true)]));
+        assert_eq!(desk.shown(1), [(5, false)]);
+        desk.target.0.set_pc(0x4000);
+        desk.frames();
+        assert_eq!(desk.windows.each_ref().map(|window| window.source.at.len()), [1, 0]);
+    }
+
+    /// An assembler that does not say the lines: the breakpoints of the program before go with it.
+    #[test]
+    fn a_program_without_lines_has_no_breakpoint() {
+        let mut desk = Desk::new();
+        desk.windows[0].source.text = " org &4000\n ld a,1\n breakpoint\n ld b,2\n ret".into();
+        desk.click(0, 2);
+        let program = desk.assemble(0);
+        assert_eq!(desk.found(), [0x4000, 0x4002]);
+        let program = Program { lines: SourceLines::default(), breakpoints: Vec::new(), ..program };
+        desk.windows[0].put(program, Then::Load, &mut desk.bus);
+        desk.bus.run(&mut desk.target);
+        desk.frames();
+        assert_eq!((desk.found(), desk.shown(0)), (vec![], vec![(2, false)]));
+        assert!(desk.target.debugger().unwrap().source_lines().is_empty());
+        // it is loaded all the same, and the line has its breakpoint again with the next that says its lines
+        assert!(desk.windows[0].made.is_none());
+        desk.assemble(0);
+        assert_eq!(desk.found(), [0x4000, 0x4002]);
     }
 }

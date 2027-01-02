@@ -169,12 +169,9 @@ impl SourceLines {
     }
 }
 
-/// Whether `named`, a file of [`SourceLines`], is `file` (`None`: a source in no file).
-pub fn is_file(named: &str, file: Option<&Path>) -> bool {
-    match file {
-        Some(file) => file.ends_with(named) || is_same(Path::new(named), file),
-        None => named == UNSAVED,
-    }
+/// Whether `named`, a file of [`SourceLines`], is `file`.
+pub fn is_file(named: &str, file: &Path) -> bool {
+    file.ends_with(named) || is_same(Path::new(named), file)
 }
 
 /// Whether the two files are one, by way of a link (a Mac's `/var` is `/private/var`).
@@ -324,8 +321,7 @@ mod test {
         // a length that lies
         assert_eq!(SourceLines::from_chunk(&[1, 1, 255, 255, 255, 255, 0]), None);
         assert_eq!(SourceLines::default().to_chunk(), None);
-        assert!(is_file("lib/end.asm", Some(Path::new("/elsewhere/lib/end.asm"))));
-        assert!(!is_file("end.asm", Some(Path::new("/elsewhere/lib/bend.asm"))));
-        assert!(is_file(UNSAVED, None) && !is_file("main.asm", None));
+        assert!(is_file("lib/end.asm", Path::new("/elsewhere/lib/end.asm")));
+        assert!(!is_file("end.asm", Path::new("/elsewhere/lib/bend.asm")));
     }
 }

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use bemu_base::source_lines::{is_file, Row, SourceLines};
 use bemu_chips::memory::{BankConfig, PhysicalAddress};
-use bemu_commands::commands::{Arg, CommandBus, Id};
+use bemu_commands::commands::{Arg, CommandBus};
 use bemu_commands::debugger::location_name;
 use bemu_core::motherboard::Motherboard;
 
@@ -37,8 +37,8 @@ pub(super) struct SourceBreaks {
 #[derive(Clone, Copy)]
 pub(super) struct Assembled<'a> {
     pub lines: &'a SourceLines,
-    /// The file of the source (`None`: it is in none).
-    pub file: Option<&'a Path>,
+    /// The file of the source, or the name that stands for it.
+    pub file: &'a Path,
     /// The source as it was assembled.
     pub was: &'a str,
 }
@@ -126,19 +126,22 @@ fn code<'a>(
     Some((moved(was, text, *found)?, rows))
 }
 
-fn command(bus: &mut CommandBus, id: Id, places: impl Iterator<Item = PhysicalAddress>) {
+fn named(places: impl Iterator<Item = PhysicalAddress>) -> Option<Arg> {
     let places = places.map(location_name).collect::<Vec<_>>().join(", ");
-    if !places.is_empty() {
-        bus.push_with(id, Some(Arg::Text(places)));
-    }
+    (!places.is_empty()).then_some(Arg::Text(places))
 }
 
 pub(super) fn add(bus: &mut CommandBus, places: impl Iterator<Item = PhysicalAddress>) {
-    command(bus, id!("breakpoint-add"), places);
+    if let Some(places) = named(places) {
+        bus.push_with(id!("breakpoint-add"), Some(places));
+    }
 }
 
+/// (Before any is added: a source may leave a place for another source, whose turn came before.)
 pub(super) fn remove(bus: &mut CommandBus, places: impl Iterator<Item = PhysicalAddress>) {
-    command(bus, id!("breakpoint-remove"), places);
+    if let Some(places) = named(places) {
+        bus.push_first_with(id!("breakpoint-remove"), Some(places));
+    }
 }
 
 impl SourceBreaks {
@@ -235,7 +238,17 @@ impl SourceBreaks {
         self.breaks.retain(|at| lines.insert(at.line));
         let after = self.own_places();
         remove(bus, before.difference(&after).copied());
-        add(bus, after.difference(&before).copied());
+        // (all: another source may have left one of them)
+        add(bus, after.into_iter());
+    }
+
+    /// The program in memory does not say its lines: each clicked here waits for the next that does.
+    pub fn unplaced(&mut self, bus: &mut CommandBus) {
+        remove(bus, self.own_places().into_iter());
+        self.breaks.retain(|at| at.own);
+        for at in &mut self.breaks {
+            (at.places, at.set) = (Vec::new(), false);
+        }
     }
 
     /// What was done elsewhere to the `breakpoints` of the debugger is done here.
@@ -373,7 +386,7 @@ mod test {
             self.breaks.edited(&self.text, &mut self.bus);
             let made = Assembled {
                 lines: &self.lines,
-                file: None,
+                file: Path::new("source.asm"),
                 was: &self.was,
             };
             self.breaks.program(made, &self.target.0, &mut self.bus);
@@ -386,7 +399,7 @@ mod test {
             let found = self.target.debugger().unwrap().exec_breakpoints().collect();
             let known = Assembled {
                 lines: &self.lines,
-                file: None,
+                file: Path::new("source.asm"),
                 was: &self.was,
             };
             self.breaks.follow(known, &found, &self.target.0);
@@ -396,7 +409,7 @@ mod test {
             self.breaks.edited(&self.text, &mut self.bus);
             let known = Assembled {
                 lines: &self.lines,
-                file: None,
+                file: Path::new("source.asm"),
                 was: &self.was,
             };
             let known = Some(known).filter(|known| !known.lines.is_empty());
@@ -620,7 +633,7 @@ mod test {
         let other = SourceLines::new(vec!["other.asm".into()], vec![other]);
         let other = Assembled {
             lines: &other,
-            file: None,
+            file: Path::new("source.asm"),
             was: &desk.was,
         };
         desk.breaks.program(other, &desk.target.0, &mut desk.bus);
