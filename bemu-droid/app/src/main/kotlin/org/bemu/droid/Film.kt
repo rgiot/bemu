@@ -62,8 +62,8 @@ class Film(private val handle: Long, val file: File, private val onEnd: (Film, B
                 if (time >= 0) {
                     shots++
                     heard += sound.hear(Native.filmSound(film), heard, both)
-                    // (an encoder behind: a picture less)
-                    val input = if (Native.filmHasPicture(film)) video.dequeueInputBuffer(WAIT * 1000L) else -1
+                    // (an encoder late for a moment is waited for, the next pictures wait too: rust/src/film.rs)
+                    val input = if (Native.filmHasPicture(film)) picture.input(both, LATE) ?: -1 else -1
                     if (input >= 0) {
                         paint(video, input, width, height)
                         video.queueInputBuffer(input, 0, width * height * 3 / 2, time, 0)
@@ -168,12 +168,15 @@ class Film(private val handle: Long, val file: File, private val onEnd: (Film, B
         fun end(time: Long, both: Muxing) = codec.queueInputBuffer(input(both), 0, 0, time, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
 
         /** A buffer to fill, once there is one: what is encoded is taken meanwhile. */
-        private fun input(both: Muxing): Int {
-            repeat(TRIES) {
+        private fun input(both: Muxing): Int = input(both, TRIES) ?: error("the encoder takes nothing more")
+
+        /** The same, or null after so many [tries]. */
+        fun input(both: Muxing, tries: Int): Int? {
+            repeat(tries) {
                 codec.dequeueInputBuffer(WAIT * 1000L).let { if (it >= 0) return it }
                 both.drain()
             }
-            error("the encoder takes nothing more")
+            return null
         }
     }
 
@@ -250,6 +253,7 @@ class Film(private val handle: Long, val file: File, private val onEnd: (Film, B
         /** How long something is waited for at once, in milliseconds, and how many times. */
         private const val WAIT = 20
         private const val TRIES = 500
+        private const val LATE = 10
 
         /** What [Native.filmNext] says of a film that is over. */
         private const val OVER = -1L

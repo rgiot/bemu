@@ -39,6 +39,8 @@ pub struct Film {
     /// The sound given, in samples for each ear.
     heard: u64,
     resampler: Resampler,
+    /// The frames, those drawn, and the pictures lost to encoders too slow.
+    count: [u32; 3],
 }
 
 /// The side of the encoders.
@@ -51,7 +53,7 @@ pub struct Shots {
 pub fn film() -> (Film, Shots) {
     let (shots, taken) = channel();
     let waiting = Arc::new(AtomicUsize::new(0));
-    let film = Film { shots, waiting: Arc::clone(&waiting), time: 0, heard: 0, resampler: Resampler::default() };
+    let film = Film { shots, waiting: Arc::clone(&waiting), time: 0, heard: 0, resampler: Resampler::default(), count: [0; 3] };
     (film, Shots { shots: taken, waiting })
 }
 
@@ -86,11 +88,22 @@ impl Film {
         }
         self.heard += (sound.len() / 2) as u64;
         // (the sound, small, always waits)
+        let drawn = picture.is_some();
         let picture = picture.filter(|_| self.waiting.load(Ordering::Relaxed) < WAITING).cloned();
         if picture.is_some() {
             self.waiting.fetch_add(1, Ordering::Relaxed);
         }
+        self.count[0] += 1;
+        self.count[1] += u32::from(drawn);
+        self.count[2] += u32::from(drawn && picture.is_none());
         self.shots.send(Shot { time, picture, sound }).is_ok()
+    }
+}
+
+impl Drop for Film {
+    fn drop(&mut self) {
+        let [frames, drawn, lost] = self.count;
+        log::info!("filmed: {frames} frames, {drawn} drawn, {lost} lost");
     }
 }
 
