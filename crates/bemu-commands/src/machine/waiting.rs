@@ -45,7 +45,7 @@ impl Machine {
         if reads {
             self.seen.read = Some(now);
         }
-        let held = input.joystick.load(Ordering::Relaxed) != 0 || input.keys.iter().any(|line| line.load(Ordering::Relaxed) != 0);
+        let held = input.joysticks.iter().any(|joystick| joystick.load(Ordering::Relaxed) != 0) || input.keys.iter().any(|line| line.load(Ordering::Relaxed) != 0);
         if held || hurry == Hurry::No {
             return false;
         }
@@ -99,7 +99,7 @@ mod tests {
         machine.load("game.dsk", super::super::tests::game_disc()).unwrap();
         let input = Input::default();
         assert!(machine.waiting(Hurry::Start, &input));
-        input.joystick.store(super::super::JOY_UP, Ordering::Relaxed);
+        input.joystick(1, super::super::JOY_UP);
         assert!(!machine.waiting(Hurry::Start, &input));
     }
 }

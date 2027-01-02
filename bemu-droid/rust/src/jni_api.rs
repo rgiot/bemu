@@ -557,11 +557,11 @@ pub extern "system" fn Java_org_bemu_droid_Native_releaseKeys(_env: JNIEnv, _thi
     }
 }
 
-/// `joystick(handle, bits)`: 1 up, 2 down, 4 left, 8 right, 16 fire 1, 32 fire 2.
+/// `joystick(handle, player, bits)`, `player` 0 or 1: 1 up, 2 down, 4 left, 8 right, 16 fire 1, 32 fire 2.
 #[no_mangle]
-pub extern "system" fn Java_org_bemu_droid_Native_joystick(_env: JNIEnv, _this: JObject, handle: jlong, bits: jint) {
+pub extern "system" fn Java_org_bemu_droid_Native_joystick(_env: JNIEnv, _this: JObject, handle: jlong, player: jint, bits: jint) {
     if let Some(handle) = unsafe { self::handle(handle) } {
-        handle.input.joystick(bits as u8);
+        handle.input.joystick(player as usize, bits as u8);
     }
 }
 

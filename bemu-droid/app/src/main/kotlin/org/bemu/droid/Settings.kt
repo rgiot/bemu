@@ -42,6 +42,8 @@ data class Settings(
     /** The disc drive and the keyboard heard beside the CPC's own sound. */
     val driveSounds: Boolean = true,
     val keyboardSounds: Boolean = true,
+    /** The monitor is kept, even on a phone too slow for it. */
+    val keepMonitor: Boolean = false,
     /** A short vibration when a key, the stick or a fire button is touched. */
     val vibrate: Boolean = true,
     /** The screen's orientation: "landscape", "portrait" or "auto" (follows the device). */
@@ -68,11 +70,18 @@ data class Settings(
     fun language(locale: Locale = phoneLocale()): String =
         if (languageChoice == AUTO) languageFor(locale) else languageChoice
 
-    /** These settings on the machine of [other]: what [requiresRestart] compares. */
-    fun withMachineOf(other: Settings) = copy(
-        model = other.model, crtc = other.crtc, ram = other.ram, languageChoice = other.languageChoice, m4 = other.m4, m4Wifi = other.m4Wifi,
-        rulezcharge = other.rulezcharge, unidos = other.unidos, playcity = other.playcity,
-    )
+    /**
+     * These settings, the user's, once those of the CPC that runs went from [before] to [new]: only what the
+     * user changed is theirs. The rest may be of the program alone (see [tried], [withMachineOf]). The model,
+     * the CRTC and the RAM stay as they are here.
+     */
+    fun choosing(before: Settings, new: Settings): Settings {
+        fun <T> of(one: (Settings) -> T): T = one(if (one(new) != one(before)) new else this)
+        return new.copy(
+            model = model, crtc = crtc, ram = ram, languageChoice = of { it.languageChoice }, m4 = of { it.m4 }, m4Wifi = of { it.m4Wifi },
+            rulezcharge = of { it.rulezcharge }, unidos = of { it.unidos }, playcity = of { it.playcity },
+        )
+    }
 
     val machine: Machine get() = Machine(model, crtc, ram)
 
@@ -164,6 +173,7 @@ data class Settings(
         .put("audio", audio)
         .put("driveSounds", driveSounds)
         .put("keyboardSounds", keyboardSounds)
+        .put("keepMonitor", keepMonitor)
         .put("vibrate", vibrate)
         .put("orientation", orientation)
         .put("joystick", joystick)
@@ -239,6 +249,7 @@ data class Settings(
                 audio = o.optBoolean("audio", d.audio),
                 driveSounds = o.optBoolean("driveSounds", d.driveSounds),
                 keyboardSounds = o.optBoolean("keyboardSounds", d.keyboardSounds),
+                keepMonitor = o.optBoolean("keepMonitor", d.keepMonitor),
                 vibrate = o.optBoolean("vibrate", d.vibrate),
                 orientation = o.optString("orientation", d.orientation),
                 joystick = o.optBoolean("joystick", d.joystick),

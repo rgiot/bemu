@@ -51,6 +51,22 @@ data class Program(
     }
 }
 
+/** Some of the programs of the library: [has], of one and whether it is a game (null: not known). */
+enum class Kind(val label: Int, val has: (Program, Boolean?) -> Boolean) {
+    ALL(R.string.word_all, { _, _ -> true }),
+    FAVOURITES(R.string.favourites, { program, _ -> program.favourite }),
+    GAMES(R.string.games, { _, game -> game == true }),
+    DEMOS(R.string.demos, { _, game -> game == false });
+
+    companion object {
+        /** Those worth a choice among [programs]: some have it, and not all. */
+        fun of(programs: List<Program>, game: (Program) -> Boolean?): List<Kind> {
+            val some = entries.filter { kind -> kind != ALL && programs.count { kind.has(it, game(it)) } in 1 until programs.size }
+            return if (some.isEmpty()) some else listOf(ALL) + some
+        }
+    }
+}
+
 /** What a catalogue says of a program: its [title], whether it is [watched] (a demo) rather than played, and the [model] it is for. */
 data class About(val title: String, val watched: Boolean, val model: String? = null)
 
@@ -107,6 +123,12 @@ class Library(private val root: File) {
     @Synchronized
     fun joystick(program: Program, joystick: Boolean): Program? =
         read(program.folder)?.let { write(it.copy(joystick = joystick)) }
+
+    /** [program] is called [title]; the name of its file again if it is blank. */
+    @Synchronized
+    fun rename(program: Program, title: String) {
+        read(program.folder)?.let { write(it.copy(title = title.trim().ifEmpty { titleOf(it.file) })) }
+    }
 
     /** The machine the user chose for [program]. */
     @Synchronized

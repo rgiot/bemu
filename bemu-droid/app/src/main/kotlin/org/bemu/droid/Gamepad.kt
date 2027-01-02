@@ -48,3 +48,55 @@ fun padAction(keyCode: Int): PadAction? = when (keyCode) {
  */
 fun axisBits(x: Float, y: Float, hatX: Float, hatY: Float): Int =
     stickBits(x, y, 1.4f) or stickBits(hatX, hatY, 1f)
+
+/**
+ * What is held of the gamepads: the first one used is the first joystick's, the second one the other's,
+ * any more the first's too. [there]: whether a gamepad (Android's number for it) is still connected;
+ * the place of one that left is free.
+ */
+class Gamepads(private val there: (Int) -> Boolean) {
+    private class Pad(val player: Int) {
+        var buttons = 0
+        var stick = 0
+    }
+
+    private val pads = mutableMapOf<Int, Pad>()
+
+    private fun pad(device: Int): Pad = pads.getOrPut(device) {
+        pads.keys.retainAll { there(it) }
+        Pad((0 until PLAYERS).firstOrNull { player -> pads.values.none { it.player == player } } ?: 0)
+    }
+
+    /** The player the gamepad [device] is of, from 0. */
+    fun player(device: Int): Int = pad(device).player
+
+    /** Whether [device] was not used yet. */
+    fun isNew(device: Int): Boolean = device !in pads
+
+    /** The button [bit] of [device] held or let go. */
+    fun button(device: Int, bit: Int, down: Boolean) {
+        val pad = pad(device)
+        pad.buttons = if (down) pad.buttons or bit else pad.buttons and bit.inv()
+    }
+
+    /** The stick and the hat of [device] give these directions; whether it is something new. */
+    fun stick(device: Int, bits: Int): Boolean {
+        val pad = pad(device)
+        if (pad.stick == bits) return false
+        pad.stick = bits
+        return true
+    }
+
+    /** The joystick's bits [player] holds. */
+    fun held(player: Int): Int = pads.values.filter { it.player == player }.fold(0) { bits, pad -> bits or pad.buttons or pad.stick }
+
+    fun letGo() = pads.values.forEach {
+        it.buttons = 0
+        it.stick = 0
+    }
+
+    companion object {
+        /** A CPC has two joysticks. */
+        const val PLAYERS = 2
+    }
+}
