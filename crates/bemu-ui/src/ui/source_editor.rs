@@ -37,6 +37,12 @@ pub struct SourceEditor {
     /// The breakpoints of its lines, from 1, whether the debugger has each (`None`: it has no
     /// column for them).
     pub breakpoints: Option<BTreeMap<usize, bool>>,
+    /// What is wrong in its lines, from 1, that the language server does not say: shown as what it
+    /// says, over a background, the first one brought in view when it is new.
+    pub told: BTreeMap<usize, String>,
+    told_last: BTreeMap<usize, String>,
+    /// The line begun, whose number is asked to the server: from 0, with the line above it.
+    begun: Option<(usize, String)>,
     /// The line whose breakpoint was clicked.
     pub break_clicked: Option<usize>,
     /// Whether what can be run from its lines is offered, and what was clicked (a project's).
@@ -233,6 +239,9 @@ impl SourceEditor {
             at: BTreeSet::new(),
             follow: false,
             breakpoints: None,
+            told: BTreeMap::new(),
+            told_last: BTreeMap::new(),
+            begun: None,
             break_clicked: None,
             runnable: false,
             run_clicked: None,
@@ -602,7 +611,7 @@ impl SourceEditor {
         self.followed = first;
         let visuals = ui.visuals().clone();
         // the lines in error, from 1, with what is said of them
-        let wrong: BTreeMap<usize, (bool, String)> = self
+        let mut wrong: BTreeMap<usize, (bool, String)> = self
             .text
             .split('\n')
             .enumerate()
@@ -616,6 +625,19 @@ impl SourceEditor {
                 (!said.is_empty()).then(|| (number + 1, (error, said.join("\n"))))
             })
             .collect();
+        for (number, why) in &self.told {
+            let (error, said) = wrong.entry(*number).or_default();
+            *error = true;
+            *said = if said.is_empty() {
+                why.clone()
+            } else {
+                format!("{why}\n{said}")
+            };
+        }
+        let new = (self.told != self.told_last)
+            .then(|| self.told.keys().next().copied())
+            .flatten();
+        self.told_last.clone_from(&self.told);
         let (mut server, none) = match std::mem::take(&mut self.server) {
             Colours::Running(server) => (Some(server), Colours::Unasked),
             other => (None, other),
@@ -736,6 +758,14 @@ impl SourceEditor {
                             marks.push(egui::Shape::rect_filled(line, 0.0, theme::current_line(&visuals)));
                             marks.push(egui::Shape::rect_filled(bar, 0.0, theme::current_line_bar(&visuals)));
                         }
+                        if self.told.contains_key(&number) {
+                            let line = egui::Rect::from_x_y_ranges(
+                                left - gutter + 6.0..=clip.right(),
+                                rect.y_range(),
+                            );
+                            let paper = visuals.error_fg_color.gamma_multiply(0.18);
+                            marks.push(egui::Shape::rect_filled(line, 0.0, paper));
+                        }
                         if starts {
                             if rect.bottom() >= clip.top() && rect.top() <= clip.bottom() {
                                 let said = wrong.get(&number);
@@ -795,7 +825,7 @@ impl SourceEditor {
                                     color,
                                 );
                             }
-                            if go == Some(number) || follow == Some(number) {
+                            if [go, follow, new].contains(&Some(number)) {
                                 ui.scroll_to_rect(rect, Some(egui::Align::Center));
                             }
                         }
@@ -810,12 +840,65 @@ impl SourceEditor {
         if let (Some((number, column)), Some(server)) = (pointed, &mut server) {
             server.define_at(number, column);
         }
+        if let Some(server) = server
+            .as_deref_mut()
+            .filter(|_| self.language == Language::Basic)
+        {
+            self.number_line(ui.ctx(), id, server, cursor);
+        }
         let accepted = self.complete(ui, id, server.as_deref_mut(), cursor);
         self.server = server.map_or(none, Colours::Running);
         self.colours = colours;
         if let Some((candidate, over)) = accepted {
             self.accept(ui.ctx(), id, &candidate, over);
         }
+    }
+
+    /// A line begun with Return has its number, as `AUTO` gives it: the server says which.
+    fn number_line(
+        &mut self,
+        ctx: &egui::Context,
+        id: egui::Id,
+        server: &mut Server,
+        cursor: Option<(usize, egui::Rect, bool)>,
+    ) {
+        if let Some((cursor, _, true)) = cursor {
+            let (number, column, _) = place(&self.text, cursor);
+            let returned = ctx.input(|input| input.key_pressed(egui::Key::Enter));
+            if returned
+                && column == 0
+                && number > 0
+                && server.update(self.file.as_deref(), &self.text)
+            {
+                let above = self.text.split('\n').nth(number - 1).unwrap_or_default();
+                self.begun = Some((number, above.to_owned()));
+                server.line_begun(number);
+            }
+        }
+        let Some((number, start)) = server.line_start() else {
+            return;
+        };
+        let Some((begun, above)) = self.begun.take().filter(|(begun, _)| *begun == number) else {
+            return;
+        };
+        let Some(cursor) = Self::cursor(ctx, id) else {
+            return;
+        };
+        let (text, cursor) = match numbered(&self.text, begun, &above, &start, cursor) {
+            Some(numbered) => numbered,
+            None => return,
+        };
+        self.text = text;
+        self.changed = true;
+        self.completed_at = cursor;
+        let mut state = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(
+                egui::text::CCursor::new(cursor),
+            )));
+        state.store(ctx, id);
+        ctx.request_repaint();
     }
 
     /// The menu of the source drawn: the runs of the label under the pointer are counted.
@@ -970,6 +1053,34 @@ impl SourceEditor {
         self.program = saved["languageServer"].as_str().map(PathBuf::from);
         self.server = Colours::Unasked;
     }
+}
+
+/// `text` with `start` at the start of its line `number`, from 0, and where its `cursor` is then. Typed
+/// since, it may not be that line any more (`above`, the one before it, is another), or it has its
+/// number: `None`.
+fn numbered(
+    text: &str,
+    number: usize,
+    above: &str,
+    start: &str,
+    cursor: usize,
+) -> Option<(String, usize)> {
+    let mut lines = text.split('\n').skip(number - 1);
+    if lines.next()? != above
+        || lines
+            .next()?
+            .trim_start()
+            .starts_with(|c: char| c.is_ascii_digit())
+    {
+        return None;
+    }
+    let at: usize = text.split_inclusive('\n').take(number).map(str::len).sum();
+    let moves = cursor >= text[..at].chars().count();
+    let numbered = [&text[..at], start, &text[at..]].concat();
+    Some((
+        numbered,
+        cursor + if moves { start.chars().count() } else { 0 },
+    ))
 }
 
 /// Where the character `cursor` of `text` is: its line, from 0, its place in it and in the text,
@@ -1187,6 +1298,21 @@ fn seen(line: &str, problem: &Problem) -> (usize, usize) {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    /// The number of a line begun goes before what was typed since, unless the line is another.
+    #[test]
+    fn a_line_begun_has_its_number() {
+        let numbered = |text: &str, cursor| super::numbered(text, 1, "10 CLS", "20 ", cursor);
+        assert_eq!(numbered("10 CLS\n", 7), Some(("10 CLS\n20 ".into(), 10)));
+        assert_eq!(
+            numbered("10 CLS\nPR\n30 END", 9),
+            Some(("10 CLS\n20 PR\n30 END".into(), 12))
+        );
+        assert_eq!(numbered("10 CLS\n\n", 2), Some(("10 CLS\n20 \n".into(), 2)));
+        assert_eq!(numbered("10 CLS\n15 ", 10), None);
+        assert_eq!(numbered("5 CLS\n\n", 6), None);
+        assert_eq!(numbered("10 CLS", 6), None);
+    }
 
     #[test]
     fn the_word_pointed_is_the_whole_label() {
@@ -1492,6 +1618,45 @@ mod test {
             }
             self.key(egui::Key::Tab, egui::Modifiers::NONE);
         }
+    }
+
+    /// Return begins a line of BASIC with its number, typed on without waiting for it.
+    #[test]
+    #[ignore = "needs cpclib-lsp on the PATH"]
+    fn the_server_numbers_the_lines_of_basic() {
+        let mut typist = Typist::new(Language::Basic, "10 CLS\n50 END");
+        let end = std::time::Instant::now() + Duration::from_secs(60);
+        let until = |typist: &mut Typist, done: &dyn Fn(&SourceEditor) -> bool| {
+            while !done(&typist.editor) {
+                assert!(std::time::Instant::now() < end, "{}", typist.editor.text);
+                std::thread::sleep(Duration::from_millis(5));
+                typist.frame(Vec::new());
+            }
+        };
+        let coloured = |editor: &SourceEditor| match &editor.server {
+            Colours::Running(server) => !server.tokens(0, "10 CLS").is_empty(),
+            _ => false,
+        };
+        until(&mut typist, &coloured);
+        for number in (90..=890).step_by(40) {
+            typist.write("\nREM");
+            until(&mut typist, &|editor| {
+                editor.text.ends_with(&format!("\n{number} REM"))
+            });
+            typist.write("x");
+            assert!(
+                typist.editor.text.ends_with(&format!("\n{number} REMx")),
+                "the cursor"
+            );
+        }
+        // between two lines, a number between theirs
+        typist.editor.go = Some(1);
+        typist.frame(Vec::new());
+        typist.key(egui::Key::End, egui::Modifiers::NONE);
+        typist.write("\n");
+        until(&mut typist, &|editor| {
+            editor.text.starts_with("10 CLS\n20 \n50 END\n")
+        });
     }
 
     /// A click beside a line gives the line, and moves nothing in the text.

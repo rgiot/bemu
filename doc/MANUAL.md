@@ -736,13 +736,16 @@ changed first: the one assembled may include them.
 
 The BASIC program window (Code > BASIC program, desktop only) has the program in the machine's memory
 as text, and the two are kept the same. What is typed there goes in memory at each letter, as long as every
-line is understood (the first one that is not is told, and nothing is written meanwhile); lines may be
+line is understood (the first one that is not is told, as one longer than the 255 characters BASIC takes,
+and nothing is written meanwhile); lines may be
 typed in any order, a line number alone removes its line. What the CPC does to its program (a line
 typed at its prompt, `LOAD`, `NEW`, a reset) comes in the window, and has the last word. A program that
 runs is stopped by a change, by ESC typed twice as on a CPC: BASIC loses its variables when its
 program changes. A change waits while the machine is paused, or while BASIC does not come back to its
-prompt (`ON BREAK CONT`, a machine code program). "RUN" types it once the text is in memory, "Break" types
-ESC twice. The line run is over a background, and the BASIC debugger's steps are there too. The program may have a
+prompt (`ON BREAK CONT`, a machine code program). Return begins the next line with its number, as `AUTO`
+does: cpclib-lsp says which, from the lines around. "RUN" types it once the text is in memory, after ESC if
+BASIC waits for a line begun or is in `AUTO`; "Break" types ESC twice. The line of the error that stopped the
+program is over a red background with what BASIC said of it, until it is changed or the program run again. The line run is over a background, and the BASIC debugger's steps are there too. The program may have a
 file: "Open…" puts a listing in memory, not run, "Save as…" and "Save" write the program, and the window tells
 when what is in memory is not what the file has.
 

@@ -2,6 +2,7 @@
 //! What is typed here goes in memory, what the CPC does to its program (a line typed at its
 //! prompt, `LOAD`, `NEW`...) comes here. The line run is shown.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use bemu_basic::basic_program;
@@ -35,6 +36,8 @@ pub(super) struct BasicEditorWindow {
     opening: Option<String>,
     /// When ESC was typed to stop the program, in T-states.
     stopped: Option<usize>,
+    /// The line and the number of the error that stopped the program.
+    stopped_by: Option<(u16, u8)>,
 }
 
 impl Default for BasicEditorWindow {
@@ -50,6 +53,7 @@ impl Default for BasicEditorWindow {
             saved: Ok(String::new()),
             opening: None,
             stopped: None,
+            stopped_by: None,
         }
     }
 }
@@ -72,7 +76,10 @@ impl BasicEditorWindow {
             self.source.text = text;
         }
         if self.typed.0 != self.source.text {
-            self.typed = (self.source.text.clone(), basic_program::typed_listing(&self.source.text));
+            self.typed = (
+                self.source.text.clone(),
+                basic_program::typed_listing(&self.source.text, &memory),
+            );
         }
         let same = self.typed.1.as_ref() == Ok(&memory);
         let changed = self.memory.as_ref() != Some(&memory);
@@ -107,7 +114,9 @@ impl BasicEditorWindow {
             self.stopped = None;
             return Ok(());
         }
-        if basic_program::direct_mode(mb) {
+        // (RUN is a line of its own: one begun, or given its number by AUTO, is left first)
+        let ready = basic_program::direct_mode(mb) && (edited || !basic_program::line_begun(mb));
+        if ready {
             self.stopped = None;
             if edited {
                 let data = self.source.text.clone().into_bytes();
@@ -124,7 +133,7 @@ impl BasicEditorWindow {
         // stopped as on a CPC, its lines can be changed
         let now = mb.t_state_counter().value();
         let asked = self.stopped.is_some_and(|at| now >= at && now - at < AGAIN);
-        if !asked && basic_program::running(mb) {
+        if !asked && (basic_program::running(mb) || basic_program::direct_mode(mb)) {
             bus.push_id(id!("basic-break"));
             self.stopped = Some(now);
         }
@@ -132,23 +141,58 @@ impl BasicEditorWindow {
     }
 
     fn typed_now(&self) -> Result<String, String> {
-        basic_program::typed_listing(&self.source.text)
+        basic_program::typed_listing(
+            &self.source.text,
+            self.memory.as_deref().unwrap_or_default(),
+        )
     }
 
     /// The line of the text the program is at.
     fn follow(&mut self, target: &dyn CommandTarget) {
         self.source.at.clear();
+        self.source.told.clear();
         let mb = target.motherboard();
+        let number_of = |line: &str| {
+            let line = line.trim_start();
+            line[..line
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(line.len())]
+                .parse::<u16>()
+                .ok()
+        };
+        let place = |number: u16| {
+            let at = self
+                .source
+                .text
+                .lines()
+                .position(|line| number_of(line) == Some(number));
+            at.map(|at| at + 1)
+        };
+        // the line at fault: `line n: why`
+        if let Err(why) = &self.typed.1 {
+            let wrong = why
+                .strip_prefix("line ")
+                .filter(|_| self.source.text == self.typed.0);
+            if let Some((line, why)) = wrong.and_then(|wrong| wrong.split_once(": ")) {
+                self.source
+                    .told
+                    .extend(line.parse().ok().map(|line: usize| (line, why.to_owned())));
+            }
+        }
+        // the one that stopped the program, as long as it is the one in memory
+        self.stopped_by = basic_program::stopped_by(mb).filter(|_| self.source.text == self.synced);
+        if let Some((number, error)) = self.stopped_by {
+            let why = basic_program::error_name(error).to_owned();
+            self.source
+                .told
+                .extend(place(number).map(|line| (line, why)));
+            return;
+        }
         if !basic_program::running(mb) {
             return;
         }
         let Some(number) = basic_program::state(mb).line else { return };
-        let number_of = |line: &str| {
-            let line = line.trim_start();
-            line[..line.find(|c: char| !c.is_ascii_digit()).unwrap_or(line.len())].parse::<u16>().ok()
-        };
-        let at = self.source.text.lines().position(|line| number_of(line) == Some(number));
-        self.source.at.extend(at.map(|at| at + 1));
+        self.source.at.extend(place(number));
         self.source.follow = target.debugger().is_some_and(|debugger| debugger.paused());
     }
 
@@ -193,23 +237,24 @@ impl ViewWindow for BasicEditorWindow {
         self.bar(ui, target, bus);
         basic_controls(ui, target, bus);
         self.source.file_row(ui, target, bus);
-        // the line at fault: `line n: why`
-        let wrong = match &self.typed.1 {
-            Err(why) if self.source.text == self.typed.0 => {
-                why.strip_prefix("line ").and_then(|why| why.split(':').next()?.parse().ok())
-            }
-            _ => None,
-        };
         let told = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y * 2.0;
         let height = (ui.available_height() - told).max(80.0);
-        let lit = wrong.into_iter().collect();
-        ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| self.source.show(ui, &lit));
+        ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| {
+            self.source.show(ui, &BTreeSet::new())
+        });
         match synced {
+            Ok(()) if self.stopped_by.is_some() => {
+                let (line, error) = self.stopped_by.expect("an error");
+                widgets::error(
+                    ui,
+                    format!("{} in {line}", basic_program::error_name(error)),
+                );
+            }
             Ok(()) => {
                 let lines = self.memory.as_ref().map_or(0, |memory| memory.lines().count());
                 ui.weak(format!("In memory, {}", fmt::plural(lines, "line")));
             }
-            Err(why) if wrong.is_some() => {
+            Err(why) if why.starts_with("line ") => {
                 widgets::error(ui, format!("Not in memory, {why}"));
             }
             Err(why) => {
@@ -223,7 +268,7 @@ impl ViewWindow for BasicEditorWindow {
     }
 
     fn set_file(&mut self, file: &Path, text: String, line: Option<usize>) {
-        self.saved = basic_program::typed_listing(&text);
+        self.saved = basic_program::typed_listing(&text, "");
         self.source.set_file(file, text.clone());
         self.source.go = line;
         self.opening = Some(text);
@@ -256,7 +301,7 @@ mod test {
     use super::*;
     use crate::ui::tests::Target;
     use bemu_commands::commands::HostSettings;
-    use bemu_core::motherboard::Motherboard;
+    use bemu_core::motherboard::{CpcModel, MotherboardBuilder};
 
     struct Desk {
         target: Target,
@@ -266,8 +311,17 @@ mod test {
 
     impl Desk {
         fn new() -> Self {
+            Self::of(CpcModel::Cpc6128)
+        }
+
+        fn of(model: CpcModel) -> Self {
+            let mb = MotherboardBuilder::default().set_model(model).build();
             let mut desk = Self {
-                target: Target(Motherboard::default(), bemu_commands::commands::debugger(), HostSettings::default()),
+                target: Target(
+                    mb,
+                    bemu_commands::commands::debugger(),
+                    HostSettings::default(),
+                ),
                 bus: CommandBus::default(),
                 window: BasicEditorWindow::default(),
             };
@@ -365,6 +419,118 @@ mod test {
         }
         desk.go(2).unwrap();
         assert_eq!(desk.memory(), text);
+    }
+
+    /// RUN in AUTO mode, or with a line begun at the prompt, runs the program: it is not typed in
+    /// the line.
+    #[test]
+    fn run_is_a_line_of_its_own() {
+        let desks = [
+            (CpcModel::Cpc464, "AUTO 100\\(RET)REM\\(RET)"),
+            (CpcModel::Cpc6128, "AUTO 100\\(RET)"),
+            (CpcModel::Cpc6128, "PRI"),
+        ];
+        let run = |(model, typed): (CpcModel, &str)| {
+            let mut desk = Desk::of(model);
+            desk.window.source.text = "10 a=7\n20 GOTO 20\n".into();
+            desk.go(3).unwrap();
+            desk.typed(typed);
+            desk.go(20 + typed.len() * 6);
+            desk.window.run = true;
+            desk.go(150);
+            let state = basic_program::state(&desk.target.0);
+            assert_eq!(state.line, Some(20), "{model:?}, {typed}");
+            let lines = if typed.contains("REM") { 3 } else { 2 };
+            assert_eq!(desk.memory().lines().count(), lines, "{model:?}, {typed}");
+        };
+        std::thread::scope(|scope| {
+            desks
+                .map(|desk| scope.spawn(move || run(desk)))
+                .map(|run| run.join().unwrap())
+        });
+    }
+
+    /// The line that stopped the program is told with the reason, until it is changed or run again;
+    /// an error the program deals with is not one.
+    #[test]
+    fn the_line_of_an_error_is_told() {
+        let run = |(model, text, expected): (CpcModel, &str, Option<(usize, &str)>)| {
+            let mut desk = Desk::of(model);
+            if text.contains("foo") {
+                // (refused here: it comes from the CPC)
+                desk.typed(&text.replace('\n', "\\(RET)"));
+                desk.go(100);
+            } else {
+                desk.window.source.text = text.into();
+            }
+            desk.window.run = true;
+            desk.go(150);
+            let told = desk
+                .window
+                .source
+                .told
+                .iter()
+                .next()
+                .map(|(line, why)| (*line, why.as_str()));
+            assert_eq!(told, expected, "{model:?}, {text}");
+            assert!(desk.window.source.at.is_empty() || expected.is_none());
+            if expected.is_some() {
+                desk.window.source.text = "10 GOTO 10\n".into();
+                desk.window.run = true;
+                desk.go(200);
+                assert!(desk.window.source.told.is_empty(), "{model:?}, {text}");
+                assert!(basic_program::running(&desk.target.0), "{model:?}, {text}");
+            }
+        };
+        let (old, new) = (CpcModel::Cpc464, CpcModel::Cpc6128);
+        let trapped = "10 ON ERROR GOTO 30\n20 ERROR 5\n30 ";
+        let cases = [
+            (
+                new,
+                "10 CLS\n20 LOCATE 0,0\n",
+                Some((2, "Improper argument")),
+            ),
+            (old, "10 CLS\n20 foo\n", Some((2, "Syntax error"))),
+            (new, "10 CLS\n30 foo\n", Some((2, "Syntax error"))),
+            (old, &format!("{trapped}ERROR 6\n"), Some((3, "Overflow"))),
+            (old, &format!("{trapped}END\n"), None),
+            (new, &format!("{trapped}STOP\n"), None),
+        ];
+        std::thread::scope(|scope| {
+            cases
+                .map(|case| scope.spawn(move || run(case)))
+                .map(|run| run.join().unwrap())
+        });
+    }
+
+    /// A line BASIC would not take is refused; one of the program in memory stays, as it is listed.
+    #[test]
+    fn a_line_is_255_characters_at_most() {
+        let line = |long: usize| format!("10 '{}\n", "x".repeat(long - 4));
+        let mut desk = Desk::new();
+        desk.window.source.text = line(255);
+        desk.go(3).unwrap();
+        assert_eq!(desk.memory(), line(255));
+        for lost in ["10 foo\n", "10 CLS:foo\n"] {
+            desk.window.source.text = lost.into();
+            assert_eq!(desk.go(3).unwrap_err(), "line 1: not understood");
+        }
+        desk.window.source.text = line(256);
+        assert_eq!(
+            desk.go(3).unwrap_err(),
+            "line 1: 256 characters, BASIC takes 255 at most"
+        );
+        assert_eq!(desk.memory(), line(255));
+        let long = format!("10 {}\n", "PRINT:".repeat(50).trim_end_matches(':'));
+        let bytes = cpclib::basic::BasicProgram::parse(&long)
+            .unwrap()
+            .as_bytes();
+        basic_program::load_tokenised(&mut desk.target.0, &bytes).unwrap();
+        desk.go(1).unwrap();
+        assert_eq!(desk.window.source.text, long);
+        desk.window.source.text.push_str("20 CLS\n");
+        desk.go(3).unwrap();
+        assert_eq!(desk.memory(), format!("{long}20 CLS\n"));
     }
 
     /// The hosts look at the machine at the end of a frame, when its interrupt enters the firmware.

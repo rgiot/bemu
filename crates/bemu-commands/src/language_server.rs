@@ -164,6 +164,9 @@ pub struct Server {
     /// The same of what can be run.
     running: Option<(i64, String)>,
     runs: Option<(String, Vec<Run>)>,
+    /// The request of a new line's number, and the answer: the line, from 0, what starts it.
+    numbering: Option<i64>,
+    number: Option<(usize, String)>,
     lines: Vec<Line>,
     /// Each with the text of its line and its number, from 0.
     problems: Vec<(usize, String, Problem)>,
@@ -269,6 +272,8 @@ impl Server {
             rules: None,
             running: None,
             runs: None,
+            numbering: None,
+            number: None,
             lines: Vec::new(),
             problems: Vec::new(),
             changes: 0,
@@ -360,6 +365,22 @@ impl Server {
         self.candidates = None;
         self.completing = Some(self.request("textDocument/completion", params));
         true
+    }
+
+    /// Line `number`, from 0, was just begun in the source as last given: ask what starts it (the
+    /// number of a line of BASIC). [`Self::line_start`] has the answer.
+    pub fn line_begun(&mut self, number: usize) {
+        let Some(mut params) = self.place(number, 0) else {
+            return;
+        };
+        params["ch"] = json!("\n");
+        params["options"] = json!({ "tabSize": 4, "insertSpaces": true });
+        self.numbering = Some(self.request("textDocument/onTypeFormatting", params));
+    }
+
+    /// What the last of them found, once: the line, from 0, what is to be typed at its start.
+    pub fn line_start(&mut self) -> Option<(usize, String)> {
+        self.number.take()
     }
 
     /// What the last [`Self::complete`] found, once.
@@ -597,6 +618,15 @@ impl Server {
             None if id.is_some() && id == self.completing => {
                 self.completing = None;
                 self.candidates = Some(candidates(&message["result"]));
+            }
+            None if id.is_some() && id == self.numbering => {
+                self.numbering = None;
+                let edit = &message["result"][0];
+                let line = edit["range"]["start"]["line"].as_u64();
+                let text = edit["newText"].as_str();
+                self.number = line
+                    .zip(text)
+                    .map(|(line, text)| (line as usize, text.to_owned()));
             }
             None if id.is_some() && id == self.defining.as_ref().map(|asked| asked.id) => {
                 let asked = self.defining.take().expect("asked");

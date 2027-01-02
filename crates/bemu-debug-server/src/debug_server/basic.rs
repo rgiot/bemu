@@ -102,7 +102,12 @@ impl DebugServer {
         let (reset, run) = (flag(query.reset, false), flag(query.run, false));
         let source = request.text();
         // Checked now, to answer 400 rather than fail later.
-        basic_program::typed(&source)
+        let there = if reset {
+            String::new()
+        } else {
+            basic_program::listing_now(motherboard)
+        };
+        basic_program::typed_over(&source, &there)
             .map_err(|e| ApiError::new(format!("BASIC inject failed: {e:?}")))?;
         if reset {
             motherboard.restart();

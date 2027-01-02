@@ -713,6 +713,40 @@ fn online_gallery() {
     }
 }
 
+/// The BASIC program window with the line that stopped the program.
+#[test]
+#[ignore = "draws a window for a person to look at"]
+fn basic_error_dump() {
+    let Ok(dir) = std::env::var("BEMU_UI_DUMP") else {
+        return;
+    };
+    let mut mb = Motherboard::default();
+    mb.set_precision(bemu_core::motherboard::Precision::Nop);
+    let mut monitor = bemu_core::monitor::Monitor::default();
+    let mut debugger = bemu_commands::commands::debugger();
+    let mut frames = |mb: &mut Motherboard, debugger: &mut DebugServer, count: usize| {
+        for _ in 0..count {
+            let most = 2 * bemu_commands::frame::FRAME_T_STATES;
+            bemu_commands::frame::run_frame(mb, &mut monitor, Some(debugger), None, most);
+        }
+    };
+    frames(&mut mb, &mut debugger, 130);
+    let listing =
+        "10 MODE 1\n20 FOR y=8 TO 0 STEP -1\n30 LOCATE 5,y:PRINT \"bemu\"\n40 NEXT\n50 GOTO 10\n";
+    bemu_basic::basic_program::load(&mut mb, listing).unwrap();
+    let _ = debugger.type_text("RUN\r", mb.keyboard_layout());
+    frames(&mut mb, &mut debugger, 150);
+    let target = super::tests::Target(mb, debugger, HostSettings::default());
+    dump(
+        std::path::Path::new(&dir),
+        "basic-error",
+        &mut Gui::new(),
+        View::BasicEditor,
+        &target,
+        [620.0, 420.0],
+    );
+}
+
 /// Every window for the README's gallery, on a machine at work: `BEMU_UI_SCALE=2
 /// BEMU_UI_DUMP=/tmp/ui cargo test -p bemu-ui --lib --all-features gallery -- --ignored`,
 /// then `tools/render_ui_dump.py` for each.
