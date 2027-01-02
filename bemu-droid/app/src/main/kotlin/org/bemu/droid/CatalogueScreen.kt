@@ -92,7 +92,7 @@ private fun openInBrowser(context: Context, url: String) {
  * The pictures of the results. The lists have none: a result's sheet is asked for its own, two at a
  * time, those on the screen only (a hobbyist's web site answers). Kept while the app lives.
  */
-private object Pictures {
+object Pictures {
     private class Shown(val bitmap: Bitmap?)
 
     private val kept = LruCache<String, Shown>(80)
@@ -216,16 +216,26 @@ private class Finder(private val scope: CoroutineScope, val catalogues: Catalogu
     }
 }
 
+/** The sheet of [found], chosen elsewhere than in the lists: see [CatalogueScreen]. */
+@Composable
+fun FoundScreen(found: Found, games: Games, onFile: (String, ByteArray, About) -> String, onClose: () -> Unit) {
+    val catalogues = remember { Catalogues(games) }
+    BackHandler(onBack = onClose)
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).clickable(enabled = false) {}.safeDrawingPadding()) {
+        SheetPage(catalogues, found.source, found.shelf, found.entry, onFile, onBack = onClose, onDone = onClose)
+    }
+}
+
 /**
- * Demos and games found online: a list with pictures, then the sheet of one, with a button that
+ * Demos and games found online, [shelf] first: a list with pictures, then the sheet of one, with a button that
  * runs it. [onFile] gives a downloaded file to the emulator (off the main thread) and returns the
  * answer of [Native.load].
  */
 @Composable
-fun CatalogueScreen(games: Games, onFile: (String, ByteArray, About) -> String, onClose: () -> Unit) {
+fun CatalogueScreen(shelf: Shelf, games: Games, onFile: (String, ByteArray, About) -> String, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val finder = remember { Finder(scope, Catalogues(games)) }
-    LaunchedEffect(finder) { finder.open(Shelf.DEMOS) }
+    LaunchedEffect(finder) { finder.open(shelf) }
     var selected by remember { mutableStateOf<Entry?>(null) }
     BackHandler { if (selected != null) selected = null else onClose() }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).clickable(enabled = false) {}.safeDrawingPadding().imePadding()) {
@@ -396,7 +406,7 @@ private fun Result(catalogues: Catalogues, source: String, entry: Entry, onClick
 
 /** A picture of a CPC's screen; the blue of an empty one before it is there, or if there is none. */
 @Composable
-private fun Shot(picture: Bitmap?, modifier: Modifier) {
+fun Shot(picture: Bitmap?, modifier: Modifier) {
     val shape = modifier.aspectRatio(4f / 3f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF12124A))
     Box(shape) {
         picture?.let {

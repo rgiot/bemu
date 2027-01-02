@@ -78,6 +78,7 @@ fun SettingsScreen(
             Section(R.string.section_sound) {
                 Toggle(stringResource(R.string.sound), s.audio) { change(s.copy(audio = it)) }
                 Toggle(stringResource(R.string.autorun), s.autorun) { change(s.copy(autorun = it)) }
+                Toggle(stringResource(R.string.offer), s.offer) { change(s.copy(offer = it)) }
             }
             Section(R.string.section_controls) {
                 Toggle(stringResource(R.string.touch_joystick), s.joystick) { change(s.copy(joystick = it)) }

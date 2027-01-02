@@ -25,6 +25,10 @@ bemu-droid/
     original disc" forgets what was written.
   - Menu > Save and Menu > Load keep four more saves for each program, even in the middle of a load.
   - Favourites come first. Deleting a program deletes its saves, not the file it was opened from.
+- **Something to start at once**: under the program left last, the home screen has the latest demos (of Demozoo with its key, else of
+  Pouet; asked four times a day at most, the last ones known being shown without a network) and some of the 100 games checked that
+  are not in the library, others each day. Settings > "Latest demos and games on the home screen" turns both off: nothing is then asked
+  of the network before you search.
 - **Finds demos and games online**: Home > Find online lists those of Demozoo (with a free API key) and Pouet, the NVG archive,
   CPCRulez and CPC Power, with their pictures. One button downloads and starts a program, and keeps it in the library. A demo starts
   without the touch controls.
@@ -63,6 +67,8 @@ bemu-droid/
   while a gamepad is used. Menu > Move the controls places each one, changes its size, and adds a button for any key
   of the CPC; portrait and landscape have their own places.
   Without them (Menu > Hide the joystick, for this program; Settings > Joystick on the screen, for all), nothing but the picture stays on the screen, to watch a demo.
+- **The phone's sound** is taken while the CPC plays. A call, another app's music or the headphones unplugged open the menu, the
+  CPC waiting there. With Settings > Sound off, the music of another app goes on.
 - **Fast forward**: up to 8 times a CPC, as the phone can, without sound.
 - **Rewind** (Menu > Rewind, or L2 held): the last two minutes under a slider, to play on from a moment of them. It is the debugger's
   way back (`bemu-rewind`), without the debugger. Changing the disc or restarting the CPC starts the past again.
